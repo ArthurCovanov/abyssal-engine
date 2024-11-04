@@ -9,6 +9,7 @@ LOCALES		= en_US fr_FR sp_SP ru_RU
 
 locales:
 	for locale in ${LOCALES} ; do \
+		mkdir -p assets/locales/$$locale/LC_MESSAGES/ ; \
 		msgfmt -c src/locales/$$locale.po -o assets/locales/$$locale/LC_MESSAGES/messages.mo ; \
 		echo "$$locale locale done" ; \
 	done
