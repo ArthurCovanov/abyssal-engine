@@ -1,11 +1,14 @@
-# Fichiers système
+# System files
 .DS_Store  # macOS
 Thumbs.db  # Windows
 
-# Fichiers objets
+# Objects files
 **/*.o
 
-# Fichiers lib
+# GTK uid builded resources files
+src/brutal_launcher/resources/*.c
+
+# Lib files
 lib/
 **/*.a
 **/*.dll
