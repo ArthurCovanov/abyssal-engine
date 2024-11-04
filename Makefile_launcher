@@ -5,15 +5,6 @@ LAUNCHER_ODIR	= obj/brutal_launcher
 LAUNCHER_OBJS	= center_window.o brutal_launcher_app.o brutal_launcher_app_window.o brutal_launcher_configuration_window.o brutal_launcher_about_window.o brutal_launcher_resource.o locales
 
 
-LOCALES		= en_US fr_FR sp_SP ru_RU
-
-locales:
-	for locale in ${LOCALES} ; do \
-		mkdir -p assets/locales/$$locale/LC_MESSAGES/ ; \
-		msgfmt -c src/locales/$$locale.po -o assets/locales/$$locale/LC_MESSAGES/messages.mo ; \
-		echo "$$locale locale done" ; \
-	done
-
 brutal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/brutal_launcher_app.gresource.xml
 	glib-compile-resources --sourcedir=$(LAUNCHER_SDIR)/resources/ --target=$(LAUNCHER_SDIR)/resources/$@ --generate-source $^
 

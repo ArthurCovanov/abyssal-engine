@@ -35,6 +35,7 @@ TDIR	= bin
 
 include Makefile_c_utils
 include Makefile_vulkan_utils
+include Makefile_locales
 include Makefile_launcher
 include Makefile_engine
 include Makefile_tests
@@ -60,7 +61,7 @@ $(TARGET): $(ODIRS_OBJS)
 
 install:	$(TARGET)
 
-clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_tests
+clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_tests clean_locales
 	rm -f $(ODIR)/*.o $(TARGET)
 
 all:		clean install
