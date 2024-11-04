@@ -49,7 +49,7 @@ vulkan_utils_physical_devices_utils.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_physica
 	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_TARGET): $(C_UTILS_TARGET) $(VULKAN_UTILS_OBJS)
-#	mkdir -p $(LDIR)
+	mkdir -p $(LDIR)
 	$(AR) $(ARFLAGS) $(LDIR)/lib$@.a $(VULKAN_UTILS_ODIR)/*.o
 
 $(TEST_DESCRIPTIONS): $(C_UTILS_TARGET) $(VULKAN_UTILS_TARGET) descriptions.o

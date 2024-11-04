@@ -5,5 +5,10 @@ Thumbs.db  # Windows
 # Fichiers objets
 **/*.o
 
+# Fichiers lib
+lib/
+**/*.a
+**/*.dll
+
 # Builds
 bin/

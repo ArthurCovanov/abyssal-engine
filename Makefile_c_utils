@@ -18,6 +18,7 @@ IO_utils.o: $(C_UTILS_SDIR)/IO_utils.c
 	$(CC) $(CFLAGS) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
 
 $(C_UTILS_TARGET): $(C_UTILS_OBJS)
+	mkdir -p $(LDIR)
 	$(AR) $(ARFLAGS) -o $(LDIR)/lib$@.a $(C_UTILS_ODIR)/*
 
 clean_c_utils:

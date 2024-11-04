@@ -36,13 +36,14 @@ SDIR	= src
 IDIR	= inc
 LDIR	= lib
 ODIR	= obj
+TDIR	= bin
 
 
 OBJS		= main.o config.o
 ODIRS_OBJS	= $(OBJS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 
 ODIRS		= $(ODIR)/*.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
-TARGET		= bin/main
+TARGET		= $(TDIR)/main
 
 
 config.o: $(SDIR)/config.c
@@ -52,6 +53,7 @@ main.o: $(SDIR)/main.c
 	$(CC) -g -s -m64 -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(TARGET): $(ODIRS_OBJS)
+	mkdir -p $(TDIR)
 	$(CMP) -g -s -m64 -std=c++11 -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
 
 
