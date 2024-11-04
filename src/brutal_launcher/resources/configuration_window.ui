@@ -28,12 +28,13 @@
 						</child>
 						<child>
 							<object class="GtkDropDown" id="gpu_selection">
+								<property name="name">gpu-dropdown</property>
 								<property name="model">
 									<object class="GtkStringList">
 										<items>
-											<item>NVIDIA</item>
+											<!--<item>NVIDIA</item>
 											<item>Intel</item>
-											<item>AMD</item>
+											<item>AMD</item>-->
 										</items>
 									</object>
 								</property>

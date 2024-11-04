@@ -60,7 +60,7 @@ $(TARGET): $(ODIRS_OBJS)
 
 install:	$(TARGET)
 
-clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine
+clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_tests
 	rm -f $(ODIR)/*.o $(TARGET)
 
 all:		clean install

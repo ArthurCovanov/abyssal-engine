@@ -64,7 +64,7 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
 	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
 
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu = gtk_string_list_get_string(gpu_model, gtk_drop_down_get_selected(gpu_selection));
+	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu = (char*) gtk_string_list_get_string(gpu_model, gtk_drop_down_get_selected(gpu_selection));
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->lang = locale_dropdown_to_string(gtk_drop_down_get_selected(locale_selection));
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->debug = gtk_check_button_get_active(debug_checkbox);
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu_calculation = gtk_check_button_get_active(gpu_calculation_checkbox);
@@ -86,6 +86,32 @@ static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
 	gtk_window_close(window);
 }
 
+int find_gtk_string_list_index(GtkStringList *string_list, const char *value)
+	{
+	// Obtenir le nombre d'éléments dans la GtkStringList
+	guint n_items = g_list_model_get_n_items(G_LIST_MODEL(string_list));
+
+	// Parcourir chaque élément
+	for (guint i = 0; i < n_items; i++)
+	{
+		// Obtenir l'élément à l'index i
+		GObject *item = g_list_model_get_item(G_LIST_MODEL(string_list), i);
+		const char *item_str = gtk_string_object_get_string(GTK_STRING_OBJECT(item));
+
+		// Vérifier si l'élément correspond à la valeur recherchée
+		if (g_strcmp0(item_str, value) == 0)
+		{
+			g_object_unref(item);  // Libérer la référence de l'élément obtenu
+			return i;  // Retourner l'index de l'élément correspondant
+		}
+
+		g_object_unref(item);  // Libérer la référence de l'élément après comparaison
+	}
+
+	// Si aucun élément ne correspond, retourner -1
+	return -1;
+}
+
 BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(BrutalLauncherAppWindow* win)
 {
 	BrutalLauncherConfigurationWindow* window = g_object_new(BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
@@ -97,7 +123,33 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 
 	window->main_datas = win->main_datas;
 
-	gtk_drop_down_set_selected(GTK_DROP_DOWN(locale_selection), locale_dropdown_to_position(window->main_datas->config->lang));
+
+
+	const char *gpu_options[] =
+	{
+		"NVIDIA GTX 1080",
+		"AMD Radeon RX 580",
+		"Intel(R) Iris(R) Xe Graphics",
+		"NVIDIA RTX 3080",
+		NULL
+	};
+
+	// Créer un GtkStringList avec les options
+	GtkStringList *string_list = gtk_string_list_new((const char * const *) win->main_datas->vulkanDatas.physicalDevicesNames);
+	//GtkStringList *string_list = gtk_string_list_new((const char * const *) gpu_options);
+
+	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
+	gtk_drop_down_set_model(gpu_selection, G_LIST_MODEL(string_list));
+	int gpu_index = find_gtk_string_list_index(string_list, window->main_datas->config->gpu);
+	gpu_index = (gpu_index < 0) ? 0 : gpu_index;
+	gtk_drop_down_set_selected(gpu_selection, gpu_index);
+
+	// Nettoyer après utilisation (le GtkDropDown prend la responsabilité de string_list)
+	g_object_unref(string_list);
+
+
+
+	gtk_drop_down_set_selected(locale_selection, locale_dropdown_to_position(window->main_datas->config->lang));
 
 	if(window->main_datas->config->debug)
 		gtk_check_button_set_active(debug_checkbox, 1);
@@ -178,6 +230,17 @@ static void brutal_launcher_configuration_window_init(BrutalLauncherConfiguratio
 		else if(0 == strcmp(locale_to_select, value))
 			gtk_drop_down_set_selected(GTK_DROP_DOWN(window->locale_selection), i);
 	}*/
+	
+	
+	/*GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
+
+
+    GtkListItemFactory *new_factory = gtk_signal_list_item_factory_new();
+    g_signal_connect(new_factory, "setup", G_CALLBACK(new_setup_list_item), NULL);
+	char* vals = {"A", NULL};
+    g_signal_connect(new_factory, "bind", G_CALLBACK(new_bind_list_item), &vals);
+    g_signal_connect(new_factory, "notify", G_CALLBACK(new_setup_list_item), NULL);
+    gtk_drop_down_set_factory(gpu_selection, GTK_LIST_ITEM_FACTORY(new_factory));*/
 }
 
 static void brutal_launcher_configuration_window_class_init(BrutalLauncherConfigurationWindowClass* class)

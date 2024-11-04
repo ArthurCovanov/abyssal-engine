@@ -3,15 +3,16 @@ TST_ODIR	= $(ODIR)/tst
 TST_TDIR	= $(TDIR)/tst
 
 
-TESTS	= 020-TestCase-2.o #test_main.o
+TST_MAIN= 000_test_main.o
+TESTS	= 001_test_factorial.o #$(TST_MAIN)
 TEST	= $(TST_TDIR)/test.exe
 
 
-020-TestCase-2.o: $(TST_SDIR)/020-TestCase-2.cpp
+000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
 	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
-test_main.o: $(TST_SDIR)/test_main.cpp
+001_test_factorial.o: $(TST_SDIR)/001_test_factorial.cpp
 	mkdir -p $(TST_ODIR)
 	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
@@ -24,5 +25,10 @@ test: $(TEST)
 	$(TEST) --success
 
 clean_tests:
+	#rm -rf $(TST_ODIR)
+	mkdir -p $(TST_ODIR)
+	find $(TST_ODIR) -name "*.o" -not -name "$(TST_MAIN)" -exec rm {} +
+
+clean_all_tests:
 	rm -rf $(TST_ODIR)
 	mkdir -p $(TST_ODIR)
