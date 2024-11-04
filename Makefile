@@ -1,0 +1,65 @@
+# Détecter l'OS
+UNAME_S := $(shell uname -s)
+
+CC  = gcc
+CMP = $(CXX)
+AR  = ar
+
+
+CFLAGS = -O2 -g -m64 -Wall -fmessage-length=0
+CXXFLAGS = -O2 -g -m64 -Wall -fmessage-length=0
+
+PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4`
+#PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
+
+ifeq ($(UNAME_S), Linux)
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11` -lintl
+else
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` -lgdi32 -lintl # Pas de X11 sur le reste
+endif
+#else ifeq ($(UNAME_S), Darwin)
+#	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` # pour macOS, pas besoin de X11 normalement
+#else ifeq ($(OS), Windows_NT)
+#	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` # Pas de X11 sous Windows
+#endif
+
+ARFLAGS = rcs
+
+
+include Makefile_c_utils
+include Makefile_vulkan_utils
+include Makefile_launcher
+include Makefile_engine
+
+
+SDIR	= src
+IDIR	= inc
+LDIR	= lib
+ODIR	= obj
+
+
+OBJS		= main.o config.o
+ODIRS_OBJS	= $(OBJS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
+
+ODIRS		= $(ODIR)/*.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
+TARGET		= bin/main
+
+
+config.o: $(SDIR)/config.c
+	$(CC) -g -s -m64 -o $(ODIR)/$@ -c $^ -I $(IDIR)
+
+main.o: $(SDIR)/main.c
+	$(CC) -g -s -m64 -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(TARGET): $(ODIRS_OBJS)
+	$(CMP) -g -s -m64 -std=c++11 -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
+
+
+install:	$(TARGET)
+
+clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine
+	rm -f $(ODIR)/*.o $(TARGET)
+
+all:		clean install
+Debug:		clean $(TARGET)
+Release:	clean $(TARGET)

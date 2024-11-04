@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.16.3"/>
+	<template class="BrutalLauncherAboutWindow" parent="GtkApplicationWindow">
+		<property name="title" translatable="yes">About Brütal</property>
+		<property name="name">brutal-launcher-about-window</property>
+		<property name="default-width">800</property>
+		<property name="default-height">500</property>
+		<child>
+			<object id="center_box" class="GtkCenterBox" >
+				<property name="orientation">vertical</property>
+				<property name="name">brutal-launcher-about-window-center</property>
+				<!--<child type="center">
+					<object class="GtkStack" id="stack"/>
+				</child>-->
+				<child type="start">
+					<object class="GtkScrolledWindow">
+						<!-- Désactiver la barre de défilement horizontale -->
+						<property name="hscrollbar-policy">never</property>
+						<property name="vexpand">true</property>
+						<child>
+							<object class="GtkGrid" id="content_grid">
+								<property name="halign">start</property>
+								<property name="valign">start</property>
+								<property name="width-request">780</property>
+								<child>
+									<object class="GtkLabel">
+										<property name="xalign">0.0</property>
+										<property name="hexpand">true</property>
+										<property name="halign">fill</property>
+										<property name="label"></property>
+										<layout>
+											<property name="column">2</property>
+											<property name="row">0</property>
+											<property name="row-span">3</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label" translatable="yes">Developer : </property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<property name="halign">end</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">0</property>
+											<property name="row">0</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label">AbyssalGraphics</property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<property name="halign">start</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">1</property>
+											<property name="row">0</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label" translatable="yes">Website : </property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<property name="halign">end</property>
+										<layout>
+											<property name="column">0</property>
+											<property name="row">1</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLinkButton">
+										<property name="label">https://abyssal.graphics</property>
+										<property name="uri">https://abyssal.graphics</property>
+										<property name="halign">start</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">1</property>
+											<property name="row">1</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label" translatable="yes">X : </property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<property name="halign">end</property>
+										<layout>
+											<property name="column">0</property>
+											<property name="row">2</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLinkButton">
+										<property name="label">https://x.com/AbyssalGraphics</property>
+										<property name="uri">https://x.com/AbyssalGraphics</property>
+										<property name="halign">start</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">1</property>
+											<property name="row">2</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label">alpha-0.1 : </property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<property name="halign">end</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">0</property>
+											<property name="row">3</property>
+										</layout>
+									</object>
+								</child>
+								<child>
+									<object class="GtkLabel">
+										<property name="label" translatable="yes">alpha-0.1</property>
+										<property name="wrap">true</property>
+										<property name="xalign">0</property>
+										<!-- Ajouter alignement horizontal -->
+										<property name="halign">start</property>
+										<property name="valign">start</property>
+										<layout>
+											<property name="column">1</property>
+											<property name="row">3</property>
+											<property name="column-span">2</property>
+										</layout>
+									</object>
+								</child>
+							</object>
+						</child>
+					</object>
+				</child>
+				<child type="end">
+					<object class="GtkBox" id="bottom_box">
+						<property name="orientation">horizontal</property>
+						<property name="name">brutal-launcher-about-bottom-box</property>
+						<property name="spacing">10</property>
+						<property name="halign">end</property>
+						<child>
+							<object class="GtkButton" id="ok_button">
+								<property name="label" translatable="yes">OK</property>
+							</object>
+						</child>
+					</object>
+				</child>
+			</object>
+		</child>
+	</template>
+</interface>

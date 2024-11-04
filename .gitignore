@@ -1,0 +1,9 @@
+# Fichiers système
+.DS_Store  # macOS
+Thumbs.db  # Windows
+
+# Fichiers objets
+**/*.o
+
+# Builds
+bin/

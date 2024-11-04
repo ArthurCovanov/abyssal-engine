@@ -1,0 +1,49 @@
+LAUNCHER_SDIR	= src/brutal_launcher
+#LAUNCHER_IDIR	= inc/brutal_launcher
+LAUNCHER_ODIR	= obj/brutal_launcher
+
+
+LAUNCHER_OBJS	= center_window.o brutal_launcher_app.o brutal_launcher_app_window.o brutal_launcher_configuration_window.o brutal_launcher_about_window.o brutal_launcher_resource.o locales
+
+
+LOCALES		= en_US fr_FR sp_SP ru_RU
+
+locales:
+	for locale in ${LOCALES} ; do \
+		msgfmt -c src/locales/$$locale.po -o assets/locales/$$locale/LC_MESSAGES/messages.mo ; \
+		echo "$$locale locale done" ; \
+	done
+
+brutal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/brutal_launcher_app.gresource.xml
+	glib-compile-resources --sourcedir=$(LAUNCHER_SDIR)/resources/ --target=$(LAUNCHER_SDIR)/resources/$@ --generate-source $^
+
+brutal_launcher_resource.o: brutal_launcher_resource.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $(LAUNCHER_SDIR)/resources/$^ -I $(IDIR) $(PKGCCFLAGS)
+
+brutal_launcher_configuration_window.o: $(LAUNCHER_SDIR)/brutal_launcher_configuration_window.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+brutal_launcher_about_window.o: $(LAUNCHER_SDIR)/brutal_launcher_about_window.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+brutal_launcher_app_window.o: $(LAUNCHER_SDIR)/brutal_launcher_app_window.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+brutal_launcher_app.o: $(LAUNCHER_SDIR)/brutal_launcher_app.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+center_window.o: $(LAUNCHER_SDIR)/center_window.c
+	mkdir -p $(LAUNCHER_ODIR)
+	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+launcher: $(LAUNCHER_OBJS)
+
+clean_launcher:
+	rm -rf $(LAUNCHER_ODIR)
+	mkdir -p $(LAUNCHER_ODIR)
+	rm -f $(LAUNCHER_SDIR)/resources/*.c

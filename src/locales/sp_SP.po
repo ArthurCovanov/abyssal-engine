@@ -1,0 +1,78 @@
+# Spanish translations for brutal engine.
+# Copyright (C) 2024 Abyssal-Graphics <http://abyssal.graphics>
+# This file is distributed under the same license as the brutal engine.
+# Abyssal-Graphics <abyssal.graphics@gmail.com>, 2024.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: alpha-0.1\n"
+"Report-Msgid-Bugs-To: Abyssal-Graphics <abyssal.graphics@gmail.com>\n"
+"POT-Creation-Date: 2024-10-16 07:06+0300\n"
+"PO-Revision-Date: 2024-10-16 07:06+0300\n"
+"Last-Translator: Abyssal-Graphics <abyssal.graphics@gmail.com>\n"
+"Language-Team: French\n"
+"Language: sp\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1)\n"
+
+msgid "Play"
+msgstr "Jugar"
+
+msgid "Options"
+msgstr "Opciones"
+
+msgid "About"
+msgstr "Acerca de"
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Version : "
+msgstr "Versión : "
+
+msgid "en_US"
+msgstr "English - Inglés"
+
+msgid "sp_SP"
+msgstr "Español"
+
+msgid "fr_FR"
+msgstr "Français - Francés"
+
+msgid "ru_RU"
+msgstr "Русский - Ruso"
+
+msgid "GPU : "
+msgstr "GPU : "
+
+msgid "Language : "
+msgstr "Idioma : "
+
+msgid "Debug : "
+msgstr "Depuración : "
+
+msgid "GPU Calculations : "
+msgstr "Cálculos de GPU : "
+
+msgid "Experimental : "
+msgstr "Experimental : Permite dedicar parte de los procesadores gráficos no utilizados para acelerar ciertos cálculos.\nRequiere una GPU que no esté en uso para el renderizado gráfico."
+
+msgid "Defaults"
+msgstr "Predeterminados"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Developer : "
+msgstr "Desarrollador:"
+
+msgid "Website : "
+msgstr "Sitio web : "
+
+msgid "alpha-0.1"
+msgstr "Estoy muy contento de presentarles la primera versión del juego en el que estoy trabajando.\nPor ahora, solo es un launcher, pero puedo decir que realmente me ha costado trabajar con GTK4. Por lo tanto, estoy muy feliz de haber entendido, más o menos, cómo funciona.\nHe implementado la configuración del idioma y la selección de la GPU utilizada por Vulkan para el renderizado.\nAhora, es momento de enfrentar los grandes problemas."

@@ -1,0 +1,27 @@
+#brutal-launcher-config-window-center
+{
+	padding: 10px;
+	/*border: 3px solid red;*/
+}
+
+/*#brutal-launcher-config-window-center-grid
+{
+	border: 3px solid green;
+}
+
+#brutal-launcher-config-window-bottom-box
+{
+	border: 3px solid blue;
+}*/
+
+#brutal-launcher-config-window-center button
+{
+	padding: 10px;
+	padding-top: 5px;
+	padding-bottom: 5px;
+}
+
+#experimental
+{
+	color: red;
+}

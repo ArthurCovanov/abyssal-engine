@@ -1,0 +1,78 @@
+# French translations for brutal engine.
+# Copyright (C) 2024 Abyssal-Graphics <http://abyssal.graphics>
+# This file is distributed under the same license as the brutal engine.
+# Abyssal-Graphics <abyssal.graphics@gmail.com>, 2024.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: alpha-0.1\n"
+"Report-Msgid-Bugs-To: Abyssal-Graphics <abyssal.graphics@gmail.com>\n"
+"POT-Creation-Date: 2024-10-16 07:06+0300\n"
+"PO-Revision-Date: 2024-10-16 07:06+0300\n"
+"Last-Translator: Abyssal-Graphics <abyssal.graphics@gmail.com>\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1)\n"
+
+msgid "Play"
+msgstr "Jouer"
+
+msgid "Options"
+msgstr "Configurer"
+
+msgid "About"
+msgstr "À propos"
+
+msgid "Quit"
+msgstr "Quitter"
+
+msgid "Version : "
+msgstr "Version : "
+
+msgid "en_US"
+msgstr "English - Anglais"
+
+msgid "sp_SP"
+msgstr "Español - Espagnol"
+
+msgid "fr_FR"
+msgstr "Français"
+
+msgid "ru_RU"
+msgstr "Русский - Russe"
+
+msgid "GPU : "
+msgstr "GPU : "
+
+msgid "Language : "
+msgstr "Langue : "
+
+msgid "Debug : "
+msgstr "Débogage : "
+
+msgid "GPU Calculations : "
+msgstr "Calculs GPU : "
+
+msgid "Experimental : "
+msgstr "Expérimental : Permet de dédier une partie des processeurs graphiques non-utilisés pour accélérer certains calculs.\nNécessite un GPU qui ne soit pas utilisé pour le rendu graphique."
+
+msgid "Defaults"
+msgstr "Défauts"
+
+msgid "Save"
+msgstr "Sauvegarder"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Developer : "
+msgstr "Développeur : "
+
+msgid "Website : "
+msgstr "Site web : "
+
+msgid "alpha-0.1"
+msgstr "Je suis très heureux de vous présenter la première version du jeu sur lequel je travaille.\nPour l'instant, il ne s'agit que d'un launcher, mais je peux dire que je me suis arraché les cheveux avec GTK4. Je suis donc très content d'en avoir enfin, à peu près, compris le fonctionnement.\nJ'ai implémenté la configuration de la langue et la sélection du GPU utilisé par Vulkan pour le rendu.\nMaintenant, il va falloir s'attaquer aux choses sérieuses."

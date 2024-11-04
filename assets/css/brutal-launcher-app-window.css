@@ -1,0 +1,87 @@
+#brutal-launcher-app-window
+{
+	background-color: #3B4252;/**/
+	background-image: none;
+}
+
+#brutal-launcher-app-window #buttons_box *
+{
+	background-image: none;
+}
+
+#center_box
+{
+	background-image: url("../images/launch.png");
+	background-size: cover;
+	background-repeat: no-repeat;
+}
+
+#brutal-launcher-app-window.disabled
+{
+    filter: brightness(30%);
+}
+
+@keyframes moving-border
+{
+	0%
+	{
+		border-color: rgba(100, 210, 255, 1);
+		border-image: url("../images/Button50.png") 100 stretch;
+	}
+	50%
+	{
+		border-color: rgba(100, 210, 255, 0.2);
+		border-image: url("../images/Button100.png") 30 stretch;
+	}
+	100%
+	{
+		border-color: rgba(100, 210, 255, 1);
+		border-image: url("../images/Button50.png") 100 stretch;
+	}
+}
+
+#brutal-launcher-app-window #buttons_box button.launcher-button
+{
+	padding: 10px;
+	background-color: rgba(0, 0, 0, 0.4);
+	border-radius: 0px;
+	font-size: 50px;
+	/*font-weight: bold;*/
+	color: #FFAF00;
+	border: 3px solid rgba(255, 175, 0, 0.4);
+	border-image: url("../images/Button1.png") 3 stretch;
+}
+
+#brutal-launcher-app-window #buttons_box button.launcher-button:hover
+{
+	background-color: rgba(0, 0, 0, 0.8);
+	color: #FFCF00;
+	border: 3px solid rgba(150, 210, 220, 0.8);
+	border-image: url("../images/Button2.png") 30 stretch;
+	animation: moving-border 2s infinite linear;
+}
+
+#brutal-launcher-app-window.disabled #buttons_box button.launcher-button:hover
+{
+	background-color: rgba(0, 0, 0, 0.4);
+	color: #FFAF00;
+	border: 3px solid rgba(255, 175, 0, 0.4);
+	border-image: url("../images/Button1.png") 3 stretch;
+	animation: none;
+}
+
+#brutal-launcher-app-window #buttons_box button.launcher-button:focus
+{
+	background-color: rgba(0, 0, 0, 0.8);
+	color: #FFCF00;
+	border: 3px solid rgba(220, 210, 150, 0.8);
+	border-image: url("../images/Button3.png") 30 stretch;
+}
+
+#brutal-launcher-app-window #footer
+{
+	padding: 2px;
+	background-color: #3B0000;
+	font-size: 20px;
+	color: #FFAF00;
+}

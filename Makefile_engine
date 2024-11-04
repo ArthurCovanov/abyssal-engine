@@ -1,0 +1,17 @@
+ENGINE_SDIR	= src/brutal_engine
+#ENGINE_IDIR	= inc/brutal_engine
+ENGINE_ODIR	= obj/brutal_engine
+
+
+ENGINE_OBJS	= brutal_engine.o
+
+
+brutal_engine.o: $(ENGINE_SDIR)/brutal_engine.cpp
+	mkdir -p $(ENGINE_ODIR)
+	$(CC) -g -s -m64 -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+engine:	$(ENGINE_OBJS)
+
+clean_engine:
+	rm -rf $(ENGINE_ODIR)
+	mkdir -p $(ENGINE_ODIR)
