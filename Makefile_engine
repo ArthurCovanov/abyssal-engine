@@ -1,5 +1,4 @@
 ENGINE_SDIR	= src/brutal_engine
-#ENGINE_IDIR	= inc/brutal_engine
 ENGINE_ODIR	= obj/brutal_engine
 
 

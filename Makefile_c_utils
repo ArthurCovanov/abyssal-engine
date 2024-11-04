@@ -1,5 +1,4 @@
 C_UTILS_SDIR	= src/c_utils
-#C_UTILS_IDIR	= inc
 C_UTILS_ODIR	= obj/c_utils
 
 

@@ -1,5 +1,4 @@
 VULKAN_UTILS_SDIR	= src/vulkan_utils
-#VULKAN_UTILS_IDIR	= inc
 VULKAN_UTILS_ODIR	= obj/vulkan_utils
 
 

@@ -1,5 +1,4 @@
 LAUNCHER_SDIR	= src/brutal_launcher
-#LAUNCHER_IDIR	= inc/brutal_launcher
 LAUNCHER_ODIR	= obj/brutal_launcher
 
 

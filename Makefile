@@ -6,8 +6,8 @@ CMP = $(CXX)
 AR  = ar
 
 
-CFLAGS = -O2 -g -m64 -Wall -fmessage-length=0
-CXXFLAGS = -O2 -g -m64 -Wall -fmessage-length=0
+CFLAGS   = -O2 -g -m64 -Wall -fmessage-length=0
+CXXFLAGS = $(CFLAGS) -std=c++11
 
 PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4`
 #PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
@@ -26,17 +26,18 @@ endif
 ARFLAGS = rcs
 
 
-include Makefile_c_utils
-include Makefile_vulkan_utils
-include Makefile_launcher
-include Makefile_engine
-
-
 SDIR	= src
 IDIR	= inc
 LDIR	= lib
 ODIR	= obj
 TDIR	= bin
+
+
+include Makefile_c_utils
+include Makefile_vulkan_utils
+include Makefile_launcher
+include Makefile_engine
+include Makefile_tests
 
 
 OBJS		= main.o config.o

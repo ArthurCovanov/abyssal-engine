@@ -1,0 +1,28 @@
+TST_SDIR	= tst
+TST_ODIR	= $(ODIR)/tst
+TST_TDIR	= $(TDIR)/tst
+
+
+TESTS	= 020-TestCase-2.o #test_main.o
+TEST	= $(TST_TDIR)/test.exe
+
+
+020-TestCase-2.o: $(TST_SDIR)/020-TestCase-2.cpp
+	mkdir -p $(TST_ODIR)
+	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+
+test_main.o: $(TST_SDIR)/test_main.cpp
+	mkdir -p $(TST_ODIR)
+	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+
+$(TEST): $(TESTS)
+	mkdir -p $(TST_TDIR)
+	$(CMP) $(CXXFLAGS) -I $(IDIR) -o $@ $(TST_ODIR)/*.o
+
+
+test: $(TEST)
+	$(TEST) --success
+
+clean_tests:
+	rm -rf $(TST_ODIR)
+	mkdir -p $(TST_ODIR)
