@@ -10,19 +10,19 @@ C_UTILS_TARGET	= c_utils
 
 inih.o: $(C_UTILS_SDIR)/inih-r58/ini.c
 	mkdir -p $(C_UTILS_ODIR)
-	$(CC) -g -s -m64 -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)/inih-r58
+	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)/inih-r58
 
 IO_utils.o: $(C_UTILS_SDIR)/IO_utils.c
 	mkdir -p $(C_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
 
 string_utils.o: $(C_UTILS_SDIR)/string_utils.c
 	mkdir -p $(C_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
 
 $(C_UTILS_TARGET): $(C_UTILS_OBJS)
 	mkdir -p $(LDIR)
-	$(AR) $(ARFLAGS) -o $(LDIR)/lib$@.a $(C_UTILS_ODIR)/*
+	$(AR) -o $(LDIR)/lib$@.a $(C_UTILS_ODIR)/*
 
 clean_c_utils:
 	rm -rf $(C_UTILS_ODIR)

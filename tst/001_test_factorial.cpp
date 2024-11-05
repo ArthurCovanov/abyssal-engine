@@ -1,4 +1,4 @@
-// 020-TestCase-2.cpp
+// 001_test_factorial.cpp
 
 // main() provided by Catch in file 020-TestCase-1.cpp.
 
@@ -20,14 +20,14 @@ TEST_CASE( "001: Factorials of 1 and higher are computed (pass)", "[multi-file:2
     REQUIRE( Factorial(10) == 3628800 );
 }
 
-// Compile: see 020-TestCase-1.cpp
+// Compile: see 001_test_factorial.cpp
 
 // Expected compact output (all assertions):
 //
-// prompt> 020-TestCase --reporter compact --success
-// 020-TestCase-2.cpp:13: failed: Factorial(0) == 1 for: 0 == 1
-// 020-TestCase-2.cpp:17: passed: Factorial(1) == 1 for: 1 == 1
-// 020-TestCase-2.cpp:18: passed: Factorial(2) == 2 for: 2 == 2
-// 020-TestCase-2.cpp:19: passed: Factorial(3) == 6 for: 6 == 6
-// 020-TestCase-2.cpp:20: passed: Factorial(10) == 3628800 for: 3628800 (0x375f00) == 3628800 (0x375f00)
+// prompt> 001_test_factorial --reporter compact --success
+// 001_test_factorial.cpp:13: failed: Factorial(0) == 1 for: 0 == 1
+// 001_test_factorial.cpp:17: passed: Factorial(1) == 1 for: 1 == 1
+// 001_test_factorial.cpp:18: passed: Factorial(2) == 2 for: 2 == 2
+// 001_test_factorial.cpp:19: passed: Factorial(3) == 6 for: 6 == 6
+// 001_test_factorial.cpp:20: passed: Factorial(10) == 3628800 for: 3628800 (0x375f00) == 3628800 (0x375f00)
 // Failed 1 test case, failed 1 assertion.

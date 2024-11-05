@@ -49,7 +49,7 @@ void write_config(const char* filename, const config_t* config)
 	}
 }
 
-int determine_best_GPU(main_datas_t* main_datas)
+void determine_best_GPU(main_datas_t* main_datas)
 {
 	main_datas->config->gpu = (char*)realloc(main_datas->config->gpu, strlen(main_datas->vulkanDatas.physicalDevicesNames[0]) * sizeof(char));
 	strcpy(main_datas->config->gpu, main_datas->vulkanDatas.physicalDevicesNames[0]);

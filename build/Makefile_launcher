@@ -10,27 +10,27 @@ brutal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/brutal_launcher_app.greso
 
 brutal_launcher_resource.o: brutal_launcher_resource.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $(LAUNCHER_SDIR)/resources/$^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $(LAUNCHER_SDIR)/resources/$^ -I $(IDIR) $(PKGCCFLAGS)
 
 brutal_launcher_configuration_window.o: $(LAUNCHER_SDIR)/brutal_launcher_configuration_window.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 brutal_launcher_about_window.o: $(LAUNCHER_SDIR)/brutal_launcher_about_window.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 brutal_launcher_app_window.o: $(LAUNCHER_SDIR)/brutal_launcher_app_window.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 brutal_launcher_app.o: $(LAUNCHER_SDIR)/brutal_launcher_app.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 center_window.o: $(LAUNCHER_SDIR)/center_window.c
 	mkdir -p $(LAUNCHER_ODIR)
-	$(CC) -g -s -m64 -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 launcher: $(LAUNCHER_OBJS)
 

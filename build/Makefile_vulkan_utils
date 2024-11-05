@@ -13,51 +13,51 @@ TEST_ALLOCATOR    = bin/test/test_allocator
 
 descriptions.o: $(VULKAN_UTILS_SDIR)/descriptions.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 allocator.o: $(VULKAN_UTILS_SDIR)/allocator.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils.o: $(VULKAN_UTILS_SDIR)/vulkan_utils.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_descriptions_into_string.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_descriptions_into_string.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_descriptions.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_descriptions.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_getters.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_getters.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_significations.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_significations.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_allocator.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_allocator.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
 
 vulkan_utils_physical_devices_utils.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_physical_devices_utils.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(CC) $(CFLAGS) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(VULKAN_UTILS_ODIR)/$@ -c $^ -I $(IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_TARGET): $(C_UTILS_TARGET) $(VULKAN_UTILS_OBJS)
 	mkdir -p $(LDIR)
-	$(AR) $(ARFLAGS) $(LDIR)/lib$@.a $(VULKAN_UTILS_ODIR)/*.o
+	$(AR) $(LDIR)/lib$@.a $(VULKAN_UTILS_ODIR)/*.o
 
 $(TEST_DESCRIPTIONS): $(C_UTILS_TARGET) $(VULKAN_UTILS_TARGET) descriptions.o
 #	mkdir -p bin
-	$(CC) $(CFLAGS) -o $@ $(VULKAN_UTILS_ODIR)/descriptions.o -L$(LDIR) -l$(VULKAN_UTILS_TARGET) -lstdc++ $(PKGCLIBS) -L$(LDIR) -lc_utils
+	$(GCC) -o $@ $(VULKAN_UTILS_ODIR)/descriptions.o -L$(LDIR) -l$(VULKAN_UTILS_TARGET) -lstdc++ $(PKGCLIBS) -L$(LDIR) -lc_utils
 
 $(TEST_ALLOCATOR): $(C_UTILS_TARGET) $(VULKAN_UTILS_TARGET) allocator.o
 #	mkdir -p bin
-	$(CC) $(CFLAGS) -o $@ $(VULKAN_UTILS_ODIR)/allocator.o -L$(LDIR) -l$(VULKAN_UTILS_TARGET) -lstdc++ $(PKGCLIBS) -L$(LDIR) -lc_utils
+	$(GCC) -o $@ $(VULKAN_UTILS_ODIR)/allocator.o -L$(LDIR) -l$(VULKAN_UTILS_TARGET) -lstdc++ $(PKGCLIBS) -L$(LDIR) -lc_utils
 
 #test: $(TEST_DESCRIPTIONS) $(TEST_ALLOCATOR)
 

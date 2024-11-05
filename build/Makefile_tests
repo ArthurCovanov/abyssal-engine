@@ -3,22 +3,26 @@ TST_ODIR	= $(ODIR)/tst
 TST_TDIR	= $(TDIR)/tst
 
 
-TST_MAIN= 000_test_main.o
-TESTS	= 001_test_factorial.o #$(TST_MAIN)
+TSTMAIN	= 000_test_main.o
+TESTS	= 001_test_factorial.o 002_test_string_utils.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
 
 
 000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
-	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
 001_test_factorial.o: $(TST_SDIR)/001_test_factorial.cpp
 	mkdir -p $(TST_ODIR)
-	$(CMP) $(CXXFLAGS) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
-$(TEST): $(TESTS)
+002_test_string_utils.o: $(TST_SDIR)/002_test_string_utils.cpp
+	mkdir -p $(TST_ODIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+
+$(TEST): $(TESTS) config.o $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
-	$(CMP) $(CXXFLAGS) -I $(IDIR) -o $@ $(TST_ODIR)/*.o
+	$(GPP) -I $(IDIR) -o $@ $(ODIR)/config.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
 
 
 test: $(TEST)
@@ -27,7 +31,7 @@ test: $(TEST)
 clean_tests:
 	#rm -rf $(TST_ODIR)
 	mkdir -p $(TST_ODIR)
-	find $(TST_ODIR) -name "*.o" -not -name "$(TST_MAIN)" -exec rm {} +
+	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

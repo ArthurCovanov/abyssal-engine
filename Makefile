@@ -25,6 +25,10 @@ endif
 
 ARFLAGS = rcs
 
+GCC	= $(CC) $(CFLAGS)
+GPP	= $(CXX) $(CXXFLAGS)
+AR = $(AR) $(ARFLAGS)
+
 
 SDIR	= src
 IDIR	= inc
@@ -49,14 +53,14 @@ TARGET		= $(TDIR)/main
 
 
 config.o: $(SDIR)/config.c
-	$(CC) -g -s -m64 -o $(ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR)
 
 main.o: $(SDIR)/main.c
-	$(CC) -g -s -m64 -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
-	$(CMP) -g -s -m64 -std=c++11 -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
+	$(GPP) -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
 
 
 install:	$(TARGET)

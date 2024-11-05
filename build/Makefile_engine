@@ -7,7 +7,7 @@ ENGINE_OBJS	= brutal_engine.o
 
 brutal_engine.o: $(ENGINE_SDIR)/brutal_engine.cpp
 	mkdir -p $(ENGINE_ODIR)
-	$(CC) -g -s -m64 -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 engine:	$(ENGINE_OBJS)
 
