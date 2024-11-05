@@ -35,6 +35,7 @@ extern "C"
 // - Linkage from C++ to objects defined in other languages and to objects defined in C++ from other languages is implementation-defined and language-dependent. Only where the object layout strategies of two language implementations are similar enough can such linkage be achieved*/
 
 #include "c_utils/IO_utils.h"
+#include "c_utils/string_utils.h"
 
 #ifdef __cplusplus
 }

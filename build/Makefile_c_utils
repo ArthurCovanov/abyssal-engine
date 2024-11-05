@@ -2,7 +2,7 @@ C_UTILS_SDIR	= src/c_utils
 C_UTILS_ODIR	= obj/c_utils
 
 
-C_UTILS_OBJS	= inih.o IO_utils.o
+C_UTILS_OBJS	= inih.o IO_utils.o string_utils.o
 
 C_UTILS_TARGET	= c_utils
 
@@ -13,6 +13,10 @@ inih.o: $(C_UTILS_SDIR)/inih-r58/ini.c
 	$(CC) -g -s -m64 -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)/inih-r58
 
 IO_utils.o: $(C_UTILS_SDIR)/IO_utils.c
+	mkdir -p $(C_UTILS_ODIR)
+	$(CC) $(CFLAGS) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
+
+string_utils.o: $(C_UTILS_SDIR)/string_utils.c
 	mkdir -p $(C_UTILS_ODIR)
 	$(CC) $(CFLAGS) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
 

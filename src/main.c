@@ -97,11 +97,11 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 	vkuListPhysicalDevicesNamesIntoArray((vulkan_datas->physicalDevicesCount), physicalDevices, &(vulkan_datas->physicalDevicesNames));
 	vulkan_datas->physicalDevicesNames = (char**)realloc(vulkan_datas->physicalDevicesNames, ((vulkan_datas->physicalDevicesCount)+1) * sizeof(char*));
 	vulkan_datas->physicalDevicesNames[vulkan_datas->physicalDevicesCount] = NULL;
-	int i = 0;
+	/*int i = 0;
 	for(i = 0; i < (vulkan_datas->physicalDevicesCount + 1); i++)
 	{
 		printf("%i/%i : %s\n", i+1, (vulkan_datas->physicalDevicesCount), (vulkan_datas->physicalDevicesNames)[i]);
-	}
+	}*/
 	/*for(i = 0; i < (vulkan_datas->physicalDevicesCount); i++)
 	{
 		free((vulkan_datas->physicalDevicesNames)[i]);

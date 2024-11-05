@@ -33,12 +33,12 @@ ODIR	= obj
 TDIR	= bin
 
 
-include Makefile_c_utils
-include Makefile_vulkan_utils
-include Makefile_locales
-include Makefile_launcher
-include Makefile_engine
-include Makefile_tests
+include build/Makefile_c_utils
+include build/Makefile_vulkan_utils
+include build/Makefile_locales
+include build/Makefile_launcher
+include build/Makefile_engine
+include build/Makefile_tests
 
 
 OBJS		= main.o config.o
@@ -61,7 +61,7 @@ $(TARGET): $(ODIRS_OBJS)
 
 install:	$(TARGET)
 
-clean: clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_tests clean_locales
+clean: clean_tests clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_locales
 	rm -f $(ODIR)/*.o $(TARGET)
 
 all:		clean install

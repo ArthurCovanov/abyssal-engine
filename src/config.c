@@ -6,6 +6,7 @@
 
 #include "inih-r58/ini.h"
 #include "config.h"
+#include "c_utils.h"
 
 #define MATCH(s, n) strcmp(section, s) == 0 && strcmp(name, n) == 0
 // Callback pour lire les données
@@ -48,20 +49,6 @@ void write_config(const char* filename, const config_t* config)
 	}
 }
 
-int string_in(const char* string, char** strings, uint32_t strings_num)
-{
-	uint32_t i = 0;
-	for (i = 0; i < strings_num; i++)
-	{
-		if (!strcmp(string, strings[i]))
-		{
-			return i;
-		}
-	}
-	printf("%s NOT FOUND!!!\n", string);
-	return -1;
-}
-
 int determine_best_GPU(main_datas_t* main_datas)
 {
 	main_datas->config->gpu = (char*)realloc(main_datas->config->gpu, strlen(main_datas->vulkanDatas.physicalDevicesNames[0]) * sizeof(char));
@@ -78,7 +65,7 @@ int check_config(main_datas_t* main_datas)
 	{
 		printf("main_datas->vulkanDatas).physicalDevicesNames[%i] : %s\n", i, main_datas->vulkanDatas.physicalDevicesNames[i]);
 	}*/
-	if(0 > string_in(main_datas->config->gpu, ((main_datas->vulkanDatas).physicalDevicesNames), main_datas->vulkanDatas.physicalDevicesCount))
+	if(0 > is_string_in_strings_array(main_datas->config->gpu, ((main_datas->vulkanDatas).physicalDevicesNames), main_datas->vulkanDatas.physicalDevicesCount))
 	{
 		printf("GPU %s NOT FOUND!!!\n", main_datas->config->gpu);
 		determine_best_GPU(main_datas);
@@ -96,14 +83,14 @@ int init_config(const char* filename, main_datas_t* main_datas)
 {
 	if(0 == read_config(filename, main_datas->config))
 	{
-		reset_config(main_datas);
+		//reset_config(main_datas);
 		return -1;
 	}
 
 	if(0 > check_config(main_datas))
 	{
 		write_config(main_datas->config_ini, main_datas->config);
-		reset_config(main_datas);
+		//reset_config(main_datas);
 		return -1;
 	}
 	return 1;

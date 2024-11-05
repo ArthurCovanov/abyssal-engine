@@ -58,6 +58,7 @@
 						</child>
 						<child>
 							<object class="GtkDropDown" id="locale_selection">
+								<property name="name">locale-dropdown</property>
 								<property name="model">
 									<object class="GtkStringList">
 										<items>
