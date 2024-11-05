@@ -62,10 +62,11 @@
 								<property name="model">
 									<object class="GtkStringList">
 										<items>
+											<!--<item translatable="yes">de_DE</item>
 											<item translatable="yes">en_US</item>
 											<item translatable="yes">fr_FR</item>
 											<item translatable="yes">sp_SP</item>
-											<item translatable="yes">ru_RU</item>
+											<item translatable="yes">ru_RU</item>-->
 										</items>
 									</object>
 								</property>

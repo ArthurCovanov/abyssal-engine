@@ -1,5 +1,5 @@
 LOCALES_DIR = assets/locales
-LOCALES		= en_US fr_FR sp_SP ru_RU
+LOCALES		= de_DE en_US fr_FR sp_SP ru_RU
 
 locales:
 	for locale in ${LOCALES} ; do \

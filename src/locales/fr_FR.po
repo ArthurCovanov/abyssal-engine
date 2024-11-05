@@ -32,6 +32,9 @@ msgstr "Quitter"
 msgid "Version : "
 msgstr "Version : "
 
+msgid "de_DE"
+msgstr "Deutsch - Allemand"
+
 msgid "en_US"
 msgstr "English - Anglais"
 

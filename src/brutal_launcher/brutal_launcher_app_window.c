@@ -23,7 +23,6 @@ static void on_button_mouse_enter(GtkWidget *widget, gpointer user_data)
 	gtk_widget_set_can_focus(widget, FALSE);
 }*/
 
-#define _(String) gettext(String)
 void on_play_button_clicked(GtkButton *button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);

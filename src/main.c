@@ -135,7 +135,7 @@ int main(int argc, char** argv)
 */
 
 	config_t config = {0};
-	main_datas_t main_datas = {"etc/config.ini", &config, 0, 0, 0, 0};
+	main_datas_t main_datas = {"etc/config.ini", &config, {{0}}, 0, 0, 0};
 	initVulkanDatas(&(main_datas.vulkanDatas));
 
 	do
@@ -184,6 +184,8 @@ int main(int argc, char** argv)
 		bind_textdomain_codeset("messages", "UTF-8"); // Spécifier le coedeset de texte
 		textdomain("messages"); // Spécifier le domaine de texte
 
+		load_locale_langs(&main_datas);
+
 		/*
 		//    setenv("LANG", "en_US", 1);
 		setlocale(LC_ALL, "");
@@ -218,6 +220,8 @@ int main(int argc, char** argv)
 			putenv("LANG=");
 		else if(main_datas.launch)
 			brutal_engine();
+
+		free_config(&main_datas);
 	} while(main_datas.restart);
 
 	#ifdef _WIN32

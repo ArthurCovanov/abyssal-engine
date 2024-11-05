@@ -28,37 +28,6 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
-char* locale_dropdown_to_string(guint position)
-{
-	switch(position)
-	{
-		case 0:
-			return "en_US";
-		break;
-		case 1:
-			return "fr_FR";
-		break;
-		case 2:
-			return "sp_SP";
-		break;
-		case 3:
-			return "ru_RU";
-		break;
-	}
-	return NULL;
-}
-
-guint locale_dropdown_to_position(const char* locale)
-{
-	if(0==strcmp("fr_FR", locale))
-		return 1;
-	if(0==strcmp("sp_SP", locale))
-		return 2;
-	if(0==strcmp("ru_RU", locale))
-		return 3;
-	return 0;
-}
-
 static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
@@ -71,7 +40,9 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
 
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu = (char*) gtk_string_list_get_string(gpu_model, gtk_drop_down_get_selected(gpu_selection));
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->lang = locale_dropdown_to_string(gtk_drop_down_get_selected(locale_selection));
+	//BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->lang = locale_dropdown_to_string(gtk_drop_down_get_selected(locale_selection));
+	//BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->lang = (char*) gtk_string_list_get_string(locale_model, gtk_drop_down_get_selected(locale_selection));
+	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->lang = BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->langs[gtk_drop_down_get_selected(locale_selection)];
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->debug = gtk_check_button_get_active(debug_checkbox);
 	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu_calculation = gtk_check_button_get_active(gpu_calculation_checkbox);
 
@@ -140,16 +111,35 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 
 	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
 	gtk_drop_down_set_model(gpu_selection, G_LIST_MODEL(string_list));
-	int gpu_index = find_gtk_string_list_index(string_list, window->main_datas->config->gpu);
-	gpu_index = (gpu_index < 0) ? 0 : gpu_index;
-	gtk_drop_down_set_selected(gpu_selection, gpu_index);
+	int index = find_gtk_string_list_index(string_list, window->main_datas->config->gpu);
+	index = (index < 0) ? 0 : index;
+	gtk_drop_down_set_selected(gpu_selection, index);
+
+	// Nettoyer après utilisation (le GtkDropDown prend la responsabilité de string_list)
+	g_object_unref(string_list);
+
+	// Créer un GtkStringList avec les options
+	string_list = gtk_string_list_new((const char * const *) win->main_datas->config->langs);
+	//GtkStringList *string_list = gtk_string_list_new((const char * const *) gpu_options);
+
+	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
+	index = find_gtk_string_list_index(string_list, win->main_datas->config->lang);
+	index = (index < 0) ? 0 : index;
+	g_object_unref(string_list);
+
+	string_list = gtk_string_list_new((const char * const *) win->main_datas->config->locale_langs);
+	//GtkStringList *string_list = gtk_string_list_new((const char * const *) gpu_options);
+
+	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
+	gtk_drop_down_set_model(locale_selection, G_LIST_MODEL(string_list));
+	gtk_drop_down_set_selected(locale_selection, index);
 
 	// Nettoyer après utilisation (le GtkDropDown prend la responsabilité de string_list)
 	g_object_unref(string_list);
 
 
 
-	gtk_drop_down_set_selected(locale_selection, locale_dropdown_to_position(window->main_datas->config->lang));
+	//gtk_drop_down_set_selected(locale_selection, locale_dropdown_to_position(window->main_datas->config->lang));
 
 	if(window->main_datas->config->debug)
 		gtk_check_button_set_active(debug_checkbox, 1);

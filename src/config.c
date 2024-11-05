@@ -8,20 +8,51 @@
 #include "config.h"
 #include "c_utils.h"
 
+#define _(String) gettext(String)
+
 #define MATCH(s, n) strcmp(section, s) == 0 && strcmp(name, n) == 0
-// Callback pour lire les données
+
 int handler(void* user, const char* section, const char* name, const char* value)
 {
 	config_t* config = (config_t*)user;
 	if (MATCH("app", "version"))
 		config->version = strdup(value);
-	if (MATCH("app", "lang"))
-		config->lang = strdup(value);
 	if (MATCH("app", "debug"))
 		config->debug = atoi(value);
+	if (MATCH("locales", "lang"))
+		config->lang = strdup(value);
+	if (MATCH("locales", "langs"))
+	{
+		size_t length = (strlen(value) + 1);
+		char* copied_value = (char*)malloc(length * sizeof(char));
+		strcpy(copied_value, value);
+		copied_value[length] = '\0';
+		char* token = strtok(copied_value, ", ");
+		if(NULL == token)
+			return 0;
+		size_t i = 1;
+		config->langs = (char**)malloc(i * sizeof(char*));
+		while (token != NULL)
+		{
+			//printf("HANDLER TOKEN %i : %s\n", i, token);
+			config->langs = (char**)realloc(config->langs, i * sizeof(char*));
+			length = strlen(token);
+			//printf("HANDLER LENGTH %i : %lli\n", i, length);
+			config->langs[i-1] = (char*)malloc((length + 1) * sizeof(char*));
+			strcpy(config->langs[i-1], token);
+			config->langs[i-1][length] = '\0';
+			//printf("HANDLER LANGS %i : %s\n", i, config->langs[i-1]);
+			i++;
+			token = strtok(NULL, ", ");
+		}
+		config->langs = (char**)realloc(config->langs, i * sizeof(char*));
+		config->langs[i-1] = NULL;
+		
+		free(copied_value);
+	}
 	if (MATCH("graphics", "gpu"))
 		config->gpu = strdup(value);
-	if (MATCH("app", "gpu_calculation"))
+	if (MATCH("graphics", "gpu_calculation"))
 		config->gpu_calculation = atoi(value);
 	else
 		return 0;  /* unknown section/name, error */
@@ -36,17 +67,24 @@ int read_config(const char* filename, config_t* config)
 void write_config(const char* filename, const config_t* config)
 {
 	FILE* file = fopen(filename, "w");
-	if (file)
-	{
-		fprintf(file, "[app]\n");
-		fprintf(file, "version=%s\n", config->version);
-		fprintf(file, "lang=%s\n", config->lang);
-		fprintf(file, "debug=%i\n", config->debug);
-		fprintf(file, "[graphics]\n");
-		fprintf(file, "gpu=%s\n", config->gpu);
-		fprintf(file, "gpu_calculation=%i\n", config->gpu_calculation);
-		fclose(file);
-	}
+    if (!file) {
+        printf("Impossible d'ouvrir le fichier: %s\n", filename);
+        return;
+    }
+	fprintf(file, "[app]\n");
+	fprintf(file, "version=%s\n", config->version);
+	fprintf(file, "debug=%i\n", config->debug);
+	fprintf(file, "[locales]\n");
+	fprintf(file, "lang=%s\n", config->lang);
+	fprintf(file, "langs=");//, config->langs);//"en_US, fr_FR, sp_SP, ru_RU");//
+	size_t i = 0;
+	for(i = 0; NULL != config->langs[i+1]; i++)
+		fprintf(file, "%s, ", config->langs[i]);//, config->langs);//"en_US, fr_FR, sp_SP, ru_RU");//
+	fprintf(file, "%s\n", config->langs[i]);
+	fprintf(file, "[graphics]\n");
+	fprintf(file, "gpu=%s\n", config->gpu);
+	fprintf(file, "gpu_calculation=%i\n", config->gpu_calculation);
+	fclose(file);
 }
 
 void determine_best_GPU(main_datas_t* main_datas)
@@ -79,6 +117,30 @@ void reset_config(main_datas_t* main_datas)
 {
 }
 
+int load_locale_langs(main_datas_t* main_datas)
+{
+	size_t i = 0;
+	if(NULL == main_datas->config->langs || NULL == main_datas->config->langs[0])
+		return -1;
+	char* locale_lang = NULL;
+	size_t locale_length = -1;
+	main_datas->config->locale_langs = (char**)malloc(i * sizeof(char*));
+	for(i = 0; NULL != main_datas->config->langs[i]; i++)
+	{
+		main_datas->config->locale_langs = (char**)realloc(main_datas->config->locale_langs, (i+1) * sizeof(char*));
+		locale_lang = gettext(main_datas->config->langs[i]);
+		locale_length = strlen(locale_lang);
+		main_datas->config->locale_langs[i] = (char*)malloc((locale_length + 1) * sizeof(char*));
+		strcpy(main_datas->config->locale_langs[i], locale_lang);
+		main_datas->config->locale_langs[i][locale_length] = '\0';
+		//printf("HANDLER LOCALE_LANGS %i : %s\n", i, main_datas->config->locale_langs[i]);
+	}
+
+	main_datas->config->locale_langs = (char**)realloc(main_datas->config->locale_langs, (i+1) * sizeof(char*));
+	main_datas->config->locale_langs[i] = NULL;
+	return 1;
+}
+
 int init_config(const char* filename, main_datas_t* main_datas)
 {
 	if(0 == read_config(filename, main_datas->config))
@@ -94,4 +156,15 @@ int init_config(const char* filename, main_datas_t* main_datas)
 		return -1;
 	}
 	return 1;
+}
+
+void free_config(main_datas_t* main_datas)
+{
+	size_t i = 0;
+	for(i = 0; NULL != main_datas->config->langs[i]; i++)
+	{
+		free(main_datas->config->langs[i]);
+		free(main_datas->config->locale_langs[i]);
+	}
+	free(main_datas->config->langs);
 }

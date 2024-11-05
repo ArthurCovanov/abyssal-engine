@@ -14,9 +14,10 @@ typedef struct
 typedef struct
 {
 	const char* version;
-	char* lang;
 	int debug;
-
+	char* lang;
+	char** langs;
+	char** locale_langs;
 	char* gpu;
 	int gpu_calculation;
 } config_t;
