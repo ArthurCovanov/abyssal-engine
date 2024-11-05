@@ -47,12 +47,6 @@ static void brutal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
 	gtk_widget_init_template(GTK_WIDGET(window));
 	//gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
-	// Charger et appliquer le CSS
-	//GtkCssProvider *css_provider = gtk_css_provider_new();
-	//gtk_css_provider_load_from_path(css_provider, "assets/css/brutal_launcher.css");
-	//gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css_provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	//g_object_unref(css_provider);
-
 	GtkButton *ok_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE, "ok_button"));
 
 	if (!ok_button)

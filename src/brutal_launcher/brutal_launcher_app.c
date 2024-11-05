@@ -9,7 +9,6 @@ BrutalLauncherApp* brutal_launcher_app_new(main_datas_t* main_datas)
 {
 	BrutalLauncherApp *app = g_object_new(BRUTAL_LAUNCHER_APP_TYPE, "application-id", "org.gtk.exampleapp", "flags", G_APPLICATION_HANDLES_OPEN, NULL);
 	app->main_datas = main_datas;
-	//printf("BrutalLauncherApp Version: %s\n", app->main_datas->config->version);
 	return app;
 }
 
@@ -19,20 +18,6 @@ void brutal_launcher_app_init(BrutalLauncherApp* app)
 
 void brutal_launcher_app_open(GApplication* app, GFile** files, int n_files, const char* hint)
 {
-	/*GList* windows;
-	BrutalLauncherAppWindow* win;
-	int i;
-
-	windows = gtk_application_get_windows(GTK_APPLICATION(app));
-	if(windows)
-		win = BRUTAL_LAUNCHER_APP_WINDOW(windows->data);
-	else
-		win = brutal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app), BRUTAL_LAUNCHER_APP(app)->config);
-
-	for(i = 0; i < n_files; i++)
-		brutal_launcher_app_window_open(win, files[i]);
-
-	gtk_window_present(GTK_WINDOW(win));*/
 }
 
 static void load_css()
@@ -62,7 +47,6 @@ static void load_css()
 
 void brutal_launcher_app_activate(GApplication* app)
 {
-	//printf("BRUTAL_LAUNCHER_APP(app)->main_datas->config->version: %s\n", BRUTAL_LAUNCHER_APP(app)->main_datas->config->version);
 	BrutalLauncherAppWindow* window = brutal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app));
 
 	load_css();

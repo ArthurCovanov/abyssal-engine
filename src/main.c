@@ -146,28 +146,17 @@ int main(int argc, char** argv)
 
 		// Afficher les valeurs lues
 		//printf("START MAIN\n", config.version);
-		printf("Version: %s\n", config.version);
+		/*printf("Version: %s\n", config.version);
 		printf("Lang: %s\n", config.lang);
 		printf("Debug: %i\n", config.debug);
-		printf("GPU: %s\n", config.gpu);
-
-		/*// Modifier la configuration et l'écrire
-		config.version = "alpha-0.1";
-		config.version_int = 1;
-		config.username = "new_user";
-		config.password = "new_password";
-		write_config("etc/config.ini", &config);*/
-
-		/*// Libération de la mémoire
-		free((char*)config.username);
-		free((char*)config.password);*/
+		printf("GPU: %s\n", config.gpu);*/
 
 		// Initialisation de la localisation
 		char *lang = getenv("LANG");
 		//printf("LANG : %s\n", lang);
 		if (lang != NULL)
 		{
-			printf("LANG PUTENV(%s)\n", lang);
+			//printf("LANG PUTENV(%s)\n", lang);
 			putenv(lang);
 		}
 		else if(NULL != config.lang)
@@ -185,33 +174,6 @@ int main(int argc, char** argv)
 		textdomain("messages"); // Spécifier le domaine de texte
 
 		load_locale_langs(&main_datas);
-
-		/*
-		//    setenv("LANG", "en_US", 1);
-		setlocale(LC_ALL, "");
-		//setlocale(LC_ALL,  "en_US");
-		if(setlocale(LC_ALL, "English_United States.UTF-8") == NULL)
-			printf("error while setlocale()\n");
-		#ifdef _WIN32
-		SetEnvironmentVariable("LANG", "en_US.UTF-8");
-		SetEnvironmentVariable("LANGUAGE", "en_US.UTF-8");
-		SetEnvironmentVariable("LC_MESSAGES", "en_US.UTF-8");
-		SetEnvironmentVariable("LC_ALL", "en_US.UTF-8");
-		char* lang = (char*)(malloc(100*sizeof(char)));
-		GetEnvironmentVariable("LANG", lang, 100);
-		printf("LANG : %s\n", lang);
-		GetEnvironmentVariable("LC_MESSAGES", lang, 100);
-		printf("LC_MESSAGES : %s\n", lang);
-		free(lang);
-		#else
-		// Pour Linux/Unix
-		setenv("LANG", "en_US.UTF-8", 1);
-		#endif*/
-
-		/*printf("Locale set: %s\n", setlocale(LC_ALL, NULL));
-		printf("Text domain: %s\n", textdomain(NULL));
-		printf("Chemin des locales : %s\n", bindtextdomain("messages", NULL));
-		printf("Codeset : %s\n", bind_textdomain_codeset("messages", NULL));*/
 
 		if(!main_datas.launcherless)
 			result = g_application_run(G_APPLICATION(brutal_launcher_app_new(&main_datas)), argc, argv);

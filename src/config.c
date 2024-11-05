@@ -34,14 +34,11 @@ int handler(void* user, const char* section, const char* name, const char* value
 		config->langs = (char**)malloc(i * sizeof(char*));
 		while (token != NULL)
 		{
-			//printf("HANDLER TOKEN %i : %s\n", i, token);
 			config->langs = (char**)realloc(config->langs, i * sizeof(char*));
 			length = strlen(token);
-			//printf("HANDLER LENGTH %i : %lli\n", i, length);
 			config->langs[i-1] = (char*)malloc((length + 1) * sizeof(char*));
 			strcpy(config->langs[i-1], token);
 			config->langs[i-1][length] = '\0';
-			//printf("HANDLER LANGS %i : %s\n", i, config->langs[i-1]);
 			i++;
 			token = strtok(NULL, ", ");
 		}
@@ -76,10 +73,10 @@ void write_config(const char* filename, const config_t* config)
 	fprintf(file, "debug=%i\n", config->debug);
 	fprintf(file, "[locales]\n");
 	fprintf(file, "lang=%s\n", config->lang);
-	fprintf(file, "langs=");//, config->langs);//"en_US, fr_FR, sp_SP, ru_RU");//
+	fprintf(file, "langs=");
 	size_t i = 0;
 	for(i = 0; NULL != config->langs[i+1]; i++)
-		fprintf(file, "%s, ", config->langs[i]);//, config->langs);//"en_US, fr_FR, sp_SP, ru_RU");//
+		fprintf(file, "%s, ", config->langs[i]);
 	fprintf(file, "%s\n", config->langs[i]);
 	fprintf(file, "[graphics]\n");
 	fprintf(file, "gpu=%s\n", config->gpu);
@@ -133,7 +130,6 @@ int load_locale_langs(main_datas_t* main_datas)
 		main_datas->config->locale_langs[i] = (char*)malloc((locale_length + 1) * sizeof(char*));
 		strcpy(main_datas->config->locale_langs[i], locale_lang);
 		main_datas->config->locale_langs[i][locale_length] = '\0';
-		//printf("HANDLER LOCALE_LANGS %i : %s\n", i, main_datas->config->locale_langs[i]);
 	}
 
 	main_datas->config->locale_langs = (char**)realloc(main_datas->config->locale_langs, (i+1) * sizeof(char*));

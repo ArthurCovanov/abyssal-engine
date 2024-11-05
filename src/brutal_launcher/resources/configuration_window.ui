@@ -188,11 +188,11 @@
 						<property name="orientation">horizontal</property>
 						<property name="spacing">10</property>
 						<property name="halign">end</property>
-						<child>
+						<!--<child>
 							<object class="GtkButton" id="default_button">
 								<property name="label" translatable="yes">Defaults</property>
 							</object>
-						</child>
+						</child>-->
 						<child>
 							<object class="GtkButton" id="save_button">
 								<property name="label" translatable="yes">Save</property>

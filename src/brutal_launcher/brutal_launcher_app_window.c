@@ -15,14 +15,6 @@ enum
 
 static GParamSpec *obj_properties[N_PROPERTIES] = { NULL, };
 
-/*// Callback lorsque la souris entre dans la zone du bouton
-static void on_button_mouse_enter(GtkWidget *widget, gpointer user_data)
-{
-	//g_print("Move Focus\n");
-	gtk_widget_grab_focus(widget);  // Donne le focus au bouton lorsque la souris le survole
-	gtk_widget_set_can_focus(widget, FALSE);
-}*/
-
 void on_play_button_clicked(GtkButton *button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
@@ -115,60 +107,23 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
-void brutal_launcher_app_window_constructed (GObject *object)
-{
-	printf("CONSTRUCTED\n");
-    /*BrutalLauncherAppWindow *window = BRUTAL_LAUNCHER_APP_WINDOW(object);
-	printf("BrutalLauncherAppWindow Constructed Version: %s\n", (window->config)->version);
-
-    // Récupération de la version et mise à jour du label
-    const char *version = window->config->version;
-    gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);
-
-    // Appelle la méthode parente
-    G_OBJECT_CLASS(brutal_launcher_app_window_parent_class)->constructed(object);*/
-}
-
 
 BrutalLauncherAppWindow* brutal_launcher_app_window_new(BrutalLauncherApp* app)
 {
 	BrutalLauncherAppWindow* window = g_object_new(BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, "main_datas", app->main_datas, NULL);
-	/*BrutalLauncherAppWindow* window = g_object_new(BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, NULL);
-	window->main_datas = app->main_datas;*/
-
-	/*printf("BrutalLauncherAppWindow window Version: %s\n", (window->main_datas->config)->version);
-    // Modifier le texte du label footer_version_number
-    const char *version = window->main_datas->config->version;
-    gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);*/
 	return window;
 }
 
 void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 {
-	//printf("brutal_launcher_app_window_init Version: %s\n", window->config->version);
 	gtk_widget_init_template(GTK_WIDGET(window));
 	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
-
-    /*const char *version = window->config->version;
-    // Modifier le texte du label footer_version_number
-    gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);*/
 
 	// Récupération des boutons depuis le fichier UI
 	GtkButton *play_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "play_button"));
 	GtkButton *options_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "options_button"));
 	GtkButton *about_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "about_button"));
 	GtkButton *quit_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "quit_button"));
-
-	//setlocale(LC_ALL, "en_US");
-	/*gtk_button_set_label(play_button, _("Play"));
-	gtk_button_set_label(options_button, _("Options"));
-	gtk_button_set_label(about_button, _("About"));
-	gtk_button_set_label(quit_button, _("Quit"));*/
-
-	/*g_signal_connect(GTK_WIDGET(play_button), "state-flags-changed", G_CALLBACK(on_button_mouse_enter), NULL);
-	g_signal_connect(GTK_WIDGET(options_button), "state-flags-changed", G_CALLBACK(on_button_mouse_enter), NULL);
-	g_signal_connect(GTK_WIDGET(about_button), "state-flags-changed", G_CALLBACK(on_button_mouse_enter), NULL);
-	g_signal_connect(GTK_WIDGET(quit_button), "state-flags-changed", G_CALLBACK(on_button_mouse_enter), NULL);*/
 
 	// Connexion des signaux
 	if (!play_button)
@@ -212,8 +167,6 @@ void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 
     g_object_class_install_property(object_class, PROP_MAIN_DATAS, obj_properties[PROP_MAIN_DATAS]);
 	
-    //object_class->constructed = brutal_launcher_app_window_constructed;
-	
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/main_window.ui");
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, play_button);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, options_button);
@@ -224,7 +177,6 @@ void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 
 void brutal_launcher_app_window_open(BrutalLauncherAppWindow* window, GFile* file)
 {
-	//printf("BrutalLauncherAppWindow window Version: %s\n", (window->main_datas->config)->version);
     // Modifier le texte du label footer_version_number
     const char *version = window->main_datas->config->version;
     gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);
