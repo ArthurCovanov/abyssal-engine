@@ -3,7 +3,7 @@ UNAME_S := $(shell uname -s)
 
 CC  = gcc
 CMP = $(CXX)
-AR  = ar
+CAR  = ar
 
 
 CFLAGS   = -O2 -g -m64 -Wall -fmessage-length=0
@@ -27,7 +27,7 @@ ARFLAGS = rcs
 
 GCC	= $(CC) $(CFLAGS)
 GPP	= $(CXX) $(CXXFLAGS)
-AR = $(AR) $(ARFLAGS)
+AR = $(CAR) $(ARFLAGS)
 
 
 SDIR	= src
@@ -46,7 +46,7 @@ include build/Makefile_tests
 
 
 OBJS		= main.o config.o
-ODIRS_OBJS	= $(OBJS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
+ODIRS_OBJS	= $(OBJS) $(C_UTILS_OBJS) $(LAUNCHER_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS)
 
 ODIRS		= $(ODIR)/*.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
 TARGET		= $(TDIR)/main

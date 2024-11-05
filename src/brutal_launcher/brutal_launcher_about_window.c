@@ -4,6 +4,12 @@
 
 G_DEFINE_TYPE(BrutalLauncherAboutWindow, brutal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
 
+static void on_ok_button_clicked(GtkButton* button, gpointer user_data)
+{
+	GtkWindow *window = GTK_WINDOW(user_data);
+	gtk_window_close(window);
+}
+
 static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer user_data)
 {
 	// Vérifie si la touche pressée est Échap
@@ -19,12 +25,6 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 		//g_print("%i\n", keyval);
 	}
 	return FALSE;
-}
-
-static void on_ok_button_clicked(GtkButton* button, gpointer user_data)
-{
-	GtkWindow *window = GTK_WINDOW(user_data);
-	gtk_window_close(window);
 }
 
 BrutalLauncherAboutWindow* brutal_launcher_about_window_new(BrutalLauncherAppWindow* win)
@@ -48,7 +48,7 @@ static void brutal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
 	//gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
 	// Charger et appliquer le CSS
-	GtkCssProvider *css_provider = gtk_css_provider_new();
+	//GtkCssProvider *css_provider = gtk_css_provider_new();
 	//gtk_css_provider_load_from_path(css_provider, "assets/css/brutal_launcher.css");
 	//gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css_provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	//g_object_unref(css_provider);

@@ -47,15 +47,15 @@ int stprintf(char ** __restrict__ _Dest, const char * __restrict__ _Format, ...)
 	return done;
 }
 
-int is_string_in_strings_array(const char* string, char** strings, unsigned int size)
+int is_string_in_strings_array(const char* searched_string, char** strings_array, size_t size)
 {
-	unsigned int i = 0;
+	if(NULL == searched_string || NULL == strings_array || size < 0)
+		return -1;
+	size_t i = 0;
 	for (i = 0; i < size; i++)
 	{
-		if (!strcmp(string, strings[i]))
-		{
+		if (!strcmp(searched_string, strings_array[i]))
 			return i;
-		}
 	}
 	return -1;
 }

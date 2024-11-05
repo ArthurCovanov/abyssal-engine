@@ -13,7 +13,7 @@ int Factorial( int number ) {
     REQUIRE( Factorial(0) == 1 );
 }*/
 
-TEST_CASE( "001: Factorials of 1 and higher are computed (pass)", "[multi-file:2]" ) {
+TEST_CASE( "001.000: Factorials of 1 and higher are computed (pass)", "[factorial]" ) {
     REQUIRE( Factorial(1) == 1 );
     REQUIRE( Factorial(2) == 2 );
     REQUIRE( Factorial(3) == 6 );

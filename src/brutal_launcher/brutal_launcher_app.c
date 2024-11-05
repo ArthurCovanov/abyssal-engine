@@ -13,17 +13,11 @@ BrutalLauncherApp* brutal_launcher_app_new(main_datas_t* main_datas)
 	return app;
 }
 
-static void brutal_launcher_app_init(BrutalLauncherApp* app)
+void brutal_launcher_app_init(BrutalLauncherApp* app)
 {
 }
 
-static void brutal_launcher_app_class_init(BrutalLauncherAppClass* class)
-{
-	G_APPLICATION_CLASS(class)->activate = brutal_launcher_app_activate;
-	G_APPLICATION_CLASS(class)->open = brutal_launcher_app_open;
-}
-
-static void brutal_launcher_app_open(GApplication* app, GFile** files, int n_files, const char* hint)
+void brutal_launcher_app_open(GApplication* app, GFile** files, int n_files, const char* hint)
 {
 	/*GList* windows;
 	BrutalLauncherAppWindow* win;
@@ -66,7 +60,7 @@ static void load_css()
 	g_object_unref(css_provider_about_window);
 }
 
-static void brutal_launcher_app_activate(GApplication* app)
+void brutal_launcher_app_activate(GApplication* app)
 {
 	//printf("BRUTAL_LAUNCHER_APP(app)->main_datas->config->version: %s\n", BRUTAL_LAUNCHER_APP(app)->main_datas->config->version);
 	BrutalLauncherAppWindow* window = brutal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app));
@@ -75,4 +69,10 @@ static void brutal_launcher_app_activate(GApplication* app)
 
 	brutal_launcher_app_window_open(window, NULL);
 	center_window_on_screen(GTK_WINDOW(window));
+}
+
+void brutal_launcher_app_class_init(BrutalLauncherAppClass* class)
+{
+	G_APPLICATION_CLASS(class)->activate = brutal_launcher_app_activate;
+	G_APPLICATION_CLASS(class)->open = brutal_launcher_app_open;
 }

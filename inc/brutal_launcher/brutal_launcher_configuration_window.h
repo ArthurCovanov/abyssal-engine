@@ -24,10 +24,7 @@ struct _BrutalLauncherConfigurationWindow
 
 G_DECLARE_FINAL_TYPE(BrutalLauncherConfigurationWindow, brutal_launcher_configuration_window, BRUTAL_LAUNCHER, CONFIGURATION_WINDOW, GtkApplicationWindow)
 
-static void on_cancel_button_clicked(GtkButton* button, gpointer user_data);
 BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(BrutalLauncherAppWindow* win);
-static void brutal_launcher_configuration_window_init(BrutalLauncherConfigurationWindow* win);
-static void brutal_launcher_configuration_window_class_init(BrutalLauncherConfigurationWindowClass* class);
 void brutal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* win, GFile* file);
 
 #endif /* INC_BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_H_ */

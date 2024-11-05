@@ -15,7 +15,61 @@ enum
 
 static GParamSpec *obj_properties[N_PROPERTIES] = { NULL, };
 
-static void brutal_launcher_app_window_set_property(GObject* object, guint property_id, const GValue* value, GParamSpec* pspec)
+/*// Callback lorsque la souris entre dans la zone du bouton
+static void on_button_mouse_enter(GtkWidget *widget, gpointer user_data)
+{
+	//g_print("Move Focus\n");
+	gtk_widget_grab_focus(widget);  // Donne le focus au bouton lorsque la souris le survole
+	gtk_widget_set_can_focus(widget, FALSE);
+}*/
+
+#define _(String) gettext(String)
+void on_play_button_clicked(GtkButton *button, gpointer user_data)
+{
+	GtkWindow *window = GTK_WINDOW(user_data);
+	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->main_datas->launch = 1;
+	gtk_window_close(window);
+}
+
+// Restaurer l'état normal de la fenêtre principale
+void reset_main_window(GtkWidget *config_window, gpointer main_window)
+{
+	// Retirer la classe assombrie
+	gtk_widget_remove_css_class(GTK_WIDGET(main_window), "disabled");
+
+	if(BRUTAL_LAUNCHER_APP_WINDOW(main_window)->main_datas->restart)
+		gtk_window_close(GTK_WINDOW(main_window));
+}
+
+void on_options_button_clicked(GtkButton *button, gpointer user_data)
+{
+	BrutalLauncherConfigurationWindow* window = brutal_launcher_configuration_window_new((BrutalLauncherAppWindow*)user_data);
+	
+    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
+	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
+	
+	brutal_launcher_configuration_window_open(window, NULL);
+	center_window_on_screen(GTK_WINDOW(window));
+}
+
+void on_about_button_clicked(GtkButton* button, gpointer user_data)
+{
+	BrutalLauncherAboutWindow* window = brutal_launcher_about_window_new((BrutalLauncherAppWindow*)user_data);
+	
+    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
+	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
+	
+	brutal_launcher_about_window_open(window, NULL);
+	center_window_on_screen(GTK_WINDOW(window));
+}
+
+void on_quit_button_clicked(GtkButton* button, gpointer user_data)
+{
+	GtkWindow *window = GTK_WINDOW(user_data);
+	gtk_window_close(window);
+}
+
+void brutal_launcher_app_window_set_property(GObject* object, guint property_id, const GValue* value, GParamSpec* pspec)
 {
 	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW (object);
 
@@ -30,7 +84,7 @@ static void brutal_launcher_app_window_set_property(GObject* object, guint prope
 	}
 }
 
-static void brutal_launcher_app_window_get_property(GObject* object, guint property_id, GValue* value, GParamSpec* pspec)
+void brutal_launcher_app_window_get_property(GObject* object, guint property_id, GValue* value, GParamSpec* pspec)
 {
 	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW (object);
 
@@ -62,62 +116,7 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
-/*// Callback lorsque la souris entre dans la zone du bouton
-static void on_button_mouse_enter(GtkWidget *widget, gpointer user_data)
-{
-	//g_print("Move Focus\n");
-	gtk_widget_grab_focus(widget);  // Donne le focus au bouton lorsque la souris le survole
-	gtk_widget_set_can_focus(widget, FALSE);
-}*/
-
-#define _(String) gettext(String)
-static void on_play_button_clicked(GtkButton *button, gpointer user_data)
-{
-	GtkWindow *window = GTK_WINDOW(user_data);
-	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->main_datas->launch = 1;
-	gtk_window_close(window);
-}
-
-// Restaurer l'état normal de la fenêtre principale
-void reset_main_window(GtkWidget *config_window, gpointer main_window)
-{
-	// Retirer la classe assombrie
-	gtk_widget_remove_css_class(GTK_WIDGET(main_window), "disabled");
-
-	if(BRUTAL_LAUNCHER_APP_WINDOW(main_window)->main_datas->restart)
-		gtk_window_close(GTK_WINDOW(main_window));
-}
-
-static void on_options_button_clicked(GtkButton *button, gpointer user_data)
-{
-	BrutalLauncherConfigurationWindow* window = brutal_launcher_configuration_window_new((BrutalLauncherAppWindow*)user_data);
-	
-    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
-	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
-	
-	brutal_launcher_configuration_window_open(window, NULL);
-	center_window_on_screen(GTK_WINDOW(window));
-}
-
-static void on_about_button_clicked(GtkButton* button, gpointer user_data)
-{
-	BrutalLauncherAboutWindow* window = brutal_launcher_about_window_new((BrutalLauncherAppWindow*)user_data);
-	
-    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
-	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
-	
-	brutal_launcher_about_window_open(window, NULL);
-	center_window_on_screen(GTK_WINDOW(window));
-}
-
-static void on_quit_button_clicked(GtkButton* button, gpointer user_data)
-{
-	GtkWindow *window = GTK_WINDOW(user_data);
-	gtk_window_close(window);
-}
-
-static void
-brutal_launcher_app_window_constructed (GObject *object)
+void brutal_launcher_app_window_constructed (GObject *object)
 {
 	printf("CONSTRUCTED\n");
     /*BrutalLauncherAppWindow *window = BRUTAL_LAUNCHER_APP_WINDOW(object);
@@ -145,7 +144,7 @@ BrutalLauncherAppWindow* brutal_launcher_app_window_new(BrutalLauncherApp* app)
 	return window;
 }
 
-static void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
+void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 {
 	//printf("brutal_launcher_app_window_init Version: %s\n", window->config->version);
 	gtk_widget_init_template(GTK_WIDGET(window));
@@ -198,7 +197,7 @@ static void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-static void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
+void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 {
 	
     GObjectClass *object_class = G_OBJECT_CLASS (class);

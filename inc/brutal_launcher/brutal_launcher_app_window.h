@@ -24,10 +24,7 @@ struct _BrutalLauncherAppWindow
 
 G_DECLARE_FINAL_TYPE(BrutalLauncherAppWindow, brutal_launcher_app_window, BRUTAL_LAUNCHER, APP_WINDOW, GtkApplicationWindow)
 
-static void brutal_launcher_app_window_constructed (GObject *object);
 BrutalLauncherAppWindow* brutal_launcher_app_window_new(BrutalLauncherApp* app);
-static void brutal_launcher_app_window_init(BrutalLauncherAppWindow* win);
-static void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class);
 void brutal_launcher_app_window_open(BrutalLauncherAppWindow* win, GFile* file);
 
 #endif /* INC_BRUTAL_LAUNCHER_APP_WINDOW_H_ */

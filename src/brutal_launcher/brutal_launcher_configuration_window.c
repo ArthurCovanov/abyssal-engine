@@ -5,6 +5,12 @@
 
 G_DEFINE_TYPE(BrutalLauncherConfigurationWindow, brutal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
 
+static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
+{
+	GtkWindow *window = GTK_WINDOW(user_data);
+	gtk_window_close(window);
+}
+
 static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer user_data)
 {
 	// Vérifie si la touche pressée est Échap
@@ -60,7 +66,7 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
 	GtkStringList *gpu_model = GTK_STRING_LIST(gtk_drop_down_get_model(gpu_selection));
 	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
-	GtkStringList *locale_model = GTK_STRING_LIST(gtk_drop_down_get_model(locale_selection));
+	//GtkStringList *locale_model = GTK_STRING_LIST(gtk_drop_down_get_model(locale_selection));
 	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
 	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
 
@@ -77,12 +83,6 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 	printf("Debug: %i\n", BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->debug);
 	printf("GPU: %s\n", BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->main_datas->config->gpu);*/
 
-	gtk_window_close(window);
-}
-
-static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
-{
-	GtkWindow *window = GTK_WINDOW(user_data);
 	gtk_window_close(window);
 }
 
@@ -125,14 +125,14 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 
 
 
-	const char *gpu_options[] =
+	/*const char *gpu_options[] =
 	{
 		"NVIDIA GTX 1080",
 		"AMD Radeon RX 580",
 		"Intel(R) Iris(R) Xe Graphics",
 		"NVIDIA RTX 3080",
 		NULL
-	};
+	};*/
 
 	// Créer un GtkStringList avec les options
 	GtkStringList *string_list = gtk_string_list_new((const char * const *) win->main_datas->vulkanDatas.physicalDevicesNames);
@@ -172,7 +172,7 @@ static void brutal_launcher_configuration_window_init(BrutalLauncherConfiguratio
 	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
 	// Charger et appliquer le CSS
-	GtkCssProvider *css_provider = gtk_css_provider_new();
+	//GtkCssProvider *css_provider = gtk_css_provider_new();
 //	gtk_css_provider_load_from_path(css_provider, "assets/css/brutal_launcher.css");
 //	gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css_provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 //	g_object_unref(css_provider);

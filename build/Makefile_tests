@@ -20,13 +20,13 @@ TEST	= $(TST_TDIR)/test.exe
 	mkdir -p $(TST_ODIR)
 	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
-$(TEST): $(TESTS) config.o $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
+$(TEST): $(TESTS) #config.o $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GPP) -I $(IDIR) -o $@ $(ODIR)/config.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
 
 
 test: $(TEST)
-	$(TEST) --success
+	$(TEST) --success --order lex
 
 clean_tests:
 	#rm -rf $(TST_ODIR)

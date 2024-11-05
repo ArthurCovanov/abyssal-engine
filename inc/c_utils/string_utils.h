@@ -36,7 +36,7 @@ extern "C"
 
 	//int __cdecl stprintf(char ** __restrict__ _Dest,const char * __restrict__ _Format,...) __MINGW_ATTRIB_DEPRECATED_SEC_WARN;
 	int stprintf(char ** __restrict__ _Dest, const char * __restrict__ _Format, ...);
-	int is_string_in_strings_array(const char* string, char** strings, unsigned int size);
+	int is_string_in_strings_array(const char* searched_string, char** strings_array, size_t size);
 
 #ifdef __cplusplus
 }
