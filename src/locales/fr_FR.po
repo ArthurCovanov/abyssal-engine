@@ -59,8 +59,11 @@ msgstr "Débogage : "
 msgid "GPU Calculations : "
 msgstr "Calculs GPU : "
 
-msgid "Experimental : "
-msgstr "Expérimental : Permet de dédier une partie des processeurs graphiques non-utilisés pour accélérer certains calculs.\nNécessite un GPU qui ne soit pas utilisé pour le rendu graphique."
+msgid "gpu_calculation_checkbox_description"
+msgstr "Expérimental : Permet de dédier une partie des processeurs graphiques non-utilisés pour accélérer certains calculs."
+
+msgid "gpu_calculation_checkbox_unavailable_description"
+msgstr "Nécessite un GPU qui ne soit pas utilisé pour le rendu graphique. ⚠️"
 
 msgid "Defaults"
 msgstr "Défauts"

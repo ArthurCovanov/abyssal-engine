@@ -59,8 +59,11 @@ msgstr "Debug : "
 msgid "GPU Calculations : "
 msgstr "GPU Calculations : "
 
-msgid "Experimental : "
-msgstr "Experimental : Allows dedicating part of unused graphics processors to accelerate certain calculations.\nRequires a GPU that is not being used for graphic rendering."
+msgid "gpu_calculation_checkbox_description"
+msgstr "Experimental : Allows dedicating part of unused graphics processors to accelerate certain calculations."
+
+msgid "gpu_calculation_checkbox_unavailable_description"
+msgstr "Requires a GPU that is not being used for graphic rendering. ⚠️"
 
 msgid "Defaults"
 msgstr "Defaults"

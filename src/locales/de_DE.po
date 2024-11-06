@@ -59,8 +59,11 @@ msgstr "Debuggen : "
 msgid "GPU Calculations : "
 msgstr "GPU-Berechnungen : "
 
-msgid "Experimental : "
-msgstr "Experimentell : Erlaubt, ungenutzte Grafikprozessoren zur Beschleunigung bestimmter Berechnungen einzusetzen.\nErfordert eine GPU, die nicht für Grafik-Rendering verwendet wird."
+msgid "gpu_calculation_checkbox_description"
+msgstr "Experimentell : Erlaubt, ungenutzte Grafikprozessoren zur Beschleunigung bestimmter Berechnungen einzusetzen."
+
+msgid "gpu_calculation_checkbox_unavailable_description"
+msgstr "Erfordert eine GPU, die nicht für Grafik-Rendering verwendet wird. ⚠️"
 
 msgid "Defaults"
 msgstr "Standardwerte"

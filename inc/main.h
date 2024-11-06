@@ -20,6 +20,7 @@ typedef struct
 	char** locale_langs;
 	char* gpu;
 	int gpu_calculation;
+	int available_gpu_calculation;
 } config_t;
 
 typedef struct

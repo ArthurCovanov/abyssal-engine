@@ -59,8 +59,11 @@ msgstr "Отладка : "
 msgid "GPU Calculations : "
 msgstr "Вычисления на GPU : "
 
-msgid "Experimental : "
-msgstr "Экспериментально : Позволяет выделить часть неиспользуемых графических процессоров для ускорения некоторых вычислений.\nТребуется GPU, не используемый для графического рендеринга."
+msgid "gpu_calculation_checkbox_description"
+msgstr "Экспериментально : Позволяет выделить часть неиспользуемых графических процессоров для ускорения некоторых вычислений."
+
+msgid "gpu_calculation_checkbox_unavailable_description"
+msgstr "Требуется GPU, не используемый для графического рендеринга. ⚠️"
 
 msgid "Defaults"
 msgstr "По умолчанию"

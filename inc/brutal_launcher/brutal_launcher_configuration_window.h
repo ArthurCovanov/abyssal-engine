@@ -12,7 +12,10 @@ struct _BrutalLauncherConfigurationWindow
 	GtkWidget *gpu_selection;
 	GtkWidget *locale_selection;
 	GtkWidget *debug_checkbox;
+	GtkWidget *gpu_calculation_label;
 	GtkWidget *gpu_calculation_checkbox;
+	GtkWidget *gpu_calculation_checkbox_description;
+	GtkWidget *gpu_calculation_checkbox_unavailable_description;
 	GtkWidget *default_button;
 	GtkWidget *save_button;
 	GtkWidget *cancel_button;

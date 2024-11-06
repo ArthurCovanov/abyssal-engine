@@ -82,7 +82,10 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
 	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
 	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
+	GtkLabel *gpu_calculation_label = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_label"));
 	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
+	GtkLabel *gpu_calculation_checkbox_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_description"));
+	GtkLabel *gpu_calculation_checkbox_unavailable_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_unavailable_description"));
 
 	window->main_datas = win->main_datas;
 
@@ -125,6 +128,20 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 	if(window->main_datas->config->gpu_calculation)
 		gtk_check_button_set_active(gpu_calculation_checkbox, 1);
 
+	if(1 > window->main_datas->config->available_gpu_calculation)
+	{
+		gtk_widget_add_css_class(GTK_WIDGET(gpu_calculation_label), "disabled");
+		gtk_widget_set_sensitive(GTK_WIDGET(gpu_calculation_checkbox), FALSE);
+		gtk_widget_set_visible(GTK_WIDGET(gpu_calculation_checkbox_description), FALSE);
+		gtk_widget_set_visible(GTK_WIDGET(gpu_calculation_checkbox_unavailable_description), TRUE);
+	}
+	else
+	{
+		gtk_widget_set_sensitive(GTK_WIDGET(gpu_calculation_checkbox), TRUE);
+		gtk_widget_set_visible(GTK_WIDGET(gpu_calculation_checkbox_description), TRUE);
+		gtk_widget_set_visible(GTK_WIDGET(gpu_calculation_checkbox_unavailable_description), FALSE);
+	}
+
 	// Définir la fenêtre principale (app) comme parent de la fenêtre de configuration
 	gtk_window_set_transient_for(GTK_WINDOW(window), GTK_WINDOW(win));
 
@@ -164,7 +181,10 @@ static void brutal_launcher_configuration_window_class_init(BrutalLauncherConfig
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_selection);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, locale_selection);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, debug_checkbox);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_label);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox_description);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox_unavailable_description);
 	//gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, default_button);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, save_button);
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, cancel_button);

@@ -141,7 +141,6 @@ int main(int argc, char** argv)
 	do
 	{
 		main_datas.restart=0;
-
 		init_config(main_datas.config_ini, &main_datas);
 
 		// Afficher les valeurs lues

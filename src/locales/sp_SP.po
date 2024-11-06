@@ -59,8 +59,11 @@ msgstr "Depuración : "
 msgid "GPU Calculations : "
 msgstr "Cálculos de GPU : "
 
-msgid "Experimental : "
-msgstr "Experimental : Permite dedicar parte de los procesadores gráficos no utilizados para acelerar ciertos cálculos.\nRequiere una GPU que no esté en uso para el renderizado gráfico."
+msgid "gpu_calculation_checkbox_description"
+msgstr "Experimental : Permite dedicar parte de los procesadores gráficos no utilizados para acelerar ciertos cálculos."
+
+msgid "gpu_calculation_checkbox_unavailable_description"
+msgstr "Requiere una GPU que no esté en uso para el renderizado gráfico. ⚠️"
 
 msgid "Defaults"
 msgstr "Predeterminados"

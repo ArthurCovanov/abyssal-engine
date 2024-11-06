@@ -90,6 +90,12 @@ void determine_best_GPU(main_datas_t* main_datas)
 	strcpy(main_datas->config->gpu, main_datas->vulkanDatas.physicalDevicesNames[0]);
 }
 
+int check_gpu_calculation_available(main_datas_t* main_datas)
+{
+	//printf("%i - %i = %i\n", main_datas->vulkanDatas.physicalDevicesCount, 1, main_datas->vulkanDatas.physicalDevicesCount - 1);
+	return main_datas->vulkanDatas.physicalDevicesCount - 1;
+}
+
 int check_config(main_datas_t* main_datas)
 {
 	int result = 1;
@@ -107,6 +113,10 @@ int check_config(main_datas_t* main_datas)
 		printf("REPLACED WITH %s!!!\n", main_datas->config->gpu);
 		result = -1; //GPU not found
 	}
+	main_datas->config->available_gpu_calculation = check_gpu_calculation_available(main_datas);
+	if(0 >= main_datas->config->available_gpu_calculation)
+		main_datas->config->gpu_calculation = 0;
+	//printf("gpu_calculation : %i\n", main_datas->config->gpu_calculation);
 	return result;
 }
 
