@@ -28,11 +28,11 @@ int vkuListPhysicalDevicesNamesIntoArray(const uint32_t physicalDevicesCount, co
 		sprintf(physicalDeviceName, "%s(%i)", physicalDeviceLabel, i);*/
 
 		//char* deviceName;
-		int deviceNameSize;
+		//int deviceNameSize;
 
 		VkPhysicalDeviceProperties physicalDeviceProperties;
 		vkGetPhysicalDeviceProperties(physicalDevices[i], &physicalDeviceProperties);
-		deviceNameSize = stprintf(&((*target)[i]), "%s\0", physicalDeviceProperties.deviceName);
+		/*deviceNameSize = */stprintf(&((*target)[i]), "%s\0", physicalDeviceProperties.deviceName);
 		
 		/*if(deviceNameSize < 0)
 		{

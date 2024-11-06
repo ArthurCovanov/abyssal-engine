@@ -92,8 +92,8 @@ const char* vkuGetPhysicalDeviceTypeSignification(const VkPhysicalDeviceType phy
 			return "VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU : The device is typically a virtual node in a virtualization environment.";
 		case VK_PHYSICAL_DEVICE_TYPE_CPU:
 			return "VK_PHYSICAL_DEVICE_TYPE_CPU : The device is typically running on the same processors as the host.";
-//		case VK_PHYSICAL_DEVICE_TYPE_RANGE_SIZE:
-//			return "Internal definition: VK_PHYSICAL_DEVICE_TYPE_RANGE_SIZE = (VK_PHYSICAL_DEVICE_TYPE_CPU - VK_PHYSICAL_DEVICE_TYPE_OTHER + 1)";
+		case VK_PHYSICAL_DEVICE_TYPE_RANGE_SIZE:
+			return "Internal definition: VK_PHYSICAL_DEVICE_TYPE_RANGE_SIZE = (VK_PHYSICAL_DEVICE_TYPE_CPU - VK_PHYSICAL_DEVICE_TYPE_OTHER + 1)";
 		case VK_PHYSICAL_DEVICE_TYPE_MAX_ENUM:
 			return "Internal definition: VK_PHYSICAL_DEVICE_TYPE_MAX_ENUM = 0x7FFFFFFF";
 	}
@@ -128,8 +128,8 @@ const char* vkuGetMemoryHeapFlagBitsSignification(const VkMemoryHeapFlagBits mem
 	{
 		case VK_MEMORY_HEAP_DEVICE_LOCAL_BIT:
 			return "VK_MEMORY_HEAP_DEVICE_LOCAL_BIT : Indicates that the heap corresponds to device local memory. Device local memory may have different performance characteristics than host local memory, and may support different memory property flags.";
-		//case VK_MEMORY_HEAP_MULTI_INSTANCE_BIT:
-		//	return "VK_MEMORY_HEAP_DEVICE_LOCAL_BIT : Indicates that in a logical device representing more than one physical device, there is a per-physical device instance of the heap memory. By default, an allocation from such a heap will be replicated to each physical device's instance of the heap.";
+		case VK_MEMORY_HEAP_MULTI_INSTANCE_BIT_KHX:
+			return "VK_MEMORY_HEAP_DEVICE_LOCAL_BIT : Indicates that in a logical device representing more than one physical device, there is a per-physical device instance of the heap memory. By default, an allocation from such a heap will be replicated to each physical device's instance of the heap.";
 		case VK_MEMORY_HEAP_FLAG_BITS_MAX_ENUM:
 			return "Internal definition: VK_MEMORY_HEAP_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF";
 	}
@@ -150,8 +150,8 @@ const char* vkuGetSystemAllocationScopeSignification(const VkSystemAllocationSco
 			return "VK_SYSTEM_ALLOCATION_SCOPE_DEVICE : Specifies that the allocation is scoped to the lifetime of the Vulkan device.";
 		case VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE:
 			return "VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE : Specifies that the allocation is scoped to the lifetime of the Vulkan instance.";
-//		case VK_SYSTEM_ALLOCATION_SCOPE_RANGE_SIZE:
-//			return "VK_SYSTEM_ALLOCATION_SCOPE_RANGE_SIZE = (VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE - VK_SYSTEM_ALLOCATION_SCOPE_COMMAND + 1)";
+		case VK_SYSTEM_ALLOCATION_SCOPE_RANGE_SIZE:
+			return "VK_SYSTEM_ALLOCATION_SCOPE_RANGE_SIZE = (VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE - VK_SYSTEM_ALLOCATION_SCOPE_COMMAND + 1)";
 		case VK_SYSTEM_ALLOCATION_SCOPE_MAX_ENUM:
 			return "VK_SYSTEM_ALLOCATION_SCOPE_MAX_ENUM = 0x7FFFFFFF";
 	}
@@ -164,8 +164,8 @@ const char* vkuGetInternalAllocationTypeSignification(const VkInternalAllocation
 	{
 		case VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE:
 			return "VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE : Specifies that the allocation is intended for execution by the host.";
-//		case VK_INTERNAL_ALLOCATION_TYPE_RANGE_SIZE:
-//			return "VK_INTERNAL_ALLOCATION_TYPE_RANGE_SIZE = (VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE - VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE + 1)";
+		case VK_INTERNAL_ALLOCATION_TYPE_RANGE_SIZE:
+			return "VK_INTERNAL_ALLOCATION_TYPE_RANGE_SIZE = (VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE - VK_INTERNAL_ALLOCATION_TYPE_EXECUTABLE + 1)";
 		case VK_INTERNAL_ALLOCATION_TYPE_MAX_ENUM:
 			return " VK_INTERNAL_ALLOCATION_TYPE_MAX_ENUM = 0x7FFFFFFF";
 	}

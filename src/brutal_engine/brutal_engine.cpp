@@ -166,7 +166,7 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 	vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
 
 	int i = 0;
-	int j = 0;
+	uint32_t j = 0;
 	for(i = 0; i < vulkanDatas->validationLayers.count; i++)
 	{
 		bool layerFound = false;
@@ -215,7 +215,7 @@ char** getRequiredCreateInfoExtensions()
 	else
 		requiredCreateInfoExtensions = (char**)malloc((glfwExtensionCount+1)*sizeof(char*));
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < glfwExtensionCount; i++)
 	{
 		size_t stringSize = strlen(glfwExtensions[i]);
@@ -522,7 +522,7 @@ QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice dev
 	VkQueueFamilyProperties* queueFamilyProperties;
 	vkuGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyPropertiesCount, &queueFamilyProperties);
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < queueFamilyPropertiesCount ; i++)
 	{
 		if(queueFamilyProperties[i].queueCount > 0 && (queueFamilyProperties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
@@ -567,8 +567,9 @@ bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDat
 	if(VK_SUCCESS != vkuEnumerateDeviceExtensionProperties(device, &deviceExtensionPropertiesCount, &devicExtensionProperties))
 		throw std::runtime_error("failed enumerate device extension properties!");
 
-	char** requiredDeviceExtensions = vulkanDatas->deviceExtensions.strings;
-	int i=0, j=0;
+	//char** requiredDeviceExtensions = vulkanDatas->deviceExtensions.strings;
+	int i=0;
+	uint32_t j=0;
 	for(i=0; i < vulkanDatas->deviceExtensions.count; i++)
 	{
 		bool extensionFound = false;
@@ -697,7 +698,7 @@ void pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 		throw std::runtime_error("0 physical devices found!");
 	}
 
-	int i=0;
+	uint32_t i=0;
 	for(i = 0; i < vulkanDatas->physicalDevicesCount; i++)
 	{
 		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas, glfwDatas))
@@ -707,7 +708,7 @@ void pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 		}
 	}
 
-	if(-1 == vulkanDatas->pickedPhysicalDevice)
+	if(0 > vulkanDatas->pickedPhysicalDevice)
 	{
 		throw std::runtime_error("failed to find a suitable GPU!");
 	}
@@ -774,7 +775,7 @@ uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t new
 	else
 	{
 		result = *array;
-		int i = 0;
+		uint32_t i = 0;
 		for(i= 0; i < *currentArraySize; i++)
 		{
 			if(newValue == *array[i])
@@ -871,7 +872,7 @@ VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats,
 		return result;
 	}
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < availableFormatsCount; i++)
 	{
 		if(VK_FORMAT_B8G8R8A8_UNORM == availableFormats[i].format && VK_COLOR_SPACE_SRGB_NONLINEAR_KHR == availableFormats[i].colorSpace)
@@ -887,7 +888,7 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
 {
 	VkPresentModeKHR bestMode = VK_PRESENT_MODE_FIFO_KHR;
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < availablePresentModessCount; i++)
 	{
 		if(availablePresentModes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
