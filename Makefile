@@ -9,13 +9,13 @@ CAR  = ar
 CFLAGS   = -O2 -g -m64 -Wall -fmessage-length=0
 CXXFLAGS = $(CFLAGS) -std=c++11
 
-PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4`
+PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4 openal`
 #PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11` -lintl
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11 openal` -lintl
 else
-	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` -lgdi32 -lintl # Pas de X11 sur le reste
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal` -lgdi32 -lintl # Pas de X11 sur le reste
 endif
 #else ifeq ($(UNAME_S), Darwin)
 #	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` # pour macOS, pas besoin de X11 normalement
@@ -57,6 +57,9 @@ config.o: $(SDIR)/config.c
 
 main.o: $(SDIR)/main.c
 	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+al: al.c
+	$(GCC) -o $@.exe $^ $(PKGCCFLAGS) $(PKGCLIBS)
 
 $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
