@@ -154,18 +154,17 @@ void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 {
 	
-    GObjectClass *object_class = G_OBJECT_CLASS (class);
-    // Déclare les fonctions set_property et get_property
-    object_class->set_property = brutal_launcher_app_window_set_property;
-    object_class->get_property = brutal_launcher_app_window_get_property;
+	GObjectClass *object_class = G_OBJECT_CLASS (class);
+	// Déclare les fonctions set_property et get_property
+	object_class->set_property = brutal_launcher_app_window_set_property;
+	object_class->get_property = brutal_launcher_app_window_get_property;
 
-    obj_properties[PROP_MAIN_DATAS] =
-        g_param_spec_pointer("main_datas",			// nom de la propriété
-                             "Main_Datas",			// nom utilisateur
-                             "Main_Datas Object",	// description
-                             G_PARAM_READWRITE);	// propriété accessible en lecture et en écriture
+	obj_properties[PROP_MAIN_DATAS] =	g_param_spec_pointer("main_datas",	// nom de la propriété
+						"Main_Datas",				// nom utilisateur
+						"Main_Datas Object",			// description
+						G_PARAM_READWRITE);			// propriété accessible en lecture et en écriture
 
-    g_object_class_install_property(object_class, PROP_MAIN_DATAS, obj_properties[PROP_MAIN_DATAS]);
+	g_object_class_install_property(object_class, PROP_MAIN_DATAS, obj_properties[PROP_MAIN_DATAS]);
 	
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/main_window.ui");
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, play_button);

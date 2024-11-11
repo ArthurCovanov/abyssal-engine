@@ -35,6 +35,69 @@ int load_custom_font(const char *font_path)
 		return fonts_added;
 	}
 }
+#elif defined(__linux__)
+void list_fonts(FcFontSet *font_set)
+{
+	if (font_set == NULL)
+	{
+		printf("No fonts found.\n");
+		return;
+	}
+
+	// Parcourir la liste des polices et afficher leurs familles
+	for (int i = 0; i < font_set->nfont; i++)
+	{
+		FcPattern *font = font_set->fonts[i];
+
+		FcChar8 *family = NULL;
+		if (FcPatternGetString(font, FC_FAMILY, 0, &family) == FcResultMatch)
+			printf("Font %d: %s\n", i + 1, family);
+		else
+			printf("Font %d: (no family)\n", i + 1);
+	}
+}
+
+int load_custom_font(const char *font_path, const char *font_name)
+{
+	FcInitReinitialize();
+	// Initialiser Fontconfig et charger la configuration
+	FcConfig *config = FcInitLoadConfigAndFonts();
+	if (!config)
+	{
+		g_warning("Failed to initialize Fontconfig");
+		return 0;
+	}
+
+	// Ajouter la police personnalisée
+	if (!FcConfigAppFontAddFile(config, (const FcChar8 *)font_path))
+	{
+		g_warning("Failed to load font at path: %s", font_path);
+		return 0;
+	}
+
+	// Appliquer la configuration
+	FcConfigSetCurrent(config);
+	//FcInitReinitialize();
+
+	// Vérifier que la police est bien accessible en recherchant son nom
+	FcPattern *pattern = FcNameParse((const FcChar8 *)font_name);
+	FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, (char *)0);
+	FcFontSet *font_set = FcFontList(config, pattern, props);
+	// Lister les polices trouvées
+	list_fonts(font_set);
+
+	int font_found = (font_set && font_set->nfont > 0);
+
+	// Libération des ressources temporaires de Fontconfig
+	FcFontSetDestroy(font_set);
+	FcObjectSetDestroy(props);
+	FcPatternDestroy(pattern);
+
+	if (!font_found)
+		g_warning("Font '%s' not found in the configuration", font_name);
+
+	return font_found;
+}
 #endif
 
 // initialize the VkApplicationInfo structure
@@ -117,22 +180,6 @@ int main(int argc, char** argv)
 	
 	// Charger une police locale sous Windows
 	int font_loaded = 0;
-	char* font_path = "assets/fonts/AbyssalGothicTextura.otf";
-/*	#ifdef _WIN32
-	if(load_custom_font(font_path) > 0)
-	#elif defined(__linux__)
-	// Charger une police locale avec Fontconfig (exemple pour Linux)
-	FcConfig *config = FcInitLoadConfigAndFonts();
-	if (FcConfigAppFontAddFile(config, (const FcChar8 *)font_path))
-	#else
-	if(FALSE)
-	#endif
-	{
-		g_print("Police AbyssalGothicTextura chargee\n");
-	} else {
-		g_print("Erreur lors du chargement de la police AbyssalGothicTextura\n");
-	}
-*/
 
 	config_t config = {0};
 	main_datas_t main_datas = {"etc/config.ini", &config, {{0}}, 0, 0, 0};
@@ -142,6 +189,12 @@ int main(int argc, char** argv)
 	{
 		main_datas.restart=0;
 		init_config(main_datas.config_ini, &main_datas);
+
+		font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
+		if(0 < font_loaded)
+			g_print("Police %s chargee\n", main_datas.config->launcher_main_window_font);
+		else
+			g_print("Erreur lors du chargement de la police %s\n", main_datas.config->launcher_main_window_font);
 
 		// Afficher les valeurs lues
 		//printf("START MAIN\n", config.version);

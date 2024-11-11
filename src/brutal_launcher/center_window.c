@@ -72,7 +72,7 @@ void center_window_on_screen(GtkWindow *window)
 
 	if (window_width <= 0 || window_height <= 0)
 	{
-		g_printerr("Dimensions de la fenêtre invalides.\n");
+		g_printerr("Dimensions de la fenêtre invalides %i - %i.\n", window_width, window_height);
 		return;
 	}
 

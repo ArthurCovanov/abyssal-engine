@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <AL/al.h>
 #include <AL/alc.h>
 #include <math.h>
@@ -109,7 +110,7 @@ int main()
 	float percent = 1.0f;
 	float freq = 0.0f;
 
-	for (int i = 0; i < sample_rate; i++)
+	/*for (int i = 0; i < sample_rate; i++)
 	{
 		percent = ((float)i) /(sample_rate-1);
 		freq = freq_do + ((freq_re - freq_do ) * percent);
@@ -155,7 +156,7 @@ int main()
 	{
 		percent = i /(sample_rate-1);
 		data[i + 6 * sample_rate] = 32760 * sin((2.f * 3.14159f) * freq_si * percent);
-	}
+	}*/
 
 	// Charger les données dans le tampon
 	alBufferData(buffer, AL_FORMAT_MONO16, data, samples * sizeof(short), sample_rate);

@@ -19,6 +19,18 @@ int handler(void* user, const char* section, const char* name, const char* value
 		config->version = strdup(value);
 	if (MATCH("app", "debug"))
 		config->debug = atoi(value);
+	if (MATCH("fonts", "launcher_font_path"))
+		config->launcher_font_path = strdup(value);
+	if (MATCH("fonts", "launcher_font"))
+		config->launcher_font = strdup(value);
+	if (MATCH("fonts", "launcher_main_window_font_path"))
+		config->launcher_main_window_font_path = strdup(value);
+	if (MATCH("fonts", "launcher_main_window_font"))
+		config->launcher_main_window_font = strdup(value);
+	if (MATCH("graphics", "gpu"))
+		config->gpu = strdup(value);
+	if (MATCH("graphics", "gpu_calculation"))
+		config->gpu_calculation = atoi(value);
 	if (MATCH("locales", "lang"))
 		config->lang = strdup(value);
 	if (MATCH("locales", "langs"))
@@ -47,10 +59,6 @@ int handler(void* user, const char* section, const char* name, const char* value
 		
 		free(copied_value);
 	}
-	if (MATCH("graphics", "gpu"))
-		config->gpu = strdup(value);
-	if (MATCH("graphics", "gpu_calculation"))
-		config->gpu_calculation = atoi(value);
 	else
 		return 0;  /* unknown section/name, error */
 	return 1;
@@ -71,6 +79,17 @@ void write_config(const char* filename, const config_t* config)
 	fprintf(file, "[app]\n");
 	fprintf(file, "version=%s\n", config->version);
 	fprintf(file, "debug=%i\n", config->debug);
+
+	fprintf(file, "[fonts]\n");
+	fprintf(file, "launcher_font_path=%s\n", config->launcher_font_path);
+	fprintf(file, "launcher_font=%s\n", config->launcher_font);
+	fprintf(file, "launcher_main_window_font_path=%s\n", config->launcher_main_window_font_path);
+	fprintf(file, "launcher_main_window_font=%s\n", config->launcher_main_window_font);
+
+	fprintf(file, "[graphics]\n");
+	fprintf(file, "gpu=%s\n", config->gpu);
+	fprintf(file, "gpu_calculation=%i\n", config->gpu_calculation);
+
 	fprintf(file, "[locales]\n");
 	fprintf(file, "lang=%s\n", config->lang);
 	fprintf(file, "langs=");
@@ -78,9 +97,6 @@ void write_config(const char* filename, const config_t* config)
 	for(i = 0; NULL != config->langs[i+1]; i++)
 		fprintf(file, "%s, ", config->langs[i]);
 	fprintf(file, "%s\n", config->langs[i]);
-	fprintf(file, "[graphics]\n");
-	fprintf(file, "gpu=%s\n", config->gpu);
-	fprintf(file, "gpu_calculation=%i\n", config->gpu_calculation);
 	fclose(file);
 }
 

@@ -28,6 +28,8 @@ VkAllocationCallbacks vkuGenVkAllocationCallback()
 	return result;
 }
 
+
+#ifdef _WIN32
 void* VKAPI_CALL vkuAllocationFunction(void* pUserData, size_t size, size_t alignment, VkSystemAllocationScope allocationScope)
 {
 	fprintf(stdout, "[MEM] - %"PRINT_SIZE_T", %"PRINT_SIZE_T", %s\n", size, alignment, vkuGetSystemAllocationScopeSignification(allocationScope));
@@ -45,6 +47,46 @@ void VKAPI_CALL vkuFreeFunction(void* pUserData, void* pMemory)
 	fprintf(stdout, "[MEM] - freed\n");
 	_aligned_free(pMemory);
 }
+#elif defined(__linux__)
+void* VKAPI_CALL vkuAllocationFunction(void* pUserData, size_t size, size_t alignment, VkSystemAllocationScope allocationScope)
+{
+	fprintf(stdout, "[MEM] - %"PRINT_SIZE_T", %"PRINT_SIZE_T", %s\n", size, alignment, vkuGetSystemAllocationScopeSignification(allocationScope));
+	/*void* ptr = NULL;
+	if(posix_memalign(&ptr, alignment, size) != 0)
+		return NULL;  // Allocation échouée
+	return ptr;*/
+	void* ptr = malloc(size);//_aligned_malloc(size, alignment);
+	memset(ptr, 0, size);
+	//printf(", return ptr* : 0x%p \n", ptr);
+	return ptr;  
+}
+
+void* VKAPI_CALL vkuReallocationFunction(void* pUserData, void* pOriginal, size_t size, size_t alignment,  VkSystemAllocationScope allocationScope)
+{
+	fprintf(stdout, "[MEM] - %"PRINT_SIZE_T", %"PRINT_SIZE_T", %s\n", size, alignment, vkuGetSystemAllocationScopeSignification(allocationScope));
+
+	/*if (size == 0)
+	{
+		// Si la nouvelle taille est 0, se comporte comme un free
+		free(pOriginal);
+		return NULL;
+	}
+
+	// Allouer une nouvelle zone de mémoire alignée
+	void* pResult = NULL;
+
+
+	return pResult;*/
+
+	return realloc(pOriginal, size);
+}
+
+void VKAPI_CALL vkuFreeFunction(void* pUserData, void* pMemory)
+{
+	fprintf(stdout, "[MEM] - freed\n");
+	free(pMemory);
+}
+#endif
 
 void VKAPI_CALL vkuInternalAllocationNotification(void* pUserData, size_t size, VkInternalAllocationType allocationType, VkSystemAllocationScope allocationScope)
 {

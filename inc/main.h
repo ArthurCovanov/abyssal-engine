@@ -15,12 +15,19 @@ typedef struct
 {
 	const char* version;
 	int debug;
-	char* lang;
-	char** langs;
-	char** locale_langs;
+
+	char*launcher_font_path;
+	char*launcher_font;
+	char*launcher_main_window_font_path;
+	char*launcher_main_window_font;
+
 	char* gpu;
 	int gpu_calculation;
 	int available_gpu_calculation;
+
+	char* lang;
+	char** langs;
+	char** locale_langs;
 } config_t;
 
 typedef struct

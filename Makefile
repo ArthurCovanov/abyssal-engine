@@ -13,7 +13,7 @@ PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4 openal`
 #PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11 openal` -lintl
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11 openal` -lfontconfig
 else
 	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal` -lgdi32 -lintl # Pas de X11 sur le reste
 endif
@@ -59,7 +59,7 @@ main.o: $(SDIR)/main.c
 	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 al: al.c
-	$(GCC) -o $@.exe $^ $(PKGCCFLAGS) $(PKGCLIBS)
+	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
 
 $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
