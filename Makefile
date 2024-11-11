@@ -2,14 +2,17 @@
 UNAME_S := $(shell uname -s)
 
 CC  = gcc
-CMP = $(CXX)
-CAR  = ar
+PP  = g++
+CMP = #$(CXX)
+CAR = ar
 
 
 CFLAGS   = -O2 -g -m64 -Wall -fmessage-length=0
-CXXFLAGS = $(CFLAGS) -std=c++11
+CPPFLAGS = $(CFLAGS) -std=c++11
 
 PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4 openal`
+PKGPPFLAGS = ${PKGCCFLAGS}
+PKGPPFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4`
 #PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
 
 ifeq ($(UNAME_S), Linux)
@@ -26,7 +29,7 @@ endif
 ARFLAGS = rcs
 
 GCC	= $(CC) $(CFLAGS)
-GPP	= $(CXX) $(CXXFLAGS)
+GPP	= $(PP) $(CPPFLAGS)
 AR = $(CAR) $(ARFLAGS)
 
 

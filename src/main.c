@@ -39,7 +39,8 @@ int load_custom_font(const char *font_path)
 
 int load_fonts_from_directory(const char *dir_path)
 {
-	// Ouvrir le répertoire sous Windows
+	return 0;
+	/*// Ouvrir le répertoire sous Windows
 	WIN32_FIND_DATA findFileData;
 	HANDLE hFind = INVALID_HANDLE_VALUE;
 
@@ -84,7 +85,7 @@ int load_fonts_from_directory(const char *dir_path)
 
 	FindClose(hFind);
 
-	return font_added;
+	return font_added;*/
 }
 #elif defined(__linux__)
 void list_fonts(FcFontSet *font_set)
@@ -353,11 +354,11 @@ int main(int argc, char** argv)
 	} while(main_datas.restart);
 
 	#ifdef _WIN32
-	if(font_loaded)
+	/*if(font_loaded)
 	{
 		RemoveFontResourceEx(font_path, FR_PRIVATE, 0);
 		g_print("Police AbyssalGothicTextura déchargée\n");
-	}
+	}*/
 	#endif
 	return result;
 }
