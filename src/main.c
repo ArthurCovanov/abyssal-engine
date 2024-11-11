@@ -10,6 +10,7 @@
 #elif defined(__linux__)
 #include <fontconfig/fontconfig.h>  // Nécessaire pour charger une police localement
 #endif
+#include <dirent.h>
 
 #include "inih-r58/ini.h"
 
@@ -34,6 +35,56 @@ int load_custom_font(const char *font_path)
 		g_print("Police chargee avec succes : %s\n", font_path);
 		return fonts_added;
 	}
+}
+
+int load_fonts_from_directory(const char *dir_path)
+{
+	// Ouvrir le répertoire sous Windows
+	WIN32_FIND_DATA findFileData;
+	HANDLE hFind = INVALID_HANDLE_VALUE;
+
+	char search_path[MAX_PATH];
+	snprintf(search_path, MAX_PATH, "%s\\*.ttf", dir_path);  // Recherche des fichiers .ttf
+
+	hFind = FindFirstFile(search_path, &findFileData);
+	if (hFind == INVALID_HANDLE_VALUE)
+	{
+		g_warning("Failed to open directory: %s", dir_path);
+		return 0;
+	}
+
+	int font_added = 0;
+
+	// Parcourir les fichiers du répertoire
+	do
+	{
+		if(!(findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+		{
+			// Vérifier si le fichier est une police valide (ttf ou otf)
+			const char *ext = strrchr(findFileData.cFileName, '.');
+			if(ext && (strcmp(ext, ".ttf") == 0 || strcmp(ext, ".otf") == 0))
+			{
+				char font_path[MAX_PATH];
+				snprintf(font_path, MAX_PATH, "%s\\%s", dir_path, findFileData.cFileName);
+
+				// Ajouter la police via Pango et GDK
+				PangoFontFamily *font_family = pango_font_family_load_from_file(font_path);
+				if(font_family)
+				{
+					g_print("Loaded font: %s\n", font_path);
+					font_added++;
+				}
+				else
+				{
+					g_warning("Failed to load font: %s", font_path);
+				}
+			}
+		}
+	} while (FindNextFile(hFind, &findFileData) != 0);
+
+	FindClose(hFind);
+
+	return font_added;
 }
 #elif defined(__linux__)
 void list_fonts(FcFontSet *font_set)
@@ -98,7 +149,69 @@ int load_custom_font(const char *font_path, const char *font_name)
 
 	return font_found;
 }
+
+int load_fonts_from_directory(const char *dir_path)
+{
+	FcInitReinitialize();
+	DIR *dir = opendir(dir_path);
+	if (!dir)
+	{
+		g_warning("Failed to open directory: %s", dir_path);
+		return 0;
+	}
+
+	struct dirent *entry;
+	int font_added = 0;
+
+	// Initialiser Fontconfig et charger la configuration
+	FcConfig *config = FcInitLoadConfigAndFonts();
+	if (!config)
+	{
+		g_warning("Failed to initialize Fontconfig");
+		closedir(dir);
+		return 0;
+	}
+
+	// Parcourir le répertoire et ajouter les polices
+	while ((entry = readdir(dir)) != NULL)
+	{
+		// Vérifier que le fichier est une police valide (extension .ttf ou .otf)
+		const char *ext = strrchr(entry->d_name, '.');
+		if (ext && (strcmp(ext, ".ttf") == 0 || strcmp(ext, ".otf") == 0))
+		{
+			char font_path[1024];
+			snprintf(font_path, sizeof(font_path), "%s/%s", dir_path, entry->d_name);
+
+			// Ajouter la police à Fontconfig
+			if (FcConfigAppFontAddFile(config, (const FcChar8 *)font_path))
+			{
+				g_print("Loaded font: %s\n", font_path);
+				font_added++;
+			}
+			else
+			{
+				g_warning("Failed to load font: %s", font_path);
+			}
+		}
+	}
+
+	// Appliquer la configuration
+	FcConfigSetCurrent(config);
+
+	/*// Vérifier que la police est bien accessible en recherchant son nom
+	FcPattern *pattern = FcNameParse("ComicHelvetic");
+	FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, (char *)0);
+	FcFontSet *font_set = FcFontList(config, pattern, props);
+	// Lister les polices trouvées
+	list_fonts(font_set);*/
+
+	closedir(dir);
+
+	return font_added;
+}
 #endif
+
+
 
 // initialize the VkApplicationInfo structure
 VkApplicationInfo initVkApplicationInfo()
@@ -190,11 +303,12 @@ int main(int argc, char** argv)
 		main_datas.restart=0;
 		init_config(main_datas.config_ini, &main_datas);
 
-		font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
+		//font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
+		font_loaded = load_fonts_from_directory("assets/fonts");
 		if(0 < font_loaded)
-			g_print("Police %s chargee\n", main_datas.config->launcher_main_window_font);
+			g_print("Fonts loaded successfully.\n");
 		else
-			g_print("Erreur lors du chargement de la police %s\n", main_datas.config->launcher_main_window_font);
+			g_warning("No fonts were loaded.\n");
 
 		// Afficher les valeurs lues
 		//printf("START MAIN\n", config.version);
