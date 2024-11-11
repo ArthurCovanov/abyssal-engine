@@ -15,6 +15,15 @@
 #include "c_utils.h"
 #include "vulkan_utils.h"
 
+// Définir une macro pour gérer le format de l'entier 64-bit
+#ifdef _WIN32
+    // Sous Windows (compilation avec MSVC), on utilise %I64llu
+    #define PRI_VK_SIZE_T "I64llu"
+#else
+    // Sous Linux ou autres systèmes POSIX, on utilise %I64lu
+    #define PRI_VK_SIZE_T "I64lu"
+#endif
+
 void vkuDescribeSampleCountFlags(const VkSampleCountFlags sampleCountFlags)
 {
 	bool support = false;
@@ -123,8 +132,8 @@ void vkuDescribePhysicalDeviceLimitsProperties(const char *physicalDeviceLimitsN
 	fprintf(stdout, "%s.maxPushConstantsSize = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxPushConstantsSize);
 	fprintf(stdout, "%s.maxMemoryAllocationCount = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxMemoryAllocationCount);
 	fprintf(stdout, "%s.maxSamplerAllocationCount = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxSamplerAllocationCount);
-	fprintf(stdout, "%s.bufferImageGranularity = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.bufferImageGranularity);
-	fprintf(stdout, "%s.sparseAddressSpaceSize = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.sparseAddressSpaceSize);
+	fprintf(stdout, "%s.bufferImageGranularity = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.bufferImageGranularity);
+	fprintf(stdout, "%s.sparseAddressSpaceSize = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.sparseAddressSpaceSize);
 	fprintf(stdout, "%s.maxBoundDescriptorSets = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxBoundDescriptorSets);
 	fprintf(stdout, "%s.maxPerStageDescriptorSamplers = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxPerStageDescriptorSamplers);
 	fprintf(stdout, "%s.maxPerStageDescriptorUniformBuffers = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxPerStageDescriptorUniformBuffers);
@@ -184,10 +193,10 @@ void vkuDescribePhysicalDeviceLimitsProperties(const char *physicalDeviceLimitsN
 	fprintf(stdout, "%s.viewportBoundsRange[0] = %f\n", physicalDeviceLimitsName, physicalDeviceLimits.viewportBoundsRange[0]);
 	fprintf(stdout, "%s.viewportBoundsRange[1] = %f\n", physicalDeviceLimitsName, physicalDeviceLimits.viewportBoundsRange[1]);
 	fprintf(stdout, "%s.viewportSubPixelBits = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.viewportSubPixelBits);
-	fprintf(stdout, "%s.minMemoryMapAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.minMemoryMapAlignment);
-	fprintf(stdout, "%s.minTexelBufferOffsetAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.minTexelBufferOffsetAlignment);
-	fprintf(stdout, "%s.minUniformBufferOffsetAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.minUniformBufferOffsetAlignment);
-	fprintf(stdout, "%s.minStorageBufferOffsetAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.minStorageBufferOffsetAlignment);
+	fprintf(stdout, "%s.minMemoryMapAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.minMemoryMapAlignment);
+	fprintf(stdout, "%s.minTexelBufferOffsetAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.minTexelBufferOffsetAlignment);
+	fprintf(stdout, "%s.minUniformBufferOffsetAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.minUniformBufferOffsetAlignment);
+	fprintf(stdout, "%s.minStorageBufferOffsetAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.minStorageBufferOffsetAlignment);
 	fprintf(stdout, "%s.minTexelOffset = %i\n", physicalDeviceLimitsName, physicalDeviceLimits.minTexelOffset);
 	fprintf(stdout, "%s.maxTexelOffset = %u\n", physicalDeviceLimitsName, physicalDeviceLimits.maxTexelOffset);
 	fprintf(stdout, "%s.minTexelGatherOffset = %i\n", physicalDeviceLimitsName, physicalDeviceLimits.minTexelGatherOffset);
@@ -232,9 +241,9 @@ void vkuDescribePhysicalDeviceLimitsProperties(const char *physicalDeviceLimitsN
 	fprintf(stdout, "%s.lineWidthGranularity = %f\n", physicalDeviceLimitsName, physicalDeviceLimits.lineWidthGranularity);
 	fprintf(stdout, "%s.strictLines = %s\n", physicalDeviceLimitsName, ((physicalDeviceLimits.strictLines == VK_TRUE) ? "VK_TRUE" : "VK_FALSE"));
 	fprintf(stdout, "%s.standardSampleLocations = %s\n", physicalDeviceLimitsName, ((physicalDeviceLimits.standardSampleLocations == VK_TRUE) ? "VK_TRUE" : "VK_FALSE"));
-	fprintf(stdout, "%s.optimalBufferCopyOffsetAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.optimalBufferCopyOffsetAlignment);
-	fprintf(stdout, "%s.optimalBufferCopyRowPitchAlignment = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.optimalBufferCopyRowPitchAlignment);
-	fprintf(stdout, "%s.nonCoherentAtomSize = %I64llu\n", physicalDeviceLimitsName, physicalDeviceLimits.nonCoherentAtomSize);
+	fprintf(stdout, "%s.optimalBufferCopyOffsetAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.optimalBufferCopyOffsetAlignment);
+	fprintf(stdout, "%s.optimalBufferCopyRowPitchAlignment = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.optimalBufferCopyRowPitchAlignment);
+	fprintf(stdout, "%s.nonCoherentAtomSize = %"PRI_VK_SIZE_T"\n", physicalDeviceLimitsName, physicalDeviceLimits.nonCoherentAtomSize);
 }
 
 void vkuDescribePhysicalDeviceSparseProperties(const char *physicalDeviceSparsePropertiesName, const VkPhysicalDeviceSparseProperties physicalDeviceSparseProperties)
@@ -353,7 +362,7 @@ void vkuDescribeMemoryHeap(const char *memoryHeapName, const VkMemoryHeap memory
 		fprintf(stdout, "%s.flags & %s\n", memoryHeapName, vkuGetMemoryHeapFlagBitsSignification(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT));*/
 	fprintf(stdout, "%s.flags = ", memoryHeapName);
 	vkuDescribeMemoryHeapFlags(memoryHeap.flags);
-	fprintf(stdout, "%s.size = %I64llu\n", memoryHeapName, memoryHeap.size);
+	fprintf(stdout, "%s.size = %"PRI_VK_SIZE_T"\n", memoryHeapName, memoryHeap.size);
 }
 
 void vkuDescribePhysicalDeviceMemoryProperties(const char *physicalDeviceMemoryPropertiesName, const VkPhysicalDeviceMemoryProperties physicalDeviceMemoryProperties)
