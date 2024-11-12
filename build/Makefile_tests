@@ -4,8 +4,10 @@ TST_TDIR	= $(TDIR)/tst
 
 
 TSTMAIN	= 000_test_main.o
-TESTS	= 001_test_factorial.o 002_test_string_utils.o #$(TSTMAIN)
+TESTS	= 001_test_factorial.o 002_test_string_utils.o 003_test_cario_freetype.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
+
+OPENAL  =  al.exe
 
 
 000_test_main.o: $(TST_SDIR)/000_test_main.cpp
@@ -20,18 +22,28 @@ TEST	= $(TST_TDIR)/test.exe
 	mkdir -p $(TST_ODIR)
 	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
+003_test_cario_freetype.o: $(TST_SDIR)/003_test_cario_freetype.cpp
+	mkdir -p $(TST_ODIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+
 $(TEST): $(TESTS) #config.o $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GPP) -I $(IDIR) -o $@ $(ODIR)/config.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
 
+al.exe: $(TST_SDIR)/al.c
+	mkdir -p $(TST_ODIR)
+	$(GCC) -o $(TST_SDIR)/$@ $^ $(PKGCCFLAGS) $(PKGCLIBS)
 
-test: $(TEST)
+
+test: $(TEST) $(OPENAL)
 	$(TEST) --success --order lex
 
 clean_tests:
 	#rm -rf $(TST_ODIR)
+	rm -f tst/*.png
 	mkdir -p $(TST_ODIR)
 	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
+	rm -f tst/*.exe
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
