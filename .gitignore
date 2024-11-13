@@ -10,9 +10,9 @@ Thumbs.db  # Windows
 src/brutal_launcher/resources/*.c
 
 # Lib files
-lib/
+# lib/
 **/*.a
-#**/*.dll
+# **/*.dll
 
 # Builds
 bin/
