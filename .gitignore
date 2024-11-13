@@ -12,7 +12,7 @@ src/brutal_launcher/resources/*.c
 # Lib files
 lib/
 **/*.a
-**/*.dll
+#**/*.dll
 
 # Builds
 bin/
