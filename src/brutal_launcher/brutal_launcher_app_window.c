@@ -4,7 +4,23 @@
 #include "brutal_launcher/brutal_launcher_about_window.h"
 #include "brutal_launcher/center_window.h"
 
+#include <pthread.h>
+#include "abyssal_engine.h"
+
 G_DEFINE_TYPE(BrutalLauncherAppWindow, brutal_launcher_app_window, GTK_TYPE_APPLICATION_WINDOW);
+
+
+// Fonction pour gérer l'événement de focus
+void on_button_focus(GtkWidget *widget, GParamSpec *pspec, gpointer user_data) {
+    // Vérifie si le bouton est actuellement focus
+    gboolean has_focus = gtk_widget_has_focus(widget);
+    if (has_focus) {
+        // Utilisation d'un thread pour ne pas bloquer l'interface utilisateur
+        pthread_t thread;
+        pthread_create(&thread, NULL, (void *(*)(void *))playSword, NULL);
+        pthread_detach(thread); // Évite de gérer manuellement la fin du thread
+    }
+}
 
 enum
 {
@@ -129,22 +145,32 @@ void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 	if (!play_button)
 		g_warning("Failed to get play_button widget");
 	else
+	{
 		g_signal_connect(play_button, "clicked", G_CALLBACK(on_play_button_clicked), window);
+		g_signal_connect(play_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+	}
 
 	if (!options_button)
 		g_warning("Failed to get options_button widget");
 	else
+	{
 		g_signal_connect(options_button, "clicked", G_CALLBACK(on_options_button_clicked), window);
-
+		g_signal_connect(options_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+	}
 	if (!about_button)
 		g_warning("Failed to get about_button widget");
 	else
+	{
 		g_signal_connect(about_button, "clicked", G_CALLBACK(on_about_button_clicked), window);
-
+		g_signal_connect(about_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+	}
 	if (!quit_button)
 		g_warning("Failed to get quit_button widget");
 	else
+	{
 		g_signal_connect(quit_button, "clicked", G_CALLBACK(on_quit_button_clicked), window);
+		g_signal_connect(quit_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+	}
 
 	GtkEventController *controller = gtk_event_controller_key_new();
 	g_signal_connect(controller, "key-pressed", G_CALLBACK(on_key_press), window);
@@ -152,8 +178,7 @@ void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 }
 
 void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
-{
-	
+{	
 	GObjectClass *object_class = G_OBJECT_CLASS (class);
 	// Déclare les fonctions set_property et get_property
 	object_class->set_property = brutal_launcher_app_window_set_property;

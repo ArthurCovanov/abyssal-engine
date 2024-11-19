@@ -16,3 +16,6 @@ src/brutal_launcher/resources/*.c
 
 # Builds
 bin/
+
+# Assets
+assets/audio/music/*
