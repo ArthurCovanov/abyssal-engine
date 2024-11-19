@@ -17,7 +17,7 @@ int load_ogg(const char *filename, ALuint *buffer)
 
 	OggVorbis_File vorbisFile;
 	if (ov_open(file, &vorbisFile, NULL, 0) < 0)
-{
+	{
 		fprintf(stderr, "Erreur : le fichier %s n'est pas un fichier OGG Vorbis valide\n", filename);
 		fclose(file);
 		return 0;
@@ -72,7 +72,7 @@ int load_ogg(const char *filename, ALuint *buffer)
 	// Nettoyage
 	free(data);
 	ov_clear(&vorbisFile);
-	fclose(file);
+	//fclose(file);
 
 	return 1;
 }
@@ -107,17 +107,19 @@ int main()
 	alSourcePlay(source);
 
 	printf("Lecture en cours...\n");
-    // Vérifier si la source joue encore
-    ALint state;
-    do {
-        alGetSourcei(source, AL_SOURCE_STATE, &state);
-        if (state == AL_PLAYING) {
+	// Vérifier si la source joue encore
+	ALint state;
+	do
+	{
+		alGetSourcei(source, AL_SOURCE_STATE, &state);
+		if (state == AL_PLAYING)
+		{
 			usleep(50 * 1000); // Attendre 50 milisecondes avant de vérifier à nouveau
-        }
-    } while (state == AL_PLAYING);
+		}
+	} while (state == AL_PLAYING);
 
-    // Libérer les ressources une fois la lecture terminée
-    alSourceStop(source);
+	// Libérer les ressources une fois la lecture terminée
+	alSourceStop(source);
 	//getchar(); // Attendre une entrée utilisateur pour arrêter
 
 	// Nettoyage

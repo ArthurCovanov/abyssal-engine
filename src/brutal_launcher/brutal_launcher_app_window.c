@@ -11,15 +11,17 @@ G_DEFINE_TYPE(BrutalLauncherAppWindow, brutal_launcher_app_window, GTK_TYPE_APPL
 
 
 // Fonction pour gérer l'événement de focus
-void on_button_focus(GtkWidget *widget, GParamSpec *pspec, gpointer user_data) {
-    // Vérifie si le bouton est actuellement focus
-    gboolean has_focus = gtk_widget_has_focus(widget);
-    if (has_focus) {
-        // Utilisation d'un thread pour ne pas bloquer l'interface utilisateur
-        pthread_t thread;
-        pthread_create(&thread, NULL, (void *(*)(void *))playSword, NULL);
-        pthread_detach(thread); // Évite de gérer manuellement la fin du thread
-    }
+void on_button_focus(GtkWidget *widget, GParamSpec *pspec, gpointer user_data)
+{
+	// Vérifie si le bouton est actuellement focus
+	gboolean has_focus = gtk_widget_has_focus(widget);
+	if (has_focus)
+	{
+		// Utilisation d'un thread pour ne pas bloquer l'interface utilisateur
+		pthread_t thread;
+		pthread_create(&thread, NULL, (void *(*)(void *))playSword, NULL);
+		pthread_detach(thread); // Évite de gérer manuellement la fin du thread
+	}
 }
 
 enum
@@ -52,7 +54,7 @@ void on_options_button_clicked(GtkButton *button, gpointer user_data)
 {
 	BrutalLauncherConfigurationWindow* window = brutal_launcher_configuration_window_new((BrutalLauncherAppWindow*)user_data);
 	
-    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
+	gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
 	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
 	
 	brutal_launcher_configuration_window_open(window, NULL);
@@ -63,7 +65,7 @@ void on_about_button_clicked(GtkButton* button, gpointer user_data)
 {
 	BrutalLauncherAboutWindow* window = brutal_launcher_about_window_new((BrutalLauncherAppWindow*)user_data);
 	
-    gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
+	gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
 	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
 	
 	brutal_launcher_about_window_open(window, NULL);
@@ -109,7 +111,7 @@ void brutal_launcher_app_window_get_property(GObject* object, guint property_id,
 static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer user_data)
 {
 	// Vérifie si la touche pressée est Échap
-    if (keyval == GDK_KEY_Escape)
+	if (keyval == GDK_KEY_Escape)
 	{
 		//g_print("GDK_KEY_Escape\n");
 		// Appelle une autre fonction si nécessaire
@@ -155,21 +157,21 @@ void brutal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 	else
 	{
 		g_signal_connect(options_button, "clicked", G_CALLBACK(on_options_button_clicked), window);
-		g_signal_connect(options_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+		//g_signal_connect(options_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
 	}
 	if (!about_button)
 		g_warning("Failed to get about_button widget");
 	else
 	{
 		g_signal_connect(about_button, "clicked", G_CALLBACK(on_about_button_clicked), window);
-		g_signal_connect(about_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+		//g_signal_connect(about_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
 	}
 	if (!quit_button)
 		g_warning("Failed to get quit_button widget");
 	else
 	{
 		g_signal_connect(quit_button, "clicked", G_CALLBACK(on_quit_button_clicked), window);
-		g_signal_connect(quit_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
+		//g_signal_connect(quit_button, "notify::has-focus", G_CALLBACK(on_button_focus), NULL);
 	}
 
 	GtkEventController *controller = gtk_event_controller_key_new();
@@ -201,8 +203,8 @@ void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 
 void brutal_launcher_app_window_open(BrutalLauncherAppWindow* window, GFile* file)
 {
-    // Modifier le texte du label footer_version_number
-    const char *version = window->main_datas->config->version;
-    gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);
+	// Modifier le texte du label footer_version_number
+	const char *version = window->main_datas->config->version;
+	gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);
 	gtk_window_present(GTK_WINDOW(window));
 }

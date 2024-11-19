@@ -62,7 +62,7 @@ void initGlfw(GlfwDatas* glfwDatas)
 
 	// Obtenir le moniteur principal et ses dimensions
 	GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
-	glfwDatas->window = initGlfwWindow(primaryMonitor);
+	glfwDatas->window = initGlfwWindow(NULL);
 	if(NULL == glfwDatas->window)
 		throw std::runtime_error("failed to init Glfw");
 	glfwDatas->surface = (VkSurfaceKHR*)malloc(sizeof(VkSurfaceKHR));
