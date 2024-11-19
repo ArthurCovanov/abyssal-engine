@@ -9,9 +9,9 @@ abyssal_audio.o: $(ENGINE_SDIR)/abyssal_audio.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-brutal_engine.o: $(ENGINE_SDIR)/brutal_engine.cpp
+brutal_engine.o: $(ENGINE_SDIR)/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GPP) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
 engine:	$(ENGINE_OBJS)
 

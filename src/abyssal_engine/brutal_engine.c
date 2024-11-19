@@ -1,11 +1,11 @@
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
 
-
-
-
-
-
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 
 
@@ -24,8 +24,8 @@ const bool enableValidationLayers = true;
 
 typedef struct
 {
-	int count = 0;
-	char** strings = NULL;
+	int count;
+	char** strings;
 } StringArray;
 
 typedef struct
@@ -37,8 +37,8 @@ typedef struct
 GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 {
 
-	if(!glfwInit())
-		return NULL;
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
@@ -46,7 +46,7 @@ GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 	glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, GLFW_TRUE);
 	glfwWindowHint(GLFW_DOUBLEBUFFER, GLFW_TRUE);
 
-	return glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", monitor, nullptr);
+	return glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", monitor, NULL);
 }
 
 void destroyGlfwWindow(GLFWwindow* window)
@@ -55,25 +55,33 @@ void destroyGlfwWindow(GLFWwindow* window)
 	glfwTerminate();
 }
 
-void initGlfw(GlfwDatas* glfwDatas)
+int initGlfw(GlfwDatas* glfwDatas)
 {
+	if(!glfwInit())
+	{
+		fprintf(stderr, "failed to init Glfw\n");
+		return 1;
+	}
 
 	// Obtenir le moniteur principal et ses dimensions
 	GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
+	glfwDatas->window = initGlfwWindow(primaryMonitor);
+	if(NULL == glfwDatas->window)
+	{
+		fprintf(stderr, "failed to init Glfw\n");
+		return 2;
+	}
+
+	glfwDatas->surface = (VkSurfaceKHR*)malloc(sizeof(VkSurfaceKHR));
 	const GLFWvidmode* vidMode = glfwGetVideoMode(primaryMonitor);
 
-	if (!vidMode)
+	if(!vidMode)
 	{
 		fprintf(stderr, "Impossible d'obtenir les informations vidéo du moniteur\n");
 		glfwDestroyWindow(glfwDatas->window);
 		glfwTerminate();
-		throw std::runtime_error("failed to detect screen");
+		return 3;
 	}
-
-	glfwDatas->window = initGlfwWindow(primaryMonitor);
-	if(NULL == glfwDatas->window)
-		throw std::runtime_error("failed to init Glfw");
-	glfwDatas->surface = (VkSurfaceKHR*)malloc(sizeof(VkSurfaceKHR));
 
 	// Calculer la position pour centrer la fenêtre
 	int windowPosX = (vidMode->width -WIDTH) / 2;
@@ -81,6 +89,7 @@ void initGlfw(GlfwDatas* glfwDatas)
 
 	// Positionner la fenêtre
 	glfwSetWindowPos(glfwDatas->window, windowPosX, windowPosY);
+	return 0;
 }
 
 typedef struct
@@ -92,8 +101,8 @@ typedef struct
 
 typedef struct
 {
-	uint32_t graphicsFamily = -1;
-	uint32_t presentationFamily = -1;
+	uint32_t graphicsFamily;
+	uint32_t presentationFamily;
 } QueueFamilyIndices;
 
 typedef struct
@@ -163,14 +172,14 @@ VkResult vkuGetInstanceLayerProperties(uint32_t *layerPropertiesCount, VkLayerPr
 bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 {
 	uint32_t layerCount;
-	vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+	vkEnumerateInstanceLayerProperties(&layerCount, NULL);
 
 	uint32_t layerPropertiesCount;
 	VkLayerProperties *layerProperties;
 	vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
 
 	int i = 0;
-	int j = 0;
+	uint32_t j = 0;
 	for(i = 0; i < vulkanDatas->validationLayers.count; i++)
 	{
 		bool layerFound = false;
@@ -192,18 +201,21 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 	return true;
 }
 
-void createInstance(VulkanDatas *vulkanDatas)
+int createInstance(VulkanDatas *vulkanDatas)
 {
 	if(enableValidationLayers && !checkValidationLayerSupport(vulkanDatas))
 	{
-		throw std::runtime_error("validation layers requested, but not available!");
+		fprintf(stderr, "validation layers requested, but not available!\n");
+		return 4;
 	}
 
 	VkInstance *instance = &(vulkanDatas->instance);
-	if(vkCreateInstance(&(vulkanDatas->instanceCreateInfo), nullptr, instance) != VK_SUCCESS)
+	if(vkCreateInstance(&(vulkanDatas->instanceCreateInfo), NULL, instance) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create instance!");
+		fprintf(stderr, "failed to create instance!\n");
+		return 5;
 	}
+	return 0;
 }
 
 char** getRequiredCreateInfoExtensions()
@@ -219,7 +231,7 @@ char** getRequiredCreateInfoExtensions()
 	else
 		requiredCreateInfoExtensions = (char**)malloc((glfwExtensionCount+1)*sizeof(char*));
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < glfwExtensionCount; i++)
 	{
 		size_t stringSize = strlen(glfwExtensions[i]);
@@ -466,30 +478,34 @@ VkResult CreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCa
 void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator)
 {
 	PFN_vkDestroyDebugReportCallbackEXT func = (PFN_vkDestroyDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkDestroyDebugReportCallbackEXT");
-	if(func != nullptr)
+	if(func != NULL)
 	{
 		func(instance, callback, pAllocator);
 	}
 }
 
-void setupDebugCallback(VulkanDatas* vulkanDatas)
+int setupDebugCallback(VulkanDatas* vulkanDatas)
 {
 	if(!enableValidationLayers)
 		return;
 	vulkanDatas->debugReportCallback = (VkDebugReportCallbackEXT*)malloc(sizeof(VkDebugReportCallbackEXT));
 
-	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), nullptr, vulkanDatas->debugReportCallback) != VK_SUCCESS)
+	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to set up debug callback!");
+		fprintf(stderr, "failed to set up debug callback!\n");
+		return 6;
 	}
+	return 0;
 }
 
-void createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
+int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 {
-	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, nullptr, glfwDatas->surface) != VK_SUCCESS)
+	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, glfwDatas->surface) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create window surface!");
+		fprintf(stderr, "failed to create window surface!\n");
+		return 7;
 	}
+	return 0;
 }
 
 VkResult vkuGetPhysicalDevices(const VkInstance* instance, uint32_t* physicalDevicesCount, VkPhysicalDevice** physicalDevices)
@@ -513,7 +529,7 @@ bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
 
 void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, uint32_t* queueFamilyPropertiesCount, VkQueueFamilyProperties** queueFamilyProperties)
 {
-	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, nullptr);
+	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, NULL);
 
 	*queueFamilyProperties = (VkQueueFamilyProperties*) malloc((*queueFamilyPropertiesCount) * sizeof(VkQueueFamilyProperties));
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, *queueFamilyProperties);
@@ -521,12 +537,12 @@ void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, ui
 
 QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, GlfwDatas *glfwDatas)
 {
-	QueueFamilyIndices indices;
+	QueueFamilyIndices indices = {-1, -1};
 	uint32_t queueFamilyPropertiesCount;
 	VkQueueFamilyProperties* queueFamilyProperties;
 	vkuGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyPropertiesCount, &queueFamilyProperties);
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < queueFamilyPropertiesCount ; i++)
 	{
 		if(queueFamilyProperties[i].queueCount > 0 && (queueFamilyProperties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
@@ -569,11 +585,14 @@ bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDat
 	uint32_t deviceExtensionPropertiesCount;
 	VkExtensionProperties* devicExtensionProperties;
 	if(VK_SUCCESS != vkuEnumerateDeviceExtensionProperties(device, &deviceExtensionPropertiesCount, &devicExtensionProperties))
-		throw std::runtime_error("failed enumerate device extension properties!");
+	{
+		fprintf(stderr, "failed enumerate device extension properties!");
+		return false;
+	}
 
-	char** requiredDeviceExtensions = vulkanDatas->deviceExtensions.strings;
+	//char** requiredDeviceExtensions = vulkanDatas->deviceExtensions.strings;
 	int i=0;
-	int j=0;
+	uint32_t j=0;
 	for(i=0; i < vulkanDatas->deviceExtensions.count; i++)
 	{
 		bool extensionFound = false;
@@ -636,7 +655,7 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Glf
 	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, *(glfwDatas->surface), &swapChainSupportDetails.capabilities);
 
 	/*uint32_t formatCount;
-	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, nullptr);
+	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, NULL);
 
 	if(formatCount != 0)
 	{
@@ -645,11 +664,14 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Glf
 	}*/
 
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &(swapChainSupportDetails.surfaceFormatsCount), &(swapChainSupportDetails.surfaceFormats)))
-		throw std::runtime_error("failed to enumerate physical device surface formats!");
+	{
+		fprintf(stderr, "failed to enumerate physical device surface formats!");
+		return swapChainSupportDetails; //TO CHANGE
+	}
 
 
 	/*uint32_t presentModeCount;
-	vkGetPhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &presentModeCount, nullptr);
+	vkGetPhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &presentModeCount, NULL);
 
 	if(presentModeCount != 0)
 	{
@@ -658,7 +680,10 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Glf
 	}*/
 
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &(swapChainSupportDetails.presentModesCount), &(swapChainSupportDetails.presentModes)))
-		throw std::runtime_error("failed to enumerate physical device surface present modes!");
+	{
+		fprintf(stderr, "failed to enumerate physical device surface present modes!");
+		return swapChainSupportDetails; //TO CHANGE
+	}
 
 	return swapChainSupportDetails;
 }
@@ -692,17 +717,21 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas, GlfwDat
 	return isCompleteQueueFamilyIndices(indices) && extensionsSupported && swapChainAdequate;
 }
 
-void pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+int pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
 	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
-		throw std::runtime_error("failed to get physical devices!");
+	{
+		fprintf(stderr, "failed to get physical devices!\n");
+		return 8;
+	}
 	if(0 == vulkanDatas->physicalDevicesCount)
 	{
-		throw std::runtime_error("0 physical devices found!");
+		fprintf(stderr, "failed to get physical devices!\n");
+		return 9;
 	}
 
-	int i=0;
+	uint32_t i=0;
 	for(i = 0; i < vulkanDatas->physicalDevicesCount; i++)
 	{
 		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas, glfwDatas))
@@ -712,10 +741,12 @@ void pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 		}
 	}
 
-	if(-1 == vulkanDatas->pickedPhysicalDevice)
+	if(0 > vulkanDatas->pickedPhysicalDevice)
 	{
-		throw std::runtime_error("failed to find a suitable GPU!");
+		fprintf(stderr, "failed to find a suitable GPU!\n");
+		return 10;
 	}
+	return 0;
 }
 
 // initialize the VkDeviceQueueCreateInfo structure
@@ -724,7 +755,7 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
 	VkDeviceQueueCreateInfo deviceQueueCreateInfo = {};
 	deviceQueueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 	deviceQueueCreateInfo.pNext = NULL;
-	deviceQueueCreateInfo.flags = {};
+	deviceQueueCreateInfo.flags = {0};
 	deviceQueueCreateInfo.queueFamilyIndex = queueFamilyIndex;
 	deviceQueueCreateInfo.queueCount = queueCount;
 	deviceQueueCreateInfo.pQueuePriorities = queuePrioritiesArray;
@@ -734,17 +765,17 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
 // initialize the VkDeviceQueueCreateInfo structure
 VkDeviceCreateInfo initVkDeviceCreateInfo()
 {
-	VkDeviceCreateInfo deviceCreateInfo = {};
+	VkDeviceCreateInfo deviceCreateInfo = {0};
 	deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceCreateInfo.pNext = NULL;
-	deviceCreateInfo.flags = {};
+	deviceCreateInfo.flags = {0};
 	deviceCreateInfo.queueCreateInfoCount = 0;
 	deviceCreateInfo.pQueueCreateInfos = NULL;
 	deviceCreateInfo.enabledLayerCount = 0;
 	deviceCreateInfo.ppEnabledLayerNames = NULL;
 	deviceCreateInfo.enabledExtensionCount = 0;
 	deviceCreateInfo.ppEnabledExtensionNames = NULL;
-	deviceCreateInfo.pEnabledFeatures = {};
+	deviceCreateInfo.pEnabledFeatures = {0};
 	return deviceCreateInfo;
 }
 
@@ -779,7 +810,7 @@ uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t new
 	else
 	{
 		result = *array;
-		int i = 0;
+		uint32_t i = 0;
 		for(i= 0; i < *currentArraySize; i++)
 		{
 			if(newValue == *array[i])
@@ -855,15 +886,18 @@ void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceCreateInfo = createVkDeviceCreateInfo(vulkanDatas);
 }
 
-void createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 {
-	if(vkCreateDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], &(vulkanDatas->deviceCreateInfo), nullptr, &(vulkanDatas->logicalDevice)) != VK_SUCCESS)
+	if(vkCreateDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], &(vulkanDatas->deviceCreateInfo), NULL, &(vulkanDatas->logicalDevice)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create logical device!");
+		fprintf(stderr, "failed to create logical device!\n");
+		return 11;
 	}
 
 	vkGetDeviceQueue(vulkanDatas->logicalDevice, vulkanDatas->queueFamilyIndices.graphicsFamily, 0, &(vulkanDatas->graphicsQueue));
 	vkGetDeviceQueue(vulkanDatas->logicalDevice, vulkanDatas->queueFamilyIndices.presentationFamily, 0, &(vulkanDatas->presentationQueue));
+
+	return 0;
 }
 
 VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats, uint32_t availableFormatsCount)
@@ -876,7 +910,7 @@ VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats,
 		return result;
 	}
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < availableFormatsCount; i++)
 	{
 		if(VK_FORMAT_B8G8R8A8_UNORM == availableFormats[i].format && VK_COLOR_SPACE_SRGB_NONLINEAR_KHR == availableFormats[i].colorSpace)
@@ -892,7 +926,7 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
 {
 	VkPresentModeKHR bestMode = VK_PRESENT_MODE_FIFO_KHR;
 
-	int i = 0;
+	uint32_t i = 0;
 	for(i = 0; i < availablePresentModessCount; i++)
 	{
 		if(availablePresentModes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
@@ -1003,17 +1037,22 @@ void initSwapchainCreateInfo(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas, glfwDatas);//*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
 }
 
-void createSwapChain(VulkanDatas *vulkanDatas)
+int createSwapChain(VulkanDatas *vulkanDatas)
 {
-	if(vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), nullptr, &(vulkanDatas->swapChain)) != VK_SUCCESS)
+	if(vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create swap chain!");
+		fprintf(stderr, "failed to create swap chain!\n");
+		return 12;
 	}
 	if(VK_SUCCESS != vkuEnumerateSwapchainImagesKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, &(vulkanDatas->swapChainImagesCount), &(vulkanDatas->swapChainImages)))
-		throw std::runtime_error("failed to enumerate swapchain imagess!");
+	{
+		fprintf(stderr, "failed to enumerate swapchain imagess!\n");
+		return 13;
+	}
+	return 0;
 }
 
-void createImageViews(VulkanDatas *vulkanDatas)
+int createImageViews(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainImageViews = (VkImageView*)malloc((vulkanDatas->swapChainImagesCount)*sizeof(VkImageView));
 
@@ -1035,15 +1074,17 @@ void createImageViews(VulkanDatas *vulkanDatas)
 		createInfo.subresourceRange.baseArrayLayer = 0;
 		createInfo.subresourceRange.layerCount = 1;
 
-		if(vkCreateImageView(vulkanDatas->logicalDevice, &createInfo, nullptr, &((vulkanDatas->swapChainImageViews)[i])) != VK_SUCCESS)
+		if(vkCreateImageView(vulkanDatas->logicalDevice, &createInfo, NULL, &((vulkanDatas->swapChainImageViews)[i])) != VK_SUCCESS)
 		{
-			throw std::runtime_error("failed to create image views!");
+			fprintf(stderr, "failed to create image views!\n");
+			return 14;
 		}
 	}
 	vulkanDatas->swapChainImageViewsCount = vulkanDatas->swapChainImagesCount;
+	return 0;
 }
 
-void createRenderPass(VulkanDatas *vulkanDatas)
+int createRenderPass(VulkanDatas *vulkanDatas)
 {
 	VkAttachmentDescription colorAttachment = { };
 	colorAttachment.format = vulkanDatas->swapChainImageFormat;
@@ -1081,10 +1122,12 @@ void createRenderPass(VulkanDatas *vulkanDatas)
 	renderPassInfo.dependencyCount = 1;
 	renderPassInfo.pDependencies = &dependency;
 
-	if(vkCreateRenderPass(vulkanDatas->logicalDevice, &renderPassInfo, nullptr, &(vulkanDatas->renderPass)) != VK_SUCCESS)
+	if(vkCreateRenderPass(vulkanDatas->logicalDevice, &renderPassInfo, NULL, &(vulkanDatas->renderPass)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create render pass!");
+		fprintf(stderr, "failed to create render pass!\n");
+		return 15;
 	}
+	return 0;
 }
 
 static std::vector<char> readFile(const std::string& filename)
@@ -1093,7 +1136,8 @@ static std::vector<char> readFile(const std::string& filename)
 
 	if(!file.is_open())
 	{
-		throw std::runtime_error("failed to open file!");
+		fprintf(stderr, "failed to open file!\n");
+		return 16;
 	}
 
 	size_t fileSize = (size_t) file.tellg();
@@ -1115,15 +1159,16 @@ VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code
 	createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
 
 	VkShaderModule shaderModule;
-	if(vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule) != VK_SUCCESS)
+	if(vkCreateShaderModule(device, &createInfo, NULL, &shaderModule) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create shader module!");
+		fprintf(stderr, "failed to create shader module!\n");
+		return shaderModule; //TOCHANGE
 	}
 
 	return shaderModule;
 }
 
-void createGraphicsPipeline(VulkanDatas *vulkanDatas)
+int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
 	auto vertShaderCode = readFile("assets/shaders/triangle.vert.spv");
 	auto fragShaderCode = readFile("assets/shaders/base.frag.spv");
@@ -1164,8 +1209,7 @@ void createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	viewport.maxDepth = 1.0f;
 
 	VkRect2D scissor = { };
-	scissor.offset =
-	{	0, 0};
+	scissor.offset = {0, 0};
 	scissor.extent = vulkanDatas->swapChainExtent;
 
 	VkPipelineViewportStateCreateInfo viewportState = { };
@@ -1210,9 +1254,10 @@ void createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	pipelineLayoutInfo.setLayoutCount = 0;
 	pipelineLayoutInfo.pushConstantRangeCount = 0;
 
-	if(vkCreatePipelineLayout(vulkanDatas->logicalDevice, &pipelineLayoutInfo, nullptr, &(vulkanDatas->pipelineLayout)) != VK_SUCCESS)
+	if(vkCreatePipelineLayout(vulkanDatas->logicalDevice, &pipelineLayoutInfo, NULL, &(vulkanDatas->pipelineLayout)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create pipeline layout!");
+		fprintf(stderr, "failed to create pipeline layout!\n");
+		return 17;
 	}
 
 	VkGraphicsPipelineCreateInfo pipelineInfo = { };
@@ -1230,16 +1275,20 @@ void createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	pipelineInfo.subpass = 0;
 	pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
 
-	if(vkCreateGraphicsPipelines(vulkanDatas->logicalDevice, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &(vulkanDatas->graphicsPipeline)) != VK_SUCCESS)
+	if(vkCreateGraphicsPipelines(vulkanDatas->logicalDevice, VK_NULL_HANDLE, 1, &pipelineInfo, NULL, &(vulkanDatas->graphicsPipeline)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create graphics pipeline!");
+		fprintf(stderr, "failed to create graphics pipeline!\n");
+		return 18;
 	}
 
-	vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, nullptr);
-	vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, nullptr);
+
+	vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
+	vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
+
+	return 0;
 }
 
-void createFramebuffers(VulkanDatas *vulkanDatas)
+int createFramebuffers(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainFramebuffers=(VkFramebuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkFramebuffer));
 	vulkanDatas->swapChainFramebuffersCount = vulkanDatas->swapChainImageViewsCount;
@@ -1258,14 +1307,16 @@ void createFramebuffers(VulkanDatas *vulkanDatas)
 		framebufferInfo.height = vulkanDatas->swapChainExtent.height;
 		framebufferInfo.layers = 1;
 
-		if(vkCreateFramebuffer(vulkanDatas->logicalDevice, &framebufferInfo, nullptr, &vulkanDatas->swapChainFramebuffers[i]) != VK_SUCCESS)
+		if(vkCreateFramebuffer(vulkanDatas->logicalDevice, &framebufferInfo, NULL, &vulkanDatas->swapChainFramebuffers[i]) != VK_SUCCESS)
 		{
-			throw std::runtime_error("failed to create framebuffer!");
+			fprintf(stderr, "failed to create framebuffer!\n");
+			return 19;
 		}
 	}
+	return 0;
 }
 
-void createCommandPool(VulkanDatas *vulkanDatas)
+int createCommandPool(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
 
@@ -1273,13 +1324,15 @@ void createCommandPool(VulkanDatas *vulkanDatas)
 	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
 	poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily;
 
-	if(vkCreateCommandPool(vulkanDatas->logicalDevice, &poolInfo, nullptr, &(vulkanDatas->commandPool)) != VK_SUCCESS)
+	if(vkCreateCommandPool(vulkanDatas->logicalDevice, &poolInfo, NULL, &(vulkanDatas->commandPool)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create command pool!");
+		fprintf(stderr, "failed to create command pool!\n");
+		return 20;
 	}
+	return 0;
 }
 
-void createCommandBuffers(VulkanDatas *vulkanDatas)
+int createCommandBuffers(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->commandBuffers=(VkCommandBuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkCommandBuffer));
 	vulkanDatas->commandBuffersCount = vulkanDatas->swapChainImageViewsCount;
@@ -1292,7 +1345,8 @@ void createCommandBuffers(VulkanDatas *vulkanDatas)
 
 	if(vkAllocateCommandBuffers(vulkanDatas->logicalDevice, &allocInfo, vulkanDatas->commandBuffers) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to allocate command buffers!");
+		fprintf(stderr, "failed to allocate command buffers!\n");
+		return 21;
 	}
 
 	size_t i = 0;
@@ -1325,21 +1379,25 @@ void createCommandBuffers(VulkanDatas *vulkanDatas)
 
 		if(vkEndCommandBuffer(vulkanDatas->commandBuffers[i]) != VK_SUCCESS)
 		{
-			throw std::runtime_error("failed to record command buffer!");
+			fprintf(stderr, "failed to record command buffer!\n");
+			return 22;
 		}
 	}
+	return 0;
 }
 
-void createSemaphores(VulkanDatas *vulkanDatas)
+int createSemaphores(VulkanDatas *vulkanDatas)
 {
 	VkSemaphoreCreateInfo semaphoreInfo = { };
 	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
-	if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, nullptr, &(vulkanDatas->imageAvailableSemaphore)) != VK_SUCCESS
-	|| vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, nullptr, &(vulkanDatas->renderFinishedSemaphore)) != VK_SUCCESS)
+	if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &(vulkanDatas->imageAvailableSemaphore)) != VK_SUCCESS
+	|| vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &(vulkanDatas->renderFinishedSemaphore)) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to create semaphores!");
+		fprintf(stderr, "failed to create semaphores!\n");
+		return 23;
 	}
+	return 0;
 }
 
 void initVulkanGlfw(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
@@ -1350,19 +1408,14 @@ void initVulkanGlfw(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	createInstance(vulkanDatas);
 	setupDebugCallback(vulkanDatas);
 	createSurface(vulkanDatas, glfwDatas);
-
 	pickPhysicalDevice(vulkanDatas, glfwDatas);
-
 	initDeviceQueueCreateInfoArray(vulkanDatas, glfwDatas);
 	initDeviceCreateInfo(vulkanDatas);
 	createLogicalDeviceWithQueues(vulkanDatas, glfwDatas);
-
 	initSwapchainCreateInfo(vulkanDatas, glfwDatas);
 	createSwapChain(vulkanDatas);
-
 	createImageViews(vulkanDatas);
 	createRenderPass(vulkanDatas);
-
 	createGraphicsPipeline(vulkanDatas);
 	createFramebuffers(vulkanDatas);
 	createCommandPool(vulkanDatas);
@@ -1433,7 +1486,7 @@ void cleanup(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	destroyGlfwDatas(glfwDatas);
 }
 
-void drawFrame(VulkanDatas *vulkanDatas)
+int drawFrame(VulkanDatas *vulkanDatas)
 {
 	uint32_t imageIndex;
 	vkAcquireNextImageKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, UINT64_MAX, vulkanDatas->imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
@@ -1456,7 +1509,8 @@ void drawFrame(VulkanDatas *vulkanDatas)
 
 	if(vkQueueSubmit(vulkanDatas->graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS)
 	{
-		throw std::runtime_error("failed to submit draw command buffer!");
+		fprintf(stderr, "failed to submit draw command buffer!\n");
+		return 24;
 	}
 
 	VkPresentInfoKHR presentInfo = { };
@@ -1474,6 +1528,8 @@ void drawFrame(VulkanDatas *vulkanDatas)
 	vkQueuePresentKHR(vulkanDatas->presentationQueue, &presentInfo);
 
 	vkQueueWaitIdle(vulkanDatas->presentationQueue);
+
+	return 0;
 }
 
 int simpleTriangle()
@@ -1481,7 +1537,12 @@ int simpleTriangle()
 	//GLFWwindow* window = initGlfwWindow();
 
 	GlfwDatas glfwDatas = {};
-	VulkanDatas vulkanDatas = {};
+	VulkanDatas vulkanDatas = { 0 };
+	vulkanDatas.queueFamilyIndices = {-1, -1};
+	vulkanDatas.createInfoExtensions = {0, NULL};
+	vulkanDatas.validationLayers = {0, NULL};
+	vulkanDatas.deviceExtensions = {0, NULL};
+
 	initVulkanGlfw(&vulkanDatas, &glfwDatas);
 
 	while(!glfwWindowShouldClose(glfwDatas.window))
@@ -1494,7 +1555,7 @@ int simpleTriangle()
 	return EXIT_SUCCESS;
 }
 
-extern "C" int brutal_engine()
+int brutal_engine()
 {
 	try
 	{
