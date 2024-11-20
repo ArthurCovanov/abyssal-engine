@@ -2,11 +2,11 @@
 #include <GLFW/glfw3.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
 
 
 
@@ -153,7 +153,7 @@ typedef struct
 	VkSemaphore renderFinishedSemaphore;
 } VulkanDatas;
 
-VkResult vkuGetInstanceLayerProperties(uint32_t *layerPropertiesCount, VkLayerProperties **layerProperties)
+VkResult _vkuGetInstanceLayerProperties(uint32_t *layerPropertiesCount, VkLayerProperties **layerProperties)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkEnumerateInstanceLayerProperties(layerPropertiesCount, NULL);
@@ -176,7 +176,7 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 
 	uint32_t layerPropertiesCount;
 	VkLayerProperties *layerProperties;
-	vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
+	_vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
 
 	int i = 0;
 	uint32_t j = 0;
@@ -372,7 +372,7 @@ void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo
 	//instanceCreateInfo->ppEnabledExtensionNames = extensions;
 
 	instanceCreateInfo->enabledExtensionCount = vulkanDatas->createInfoExtensions.count;
-	instanceCreateInfo->ppEnabledExtensionNames = vulkanDatas->createInfoExtensions.strings;
+	instanceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->createInfoExtensions.strings;
 }
 
 void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
@@ -381,11 +381,11 @@ void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCrea
 		return;
 
 	instanceCreateInfo->enabledLayerCount = vulkanDatas->validationLayers.count;
-	instanceCreateInfo->ppEnabledLayerNames = vulkanDatas->validationLayers.strings;
+	instanceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
 }
 
 // initialize the VkApplicationInfo structure
-VkApplicationInfo initVkApplicationInfo()
+VkApplicationInfo _initVkApplicationInfo()
 {
 	VkApplicationInfo applicationInfo = {};
 	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -401,11 +401,11 @@ VkApplicationInfo initVkApplicationInfo()
 // initialize the VkApplicationInfo structure
 VkApplicationInfo createVkApplicationInfo()
 {
-	return initVkApplicationInfo();
+	return _initVkApplicationInfo();
 }
 
 // initialize the VkInstanceCreateInfo structure
-VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
+VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
 {
 	VkInstanceCreateInfo instanceCreateInfo = {};
 	instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -421,13 +421,13 @@ VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicati
 
 VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
 {
-	VkInstanceCreateInfo vkInstanceCreateInfo = initVkInstanceCreateInfo(&(vulkanDatas->applicationInfo));
+	VkInstanceCreateInfo vkInstanceCreateInfo = _initVkInstanceCreateInfo(&(vulkanDatas->applicationInfo));
 	initVkInstanceCreateInfoExtensions(&vkInstanceCreateInfo, vulkanDatas);
 	initVkInstanceCreateInfoValidationLayers(&vkInstanceCreateInfo, vulkanDatas);
 	return vkInstanceCreateInfo;
 }
 
-VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugReportFlagsEXT flags, VkDebugReportObjectTypeEXT objType, uint64_t obj, size_t location, int32_t code, const char* layerPrefix, const char* msg, void* userData)
+VKAPI_ATTR VkBool32 VKAPI_CALL _debugCallback(VkDebugReportFlagsEXT flags, VkDebugReportObjectTypeEXT objType, uint64_t obj, size_t location, int32_t code, const char* layerPrefix, const char* msg, void* userData)
 {
 	fprintf(stderr, "validation layer: %s\n",  msg);
 	return VK_FALSE;
@@ -439,7 +439,7 @@ VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
 	debugReportCallbackCreateInfo.sType = VK_STRUCTURE_TYPE_DEBUG_REPORT_CALLBACK_CREATE_INFO_EXT;
 	debugReportCallbackCreateInfo.pNext = NULL;
 	debugReportCallbackCreateInfo.flags = VK_DEBUG_REPORT_ERROR_BIT_EXT | VK_DEBUG_REPORT_WARNING_BIT_EXT;
-	debugReportCallbackCreateInfo.pfnCallback = debugCallback;
+	debugReportCallbackCreateInfo.pfnCallback = _debugCallback;
 	debugReportCallbackCreateInfo.pUserData = NULL;
 	return debugReportCallbackCreateInfo;
 }
@@ -449,7 +449,7 @@ VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoEXT()
 	return initVkDebugReportCallbackCreateInfoEXT();
 }
 
-void initVulkanDatas(VulkanDatas *vulkanDatas)
+void _initVulkanDatas(VulkanDatas *vulkanDatas)
 {
 	initStringArray(&(vulkanDatas->createInfoExtensions), &getRequiredCreateInfoExtensions);
 	initStringArray(&(vulkanDatas->validationLayers), &getRequiredValidationLayers);
@@ -462,7 +462,7 @@ void initVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
 }
 
-VkResult CreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCallbackCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugReportCallbackEXT* pCallback)
+VkResult _CreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCallbackCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugReportCallbackEXT* pCallback)
 {
 	PFN_vkCreateDebugReportCallbackEXT func = (PFN_vkCreateDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkCreateDebugReportCallbackEXT");
 	if(func != NULL)
@@ -487,10 +487,10 @@ void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT
 int setupDebugCallback(VulkanDatas* vulkanDatas)
 {
 	if(!enableValidationLayers)
-		return;
+		return 0;
 	vulkanDatas->debugReportCallback = (VkDebugReportCallbackEXT*)malloc(sizeof(VkDebugReportCallbackEXT));
 
-	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
+	if(_CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to set up debug callback!\n");
 		return 6;
@@ -508,7 +508,7 @@ int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 	return 0;
 }
 
-VkResult vkuGetPhysicalDevices(const VkInstance* instance, uint32_t* physicalDevicesCount, VkPhysicalDevice** physicalDevices)
+VkResult _vkuGetPhysicalDevices(const VkInstance* instance, uint32_t* physicalDevicesCount, VkPhysicalDevice** physicalDevices)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkEnumeratePhysicalDevices(*instance, physicalDevicesCount, NULL);
@@ -720,7 +720,7 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas, GlfwDat
 int pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
-	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
+	if(VK_SUCCESS != _vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
 	{
 		fprintf(stderr, "failed to get physical devices!\n");
 		return 8;
@@ -755,7 +755,7 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
 	VkDeviceQueueCreateInfo deviceQueueCreateInfo = {};
 	deviceQueueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 	deviceQueueCreateInfo.pNext = NULL;
-	deviceQueueCreateInfo.flags = {0};
+	deviceQueueCreateInfo.flags;
 	deviceQueueCreateInfo.queueFamilyIndex = queueFamilyIndex;
 	deviceQueueCreateInfo.queueCount = queueCount;
 	deviceQueueCreateInfo.pQueuePriorities = queuePrioritiesArray;
@@ -768,14 +768,14 @@ VkDeviceCreateInfo initVkDeviceCreateInfo()
 	VkDeviceCreateInfo deviceCreateInfo = {0};
 	deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceCreateInfo.pNext = NULL;
-	deviceCreateInfo.flags = {0};
+	deviceCreateInfo.flags;
 	deviceCreateInfo.queueCreateInfoCount = 0;
 	deviceCreateInfo.pQueueCreateInfos = NULL;
 	deviceCreateInfo.enabledLayerCount = 0;
 	deviceCreateInfo.ppEnabledLayerNames = NULL;
 	deviceCreateInfo.enabledExtensionCount = 0;
 	deviceCreateInfo.ppEnabledExtensionNames = NULL;
-	deviceCreateInfo.pEnabledFeatures = {0};
+	deviceCreateInfo.pEnabledFeatures;
 	return deviceCreateInfo;
 }
 
@@ -785,7 +785,7 @@ void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInf
 		return;
 
 	deviceCreateInfo->enabledExtensionCount = vulkanDatas->deviceExtensions.count;
-	deviceCreateInfo->ppEnabledExtensionNames = vulkanDatas->deviceExtensions.strings;
+	deviceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->deviceExtensions.strings;
 }
 
 void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
@@ -794,7 +794,7 @@ void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, V
 		return;
 
 	deviceCreateInfo->enabledLayerCount = vulkanDatas->validationLayers.count;
-	deviceCreateInfo->ppEnabledLayerNames = vulkanDatas->validationLayers.strings;
+	deviceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
 }
 
 uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t newValue)
@@ -942,18 +942,27 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
 	return bestMode;
 }
 
-VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities)
+VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
 {
-	if(capabilities.currentExtent.width != ((uint32_t)~0))
+	if(capabilities->currentExtent.width != ((uint32_t)~0))
 	{
-		return capabilities.currentExtent;
+		return capabilities->currentExtent;
 	}
 	else
 	{
 		VkExtent2D actualExtent = { WIDTH, HEIGHT };
 
-		actualExtent.width = std::max(capabilities.minImageExtent.width, std::min(capabilities.maxImageExtent.width, actualExtent.width));
-		actualExtent.height = std::max(capabilities.minImageExtent.height, std::min(capabilities.maxImageExtent.height, actualExtent.height));
+        actualExtent.width = (capabilities->minImageExtent.width > actualExtent.width) ? 
+            capabilities->minImageExtent.width : 
+            (capabilities->maxImageExtent.width < actualExtent.width) ? 
+                capabilities->maxImageExtent.width : 
+                actualExtent.width;
+
+        actualExtent.height = (capabilities->minImageExtent.height > actualExtent.height) ? 
+            capabilities->minImageExtent.height : 
+            (capabilities->maxImageExtent.height < actualExtent.height) ? 
+                capabilities->maxImageExtent.height : 
+                actualExtent.height;
 
 		return actualExtent;
 	}
@@ -1001,7 +1010,7 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupportDetails.surfaceFormats, swapChainSupportDetails.surfaceFormatsCount);
 	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupportDetails.presentModes, swapChainSupportDetails.presentModesCount);
-	VkExtent2D extent = chooseSwapExtent(swapChainSupportDetails.capabilities);
+	VkExtent2D extent = chooseSwapExtent(&(swapChainSupportDetails.capabilities));
 
 	uint32_t imageCount = swapChainSupportDetails.capabilities.minImageCount + 1;
 	if(swapChainSupportDetails.capabilities.maxImageCount > 0 && imageCount > swapChainSupportDetails.capabilities.maxImageCount)
@@ -1130,33 +1139,42 @@ int createRenderPass(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
-static std::vector<char> readFile(const std::string& filename)
+char* readFile(const char* filename, size_t* fileSize)
 {
-	std::ifstream file(filename, std::ios::ate | std::ios::binary);
+    FILE* file = fopen(filename, "rb");
+    if (!file)
+    {
+        fprintf(stderr, "Failed to open file!\n");
+        return NULL;
+    }
 
-	if(!file.is_open())
-	{
-		fprintf(stderr, "failed to open file!\n");
-		return 16;
-	}
+    // Aller à la fin du fichier pour déterminer sa taille
+    fseek(file, 0, SEEK_END);
+    *fileSize = (size_t) ftell(file);
+    rewind(file); // Retour au début du fichier
 
-	size_t fileSize = (size_t) file.tellg();
-	std::vector<char> buffer(fileSize);
+    // Allouer un tampon pour contenir le fichier
+    char* buffer = (char*)malloc(*fileSize);
+    if (!buffer)
+    {
+        fprintf(stderr, "Failed to allocate memory for file buffer!\n");
+        fclose(file);
+        return NULL;
+    }
 
-	file.seekg(0);
-	file.read(buffer.data(), fileSize);
+    // Lire le fichier dans le tampon
+    fread(buffer, 1, *fileSize, file);
 
-	file.close();
-
-	return buffer;
+    fclose(file);
+    return buffer;
 }
 
-VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code)
+VkShaderModule createShaderModule(VkDevice device, const char* code, size_t fileSize)
 {
 	VkShaderModuleCreateInfo createInfo = { };
 	createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-	createInfo.codeSize = code.size();
-	createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+	createInfo.codeSize = fileSize;
+	createInfo.pCode = (const uint32_t*)code;
 
 	VkShaderModule shaderModule;
 	if(vkCreateShaderModule(device, &createInfo, NULL, &shaderModule) != VK_SUCCESS)
@@ -1170,11 +1188,16 @@ VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code
 
 int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
-	auto vertShaderCode = readFile("assets/shaders/triangle.vert.spv");
-	auto fragShaderCode = readFile("assets/shaders/base.frag.spv");
+    size_t vertShaderFileSize;
+    size_t fragShaderFileSize;
+	char* vertShaderCode = readFile("assets/shaders/triangle.vert.spv", &vertShaderFileSize);
+	char* fragShaderCode = readFile("assets/shaders/base.frag.spv", &fragShaderFileSize);
 
-	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode);
-	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode);
+	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode, vertShaderFileSize);
+	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode, fragShaderFileSize);
+
+	free(vertShaderCode);
+	free(fragShaderCode);
 
 	VkPipelineShaderStageCreateInfo vertShaderStageInfo = { };
 	vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1208,8 +1231,7 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	viewport.minDepth = 0.0f;
 	viewport.maxDepth = 1.0f;
 
-	VkRect2D scissor = { };
-	scissor.offset = {0, 0};
+	VkRect2D scissor = { 0 };
 	scissor.extent = vulkanDatas->swapChainExtent;
 
 	VkPipelineViewportStateCreateInfo viewportState = { };
@@ -1358,14 +1380,14 @@ int createCommandBuffers(VulkanDatas *vulkanDatas)
 
 		vkBeginCommandBuffer(vulkanDatas->commandBuffers[i], &beginInfo);
 
-		VkRenderPassBeginInfo renderPassInfo = { };
+		VkRenderPassBeginInfo renderPassInfo = { 0 };
 		renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 		renderPassInfo.renderPass = vulkanDatas->renderPass;
 		renderPassInfo.framebuffer = vulkanDatas->swapChainFramebuffers[i];
-		renderPassInfo.renderArea.offset = {0, 0};
 		renderPassInfo.renderArea.extent = vulkanDatas->swapChainExtent;
 
-		VkClearValue clearColor = { 0.0f, 0.0f, 0.0f, 1.0f };
+		VkClearValue clearColor =  { 0 };
+		clearColor.color.float32[3] = 1.0f; // Alpha
 		renderPassInfo.clearValueCount = 1;
 		renderPassInfo.pClearValues = &clearColor;
 
@@ -1403,7 +1425,7 @@ int createSemaphores(VulkanDatas *vulkanDatas)
 void initVulkanGlfw(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 {
 	initGlfw(glfwDatas);
-	initVulkanDatas(vulkanDatas);
+	_initVulkanDatas(vulkanDatas);
 
 	createInstance(vulkanDatas);
 	setupDebugCallback(vulkanDatas);
@@ -1536,12 +1558,16 @@ int simpleTriangle()
 {
 	//GLFWwindow* window = initGlfwWindow();
 
-	GlfwDatas glfwDatas = {};
+	GlfwDatas glfwDatas = {0};
 	VulkanDatas vulkanDatas = { 0 };
-	vulkanDatas.queueFamilyIndices = {-1, -1};
-	vulkanDatas.createInfoExtensions = {0, NULL};
-	vulkanDatas.validationLayers = {0, NULL};
-	vulkanDatas.deviceExtensions = {0, NULL};
+	vulkanDatas.queueFamilyIndices.graphicsFamily = -1;
+	vulkanDatas.queueFamilyIndices.presentationFamily = -1;
+	vulkanDatas.createInfoExtensions.count = 0;
+	vulkanDatas.createInfoExtensions.strings = NULL;
+	vulkanDatas.validationLayers.count = 0;
+	vulkanDatas.validationLayers.strings = NULL;
+	vulkanDatas.deviceExtensions.count = 0;
+	vulkanDatas.deviceExtensions.strings = NULL;
 
 	initVulkanGlfw(&vulkanDatas, &glfwDatas);
 
@@ -1557,15 +1583,5 @@ int simpleTriangle()
 
 int brutal_engine()
 {
-	try
-	{
-		return simpleTriangle();
-	}
-	catch(const std::runtime_error& e)
-	{
-		fprintf(stderr, "%s\n", e.what());
-		return EXIT_FAILURE;
-	}
-
-	return EXIT_SUCCESS;
+	return simpleTriangle();
 }
