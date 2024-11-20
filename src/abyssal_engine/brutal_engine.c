@@ -8,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-
+#include "vulkan_utils.h"
 
 
 
@@ -153,22 +153,6 @@ typedef struct
 	VkSemaphore renderFinishedSemaphore;
 } VulkanDatas;
 
-VkResult _vkuGetInstanceLayerProperties(uint32_t *layerPropertiesCount, VkLayerProperties **layerProperties)
-{
-	VkResult result; //<- Will contains results of Vulkan functions
-	result = vkEnumerateInstanceLayerProperties(layerPropertiesCount, NULL);
-	if(result != VK_SUCCESS)
-		return result;
-	if(*layerPropertiesCount > 0)
-	{
-		*layerProperties = (VkLayerProperties*) malloc((*layerPropertiesCount) * sizeof(VkLayerProperties));
-		result = vkEnumerateInstanceLayerProperties(layerPropertiesCount, *layerProperties);
-		if(result != VK_SUCCESS)
-			free(*layerProperties);
-	}
-	return result;
-}
-
 bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 {
 	uint32_t layerCount;
@@ -176,7 +160,7 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 
 	uint32_t layerPropertiesCount;
 	VkLayerProperties *layerProperties;
-	_vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
+	vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
 
 	int i = 0;
 	uint32_t j = 0;
@@ -427,19 +411,13 @@ VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
 	return vkInstanceCreateInfo;
 }
 
-VKAPI_ATTR VkBool32 VKAPI_CALL _debugCallback(VkDebugReportFlagsEXT flags, VkDebugReportObjectTypeEXT objType, uint64_t obj, size_t location, int32_t code, const char* layerPrefix, const char* msg, void* userData)
-{
-	fprintf(stderr, "validation layer: %s\n",  msg);
-	return VK_FALSE;
-}
-
 VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
 {
 	VkDebugReportCallbackCreateInfoEXT debugReportCallbackCreateInfo = {};
 	debugReportCallbackCreateInfo.sType = VK_STRUCTURE_TYPE_DEBUG_REPORT_CALLBACK_CREATE_INFO_EXT;
 	debugReportCallbackCreateInfo.pNext = NULL;
 	debugReportCallbackCreateInfo.flags = VK_DEBUG_REPORT_ERROR_BIT_EXT | VK_DEBUG_REPORT_WARNING_BIT_EXT;
-	debugReportCallbackCreateInfo.pfnCallback = _debugCallback;
+	debugReportCallbackCreateInfo.pfnCallback = debugCallback;
 	debugReportCallbackCreateInfo.pUserData = NULL;
 	return debugReportCallbackCreateInfo;
 }
@@ -462,19 +440,7 @@ void _initVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
 }
 
-VkResult _CreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCallbackCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugReportCallbackEXT* pCallback)
-{
-	PFN_vkCreateDebugReportCallbackEXT func = (PFN_vkCreateDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkCreateDebugReportCallbackEXT");
-	if(func != NULL)
-	{
-		return func(instance, pCreateInfo, pAllocator, pCallback);
-	}
-	else
-	{
-		return VK_ERROR_EXTENSION_NOT_PRESENT;
-	}
-}
-
+// TODO : Move to vulkan_utils
 void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator)
 {
 	PFN_vkDestroyDebugReportCallbackEXT func = (PFN_vkDestroyDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkDestroyDebugReportCallbackEXT");
@@ -490,7 +456,7 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
 		return 0;
 	vulkanDatas->debugReportCallback = (VkDebugReportCallbackEXT*)malloc(sizeof(VkDebugReportCallbackEXT));
 
-	if(_CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
+	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to set up debug callback!\n");
 		return 6;
@@ -506,20 +472,6 @@ int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 		return 7;
 	}
 	return 0;
-}
-
-VkResult _vkuGetPhysicalDevices(const VkInstance* instance, uint32_t* physicalDevicesCount, VkPhysicalDevice** physicalDevices)
-{
-	VkResult result; //<- Will contains results of Vulkan functions
-	result = vkEnumeratePhysicalDevices(*instance, physicalDevicesCount, NULL);
-	if(result != VK_SUCCESS)
-		return result;
-
-	*physicalDevices = (VkPhysicalDevice*) malloc((*physicalDevicesCount) * sizeof(VkPhysicalDevice));
-	result = vkEnumeratePhysicalDevices(*instance, physicalDevicesCount, *physicalDevices);
-	if(result != VK_SUCCESS)
-		free(*physicalDevices);
-	return result;
 }
 
 bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
@@ -720,7 +672,7 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas, GlfwDat
 int pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
-	if(VK_SUCCESS != _vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
+	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
 	{
 		fprintf(stderr, "failed to get physical devices!\n");
 		return 8;

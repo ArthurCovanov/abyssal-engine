@@ -38,12 +38,14 @@ extern "C"
 
 #include "vulkan_utils/vulkan_utils_allocator.h"
 #include "vulkan_utils/vulkan_utils_descriptions.h"
+#include "vulkan_utils/vulkan_utils_descriptions_into_string.h"
 #include "vulkan_utils/vulkan_utils_getters.h"
 #include "vulkan_utils/vulkan_utils_significations.h"
 #include "vulkan_utils/vulkan_utils_physical_devices_utils.h"
 
 #define VULKAN_UTILS_MAKE_VERSION(major, minor, patch) (((major) << 22) | ((minor) << 12) | (patch))
 
+VkResult CreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCallbackCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugReportCallbackEXT* pCallback);
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugReportFlagsEXT flags, VkDebugReportObjectTypeEXT objType, uint64_t obj, size_t location, int32_t code, const char* layerPrefix, const char* msg, void* userData);
 void vkuVersion();
 
