@@ -5,7 +5,7 @@
 #include "brutal_launcher/center_window.h"
 
 #include <pthread.h>
-#include "abyssal_engine.h"
+#include "abyssal_engine/abyssal_engine.h"
 
 G_DEFINE_TYPE(BrutalLauncherAppWindow, brutal_launcher_app_window, GTK_TYPE_APPLICATION_WINDOW);
 

@@ -2,7 +2,7 @@ LAUNCHER_SDIR	= src/brutal_launcher
 LAUNCHER_ODIR	= obj/brutal_launcher
 
 
-LAUNCHER_OBJS	= center_window.o brutal_launcher_app.o brutal_launcher_app_window.o brutal_launcher_configuration_window.o brutal_launcher_about_window.o brutal_launcher_resource.o locales
+LAUNCHER_OBJS	= center_window.o brutal_launcher_app.o brutal_launcher_app_window.o brutal_launcher_configuration_window.o brutal_launcher_about_window.o brutal_launcher_resource.o
 
 
 brutal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/brutal_launcher_app.gresource.xml

@@ -16,9 +16,12 @@
 
 #include "main.h"
 #include "config.h"
+
+#include "abyssal_engine/abyssal_engine.h"
+
 #include "vulkan_utils.h"
 #include "brutal_launcher.h"
-#include "brutal_engine.hpp"
+#include "brutal_engine.h"
 
 #ifdef _WIN32
 // Fonction pour charger une police sous Windows
@@ -290,6 +293,24 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 #define _(String) gettext(String)
 int main(int argc, char** argv)
 {
+	AbyssalDatas datas;
+	AbyssalEngine engine = abyssalEngineCreation(&datas);
+	engine.initialize(&datas);
+	engine.run(NULL);
+	engine.clean(NULL);
+
+
+	engine.audio.run(NULL);
+	engine.audio.shutdown(NULL);
+	engine.audio.clean(NULL);
+
+
+	engine.graphic.run(NULL);
+	engine.graphic.shutdown(NULL);
+	engine.graphic.clean(NULL);
+	
+	
+
 	int result=0;
 	
 	// Charger une police locale sous Windows

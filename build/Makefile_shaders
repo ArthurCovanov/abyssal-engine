@@ -1,0 +1,13 @@
+SHADERS_SRC = src/shaders
+SHADERS_DIR = assets/shaders
+SHADERS		= base.frag triangle.vert
+
+shaders:
+	for shader in ${SHADERS} ; do \
+		glslangValidator -V $(SHADERS_SRC)/$$shader -o $(SHADERS_DIR)/$$shader.spv ; \
+		echo "glslangValidator -V $(SHADERS_SRC)/$$shader -o $(SHADERS_DIR)/$$shader.spv DONE" ; \
+	done
+
+clean_shaders:
+	rm -rf $(SHADERS_DIR)
+	mkdir -p $(SHADERS_DIR)

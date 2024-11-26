@@ -2,14 +2,21 @@ ENGINE_SDIR	= src/abyssal_engine
 ENGINE_ODIR	= obj/abyssal_engine
 
 
-ENGINE_OBJS	= brutal_engine.o abyssal_audio.o
+ENGINE_OBJS	= abyssal_engine.o abyssal_audio_engine.o abyssal_graphic_engine.o brutal_engine.o
 
-
-abyssal_audio.o: $(ENGINE_SDIR)/abyssal_audio.c
+abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-brutal_engine.o: $(ENGINE_SDIR)/brutal_engine.c
+abyssal_audio_engine.o: $(ENGINE_SDIR)/audio_engine/abyssal_audio_engine.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+abyssal_graphic_engine.o: $(ENGINE_SDIR)/graphic_engine/abyssal_graphic_engine.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 

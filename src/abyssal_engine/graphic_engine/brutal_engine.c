@@ -904,17 +904,17 @@ VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
 	{
 		VkExtent2D actualExtent = { WIDTH, HEIGHT };
 
-        actualExtent.width = (capabilities->minImageExtent.width > actualExtent.width) ? 
-            capabilities->minImageExtent.width : 
-            (capabilities->maxImageExtent.width < actualExtent.width) ? 
-                capabilities->maxImageExtent.width : 
-                actualExtent.width;
+		actualExtent.width = (capabilities->minImageExtent.width > actualExtent.width) ? 
+			capabilities->minImageExtent.width : 
+			(capabilities->maxImageExtent.width < actualExtent.width) ? 
+				capabilities->maxImageExtent.width : 
+				actualExtent.width;
 
-        actualExtent.height = (capabilities->minImageExtent.height > actualExtent.height) ? 
-            capabilities->minImageExtent.height : 
-            (capabilities->maxImageExtent.height < actualExtent.height) ? 
-                capabilities->maxImageExtent.height : 
-                actualExtent.height;
+		actualExtent.height = (capabilities->minImageExtent.height > actualExtent.height) ? 
+			capabilities->minImageExtent.height : 
+			(capabilities->maxImageExtent.height < actualExtent.height) ? 
+				capabilities->maxImageExtent.height : 
+				actualExtent.height;
 
 		return actualExtent;
 	}
@@ -1091,42 +1091,41 @@ int createRenderPass(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
-char* readFile(const char* filename, size_t* fileSize)
+// Fonction pour charger un fichier binaire SPIR-V
+uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
 {
-    FILE* file = fopen(filename, "rb");
-    if (!file)
-    {
-        fprintf(stderr, "Failed to open file!\n");
-        return NULL;
-    }
+	FILE* file = fopen(filename, "rb");
+	if (!file)
+	{
+		fprintf(stderr, "Failed to open file: %s\n", filename);
+		return NULL;
+	}
 
-    // Aller à la fin du fichier pour déterminer sa taille
-    fseek(file, 0, SEEK_END);
-    *fileSize = (size_t) ftell(file);
-    rewind(file); // Retour au début du fichier
+	// Obtenir la taille du fichier
+	fseek(file, 0, SEEK_END);
+	*fileSize = ftell(file);
+	rewind(file);
 
-    // Allouer un tampon pour contenir le fichier
-    char* buffer = (char*)malloc(*fileSize);
-    if (!buffer)
-    {
-        fprintf(stderr, "Failed to allocate memory for file buffer!\n");
-        fclose(file);
-        return NULL;
-    }
+	// Lire le contenu du fichier
+	uint32_t* buffer = (uint32_t*)malloc(*fileSize);
+	if (!buffer)
+	{
+		fprintf(stderr, "Failed to allocate memory for SPIR-V file.\n");
+		fclose(file);
+		return NULL;
+	}
+	fread(buffer, 1, *fileSize, file);
+	fclose(file);
 
-    // Lire le fichier dans le tampon
-    fread(buffer, 1, *fileSize, file);
-
-    fclose(file);
-    return buffer;
+	return buffer;
 }
 
-VkShaderModule createShaderModule(VkDevice device, const char* code, size_t fileSize)
+VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
 {
 	VkShaderModuleCreateInfo createInfo = { };
 	createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 	createInfo.codeSize = fileSize;
-	createInfo.pCode = (const uint32_t*)code;
+	createInfo.pCode = code;
 
 	VkShaderModule shaderModule;
 	if(vkCreateShaderModule(device, &createInfo, NULL, &shaderModule) != VK_SUCCESS)
@@ -1140,10 +1139,10 @@ VkShaderModule createShaderModule(VkDevice device, const char* code, size_t file
 
 int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
-    size_t vertShaderFileSize;
-    size_t fragShaderFileSize;
-	char* vertShaderCode = readFile("assets/shaders/triangle.vert.spv", &vertShaderFileSize);
-	char* fragShaderCode = readFile("assets/shaders/base.frag.spv", &fragShaderFileSize);
+	size_t vertShaderFileSize;
+	size_t fragShaderFileSize;
+	uint32_t* vertShaderCode = readSPIRVFile("assets/shaders/triangle.vert.spv", &vertShaderFileSize);
+	uint32_t* fragShaderCode = readSPIRVFile("assets/shaders/base.frag.spv", &fragShaderFileSize);
 
 	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode, vertShaderFileSize);
 	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode, fragShaderFileSize);

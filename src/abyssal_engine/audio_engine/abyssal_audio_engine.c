@@ -6,6 +6,8 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
+#include "abyssal_engine/audio_engine/abyssal_audio_engine.h"
+
 int load_ogg(const char *filename, ALuint *buffer)
 {
 	FILE *file = fopen(filename, "rb");
@@ -125,4 +127,35 @@ int playSword()
 	alcCloseDevice(device);
 
 	return 0;
+}
+
+void abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
+{
+	printf("Initialize AbyssalAudioEngine\n");
+}
+
+void abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
+{
+	printf("Run AbyssalAudioEngine\n");
+}
+
+void abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
+{
+	printf("Shutdown AbyssalAudioEngine\n");
+}
+
+void abyssalAudioEngineClean(AbyssalAudioDatas* datas)
+{
+	printf("Clean AbyssalAudioEngine\n");
+}
+
+AbyssalAudioEngine abyssalAudioEngineCreation()
+{
+	AbyssalAudioEngine audioEngine;
+	audioEngine.initialize = abyssalAudioEngineInitialize;
+	audioEngine.run = abyssalAudioEngineeRun;
+	audioEngine.shutdown = abyssalAudioEngineShutdown;
+	audioEngine.clean = abyssalAudioEngineClean;
+	audioEngine.play_sound = playSword;
+	return audioEngine;
 }

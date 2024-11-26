@@ -1,6 +1,5 @@
 #include <gtk/gtk.h>
 #include "brutal_launcher/brutal_launcher_about_window.h"
-#include "brutal_engine.hpp"
 
 G_DEFINE_TYPE(BrutalLauncherAboutWindow, brutal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
 

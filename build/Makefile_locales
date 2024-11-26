@@ -1,11 +1,12 @@
+LOCALES_SRC = src/locales
 LOCALES_DIR = assets/locales
 LOCALES		= de_DE en_US fr_FR sp_SP ru_RU
 
 locales:
 	for locale in ${LOCALES} ; do \
 		mkdir -p $(LOCALES_DIR)/$$locale/LC_MESSAGES/ ; \
-		msgfmt -c src/locales/$$locale.po -o $(LOCALES_DIR)/$$locale/LC_MESSAGES/messages.mo ; \
-		echo "$$locale locale done" ; \
+		msgfmt -c $(LOCALES_SRC)/$$locale.po -o $(LOCALES_DIR)/$$locale/LC_MESSAGES/messages.mo ; \
+		echo "msgfmt -c $(LOCALES_SRC)/$$locale.po -o $(LOCALES_DIR)/$$locale/LC_MESSAGES/messages.mo DONE" ; \
 	done
 
 clean_locales:
