@@ -2,7 +2,11 @@ ENGINE_SDIR	= src/abyssal_engine
 ENGINE_ODIR	= obj/abyssal_engine
 
 
-ENGINE_OBJS	= abyssal_engine.o abyssal_audio_engine.o abyssal_graphic_engine.o brutal_engine.o
+ENGINE_OBJS	= abyssal_engine.o abyssal_audio_engine.o abyssal_graphic_engine.o brutal_engine.o return_codes.o
+
+return_codes.o: $(ENGINE_SDIR)/return_codes.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)

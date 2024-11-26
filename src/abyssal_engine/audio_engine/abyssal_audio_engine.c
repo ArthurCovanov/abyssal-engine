@@ -129,33 +129,53 @@ int playSword()
 	return 0;
 }
 
-void abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
+AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
 {
+	//AbyssalReturnInfo returnInfo;
+
 	printf("Initialize AbyssalAudioEngine\n");
+
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-void abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
+AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
 {
+	//AbyssalReturnInfo returnInfo;
+
 	printf("Run AbyssalAudioEngine\n");
+
+	return CREATE_RETURN_INFO(RETURN_ERROR);
 }
 
-void abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
+AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
 {
+	//AbyssalReturnInfo returnInfo;
+
 	printf("Shutdown AbyssalAudioEngine\n");
+
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-void abyssalAudioEngineClean(AbyssalAudioDatas* datas)
+AbyssalReturnInfo abyssalAudioEngineClean(AbyssalAudioDatas* datas)
 {
+	//AbyssalReturnInfo returnInfo;
+
 	printf("Clean AbyssalAudioEngine\n");
+
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-AbyssalAudioEngine abyssalAudioEngineCreation()
+AbyssalAudioEngine abyssalAudioEngineCreation(AbyssalAudioDatas* datas)
 {
 	AbyssalAudioEngine audioEngine;
+
 	audioEngine.initialize = abyssalAudioEngineInitialize;
 	audioEngine.run = abyssalAudioEngineeRun;
 	audioEngine.shutdown = abyssalAudioEngineShutdown;
 	audioEngine.clean = abyssalAudioEngineClean;
 	audioEngine.play_sound = playSword;
+
+	datas->audioEngine = audioEngine;
+
 	return audioEngine;
 }

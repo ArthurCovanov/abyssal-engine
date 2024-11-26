@@ -293,23 +293,28 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 #define _(String) gettext(String)
 int main(int argc, char** argv)
 {
+	AbyssalReturnInfo returnInfo;
+
 	AbyssalDatas datas;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
-	engine.initialize(&datas);
-	engine.run(NULL);
-	engine.clean(NULL);
-
-
-	engine.audio.run(NULL);
-	engine.audio.shutdown(NULL);
-	engine.audio.clean(NULL);
-
-
-	engine.graphic.run(NULL);
-	engine.graphic.shutdown(NULL);
-	engine.graphic.clean(NULL);
 	
+	returnInfo = engine.initialize(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
 	
+	returnInfo = engine.run(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
+	
+	returnInfo = engine.clean(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
 
 	int result=0;
 	

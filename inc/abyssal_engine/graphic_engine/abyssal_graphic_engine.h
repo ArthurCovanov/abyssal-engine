@@ -1,24 +1,31 @@
 #ifndef _INC_ABYSSAL_GRAPHIC_ENGINE_H_
 #define _INC_ABYSSAL_GRAPHIC_ENGINE_H_
 
+#include "abyssal_engine/return_codes.h"
+
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-typedef struct
-{
-} AbyssalGraphicDatas;
+typedef struct AbyssalGraphicDatas AbyssalGraphicDatas;
 
-typedef struct
+typedef AbyssalReturnInfo (*GraphicEngineFunction)(AbyssalGraphicDatas* datas);
+
+typedef struct AbyssalGraphicEngine
 {
-    void (*initialize)(AbyssalGraphicDatas* datas);
-    void (*run)(AbyssalGraphicDatas* datas);
-    void (*shutdown)(AbyssalGraphicDatas* datas);
-    void (*clean)(AbyssalGraphicDatas* datas);
+	GraphicEngineFunction initialize;
+	GraphicEngineFunction run;
+	GraphicEngineFunction shutdown;
+	GraphicEngineFunction clean;
 } AbyssalGraphicEngine;
 
-AbyssalGraphicEngine abyssalGraphicEngineCreation();
+typedef struct AbyssalGraphicDatas
+{
+	AbyssalGraphicEngine graphicEngine;
+} AbyssalGraphicDatas;
+
+AbyssalGraphicEngine abyssalGraphicEngineCreation(AbyssalGraphicDatas *datas);
 
 #ifdef __cplusplus
 }

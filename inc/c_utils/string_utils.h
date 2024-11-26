@@ -33,6 +33,7 @@ extern "C"
 // - at most one function with a particular name can have "C" linkage (regardless of namespace)
 // - See Richard's comment: 'static' inside 'extern "C"' is valid; an entity so declared has internal linkage, and so does not have a language linkage
 // - Linkage from C++ to objects defined in other languages and to objects defined in C++ from other languages is implementation-defined and language-dependent. Only where the object layout strategies of two language implementations are similar enough can such linkage be achieved*/
+#include <stddef.h>
 
 	//int __cdecl stprintf(char ** __restrict__ _Dest,const char * __restrict__ _Format,...) __MINGW_ATTRIB_DEPRECATED_SEC_WARN;
 	int stprintf(char ** __restrict__ _Dest, const char * __restrict__ _Format, ...);
