@@ -8,7 +8,7 @@
 
 #define CORE_RETURNS \
 	RETURN(RETURN_SUCCESS, 0, "Success") \
-	RETURN(RETURN_ERROR, 1,   "Generic error")
+	RETURN(RETURN_ERROR,   1, "Generic error")
 
 #define CORE_EXCEPTIONS \
 	EXCEPTION(NULL_POINTER_EXCEPTION,      "Null pointer passed as an argument") \
