@@ -33,7 +33,6 @@ typedef struct
 {
 	AbyssalReturnCode code;
 	char* message;
-	//const char* context; // Nom de la fonction ou fichier
 	char* file;
 	int line;
 } AbyssalReturnInfo;
