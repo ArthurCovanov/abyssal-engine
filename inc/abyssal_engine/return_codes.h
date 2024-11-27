@@ -3,29 +3,29 @@
 
 #include <stdio.h>
 
-#define RETURN_CORE \
-	RETURN(RETURN_SUCCESS, 0) \
-	RETURN(RETURN_ERROR, 1)
+#include "abyssal_engine/audio_engine/audio_exceptions.h"
+#include "abyssal_engine/graphic_engine/graphic_exceptions.h"
 
-#define EXCEPTIONS_CORE \
-	EXCEPTION(NULL_POINTER_EXCEPTION) \
-	EXCEPTION(MEMORY_ALLOCATION_EXCEPTION) \
-	EXCEPTION(INVALID_PARAMETER_EXCEPTION) \
-	EXCEPTION(FILE_NOT_FOUND_EXCEPTION) \
-	EXCEPTION(EMPTY_DATAS_EXCEPTION)
+#define CORE_RETURNS \
+	RETURN(RETURN_SUCCESS, 0, "Success") \
+	RETURN(RETURN_ERROR, 1,   "Generic error")
 
-#define EXCEPTIONS_GRAPHICS \
-	EXCEPTION(GRAPHICS_INIT_EXCEPTION) \
-	EXCEPTION(GRAPHICS_RENDER_EXCEPTION)
+#define CORE_EXCEPTIONS \
+	EXCEPTION(NULL_POINTER_EXCEPTION,      "Null pointer passed as an argument") \
+	EXCEPTION(MEMORY_ALLOCATION_EXCEPTION, "Memory allocation failed") \
+	EXCEPTION(INVALID_PARAMETER_EXCEPTION, "Invalid parameter") \
+	EXCEPTION(FILE_NOT_FOUND_EXCEPTION,    "File not found") \
+	EXCEPTION(EMPTY_DATAS_EXCEPTION,       "Empty datas error")
 
 typedef enum
 {
-	#define RETURN(name, value) name = value,
-	RETURN_CORE
+	#define RETURN(name, value, description) name = value,
+		CORE_RETURNS
 	#undef RETURN
-	#define EXCEPTION(name) name,
-	EXCEPTIONS_CORE
-	EXCEPTIONS_GRAPHICS
+	#define EXCEPTION(name, description) name,
+		CORE_EXCEPTIONS
+		AUDIO_EXCEPTIONS
+		GRAPHICS_EXCEPTIONS
 	#undef EXCEPTION
 } AbyssalReturnCode;
 
@@ -41,7 +41,7 @@ typedef struct
 // Fonctions pour obtenir une description textuelle d'un code d'erreur
 const char* abyssalReturnCodeToString(const AbyssalReturnCode code);
 
-AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, /*const char* context, */char* file, int line);
+AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, char* file, int line);
 #define CREATE_RETURN_INFO(code) \
 	abyssalReturnInfo((code), __FILE__, __LINE__)
 
@@ -51,11 +51,5 @@ AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, /*const char* contex
 		(ReturnInfo).file, \
 		(ReturnInfo).line, \
 		(ReturnInfo).message)
-
-/*#define CREATE_RETURN_INFO(code, context) \
-	abyssalReturnInfo((code), (context), __FILE__, __LINE__)*/
-// Usage :
-// AbyssalReturnInfo info = abyssalReturnInfo(NULL_POINTER_ERROR, "graphic_engine_init");
-// printf("Error [%i]: %s (in %s[%i])\n", error.code, error.message, error.file, error.line);
 
 #endif // RETURN_CODES_H

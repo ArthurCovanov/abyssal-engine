@@ -1,0 +1,8 @@
+#ifndef GRAPHICS_EXCEPTIONS_H
+#define GRAPHICS_EXCEPTIONS_H
+
+#define GRAPHICS_EXCEPTIONS \
+	EXCEPTION(GRAPHICS_INIT_EXCEPTION,   "Failed to init the graphic engine") \
+	EXCEPTION(GRAPHICS_RENDER_EXCEPTION, "Failed to render surface")
+
+#endif // GRAPHICS_EXCEPTIONS_H
