@@ -2,6 +2,9 @@
 .DS_Store  # macOS
 Thumbs.db  # Windows
 
+#IDE file
+*.geany
+
 # Objects files
 **/*.o
 
@@ -19,3 +22,4 @@ bin/
 
 # Assets
 assets/audio/music/*
+assets/shaders/*
