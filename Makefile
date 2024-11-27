@@ -69,7 +69,6 @@ $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
 	$(GPP) -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
 
-
 install:	$(TARGET)
 
 clean: clean_tests clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_locales clean_shaders
