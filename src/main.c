@@ -297,19 +297,19 @@ int main(int argc, char** argv)
 
 	AbyssalDatas datas;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
-	
+
 	returnInfo = engine.initialize(&datas);
 	if(RETURN_SUCCESS != returnInfo.code)
 	{
 		PRINT_EXCEPTION(returnInfo);
 	}
-	
+
 	returnInfo = engine.run(&datas);
 	if(RETURN_SUCCESS != returnInfo.code)
 	{
 		PRINT_EXCEPTION(returnInfo);
 	}
-	
+
 	returnInfo = engine.clean(&datas);
 	if(RETURN_SUCCESS != returnInfo.code)
 	{
@@ -317,7 +317,7 @@ int main(int argc, char** argv)
 	}
 
 	int result=0;
-	
+
 	// Charger une police locale sous Windows
 	int font_loaded = 0;
 
@@ -330,13 +330,13 @@ int main(int argc, char** argv)
 		main_datas.restart=0;
 		init_config(main_datas.config_ini, &main_datas);
 
-		//font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
+/*		//font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
 		font_loaded = load_fonts_from_directory("assets/fonts");
 		if(0 < font_loaded)
 			g_print("Fonts loaded successfully.\n");
 		else
 			g_warning("No fonts were loaded.\n");
-
+*/
 		// Afficher les valeurs lues
 		//printf("START MAIN\n", config.version);
 		/*printf("Version: %s\n", config.version);

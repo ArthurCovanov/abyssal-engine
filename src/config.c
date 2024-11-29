@@ -38,13 +38,13 @@ int handler(void* user, const char* section, const char* name, const char* value
 		size_t length = (strlen(value) + 1);
 		char* copied_value = (char*)malloc(length * sizeof(char));
 		strcpy(copied_value, value);
-		copied_value[length] = '\0';
+		copied_value[length-1] = '\0';
 		char* token = strtok(copied_value, ", ");
 		if(NULL == token)
 			return 0;
 		size_t i = 1;
 		config->langs = (char**)malloc(i * sizeof(char*));
-		while (token != NULL)
+		while(token != NULL)
 		{
 			config->langs = (char**)realloc(config->langs, i * sizeof(char*));
 			length = strlen(token);
@@ -56,7 +56,6 @@ int handler(void* user, const char* section, const char* name, const char* value
 		}
 		config->langs = (char**)realloc(config->langs, i * sizeof(char*));
 		config->langs[i-1] = NULL;
-		
 		free(copied_value);
 	}
 	else

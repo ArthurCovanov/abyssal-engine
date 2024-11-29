@@ -1,8 +1,9 @@
-#ifndef RETURN_CODES_H
-#define RETURN_CODES_H
+#ifndef _RETURN_CODES_H_
+#define _RETURN_CODES_H_
 
 #include <stdio.h>
 
+#include "abyssal_engine/layers/layers_exceptions.h"
 #include "abyssal_engine/audio_engine/audio_exceptions.h"
 #include "abyssal_engine/graphic_engine/graphic_exceptions.h"
 
@@ -24,6 +25,7 @@ typedef enum
 	#undef RETURN
 	#define EXCEPTION(name, description) name,
 		CORE_EXCEPTIONS
+		LAYERS_EXCEPTIONS
 		AUDIO_EXCEPTIONS
 		GRAPHICS_EXCEPTIONS
 	#undef EXCEPTION
@@ -51,4 +53,4 @@ AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, char* file, int line
 		(ReturnInfo).line, \
 		(ReturnInfo).message)
 
-#endif // RETURN_CODES_H
+#endif // _RETURN_CODES_H_

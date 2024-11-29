@@ -9,10 +9,10 @@ AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 	printf("Initialize AbyssalEngine\n");
     AbyssalEngine engine=datas->engine;
 
-	returnInfo = engine.audio.initialize(NULL);
+	returnInfo = engine.audioEngine.initialize(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphic.initialize(NULL);
+	returnInfo = engine.graphicEngine.initialize(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -25,10 +25,10 @@ AbyssalReturnInfo abyssalEngineRun(AbyssalDatas* datas)
 	printf("Run AbyssalEngine\n");
     AbyssalEngine engine=datas->engine;
 
-	returnInfo = engine.audio.run(NULL);
+	returnInfo = engine.audioEngine.run(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphic.run(NULL);
+	returnInfo = engine.graphicEngine.run(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -41,10 +41,10 @@ AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 	printf("Clean AbyssalEngine\n");
     AbyssalEngine engine=datas->engine;
 
-	returnInfo = engine.audio.clean(NULL);
+	returnInfo = engine.audioEngine.clean(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphic.clean(NULL);
+	returnInfo = engine.graphicEngine.clean(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -54,8 +54,8 @@ AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas)
 {
     AbyssalEngine engine;
 
-    engine.audio = abyssalAudioEngineCreation(&(datas->audioDatas));
-    engine.graphic = abyssalGraphicEngineCreation(&(datas->graphicDatas));
+    engine.audioEngine = abyssalAudioEngineCreation(&(datas->audioDatas));
+    engine.graphicEngine = abyssalGraphicEngineCreation(&(datas->graphicDatas));
 
     engine.initialize = abyssalEngineInitialize;
     engine.run = abyssalEngineRun;

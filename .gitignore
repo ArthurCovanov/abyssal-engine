@@ -4,6 +4,8 @@ Thumbs.db  # Windows
 
 #IDE file
 *.geany
+*.geanyprj
+*.tags
 
 # Objects files
 **/*.o
