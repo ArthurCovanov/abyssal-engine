@@ -91,7 +91,7 @@ int load_fonts_from_directory(const char *dir_path)
 	return font_added;*/
 }
 #elif defined(__linux__)
-void list_fonts(FcFontSet *font_set)
+void list_fonts(FcFontSet* font_set)
 {
 	if (font_set == NULL)
 	{
@@ -112,7 +112,7 @@ void list_fonts(FcFontSet *font_set)
 	}
 }
 
-int load_custom_font(const char *font_path, const char *font_name)
+int load_custom_font(const char* font_path, const char* font_name)
 {
 	FcInitReinitialize();
 	// Initialiser Fontconfig et charger la configuration
@@ -154,7 +154,7 @@ int load_custom_font(const char *font_path, const char *font_name)
 	return font_found;
 }
 
-int load_fonts_from_directory(const char *dir_path)
+int load_fonts_from_directory(const char* dir_path)
 {
 	FcInitReinitialize();
 	DIR *dir = opendir(dir_path);
