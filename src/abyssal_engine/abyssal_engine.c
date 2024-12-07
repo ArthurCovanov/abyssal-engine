@@ -52,16 +52,21 @@ AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 
 AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas)
 {
-    AbyssalEngine engine;
+	AbyssalEngine engine;
 
-    engine.audioEngine = abyssalAudioEngineCreation(&(datas->audioDatas));
-    engine.graphicEngine = abyssalGraphicEngineCreation(&(datas->graphicDatas));
+	engine.resourcesManager = abyssalResourcesManagerCreation(&(datas->resourcesDatas));
+	engine.threadsManager   = abyssalThreadsManagerCreation(&(datas->threadsDatas));
 
-    engine.initialize = abyssalEngineInitialize;
-    engine.run = abyssalEngineRun;
-    engine.clean = abyssalEngineClean;
+	engine.windowLayer      = abyssalWindowLayerCreation(&(datas->windowDatas));
+
+	engine.audioEngine      = abyssalAudioEngineCreation(&(datas->audioDatas));
+	engine.graphicEngine    = abyssalGraphicEngineCreation(&(datas->graphicDatas));
+
+	engine.initialize = abyssalEngineInitialize;
+	engine.run = abyssalEngineRun;
+	engine.clean = abyssalEngineClean;
 
 	datas->engine = engine;
 
-    return engine;
+	return engine;
 }

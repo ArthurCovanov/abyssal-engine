@@ -3,11 +3,13 @@
 
 #include "abyssal_engine/return_codes.h"
 
-#include "abyssal_engine/layers/configuration_layer.h"
-#include "abyssal_engine/layers/window_layer.h"
+#include "abyssal_engine/resources_manager.h"
+#include "abyssal_engine/threads_manager.h"
 
-#include "abyssal_engine/audio_engine/abyssal_audio_engine.h"
-#include "abyssal_engine/graphic_engine/abyssal_graphic_engine.h"
+#include "abyssal_engine/window_layer.h"
+
+#include "abyssal_engine/abyssal_audio_engine.h"
+#include "abyssal_engine/abyssal_graphic_engine.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -20,16 +22,13 @@ typedef AbyssalReturnInfo (*EngineFunction)(AbyssalDatas* datas);
 
 typedef struct AbyssalEngine
 {
-	/*int state;
-	AbyssalDatas datas;*/
+	AbyssalResourcesManager resourcesManager;
+	AbyssalThreadsManager threadsManager;
+
+	AbyssalWindowLayer windowLayer;
 
 	AbyssalAudioEngine audioEngine;
 	AbyssalGraphicEngine graphicEngine;
-	//AbyssalConfigurationLayer configurationLayer;
-
-	/*void (*initialize)(AbyssalDatas* datas);
-	void (*run)(AbyssalDatas* datas);
-	void (*clean)(AbyssalDatas* datas);*/
 
 	EngineFunction initialize;
 	EngineFunction run;
@@ -38,7 +37,9 @@ typedef struct AbyssalEngine
 
 typedef struct AbyssalDatas
 {
-	AbyssalConfigurationDatas configurationDatas;
+	AbyssalResourcesDatas resourcesDatas;
+	AbyssalThreadsDatas threadsDatas;
+
 	AbyssalWindowDatas windowDatas;
 
 	AbyssalAudioDatas audioDatas;

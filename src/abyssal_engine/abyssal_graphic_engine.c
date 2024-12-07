@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/graphic_engine/abyssal_graphic_engine.h"
+#include "abyssal_engine/abyssal_graphic_engine.h"
 
 AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 {

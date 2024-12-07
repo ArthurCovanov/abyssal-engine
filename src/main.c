@@ -290,9 +290,116 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 	return EXIT_SUCCESS;
 }
 
+int get_executable_directory(char* buffer, DWORD size)
+{
+	// Récupère le chemin complet de l'exécutable
+	DWORD length = GetModuleFileName(NULL, buffer, size);
+	if (length == 0 || length == size)
+	{
+		fprintf(stderr, "Unable to get EXEC PATH.\n");
+		return EXIT_FAILURE;
+	}
+	// Supprime le nom de l'exécutable pour ne garder que le répertoire
+	for (DWORD i = length; i > 0; --i)
+	{
+		if (buffer[i - 1] == '\\' || buffer[i - 1] == '/')
+		{
+			buffer[i] = '\0';
+			break;
+		}
+	}
+	return EXIT_SUCCESS;
+}
+// Fonction pour récupérer le répertoire parent
+int get_parent_directory(char* path)
+{
+	size_t length = strlen(path);
+	if (length == 0)
+		return EXIT_FAILURE;
+
+	// Supprime le dernier slash et tout ce qui le suit
+	for (size_t i = length; i > 0; --i)
+	{
+		if (path[i - 1] == '\\' || path[i - 1] == '/')
+		{
+			path[i - 1] = '\0'; // Coupe le chemin au dernier slash
+			break;
+		}
+	}
+	return EXIT_SUCCESS;
+}
+
+int define_exec_directory()
+{
+	char exePath[MAX_PATH];
+    char parentPath[MAX_PATH];
+	if(EXIT_SUCCESS != get_executable_directory(exePath, MAX_PATH) || !GetModuleFileName(NULL, exePath, MAX_PATH))
+	{
+		fprintf(stderr, "Unable to get EXEC PATH.\n");
+		return EXIT_FAILURE;
+	}
+	fprintf(stdout, "EXEC PATH : %s\n", exePath);
+
+	// Copie le chemin de l'exécutable pour manipulation
+	strcpy(parentPath, exePath);
+
+	// Récupère le répertoire de l'exécutable
+	if(EXIT_SUCCESS != get_parent_directory(parentPath)) // Passe au répertoire contenant l'exécutable
+	{
+		fprintf(stderr, "Unable to get to exec directory.\n");
+		return EXIT_FAILURE;
+	}
+	if(EXIT_SUCCESS != get_parent_directory(parentPath)) // Passe au répertoire parent
+	{
+		fprintf(stderr, "Unable to get to parent directory.\n");
+		return EXIT_FAILURE;
+	}
+
+	// Change le répertoire courant
+	if (!SetCurrentDirectory(parentPath))
+	{
+		fprintf(stderr, "Unable to change current directory.\n");
+		return EXIT_FAILURE;
+	}
+
+	// Vérifie le répertoire courant
+	char currentDir[MAX_PATH];
+	GetCurrentDirectory(MAX_PATH, currentDir);
+	fprintf(stdout, "Current directory : %s\n", currentDir);
+	return EXIT_SUCCESS;
+}
+
 #define _(String) gettext(String)
 int main(int argc, char** argv)
 {
+	if(EXIT_SUCCESS != define_exec_directory())
+	{
+		fprintf(stderr, "Error, unable to define exec directory.\n");
+		return EXIT_FAILURE;
+	}
+
+
+
+
+	/*#ifdef _WIN32
+	char dllDir[MAX_PATH];
+	strcpy(dllDir, currentDir);
+	strcat(dllDir, "\\lib\\dll");
+	printf("Répertoire des dll défini : %s\n", dllDir);
+	SetDllDirectory(dllDir);
+    DLL_DIRECTORY_COOKIE cookie = AddDllDirectory(L"dllDir");
+    if (cookie) {
+        // Chargez votre DLL ici
+        HINSTANCE hLib = LoadLibraryExA("glfw3.dll", NULL, LOAD_LIBRARY_SEARCH_USER_DIRS);
+        if (!hLib) {
+            // Gérer l'erreur de chargement de la DLL
+        }
+        // Ne pas oublier de supprimer le répertoire ajouté lorsque vous n'en avez plus besoin
+        RemoveDllDirectory(cookie);
+    }
+	#endif*/
+
+
 	AbyssalReturnInfo returnInfo;
 
 	AbyssalDatas datas;
@@ -386,5 +493,7 @@ int main(int argc, char** argv)
 		g_print("Police AbyssalGothicTextura déchargée\n");
 	}*/
 	#endif
-	return result;
+	//return result;
+
+	return EXIT_SUCCESS;
 }

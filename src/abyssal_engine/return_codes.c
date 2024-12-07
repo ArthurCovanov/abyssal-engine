@@ -9,6 +9,8 @@ char* abyssalErrorCodeToString(const AbyssalReturnCode code)
 		#undef RETURN
 		#define EXCEPTION(name, description) case name: return description;
 			CORE_EXCEPTIONS
+			MANAGERS_EXCEPTIONS
+			LAYERS_EXCEPTIONS
 			AUDIO_EXCEPTIONS
 			GRAPHICS_EXCEPTIONS
 		#undef RETURN

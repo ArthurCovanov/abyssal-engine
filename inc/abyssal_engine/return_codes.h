@@ -3,7 +3,8 @@
 
 #include <stdio.h>
 
-#include "abyssal_engine/layers/layers_exceptions.h"
+#include "abyssal_engine/managers_exceptions.h"
+#include "abyssal_engine/layers_exceptions.h"
 #include "abyssal_engine/audio_engine/audio_exceptions.h"
 #include "abyssal_engine/graphic_engine/graphic_exceptions.h"
 
@@ -25,6 +26,7 @@ typedef enum
 	#undef RETURN
 	#define EXCEPTION(name, description) name,
 		CORE_EXCEPTIONS
+		MANAGERS_EXCEPTIONS
 		LAYERS_EXCEPTIONS
 		AUDIO_EXCEPTIONS
 		GRAPHICS_EXCEPTIONS

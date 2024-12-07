@@ -1,8 +1,11 @@
 ENGINE_SDIR	= src/abyssal_engine
 ENGINE_ODIR	= obj/abyssal_engine
 
-
-ENGINE_OBJS	= abyssal_engine.o abyssal_audio_engine.o abyssal_graphic_engine.o brutal_engine.o return_codes.o
+MANAGERS_OBJS = resources_manager.o threads_manager.o
+LAYERS_OBJS	  = window_layer.o
+ENGINES_OBJS  = abyssal_audio_engine.o abyssal_graphic_engine.o brutal_engine.o
+CORE_OBJS     = return_codes.o abyssal_engine.o
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
 
 return_codes.o: $(ENGINE_SDIR)/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -12,11 +15,23 @@ abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-abyssal_audio_engine.o: $(ENGINE_SDIR)/audio_engine/abyssal_audio_engine.c
+resources_manager.o: $(ENGINE_SDIR)/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-abyssal_graphic_engine.o: $(ENGINE_SDIR)/graphic_engine/abyssal_graphic_engine.c
+threads_manager.o: $(ENGINE_SDIR)/threads_manager.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+window_layer.o: $(ENGINE_SDIR)/window_layer.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+abyssal_graphic_engine.o: $(ENGINE_SDIR)/abyssal_graphic_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
@@ -24,7 +39,7 @@ brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
-engine:	$(ENGINE_OBJS)
+engine: $(ENGINE_OBJS)
 
 clean_engine:
 	rm -rf $(ENGINE_ODIR)

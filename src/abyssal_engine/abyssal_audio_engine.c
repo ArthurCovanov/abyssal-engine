@@ -6,7 +6,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
-#include "abyssal_engine/audio_engine/abyssal_audio_engine.h"
+#include "abyssal_engine/abyssal_audio_engine.h"
 
 int load_ogg(const char *filename, ALuint *buffer)
 {

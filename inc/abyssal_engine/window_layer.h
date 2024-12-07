@@ -1,7 +1,7 @@
 #ifndef _INC_WINDOW_LAYER_H_
 #define _INC_WINDOW_LAYER_H_
 
-#include "abyssal_engine/layers/layers_exceptions.h"
+#include "abyssal_engine/return_codes.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -22,10 +22,10 @@ typedef struct AbyssalWindowLayer
 
 typedef struct AbyssalWindowDatas
 {
-	AbyssalWindowLayer windowsLayer;
+	AbyssalWindowLayer windowLayer;
 } AbyssalWindowDatas;
 
-AbyssalWindowLayer AbyssalWindowLayerCreation(AbyssalWindowDatas* datas);
+AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas* datas);
 
 #ifdef __cplusplus
 }
