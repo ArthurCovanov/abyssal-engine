@@ -12,7 +12,10 @@ AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 	returnInfo = engine.audioEngine.initialize(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphicEngine.initialize(NULL);
+	returnInfo = engine.windowLayer.initialize(&(datas->windowDatas));
+	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+
+	returnInfo = engine.graphicEngine.initialize(&(datas->graphicDatas), &(datas->windowDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -22,14 +25,25 @@ AbyssalReturnInfo abyssalEngineRun(AbyssalDatas* datas)
 {
 	AbyssalReturnInfo returnInfo;
 
-	printf("Run AbyssalEngine\n");
+	//printf("Run AbyssalEngine\n");
     AbyssalEngine engine=datas->engine;
 
-	returnInfo = engine.audioEngine.run(NULL);
+	returnInfo = engine.audioEngine.run(&(datas->audioDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphicEngine.run(NULL);
+	returnInfo = engine.graphicEngine.run(&(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+
+	returnInfo = engine.windowLayer.run(&(datas->windowDatas), &(datas->engine.graphicEngine), &(datas->graphicDatas));
+	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+
+
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo abyssalEngineShutdown(AbyssalDatas* datas)
+{
+	printf("Shutdown AbyssalEngine\n");
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
@@ -41,10 +55,13 @@ AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 	printf("Clean AbyssalEngine\n");
     AbyssalEngine engine=datas->engine;
 
-	returnInfo = engine.audioEngine.clean(NULL);
+	returnInfo = engine.audioEngine.clean(&(datas->audioDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphicEngine.clean(NULL);
+	returnInfo = engine.graphicEngine.clean(&(datas->graphicDatas), &(datas->windowDatas));
+	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+
+	returnInfo = engine.windowLayer.clean(&(datas->windowDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -64,6 +81,7 @@ AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas)
 
 	engine.initialize = abyssalEngineInitialize;
 	engine.run = abyssalEngineRun;
+	engine.shutdown = abyssalEngineShutdown;
 	engine.clean = abyssalEngineClean;
 
 	datas->engine = engine;

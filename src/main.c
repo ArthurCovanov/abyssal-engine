@@ -405,24 +405,6 @@ int main(int argc, char** argv)
 	AbyssalDatas datas;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
 
-	returnInfo = engine.initialize(&datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
-
-	returnInfo = engine.run(&datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
-
-	returnInfo = engine.clean(&datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
-
 	int result=0;
 
 	// Charger une police locale sous Windows
@@ -481,10 +463,37 @@ int main(int argc, char** argv)
 		if(main_datas.restart)
 			putenv("LANG=");
 		else if(main_datas.launch)
-			brutal_engine();
+		{
+
+			returnInfo = engine.initialize(&datas);
+			if(RETURN_SUCCESS != returnInfo.code)
+			{
+				PRINT_EXCEPTION(returnInfo);
+			}
+			returnInfo = engine.run(&datas);
+			if(RETURN_SUCCESS != returnInfo.code)
+			{
+				PRINT_EXCEPTION(returnInfo);
+			}
+		}
 
 		free_config(&main_datas);
 	} while(main_datas.restart);
+
+
+
+	returnInfo = engine.shutdown(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
+
+	returnInfo = engine.clean(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
+
 
 	#ifdef _WIN32
 	/*if(font_loaded)

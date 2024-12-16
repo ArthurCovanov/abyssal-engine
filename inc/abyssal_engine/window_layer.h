@@ -1,6 +1,9 @@
 #ifndef _INC_WINDOW_LAYER_H_
 #define _INC_WINDOW_LAYER_H_
 
+#include <vulkan/vulkan.h>
+#include <GLFW/glfw3.h>
+
 #include "abyssal_engine/return_codes.h"
 
 #ifdef __cplusplus
@@ -8,6 +11,12 @@ extern "C"
 {
 #endif
 
+#ifdef NEED_G_DEFINITION
+	#include "abyssal_engine/abyssal_graphic_engine.h"
+#else
+	typedef struct AbyssalGraphicEngine AbyssalGraphicEngine;
+	typedef struct AbyssalGraphicDatas AbyssalGraphicDatas;
+#endif
 typedef struct AbyssalWindowDatas AbyssalWindowDatas;
 
 typedef AbyssalReturnInfo (*WindowLayerFunction)(AbyssalWindowDatas* datas);
@@ -15,14 +24,23 @@ typedef AbyssalReturnInfo (*WindowLayerFunction)(AbyssalWindowDatas* datas);
 typedef struct AbyssalWindowLayer
 {
 	WindowLayerFunction initialize;
-	WindowLayerFunction run;
+	//WindowLayerFunction run;
+	AbyssalReturnInfo (*run)(AbyssalWindowDatas* datas, AbyssalGraphicEngine *graphicEngine, AbyssalGraphicDatas* graphicDatas);
 	WindowLayerFunction shutdown;
 	WindowLayerFunction clean;
 } AbyssalWindowLayer;
 
+typedef struct
+{
+	GLFWwindow* window;
+	VkSurfaceKHR* surface;
+} GlfwDatas;
+
 typedef struct AbyssalWindowDatas
 {
 	AbyssalWindowLayer windowLayer;
+
+	GlfwDatas glfwDatas;
 } AbyssalWindowDatas;
 
 AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas* datas);

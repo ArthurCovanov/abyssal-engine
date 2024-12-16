@@ -142,9 +142,9 @@ AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
-	printf("Run AbyssalAudioEngine\n");
+	//printf("Run AbyssalAudioEngine\n");
 
-	return CREATE_RETURN_INFO(RETURN_ERROR);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)

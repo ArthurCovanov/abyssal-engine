@@ -3,20 +3,96 @@
 
 #include "abyssal_engine/window_layer.h"
 
+/*const int WIDTH = 800;
+const int HEIGHT = 600;*/
+static const int WIDTH = 1920;
+static const int HEIGHT = 1080;
+
+GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
+{
+
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+	//glfwWindowHint(GLFW_CENTER_CURSOR, GLFW_TRUE);
+	glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, GLFW_TRUE);
+	glfwWindowHint(GLFW_DOUBLEBUFFER, GLFW_TRUE);
+	glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
+
+	return glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", monitor, NULL);
+}
+
+AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
+{
+	if(!glfwInit())
+	{
+		fprintf(stderr, "failed to init Glfw\n");
+		return CREATE_RETURN_INFO(WINDOW_LAYER_EXCEPTION);
+	}
+
+	// Obtenir le moniteur principal et ses dimensions
+	GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
+	glfwDatas->window = initGlfwWindow(primaryMonitor);
+	//glfwDatas->window = initGlfwWindow(NULL);
+	if(NULL == glfwDatas->window)
+	{
+		fprintf(stderr, "failed to init Glfw\n");
+		return CREATE_RETURN_INFO(WINDOW_LAYER_EXCEPTION);
+	}
+
+	//glfwMakeContextCurrent(glfwDatas->window);
+	//glfwFocusWindow(glfwDatas->window);
+
+	glfwDatas->surface = (VkSurfaceKHR*)malloc(sizeof(VkSurfaceKHR));
+	const GLFWvidmode* vidMode = glfwGetVideoMode(primaryMonitor);
+
+	if(!vidMode)
+	{
+		fprintf(stderr, "Impossible d'obtenir les informations vidéo du moniteur\n");
+		glfwDestroyWindow(glfwDatas->window);
+		glfwTerminate();
+		return CREATE_RETURN_INFO(WINDOW_LAYER_EXCEPTION);
+	}
+
+	// Calculer la position pour centrer la fenêtre
+	int windowPosX = (vidMode->width -WIDTH) / 2;
+	int windowPosY = (vidMode->height - HEIGHT) / 2;
+
+	// Positionner la fenêtre
+	glfwSetWindowPos(glfwDatas->window, windowPosX, windowPosY);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
 AbyssalReturnInfo abyssalWindowLayerInitialize(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
 	printf("Initialize abyssalWindowLayer\n");
+	return initGlfw(&(datas->glfwDatas));
+	//return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo abyssalWindowLayerLoop(AbyssalWindowDatas* datas)
+{
+	//AbyssalReturnInfo returnInfo;
+
+	printf("Loop abyssalWindowLayer\n");
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-AbyssalReturnInfo abyssalWindowLayerRun(AbyssalWindowDatas* datas)
+AbyssalReturnInfo abyssalWindowLayerRun(AbyssalWindowDatas* datas, AbyssalGraphicEngine *graphicEngine, AbyssalGraphicDatas* graphicDatas)
 {
 	//AbyssalReturnInfo returnInfo;
 
-	printf("Run abyssalWindowLayer\n");
+	//printf("Run abyssalWindowLayer\n");
+	while(!glfwWindowShouldClose(datas->glfwDatas.window))
+	{
+		glfwPollEvents();
+		graphicEngine->run(graphicDatas);
+	}
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
@@ -30,13 +106,26 @@ AbyssalReturnInfo abyssalWindowLayerShutdown(AbyssalWindowDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+void destroyGlfwWindow(GLFWwindow* window)
+{
+	glfwDestroyWindow(window);
+	glfwTerminate();
+}
+
+void destroyGlfwDatas(GlfwDatas *glfwDatas)
+{
+	destroyGlfwWindow(glfwDatas->window);
+	free(glfwDatas->surface);
+}
+
 AbyssalReturnInfo abyssalWindowLayerClean(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
 	printf("Clean abyssalWindowLayer\n");
-
-	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	destroyGlfwDatas(&(datas->glfwDatas));
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	//return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
 AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas *datas)

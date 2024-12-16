@@ -32,6 +32,7 @@ typedef struct AbyssalEngine
 
 	EngineFunction initialize;
 	EngineFunction run;
+	EngineFunction shutdown;
 	EngineFunction clean;
 } AbyssalEngine;
 

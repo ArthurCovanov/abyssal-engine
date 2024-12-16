@@ -8,7 +8,7 @@ CAR = ar
 
 
 #CFLAGS   = -O2 -g -m64 -Wall -fmessage-length=0
-CFLAGS   = -O0 -g -m64 -Wall -fmessage-length=0
+CFLAGS   = -O0 -g -m64 -Wall -fmessage-length=0 -DNDEBUG
 CPPFLAGS = $(CFLAGS) -std=c++11
 
 PKGCCFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4 openal`
