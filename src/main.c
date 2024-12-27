@@ -155,7 +155,7 @@ int get_parent_directory(char* path)
 int define_exec_directory()
 {
 	char exePath[MAX_PATH];
-    char parentPath[MAX_PATH];
+	char parentPath[MAX_PATH];
 	if(EXIT_SUCCESS != get_executable_directory(exePath, MAX_PATH))
 	{
 		fprintf(stderr, "Unable to get EXEC PATH.\n");
@@ -199,123 +199,123 @@ int define_exec_directory()
 // Fonction pour obtenir le répertoire de l'exécutable
 int get_executable_directory(char** buffer)
 {
-    ssize_t len;
-    char* path_end;
-    size_t size = 1024; // Taille initiale, peut être ajustée selon les besoins
-    *buffer = malloc(size);
-    if (*buffer == NULL) {
-        perror("malloc");
-        return EXIT_FAILURE;
-    }
-    
-    while ((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
-    {
-        size *= 2; // Double la taille du buffer
-        char* new_buffer = realloc(*buffer, size);
-        if (new_buffer == NULL) {
-            perror("realloc");
-            free(*buffer);
-            return EXIT_FAILURE;
-        }
-        *buffer = new_buffer;
-    }
-    
-    if (len == -1) {
-        perror("readlink");
-        free(*buffer);
-        return EXIT_FAILURE;
-    }
-    
-    (*buffer)[len] = '\0'; // Termine la chaîne
-    path_end = strrchr(*buffer, '/'); // Trouve le dernier '/'
-    if (path_end != NULL)
-    {
-        *path_end = '\0'; // Coupe le nom de l'exécutable
-    }
-    else
-    {
-        fprintf(stderr, "Unable to determine executable directory.\n");
-        free(*buffer);
-        return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
+	ssize_t len;
+	char* path_end;
+	size_t size = 1024; // Taille initiale, peut être ajustée selon les besoins
+	*buffer = malloc(size);
+	if (*buffer == NULL) {
+		perror("malloc");
+		return EXIT_FAILURE;
+	}
+	
+	while ((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
+	{
+		size *= 2; // Double la taille du buffer
+		char* new_buffer = realloc(*buffer, size);
+		if (new_buffer == NULL) {
+			perror("realloc");
+			free(*buffer);
+			return EXIT_FAILURE;
+		}
+		*buffer = new_buffer;
+	}
+	
+	if (len == -1) {
+		perror("readlink");
+		free(*buffer);
+		return EXIT_FAILURE;
+	}
+	
+	(*buffer)[len] = '\0'; // Termine la chaîne
+	path_end = strrchr(*buffer, '/'); // Trouve le dernier '/'
+	if (path_end != NULL)
+	{
+		*path_end = '\0'; // Coupe le nom de l'exécutable
+	}
+	else
+	{
+		fprintf(stderr, "Unable to determine executable directory.\n");
+		free(*buffer);
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
 }
 
 // Fonction pour obtenir le répertoire parent
 int get_parent_directory(char** path)
 {
-    char *last_slash = strrchr(*path, '/');
-    if (last_slash != NULL)
-    {
-        *last_slash = '\0';
-    }
-    else
-    {
-        fprintf(stderr, "Path does not contain a directory separator.\n");
-        return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
+	char *last_slash = strrchr(*path, '/');
+	if (last_slash != NULL)
+	{
+		*last_slash = '\0';
+	}
+	else
+	{
+		fprintf(stderr, "Path does not contain a directory separator.\n");
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
 }
 
 int define_exec_directory()
 {
-    char *exePath = NULL, *parentPath = NULL;
-    
-    if (get_executable_directory(&exePath) != EXIT_SUCCESS)
-    {
-        fprintf(stderr, "Unable to get EXEC PATH.\n");
-        return EXIT_FAILURE;
-    }
-    fprintf(stdout, "EXEC PATH : %s\n", exePath);
+	char *exePath = NULL, *parentPath = NULL;
+	
+	if (get_executable_directory(&exePath) != EXIT_SUCCESS)
+	{
+		fprintf(stderr, "Unable to get EXEC PATH.\n");
+		return EXIT_FAILURE;
+	}
+	fprintf(stdout, "EXEC PATH : %s\n", exePath);
 
-    // Alloue de la mémoire pour parentPath
-    parentPath = strdup(exePath);
-    if (parentPath == NULL) {
-        perror("strdup");
-        free(exePath);
-        return EXIT_FAILURE;
-    }
+	// Alloue de la mémoire pour parentPath
+	parentPath = strdup(exePath);
+	if (parentPath == NULL) {
+		perror("strdup");
+		free(exePath);
+		return EXIT_FAILURE;
+	}
 
-    // Récupère le répertoire de l'exécutable
-    if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire contenant l'exécutable
-    {
-        fprintf(stderr, "Unable to get to exec directory.\n");
-        free(exePath);
-        free(parentPath);
-        return EXIT_FAILURE;
-    }
-    if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire parent
-    {
-        fprintf(stderr, "Unable to get to parent directory.\n");
-        free(exePath);
-        free(parentPath);
-        return EXIT_FAILURE;
-    }
+	// Récupère le répertoire de l'exécutable
+	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire contenant l'exécutable
+	{
+		fprintf(stderr, "Unable to get to exec directory.\n");
+		free(exePath);
+		free(parentPath);
+		return EXIT_FAILURE;
+	}
+	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire parent
+	{
+		fprintf(stderr, "Unable to get to parent directory.\n");
+		free(exePath);
+		free(parentPath);
+		return EXIT_FAILURE;
+	}
 
-    // Change le répertoire courant
-    if (chdir(parentPath) != 0)
-    {
-        perror("chdir");
-        free(exePath);
-        free(parentPath);
-        return EXIT_FAILURE;
-    }
+	// Change le répertoire courant
+	if (chdir(parentPath) != 0)
+	{
+		perror("chdir");
+		free(exePath);
+		free(parentPath);
+		return EXIT_FAILURE;
+	}
 
-    // Vérifie le répertoire courant
-    char *currentDir = getcwd(NULL, 0);
-    if (currentDir == NULL)
-    {
-        perror("getcwd");
-        free(exePath);
-        free(parentPath);
-        return EXIT_FAILURE;
-    }
-    fprintf(stdout, "Current directory : %s\n", currentDir);
-    free(currentDir);
+	// Vérifie le répertoire courant
+	char *currentDir = getcwd(NULL, 0);
+	if (currentDir == NULL)
+	{
+		perror("getcwd");
+		free(exePath);
+		free(parentPath);
+		return EXIT_FAILURE;
+	}
+	fprintf(stdout, "Current directory : %s\n", currentDir);
+	free(currentDir);
 
-    free(exePath);
-    free(parentPath);
-    return EXIT_SUCCESS;
+	free(exePath);
+	free(parentPath);
+	return EXIT_SUCCESS;
 }
 
 #endif
