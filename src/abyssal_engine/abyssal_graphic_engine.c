@@ -998,8 +998,8 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
 	size_t vertShaderFileSize;
 	size_t fragShaderFileSize;
-	uint32_t* vertShaderCode = readSPIRVFile("assets/shaders/triangle.vert.spv", &vertShaderFileSize);
-	uint32_t* fragShaderCode = readSPIRVFile("assets/shaders/base.frag.spv", &fragShaderFileSize);
+	uint32_t* vertShaderCode = readSPIRVFile("res/shaders/triangle.vert.spv", &vertShaderFileSize);
+	uint32_t* fragShaderCode = readSPIRVFile("res/shaders/base.frag.spv", &fragShaderFileSize);
 
 	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode, vertShaderFileSize);
 	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode, fragShaderFileSize);

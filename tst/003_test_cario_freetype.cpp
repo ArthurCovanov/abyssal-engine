@@ -21,7 +21,7 @@ TEST_CASE( "003.001: String array are computed (pass)", "[cairo_freetypes:font_p
 
 	// Charger la police depuis un fichier local (remplace "MaPolice.ttf" par le nom de ton fichier)
 	FT_Face ft_face;
-	if (FT_New_Face(ft_library, "assets/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
+	if (FT_New_Face(ft_library, "res/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
 		fprintf(stderr, "Erreur : Impossible de charger la police\n");
 		FT_Done_FreeType(ft_library);
 		result = 1;
@@ -76,7 +76,7 @@ TEST_CASE( "003.002: Harfbuzz test", "[cairo_freetypes:harfbuzz]" )
 
     // Charger la police depuis un fichier local
     FT_Face ft_face;
-    if (FT_New_Face(ft_library, "assets/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
+    if (FT_New_Face(ft_library, "res/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
         fprintf(stderr, "Erreur : Impossible de charger la police\n");
         FT_Done_FreeType(ft_library);
 		result = 1;
@@ -163,7 +163,7 @@ TEST_CASE( "003.003: Harfbuzz resize", "[cairo_freetypes:harfbuzz_resize]" )
 
     // Charger la police depuis un fichier local
     FT_Face ft_face;
-    if (FT_New_Face(ft_library, "assets/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
+    if (FT_New_Face(ft_library, "res/fonts/BD_Cartoon_Shout.ttf", 0, &ft_face)) {
         fprintf(stderr, "Erreur : Impossible de charger la police\n");
         FT_Done_FreeType(ft_library);
 		result = 1;

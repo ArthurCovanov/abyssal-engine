@@ -41,13 +41,13 @@ ODIR	= obj
 TDIR	= bin
 
 
-include build/Makefile_c_utils
-include build/Makefile_vulkan_utils
-include build/Makefile_locales
-include build/Makefile_launcher
-include build/Makefile_shaders
-include build/Makefile_engine
-include build/Makefile_tests
+include bld/Makefile_c_utils
+include bld/Makefile_vulkan_utils
+include bld/Makefile_locales
+include bld/Makefile_launcher
+include bld/Makefile_shaders
+include bld/Makefile_engine
+include bld/Makefile_tests
 
 
 OBJS		= main.o config.o locales shaders

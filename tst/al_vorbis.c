@@ -92,7 +92,7 @@ int main()
 
 	// Charger un fichier OGG
 	ALuint buffer;
-	if (!load_ogg("assets/audio/sounds/WEAPSwrd_Epee (ID 0129)_LS.ogg", &buffer))
+	if (!load_ogg("res/audio/sounds/WEAPSwrd_Epee (ID 0129)_LS.ogg", &buffer))
 	{
 		fprintf(stderr, "Erreur : échec du chargement du fichier OGG\n");
 		alcDestroyContext(context);

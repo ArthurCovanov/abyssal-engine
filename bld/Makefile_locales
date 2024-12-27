@@ -1,5 +1,5 @@
 LOCALES_SRC = src/locales
-LOCALES_DIR = assets/locales
+LOCALES_DIR = res/locales
 LOCALES		= de_DE en_US fr_FR sp_SP ru_RU
 
 locales:

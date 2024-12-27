@@ -1,5 +1,5 @@
 SHADERS_SRC = src/shaders
-SHADERS_DIR = assets/shaders
+SHADERS_DIR = res/shaders
 SHADERS		= base.frag triangle.vert
 
 shaders:

@@ -8,9 +8,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__linux__)
-#include <fontconfig/fontconfig.h>  // Nécessaire pour charger une police localement
-#endif
+//#include <fontconfig/fontconfig.h>  // Nécessaire pour charger une police localement
 #include <dirent.h>
+#endif
+//#include <dirent.h>
 
 #include "inih-r58/ini.h"
 
@@ -22,199 +23,6 @@
 #include "vulkan_utils.h"
 #include "brutal_launcher.h"
 #include "brutal_engine.h"
-
-#ifdef _WIN32
-// Fonction pour charger une police sous Windows
-int load_custom_font(const char *font_path)
-{
-	int fonts_added = AddFontResourceEx(font_path, FR_PRIVATE, 0);
-	if (fonts_added == 0)
-	{
-		g_print("Echec du chargement de la police : %s\n", font_path);
-		return 0;
-	}
-	else
-	{
-		g_print("Police chargee avec succes : %s\n", font_path);
-		return fonts_added;
-	}
-}
-
-int load_fonts_from_directory(const char *dir_path)
-{
-	return 0;
-	/*// Ouvrir le répertoire sous Windows
-	WIN32_FIND_DATA findFileData;
-	HANDLE hFind = INVALID_HANDLE_VALUE;
-
-	char search_path[MAX_PATH];
-	snprintf(search_path, MAX_PATH, "%s\\*.ttf", dir_path);  // Recherche des fichiers .ttf
-
-	hFind = FindFirstFile(search_path, &findFileData);
-	if (hFind == INVALID_HANDLE_VALUE)
-	{
-		g_warning("Failed to open directory: %s", dir_path);
-		return 0;
-	}
-
-	int font_added = 0;
-
-	// Parcourir les fichiers du répertoire
-	do
-	{
-		if(!(findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-		{
-			// Vérifier si le fichier est une police valide (ttf ou otf)
-			const char *ext = strrchr(findFileData.cFileName, '.');
-			if(ext && (strcmp(ext, ".ttf") == 0 || strcmp(ext, ".otf") == 0))
-			{
-				char font_path[MAX_PATH];
-				snprintf(font_path, MAX_PATH, "%s\\%s", dir_path, findFileData.cFileName);
-
-				// Ajouter la police via Pango et GDK
-				PangoFontFamily *font_family = pango_font_family_load_from_file(font_path);
-				if(font_family)
-				{
-					g_print("Loaded font: %s\n", font_path);
-					font_added++;
-				}
-				else
-				{
-					g_warning("Failed to load font: %s", font_path);
-				}
-			}
-		}
-	} while (FindNextFile(hFind, &findFileData) != 0);
-
-	FindClose(hFind);
-
-	return font_added;*/
-}
-#elif defined(__linux__)
-void list_fonts(FcFontSet* font_set)
-{
-	if (font_set == NULL)
-	{
-		printf("No fonts found.\n");
-		return;
-	}
-
-	// Parcourir la liste des polices et afficher leurs familles
-	for (int i = 0; i < font_set->nfont; i++)
-	{
-		FcPattern *font = font_set->fonts[i];
-
-		FcChar8 *family = NULL;
-		if (FcPatternGetString(font, FC_FAMILY, 0, &family) == FcResultMatch)
-			printf("Font %d: %s\n", i + 1, family);
-		else
-			printf("Font %d: (no family)\n", i + 1);
-	}
-}
-
-int load_custom_font(const char* font_path, const char* font_name)
-{
-	FcInitReinitialize();
-	// Initialiser Fontconfig et charger la configuration
-	FcConfig *config = FcInitLoadConfigAndFonts();
-	if (!config)
-	{
-		g_warning("Failed to initialize Fontconfig");
-		return 0;
-	}
-
-	// Ajouter la police personnalisée
-	if (!FcConfigAppFontAddFile(config, (const FcChar8 *)font_path))
-	{
-		g_warning("Failed to load font at path: %s", font_path);
-		return 0;
-	}
-
-	// Appliquer la configuration
-	FcConfigSetCurrent(config);
-	//FcInitReinitialize();
-
-	// Vérifier que la police est bien accessible en recherchant son nom
-	FcPattern *pattern = FcNameParse((const FcChar8 *)font_name);
-	FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, (char *)0);
-	FcFontSet *font_set = FcFontList(config, pattern, props);
-	// Lister les polices trouvées
-	list_fonts(font_set);
-
-	int font_found = (font_set && font_set->nfont > 0);
-
-	// Libération des ressources temporaires de Fontconfig
-	FcFontSetDestroy(font_set);
-	FcObjectSetDestroy(props);
-	FcPatternDestroy(pattern);
-
-	if (!font_found)
-		g_warning("Font '%s' not found in the configuration", font_name);
-
-	return font_found;
-}
-
-int load_fonts_from_directory(const char* dir_path)
-{
-	FcInitReinitialize();
-	DIR *dir = opendir(dir_path);
-	if (!dir)
-	{
-		g_warning("Failed to open directory: %s", dir_path);
-		return 0;
-	}
-
-	struct dirent *entry;
-	int font_added = 0;
-
-	// Initialiser Fontconfig et charger la configuration
-	FcConfig *config = FcInitLoadConfigAndFonts();
-	if (!config)
-	{
-		g_warning("Failed to initialize Fontconfig");
-		closedir(dir);
-		return 0;
-	}
-
-	// Parcourir le répertoire et ajouter les polices
-	while ((entry = readdir(dir)) != NULL)
-	{
-		// Vérifier que le fichier est une police valide (extension .ttf ou .otf)
-		const char *ext = strrchr(entry->d_name, '.');
-		if (ext && (strcmp(ext, ".ttf") == 0 || strcmp(ext, ".otf") == 0))
-		{
-			char font_path[1024];
-			snprintf(font_path, sizeof(font_path), "%s/%s", dir_path, entry->d_name);
-
-			// Ajouter la police à Fontconfig
-			if (FcConfigAppFontAddFile(config, (const FcChar8 *)font_path))
-			{
-				g_print("Loaded font: %s\n", font_path);
-				font_added++;
-			}
-			else
-			{
-				g_warning("Failed to load font: %s", font_path);
-			}
-		}
-	}
-
-	// Appliquer la configuration
-	FcConfigSetCurrent(config);
-
-	/*// Vérifier que la police est bien accessible en recherchant son nom
-	FcPattern *pattern = FcNameParse("ComicHelvetic");
-	FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, (char *)0);
-	FcFontSet *font_set = FcFontList(config, pattern, props);
-	// Lister les polices trouvées
-	list_fonts(font_set);*/
-
-	closedir(dir);
-
-	return font_added;
-}
-#endif
-
 
 
 // initialize the VkApplicationInfo structure
@@ -378,37 +186,12 @@ int main(int argc, char** argv)
 		return EXIT_FAILURE;
 	}
 
-
-
-
-	/*#ifdef _WIN32
-	char dllDir[MAX_PATH];
-	strcpy(dllDir, currentDir);
-	strcat(dllDir, "\\lib\\dll");
-	printf("Répertoire des dll défini : %s\n", dllDir);
-	SetDllDirectory(dllDir);
-    DLL_DIRECTORY_COOKIE cookie = AddDllDirectory(L"dllDir");
-    if (cookie) {
-        // Chargez votre DLL ici
-        HINSTANCE hLib = LoadLibraryExA("glfw3.dll", NULL, LOAD_LIBRARY_SEARCH_USER_DIRS);
-        if (!hLib) {
-            // Gérer l'erreur de chargement de la DLL
-        }
-        // Ne pas oublier de supprimer le répertoire ajouté lorsque vous n'en avez plus besoin
-        RemoveDllDirectory(cookie);
-    }
-	#endif*/
-
-
 	AbyssalReturnInfo returnInfo;
 
 	AbyssalDatas datas;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
 
 	int result=0;
-
-	// Charger une police locale sous Windows
-	int font_loaded = 0;
 
 	config_t config = {0};
 	main_datas_t main_datas = {"etc/config.ini", &config, {{0}}, 0, 0, 0};
@@ -418,20 +201,6 @@ int main(int argc, char** argv)
 	{
 		main_datas.restart=0;
 		init_config(main_datas.config_ini, &main_datas);
-
-/*		//font_loaded = load_custom_font(main_datas.config->launcher_main_window_font_path, main_datas.config->launcher_main_window_font);
-		font_loaded = load_fonts_from_directory("assets/fonts");
-		if(0 < font_loaded)
-			g_print("Fonts loaded successfully.\n");
-		else
-			g_warning("No fonts were loaded.\n");
-*/
-		// Afficher les valeurs lues
-		//printf("START MAIN\n", config.version);
-		/*printf("Version: %s\n", config.version);
-		printf("Lang: %s\n", config.lang);
-		printf("Debug: %i\n", config.debug);
-		printf("GPU: %s\n", config.gpu);*/
 
 		// Initialisation de la localisation
 		char *lang = getenv("LANG");
@@ -451,7 +220,7 @@ int main(int argc, char** argv)
 			putenv(lang);
 			free(lang);
 		}
-		bindtextdomain("messages", "assets/locales"); // Définir le chemin personnalisé pour les fichiers .mo
+		bindtextdomain("messages", "res/locales"); // Définir le chemin personnalisé pour les fichiers .mo
 		bind_textdomain_codeset("messages", "UTF-8"); // Spécifier le coedeset de texte
 		textdomain("messages"); // Spécifier le domaine de texte
 
@@ -480,8 +249,6 @@ int main(int argc, char** argv)
 		free_config(&main_datas);
 	} while(main_datas.restart);
 
-
-
 	returnInfo = engine.shutdown(&datas);
 	if(RETURN_SUCCESS != returnInfo.code)
 	{
@@ -493,16 +260,6 @@ int main(int argc, char** argv)
 	{
 		PRINT_EXCEPTION(returnInfo);
 	}
-
-
-	#ifdef _WIN32
-	/*if(font_loaded)
-	{
-		RemoveFontResourceEx(font_path, FR_PRIVATE, 0);
-		g_print("Police AbyssalGothicTextura déchargée\n");
-	}*/
-	#endif
-	//return result;
 
 	return EXIT_SUCCESS;
 }
