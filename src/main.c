@@ -276,15 +276,7 @@ int define_exec_directory()
 		return EXIT_FAILURE;
 	}
 
-	// Récupère le répertoire de l'exécutable
-	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire contenant l'exécutable
-	{
-		fprintf(stderr, "Unable to get to exec directory.\n");
-		free(exePath);
-		free(parentPath);
-		return EXIT_FAILURE;
-	}
-	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire parent
+	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire parent de l'exécutable
 	{
 		fprintf(stderr, "Unable to get to parent directory.\n");
 		free(exePath);
