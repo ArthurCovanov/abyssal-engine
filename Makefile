@@ -17,9 +17,9 @@ PKGPPFLAGS = `pkg-config --dont-define-prefix --cflags glfw3 vulkan gtk4`
 #PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 x11`
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2 x11` -lfontconfig
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2 x11` -lpng -lz -lfontconfig
 else
-	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2`     -lfontconfig -lgdi32 -lintl
+	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2`     -lpng -lz -lgdi32 -lintl
 endif
 #else ifeq ($(UNAME_S), Darwin)
 #	PKGCLIBS   = `pkg-config --dont-define-prefix --libs glfw3 vulkan gtk4` # pour macOS, pas besoin de X11 normalement

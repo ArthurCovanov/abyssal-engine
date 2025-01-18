@@ -6,7 +6,8 @@
 #include <hb.h>
 #include <hb-ft.h>
 
-TEST_CASE( "003.001: String array are computed (pass)", "[cairo_freetypes:font_print]" )
+
+TEST_CASE( "004.001: String array are computed (pass)", "[cairo_freetypes:font_print]" )
 {
 	int result = 0;
 	// Dimensions de l'image
@@ -60,7 +61,7 @@ TEST_CASE( "003.001: String array are computed (pass)", "[cairo_freetypes:font_p
 	REQUIRE( result == 0 );
 }
 
-TEST_CASE( "003.002: Harfbuzz test", "[cairo_freetypes:harfbuzz]" )
+TEST_CASE( "004.002: Harfbuzz test", "[cairo_freetypes:harfbuzz]" )
 {
 	int result = 0;
     // Dimensions de l'image
@@ -149,7 +150,7 @@ TEST_CASE( "003.002: Harfbuzz test", "[cairo_freetypes:harfbuzz]" )
 	REQUIRE( result == 0 );
 }
 
-TEST_CASE( "003.003: Harfbuzz resize", "[cairo_freetypes:harfbuzz_resize]" )
+TEST_CASE( "004.003: Harfbuzz resize", "[cairo_freetypes:harfbuzz_resize]" )
 {
 	int result = 0;
     // Dimensions de l'image

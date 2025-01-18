@@ -108,21 +108,17 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 
 #ifdef _WIN32
 
-
-
-
-
 int get_executable_directory(char* buffer, DWORD size)
 {
 	// Récupère le chemin complet de l'exécutable
 	DWORD length = GetModuleFileName(NULL, buffer, size);
-	if (length == 0 || length == size)
+	if(0 == length || size == length)
 	{
 		fprintf(stderr, "Unable to get EXEC PATH.\n");
 		return EXIT_FAILURE;
 	}
 	// Supprime le nom de l'exécutable pour ne garder que le répertoire
-	for (DWORD i = length; i > 0; --i)
+	for(DWORD i = length; i > 0; --i)
 	{
 		if (buffer[i - 1] == '\\' || buffer[i - 1] == '/')
 		{
@@ -192,8 +188,6 @@ int define_exec_directory()
 	return EXIT_SUCCESS;
 }
 
-
-
 #elif defined(__linux__)
 
 // Fonction pour obtenir le répertoire de l'exécutable
@@ -208,7 +202,7 @@ int get_executable_directory(char** buffer)
 		return EXIT_FAILURE;
 	}
 	
-	while ((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
+	while((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
 	{
 		size *= 2; // Double la taille du buffer
 		char* new_buffer = realloc(*buffer, size);
@@ -220,7 +214,7 @@ int get_executable_directory(char** buffer)
 		*buffer = new_buffer;
 	}
 	
-	if (len == -1) {
+	if(-1 == len) {
 		perror("readlink");
 		free(*buffer);
 		return EXIT_FAILURE;
@@ -259,9 +253,9 @@ int get_parent_directory(char** path)
 
 int define_exec_directory()
 {
-	char *exePath = NULL, *parentPath = NULL;
-	
-	if (get_executable_directory(&exePath) != EXIT_SUCCESS)
+	char* exePath = NULL
+	char* parentPath = NULL;
+	if(EXIT_SUCCESS != get_executable_directory(&exePath))
 	{
 		fprintf(stderr, "Unable to get EXEC PATH.\n");
 		return EXIT_FAILURE;
@@ -270,13 +264,14 @@ int define_exec_directory()
 
 	// Alloue de la mémoire pour parentPath
 	parentPath = strdup(exePath);
-	if (parentPath == NULL) {
+	if(NULL == parentPath)
+	{
 		perror("strdup");
 		free(exePath);
 		return EXIT_FAILURE;
 	}
 
-	if (get_parent_directory(&parentPath) != EXIT_SUCCESS) // Passe au répertoire parent de l'exécutable
+	if(EXIT_SUCCESS != get_parent_directory(&parentPath)) // Passe au répertoire parent de l'exécutable
 	{
 		fprintf(stderr, "Unable to get to parent directory.\n");
 		free(exePath);
@@ -285,7 +280,7 @@ int define_exec_directory()
 	}
 
 	// Change le répertoire courant
-	if (chdir(parentPath) != 0)
+	if(0 != chdir(parentPath))
 	{
 		perror("chdir");
 		free(exePath);
@@ -295,7 +290,7 @@ int define_exec_directory()
 
 	// Vérifie le répertoire courant
 	char *currentDir = getcwd(NULL, 0);
-	if (currentDir == NULL)
+	if(NULL == currentDir)
 	{
 		perror("getcwd");
 		free(exePath);
@@ -303,10 +298,11 @@ int define_exec_directory()
 		return EXIT_FAILURE;
 	}
 	fprintf(stdout, "Current directory : %s\n", currentDir);
-	free(currentDir);
 
+	free(currentDir);
 	free(exePath);
 	free(parentPath);
+
 	return EXIT_SUCCESS;
 }
 
@@ -381,22 +377,24 @@ int main(int argc, char** argv)
 			{
 				PRINT_EXCEPTION(returnInfo);
 			}
+			else
+			{
+				returnInfo = engine.shutdown(&datas);
+				if(RETURN_SUCCESS != returnInfo.code)
+				{
+					PRINT_EXCEPTION(returnInfo);
+				}
+
+				returnInfo = engine.clean(&datas);
+				if(RETURN_SUCCESS != returnInfo.code)
+				{
+					PRINT_EXCEPTION(returnInfo);
+				}
+			}
 		}
 
 		free_config(&main_datas);
 	} while(main_datas.restart);
-
-	returnInfo = engine.shutdown(&datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
-
-	returnInfo = engine.clean(&datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
 
 	return EXIT_SUCCESS;
 }

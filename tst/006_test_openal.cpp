@@ -23,7 +23,7 @@ void list_audio_devices(const ALCchar *devices)
 	}
 }
 
-TEST_CASE( "004.001: Do Re Mi Fa Sol La Si", "[openal:EFGABCD]" )
+TEST_CASE( "005.001: Do Re Mi Fa Sol La Si", "[openal:EFGABCD]" )
 {
 	int result = 0;
 	

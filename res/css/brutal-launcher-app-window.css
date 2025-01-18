@@ -11,7 +11,7 @@
 
 #center_box
 {
-	background-image: url("../images/launch.png");
+	background-image: url("../images/launcher/launch.png");
 	background-size: cover;
 	background-repeat: no-repeat;
 }
@@ -26,17 +26,17 @@
 	0%
 	{
 		border-color: rgba(100, 210, 255, 1);
-		border-image: url("../images/Button50.png") 100 stretch;
+		border-image: url("../images/launcher/Button50.png") 100 stretch;
 	}
 	50%
 	{
 		border-color: rgba(100, 210, 255, 0.2);
-		border-image: url("../images/Button100.png") 30 stretch;
+		border-image: url("../images/launcher/Button100.png") 30 stretch;
 	}
 	100%
 	{
 		border-color: rgba(100, 210, 255, 1);
-		border-image: url("../images/Button50.png") 100 stretch;
+		border-image: url("../images/launcher/Button50.png") 100 stretch;
 	}
 }
 
@@ -49,7 +49,7 @@
 	/*font-weight: bold;*/
 	color: #FFAF00;
 	border: 3px solid rgba(255, 175, 0, 0.4);
-	border-image: url("../images/Button1.png") 3 stretch;
+	border-image: url("../images/launcher/Button1.png") 3 stretch;
 }
 
 #brutal-launcher-app-window #buttons_box button.launcher-button:hover
@@ -57,7 +57,7 @@
 	background-color: rgba(0, 0, 0, 0.8);
 	color: #FFCF00;
 	border: 3px solid rgba(150, 210, 220, 0.8);
-	border-image: url("../images/Button2.png") 30 stretch;
+	border-image: url("../images/launcher/Button2.png") 30 stretch;
 	animation: moving-border 2s infinite linear;
 }
 
@@ -66,7 +66,7 @@
 	background-color: rgba(0, 0, 0, 0.4);
 	color: #FFAF00;
 	border: 3px solid rgba(255, 175, 0, 0.4);
-	border-image: url("../images/Button1.png") 3 stretch;
+	border-image: url("../images/launcher/Button1.png") 3 stretch;
 	animation: none;
 }
 
@@ -75,7 +75,7 @@
 	background-color: rgba(0, 0, 0, 0.8);
 	color: #FFCF00;
 	border: 3px solid rgba(220, 210, 150, 0.8);
-	border-image: url("../images/Button3.png") 30 stretch;
+	border-image: url("../images/launcher/Button3.png") 30 stretch;
 }
 
 #brutal-launcher-app-window #footer

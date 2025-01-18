@@ -4,7 +4,7 @@ TST_TDIR	= $(TDIR)/tst
 
 
 TSTMAIN	= 000_test_main.o
-TESTS	= 001_test_factorial.o 002_test_string_utils.o 003_test_cario_freetype.o #$(TSTMAIN)
+TESTS	= 001_test_factorial.o 002_test_string_utils.o 003_test_cario.o 004_test_cario_freetype.o 005_test_libpng.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
 
 OPENAL  =  al.exe
@@ -22,7 +22,15 @@ OPENAL  =  al.exe
 	mkdir -p $(TST_ODIR)
 	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
 
-003_test_cario_freetype.o: $(TST_SDIR)/003_test_cario_freetype.cpp
+003_test_cario.o: $(TST_SDIR)/003_test_cario.cpp
+	mkdir -p $(TST_ODIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+
+004_test_cario_freetype.o: $(TST_SDIR)/004_test_cario_freetype.cpp
+	mkdir -p $(TST_ODIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+
+005_test_libpng.o: $(TST_SDIR)/005_test_libpng.cpp
 	mkdir -p $(TST_ODIR)
 	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
