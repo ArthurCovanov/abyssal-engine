@@ -10,7 +10,6 @@ static const int HEIGHT = 1080;
 
 GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 {
-
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
@@ -45,7 +44,6 @@ AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
 	//glfwMakeContextCurrent(glfwDatas->window);
 	//glfwFocusWindow(glfwDatas->window);
 
-	glfwDatas->surface = (VkSurfaceKHR*)malloc(sizeof(VkSurfaceKHR));
 	const GLFWvidmode* vidMode = glfwGetVideoMode(primaryMonitor);
 
 	if(!vidMode)
@@ -62,6 +60,19 @@ AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
 
 	// Positionner la fenêtre
 	glfwSetWindowPos(glfwDatas->window, windowPosX, windowPosY);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo createSurface(AbyssalWindowDatas* windowDatas, AbyssalGraphicDatas* datas)
+{
+	GlfwDatas* glfwDatas = &(windowDatas->glfwDatas);
+	VulkanDatas* vulkanDatas = &(datas->vulkanDatas);
+	
+	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, &(vulkanDatas->surface)) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to create window surface!\n");
+		return CREATE_RETURN_INFO(WINDOW_LAYER_SURFACE_CREATION_EXCEPTION);
+	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
@@ -115,7 +126,7 @@ void destroyGlfwWindow(GLFWwindow* window)
 void destroyGlfwDatas(GlfwDatas *glfwDatas)
 {
 	destroyGlfwWindow(glfwDatas->window);
-	free(glfwDatas->surface);
+	//free(glfwDatas->surface);
 }
 
 AbyssalReturnInfo abyssalWindowLayerClean(AbyssalWindowDatas* datas)
@@ -133,6 +144,7 @@ AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas *datas)
 	AbyssalWindowLayer windowLayer;
 
 	windowLayer.initialize = abyssalWindowLayerInitialize;
+	windowLayer.createSurface = createSurface;
 	windowLayer.run = abyssalWindowLayerRun;
 	windowLayer.shutdown = abyssalWindowLayerShutdown;
 	windowLayer.clean = abyssalWindowLayerClean;

@@ -366,7 +366,7 @@ int main(int argc, char** argv)
 			putenv("LANG=");
 		else if(main_datas.launch)
 		{
-
+			//returnInfo = engine.preInitialize(&datas);
 			returnInfo = engine.initialize(&datas);
 			if(RETURN_SUCCESS != returnInfo.code)
 			{

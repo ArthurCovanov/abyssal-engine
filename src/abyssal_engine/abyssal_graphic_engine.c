@@ -321,7 +321,7 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
 	return 0;
 }
 
-int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
+/*int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 {
 	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, glfwDatas->surface) != VK_SUCCESS)
 	{
@@ -329,7 +329,7 @@ int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 		return 7;
 	}
 	return 0;
-}
+}*/
 
 bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
 {
@@ -344,7 +344,7 @@ void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, ui
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, *queueFamilyProperties);
 }
 
-QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, GlfwDatas *glfwDatas)
+QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	QueueFamilyIndices indices = {-1, -1};
 	uint32_t queueFamilyPropertiesCount;
@@ -360,7 +360,7 @@ QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice dev
 		}
 
 		VkBool32 presentSupport = false;
-		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, *(glfwDatas->surface), &presentSupport);
+		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, vulkanDatas->surface, &presentSupport);
 
 		if(queueFamilyProperties[i].queueCount > 0 && presentSupport)
 		{
@@ -457,11 +457,11 @@ VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice
 	return result;
 }
 
-SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, GlfwDatas *glfwDatas)
+SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	SwapChainSupportDetails swapChainSupportDetails;
 
-	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, *(glfwDatas->surface), &swapChainSupportDetails.capabilities);
+	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, vulkanDatas->surface, &swapChainSupportDetails.capabilities);
 
 	/*uint32_t formatCount;
 	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, NULL);
@@ -472,7 +472,7 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Glf
 		vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, swapChainSupportDetails.formats.data());
 	}*/
 
-	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &(swapChainSupportDetails.surfaceFormatsCount), &(swapChainSupportDetails.surfaceFormats)))
+	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.surfaceFormatsCount), &(swapChainSupportDetails.surfaceFormats)))
 	{
 		fprintf(stderr, "failed to enumerate physical device surface formats!");
 		return swapChainSupportDetails; //TO CHANGE
@@ -488,7 +488,7 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Glf
 		vkGetPhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &presentModeCount, swapChainSupportDetails.presentModes.data());
 	}*/
 
-	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &(swapChainSupportDetails.presentModesCount), &(swapChainSupportDetails.presentModes)))
+	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.presentModesCount), &(swapChainSupportDetails.presentModes)))
 	{
 		fprintf(stderr, "failed to enumerate physical device surface present modes!");
 		return swapChainSupportDetails; //TO CHANGE
@@ -507,16 +507,16 @@ void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDet
 		free(swapChainSupportDetails->presentModes);
 }
 
-bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
-	QueueFamilyIndices indices = findRequiredQueueFamilyIndicesFromDevice(device, glfwDatas);
+	QueueFamilyIndices indices = findRequiredQueueFamilyIndicesFromDevice(device, vulkanDatas);
 
 	bool extensionsSupported = checkDeviceExtensionSupport(device, vulkanDatas);
 
 	bool swapChainAdequate = false;
 	if(extensionsSupported)
 	{
-		SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(device, glfwDatas);
+		SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(device, vulkanDatas);
 		swapChainAdequate = (swapChainSupportDetails.presentModesCount > 0 &&
 				NULL != swapChainSupportDetails.presentModes &&
 				swapChainSupportDetails.surfaceFormatsCount > 0 && NULL != swapChainSupportDetails.surfaceFormats);
@@ -526,7 +526,7 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas, GlfwDat
 	return isCompleteQueueFamilyIndices(indices) && extensionsSupported && swapChainAdequate;
 }
 
-int pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
 	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
@@ -543,7 +543,7 @@ int pickPhysicalDevice(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	uint32_t i=0;
 	for(i = 0; i < vulkanDatas->physicalDevicesCount; i++)
 	{
-		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas, glfwDatas))
+		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas))
 		{
 			vulkanDatas->pickedPhysicalDevice = i;
 			break;
@@ -678,9 +678,9 @@ VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
 	return deviceCreateInfo;
 }
 
-void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->queueFamilyIndices = findRequiredQueueFamilyIndicesFromDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], glfwDatas);
+	vulkanDatas->queueFamilyIndices = findRequiredQueueFamilyIndicesFromDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
 	vulkanDatas->deviceQueueCreateInfoArray = createRequiredDeviceQueueCreateInfoArray(vulkanDatas);
 }
 
@@ -695,7 +695,7 @@ void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceCreateInfo = createVkDeviceCreateInfo(vulkanDatas);
 }
 
-int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
 {
 	if(vkCreateDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], &(vulkanDatas->deviceCreateInfo), NULL, &(vulkanDatas->logicalDevice)) != VK_SUCCESS)
 	{
@@ -813,9 +813,9 @@ VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSu
 	return swapchainCreateInfo;
 }
 
-VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
+VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
-	SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], glfwDatas);
+	SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
 
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupportDetails.surfaceFormats, swapChainSupportDetails.surfaceFormatsCount);
 	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupportDetails.presentModes, swapChainSupportDetails.presentModesCount);
@@ -828,7 +828,7 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 	}
 
 
-	VkSwapchainCreateInfoKHR swapchainCreateInfo = initVkSwapchainCreateInfoKHR(*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
+	VkSwapchainCreateInfoKHR swapchainCreateInfo = initVkSwapchainCreateInfoKHR(vulkanDatas->surface, surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
 
 	QueueFamilyIndices indices = vulkanDatas->queueFamilyIndices;
 	uint32_t queueFamilyIndices[] = { (uint32_t) indices.graphicsFamily, (uint32_t) indices.presentationFamily };
@@ -850,15 +850,41 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 	return swapchainCreateInfo;
 }
 
-void initSwapchainCreateInfo(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas, glfwDatas);//*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
+	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);//*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
 }
 
 int createSwapChain(VulkanDatas *vulkanDatas)
 {
-	if(vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain)) != VK_SUCCESS)
+	VkResult result = vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain));
+	printf("Extent: %u x %u\n", vulkanDatas->swapchainCreateInfo.imageExtent.width, vulkanDatas->swapchainCreateInfo.imageExtent.height);
+	printf("Image count: %u\n", vulkanDatas->swapchainCreateInfo.minImageCount);
+	printf("Surface format: %d\n", vulkanDatas->swapchainCreateInfo.imageFormat);
+	printf("Present mode: %d\n", vulkanDatas->swapchainCreateInfo.presentMode);
+	if(result != VK_SUCCESS)
 	{
+		switch(result)
+		{
+		case VK_ERROR_OUT_OF_HOST_MEMORY:
+		printf("VK_ERROR_OUT_OF_HOST_MEMORY\n");
+		break;
+		case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+		printf("VK_ERROR_OUT_OF_DEVICE_MEMORY\n");
+		break;
+		case VK_ERROR_DEVICE_LOST:
+		printf("VK_ERROR_DEVICE_LOST\n");
+		break;
+		case VK_ERROR_SURFACE_LOST_KHR:
+		printf("VK_ERROR_SURFACE_LOST_KHR\n");
+		break;
+		case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
+		printf("VK_ERROR_NATIVE_WINDOW_IN_USE_KHR\n");
+		break;
+		case VK_ERROR_INITIALIZATION_FAILED:
+		printf("VK_ERROR_INITIALIZATION_FAILED\n");
+		break;
+	}
 		fprintf(stderr, "failed to create swap chain!\n");
 		return 12;
 	}
@@ -1287,14 +1313,14 @@ int drawFrame(VulkanDatas *vulkanDatas)
 
 
 
-AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas, AbyssalWindowDatas* windowDatas)
+AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
-	printf("Initialize AbyssalGraphicEngine\n");
+	printf("PreInitialize AbyssalGraphicEngine\n");
 	//GLFWwindow* window = initGlfwWindow();
 
-	VulkanDatas vulkanDatas = { 0 };
+	//VulkanDatas vulkanDatas = { 0 };
 	datas->vulkanDatas.queueFamilyIndices.graphicsFamily = -1;
 	datas->vulkanDatas.queueFamilyIndices.presentationFamily = -1;
 	datas->vulkanDatas.createInfoExtensions.count = 0;
@@ -1303,17 +1329,25 @@ AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas, Aby
 	datas->vulkanDatas.validationLayers.strings = NULL;
 	datas->vulkanDatas.deviceExtensions.count = 0;
 	datas->vulkanDatas.deviceExtensions.strings = NULL;
+	datas->vulkanDatas.debugReportCallback = NULL;
 
 	_initVulkanDatas(&(datas->vulkanDatas));
 
 	createInstance(&(datas->vulkanDatas));
 	setupDebugCallback(&(datas->vulkanDatas));
-	createSurface(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
-	pickPhysicalDevice(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
-	initDeviceQueueCreateInfoArray(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
+	//createSurface(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
+
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
+{
+	printf("Initialize AbyssalGraphicEngine\n");
+	pickPhysicalDevice(&(datas->vulkanDatas));
+	initDeviceQueueCreateInfoArray(&(datas->vulkanDatas));
 	initDeviceCreateInfo(&(datas->vulkanDatas));
-	createLogicalDeviceWithQueues(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
-	initSwapchainCreateInfo(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
+	createLogicalDeviceWithQueues(&(datas->vulkanDatas));
+	initSwapchainCreateInfo(&(datas->vulkanDatas));
 	createSwapChain(&(datas->vulkanDatas));
 	createImageViews(&(datas->vulkanDatas));
 	createRenderPass(&(datas->vulkanDatas));
@@ -1359,7 +1393,7 @@ void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 	freeStringArray(&(vulkanDatas->deviceExtensions));
 }
 
-void cleanup(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
+void cleanup(VulkanDatas *vulkanDatas)
 {
 	size_t i = 0;
 	vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphore, NULL);
@@ -1391,7 +1425,8 @@ void cleanup(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	destroyDeviceQueueCreateInfoArray(vulkanDatas);
 	if(NULL != vulkanDatas->physicalDevices)
 		free(vulkanDatas->physicalDevices);
-	vkDestroySurfaceKHR(vulkanDatas->instance, *(glfwDatas->surface), NULL);
+	vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
+
 	if(NULL != vulkanDatas->debugReportCallback)
 	{
 		DestroyDebugReportCallbackEXT(vulkanDatas->instance, *(vulkanDatas->debugReportCallback), NULL);
@@ -1403,12 +1438,12 @@ void cleanup(VulkanDatas *vulkanDatas, GlfwDatas *glfwDatas)
 	//destroyGlfwDatas(glfwDatas);
 }
 
-AbyssalReturnInfo abyssalGraphicEngineClean(AbyssalGraphicDatas* datas, AbyssalWindowDatas* windowDatas)
+AbyssalReturnInfo abyssalGraphicEngineClean(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
 	printf("Clean AbyssalGraphicEngine\n");
-	cleanup(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
+	cleanup(&(datas->vulkanDatas));
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	//return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
@@ -1418,6 +1453,7 @@ AbyssalGraphicEngine abyssalGraphicEngineCreation(AbyssalGraphicDatas *datas)
 {
 	AbyssalGraphicEngine graphicEngine;
 
+	graphicEngine.preinitialize = abyssalGraphicEnginePreInitialize;
 	graphicEngine.initialize = abyssalGraphicEngineInitialize;
 	graphicEngine.run = abyssalGraphicEngineeRun;
 	graphicEngine.shutdown = abyssalGraphicEngineShutdown;

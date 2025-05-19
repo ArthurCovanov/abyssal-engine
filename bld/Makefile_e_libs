@@ -1,0 +1,27 @@
+E_LIBS_SDIR		= src/e_libs
+E_LIBS_IDIR		= inc/e_libs
+E_LIBS_ODIR		= obj/e_libs
+
+
+E_LIBS_OBJS		= inih.o sqlite.o
+
+E_LIBS_TARGET	= e_libs
+
+
+
+inih.o: $(E_LIBS_SDIR)/inih-r58/ini.c
+	mkdir -p $(E_LIBS_ODIR)
+	$(GCC) -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/inih-r58
+
+sqlite.o: $(E_LIBS_SDIR)/sqlite/sqlite3.c
+	mkdir -p $(E_LIBS_ODIR)
+	$(GCC) -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/sqlite
+
+$(E_LIBS_TARGET): $(E_LIBS_OBJS)
+	mkdir -p $(LDIR)
+	$(AR) -o $(LDIR)/lib$@.a $(E_LIBS_ODIR)/*
+
+clean_e_libs:
+	rm -rf $(E_LIBS_ODIR)
+	mkdir -p $(E_LIBS_ODIR)
+	rm -f $(LDIR)/lib$(E_LIBS_TARGET).a

@@ -30,6 +30,7 @@ typedef struct AbyssalEngine
 	AbyssalAudioEngine audioEngine;
 	AbyssalGraphicEngine graphicEngine;
 
+	EngineFunction preInitialize;
 	EngineFunction initialize;
 	EngineFunction run;
 	EngineFunction shutdown;

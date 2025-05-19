@@ -20,7 +20,6 @@ typedef struct
 	char** strings;
 } StringArray;
 
-
 typedef struct
 {
 	uint32_t count;
@@ -50,6 +49,9 @@ typedef struct
 	uint32_t physicalDevicesCount;
 	VkPhysicalDevice *physicalDevices;
 	uint32_t pickedPhysicalDevice;
+	
+    /*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
+	VkSurfaceKHR surface;
 
 	QueueFamilyIndices queueFamilyIndices;
 	DeviceQueueCreateInfoArray deviceQueueCreateInfoArray;
@@ -107,11 +109,12 @@ typedef AbyssalReturnInfo (*GraphicEngineFunction)(AbyssalGraphicDatas* datas);
 typedef struct AbyssalGraphicEngine
 {
 	//GraphicEngineFunction initialize;
-	AbyssalReturnInfo (*initialize)(AbyssalGraphicDatas* datas, AbyssalWindowDatas* windowDatas);
+	GraphicEngineFunction preinitialize;
+	GraphicEngineFunction initialize;
 	GraphicEngineFunction run;
 	GraphicEngineFunction shutdown;
 	//GraphicEngineFunction clean;
-	AbyssalReturnInfo (*clean)(AbyssalGraphicDatas* datas, AbyssalWindowDatas* windowDatas);
+	AbyssalReturnInfo (*clean)(AbyssalGraphicDatas* datas);
 } AbyssalGraphicEngine;
 
 typedef struct AbyssalGraphicDatas

@@ -25,6 +25,7 @@ typedef struct AbyssalWindowLayer
 {
 	WindowLayerFunction initialize;
 	//WindowLayerFunction run;
+	AbyssalReturnInfo (*createSurface)(AbyssalWindowDatas* windowDatas, AbyssalGraphicDatas* datas);
 	AbyssalReturnInfo (*run)(AbyssalWindowDatas* datas, AbyssalGraphicEngine *graphicEngine, AbyssalGraphicDatas* graphicDatas);
 	WindowLayerFunction shutdown;
 	WindowLayerFunction clean;
@@ -33,7 +34,6 @@ typedef struct AbyssalWindowLayer
 typedef struct
 {
 	GLFWwindow* window;
-	VkSurfaceKHR* surface;
 } GlfwDatas;
 
 typedef struct AbyssalWindowDatas
