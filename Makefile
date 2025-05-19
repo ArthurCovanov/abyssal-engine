@@ -29,9 +29,9 @@ endif
 
 ARFLAGS = rcs
 
-GCC	= $(CC) $(CFLAGS)
-GPP	= $(PP) $(CPPFLAGS)
-AR = $(CAR) $(ARFLAGS)
+GCC	= $(CC)  $(CFLAGS)
+GPP	= $(PP)  $(CPPFLAGS)
+AR  = $(CAR) $(ARFLAGS)
 
 
 SDIR	= src
@@ -41,6 +41,7 @@ ODIR	= obj
 TDIR	= bin
 
 
+include bld/Makefile_e_libs
 include bld/Makefile_c_utils
 include bld/Makefile_vulkan_utils
 include bld/Makefile_locales
@@ -51,9 +52,9 @@ include bld/Makefile_tests
 
 
 OBJS		= main.o config.o locales shaders
-ODIRS_OBJS	= $(OBJS) $(C_UTILS_OBJS) $(LAUNCHER_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS)
+ODIRS_OBJS	= $(OBJS) $(E_LIBS_OBJS) $(C_UTILS_OBJS) $(LAUNCHER_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS)
 
-ODIRS		= $(ODIR)/*.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
+ODIRS		= $(ODIR)/*.o $(E_LIBS_ODIR)/*.o  $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
 TARGET		= $(TDIR)/main
 
 

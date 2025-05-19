@@ -37,11 +37,9 @@ AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 	returnInfo = engine.graphicEngine.preinitialize(&(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	printf("A\n");
 	returnInfo = engine.windowLayer.createSurface(&(datas->windowDatas), &(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	printf("B\n");
 	returnInfo = engine.graphicEngine.initialize(&(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 

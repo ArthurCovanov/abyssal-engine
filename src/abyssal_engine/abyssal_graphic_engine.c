@@ -564,7 +564,7 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
 	VkDeviceQueueCreateInfo deviceQueueCreateInfo = {};
 	deviceQueueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 	deviceQueueCreateInfo.pNext = NULL;
-	deviceQueueCreateInfo.flags;
+	deviceQueueCreateInfo.flags = 0;
 	deviceQueueCreateInfo.queueFamilyIndex = queueFamilyIndex;
 	deviceQueueCreateInfo.queueCount = queueCount;
 	deviceQueueCreateInfo.pQueuePriorities = queuePrioritiesArray;
@@ -577,14 +577,14 @@ VkDeviceCreateInfo initVkDeviceCreateInfo()
 	VkDeviceCreateInfo deviceCreateInfo = {0};
 	deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceCreateInfo.pNext = NULL;
-	deviceCreateInfo.flags;
+	deviceCreateInfo.flags = 0;
 	deviceCreateInfo.queueCreateInfoCount = 0;
 	deviceCreateInfo.pQueueCreateInfos = NULL;
 	deviceCreateInfo.enabledLayerCount = 0;
 	deviceCreateInfo.ppEnabledLayerNames = NULL;
 	deviceCreateInfo.enabledExtensionCount = 0;
 	deviceCreateInfo.ppEnabledExtensionNames = NULL;
-	deviceCreateInfo.pEnabledFeatures;
+	deviceCreateInfo.pEnabledFeatures = NULL;
 	return deviceCreateInfo;
 }
 
@@ -858,12 +858,12 @@ void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 int createSwapChain(VulkanDatas *vulkanDatas)
 {
 	VkResult result = vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain));
-	printf("Extent: %u x %u\n", vulkanDatas->swapchainCreateInfo.imageExtent.width, vulkanDatas->swapchainCreateInfo.imageExtent.height);
-	printf("Image count: %u\n", vulkanDatas->swapchainCreateInfo.minImageCount);
-	printf("Surface format: %d\n", vulkanDatas->swapchainCreateInfo.imageFormat);
-	printf("Present mode: %d\n", vulkanDatas->swapchainCreateInfo.presentMode);
 	if(result != VK_SUCCESS)
 	{
+		printf("Extent: %u x %u\n", vulkanDatas->swapchainCreateInfo.imageExtent.width, vulkanDatas->swapchainCreateInfo.imageExtent.height);
+		printf("Image count: %u\n", vulkanDatas->swapchainCreateInfo.minImageCount);
+		printf("Surface format: %d\n", vulkanDatas->swapchainCreateInfo.imageFormat);
+		printf("Present mode: %d\n", vulkanDatas->swapchainCreateInfo.presentMode);
 		switch(result)
 		{
 		case VK_ERROR_OUT_OF_HOST_MEMORY:
@@ -883,6 +883,8 @@ int createSwapChain(VulkanDatas *vulkanDatas)
 		break;
 		case VK_ERROR_INITIALIZATION_FAILED:
 		printf("VK_ERROR_INITIALIZATION_FAILED\n");
+		break;
+		default:
 		break;
 	}
 		fprintf(stderr, "failed to create swap chain!\n");
