@@ -253,7 +253,7 @@ int get_parent_directory(char** path)
 
 int define_exec_directory()
 {
-	char* exePath = NULL
+	char* exePath = NULL;
 	char* parentPath = NULL;
 	if(EXIT_SUCCESS != get_executable_directory(&exePath))
 	{
