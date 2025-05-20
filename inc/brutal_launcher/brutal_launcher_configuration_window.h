@@ -20,7 +20,7 @@ struct _BrutalLauncherConfigurationWindow
 	GtkWidget *save_button;
 	GtkWidget *cancel_button;
 
-	main_datas_t* main_datas;
+	AbyssalDatas* datas;
 };
 
 #define BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE (brutal_launcher_configuration_window_get_type())

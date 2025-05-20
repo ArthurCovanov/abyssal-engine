@@ -36,7 +36,7 @@ static GParamSpec *obj_properties[N_PROPERTIES] = { NULL, };
 void on_play_button_clicked(GtkButton *button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
-	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->main_datas->launch = 1;
+	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 1;
 	gtk_window_close(window);
 }
 
@@ -46,7 +46,7 @@ void reset_main_window(GtkWidget *config_window, gpointer main_window)
 	// Retirer la classe assombrie
 	gtk_widget_remove_css_class(GTK_WIDGET(main_window), "disabled");
 
-	if(BRUTAL_LAUNCHER_APP_WINDOW(main_window)->main_datas->restart)
+	if(BRUTAL_LAUNCHER_APP_WINDOW(main_window)->datas->main_datas.restart)
 		gtk_window_close(GTK_WINDOW(main_window));
 }
 
@@ -75,17 +75,18 @@ void on_about_button_clicked(GtkButton* button, gpointer user_data)
 void on_quit_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
+	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 0;
 	gtk_window_close(window);
 }
 
 void brutal_launcher_app_window_set_property(GObject* object, guint property_id, const GValue* value, GParamSpec* pspec)
 {
-	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW (object);
+	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW(object);
 
 	switch (property_id)
 	{
 		case PROP_MAIN_DATAS:
-			self->main_datas = g_value_get_pointer(value); // stocke le config_t* dans la structure
+			self->datas = g_value_get_pointer(value); // stocke le config_t* dans la structure
 		break;
 		default:
 			G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property_id, pspec);
@@ -95,12 +96,12 @@ void brutal_launcher_app_window_set_property(GObject* object, guint property_id,
 
 void brutal_launcher_app_window_get_property(GObject* object, guint property_id, GValue* value, GParamSpec* pspec)
 {
-	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW (object);
+	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW(object);
 
 	switch (property_id)
 	{
 		case PROP_MAIN_DATAS:
-			g_value_set_pointer(value, self->main_datas); // renvoie le config_t*
+			g_value_set_pointer(value, self->datas); // renvoie le config_t*
 		break;
 		default:
 			G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property_id, pspec);
@@ -128,7 +129,7 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 
 BrutalLauncherAppWindow* brutal_launcher_app_window_new(BrutalLauncherApp* app)
 {
-	BrutalLauncherAppWindow* window = g_object_new(BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, "main_datas", app->main_datas, NULL);
+	BrutalLauncherAppWindow* window = g_object_new(BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, "datas", app->datas, NULL);
 	return window;
 }
 
@@ -186,10 +187,10 @@ void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 	object_class->set_property = brutal_launcher_app_window_set_property;
 	object_class->get_property = brutal_launcher_app_window_get_property;
 
-	obj_properties[PROP_MAIN_DATAS] =	g_param_spec_pointer("main_datas",	// nom de la propriété
-						"Main_Datas",				// nom utilisateur
-						"Main_Datas Object",			// description
-						G_PARAM_READWRITE);			// propriété accessible en lecture et en écriture
+	obj_properties[PROP_MAIN_DATAS] =	g_param_spec_pointer("datas",	// nom de la propriété
+										"Datas",						// nom utilisateur
+										"Datas Object",					// description
+										G_PARAM_READWRITE);				// propriété accessible en lecture et en écriture
 
 	g_object_class_install_property(object_class, PROP_MAIN_DATAS, obj_properties[PROP_MAIN_DATAS]);
 	
@@ -204,7 +205,7 @@ void brutal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 void brutal_launcher_app_window_open(BrutalLauncherAppWindow* window, GFile* file)
 {
 	// Modifier le texte du label footer_version_number
-	const char *version = window->main_datas->config->version;
+	const char *version = window->datas->config.version;
 	gtk_label_set_text(GTK_LABEL(window->footer_version_number), version);
 	gtk_window_present(GTK_WINDOW(window));
 }

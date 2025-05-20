@@ -16,6 +16,52 @@ extern "C"
 {
 #endif
 
+
+
+
+
+
+
+
+typedef struct
+{
+	VkApplicationInfo applicationInfo;
+	VkInstanceCreateInfo instanceCreateInfo;
+	uint32_t physicalDevicesCount;
+	char **physicalDevicesNames;
+} vulkan_datas_t;
+
+typedef struct
+{
+	char* version;
+	int debug;
+
+	char*launcher_font_path;
+	char*launcher_font;
+	char*launcher_main_window_font_path;
+	char*launcher_main_window_font;
+
+	char* gpu;
+	int gpu_calculation;
+	int available_gpu_calculation;
+
+	char* lang;
+	char** langs;
+	char** locale_langs;
+} config_t;
+
+typedef struct
+{
+	char* config_ini;
+	vulkan_datas_t vulkanDatas;
+
+	int launch;
+	int launcherless;
+	int restart;
+} main_datas_t;
+
+
+
 typedef struct AbyssalDatas AbyssalDatas;
 
 typedef AbyssalReturnInfo (*EngineFunction)(AbyssalDatas* datas);
@@ -31,6 +77,7 @@ typedef struct AbyssalEngine
 	AbyssalGraphicEngine graphicEngine;
 
 	EngineFunction preInitialize;
+	AbyssalReturnInfo (*start)(AbyssalDatas* datas, int argc, char** argv);
 	EngineFunction initialize;
 	EngineFunction run;
 	EngineFunction shutdown;
@@ -48,6 +95,9 @@ typedef struct AbyssalDatas
 	AbyssalGraphicDatas graphicDatas;
 
 	AbyssalEngine engine;
+
+	config_t config;
+	main_datas_t main_datas;
 } AbyssalDatas;
 
 AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas);

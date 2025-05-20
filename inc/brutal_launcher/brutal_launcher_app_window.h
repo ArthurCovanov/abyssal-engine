@@ -4,7 +4,6 @@
 #include <gtk/gtk.h>
 
 #include "brutal_launcher/brutal_launcher_app.h"
-#include "main.h"
 
 struct _BrutalLauncherAppWindow
 {
@@ -17,7 +16,7 @@ struct _BrutalLauncherAppWindow
 
 	GtkWidget *footer_version_number;
 
-	main_datas_t* main_datas;
+	AbyssalDatas* datas;
 };
 
 #define BRUTAL_LAUNCHER_APP_WINDOW_TYPE (brutal_launcher_app_window_get_type())

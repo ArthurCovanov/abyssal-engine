@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "inih-r58/ini.h"
+#include "e_libs/inih-r58/ini.h"
 #include "config.h"
 #include "c_utils.h"
 
@@ -68,7 +68,7 @@ int read_config(const char* filename, config_t* config)
 	return ini_parse(filename, handler, config);
 }
 
-void write_config(const char* filename, const config_t* config)
+void write_config(const char* filename, /*const */config_t* config)
 {
 	FILE* file = fopen(filename, "w");
     if (!file) {
@@ -99,19 +99,19 @@ void write_config(const char* filename, const config_t* config)
 	fclose(file);
 }
 
-void determine_best_GPU(main_datas_t* main_datas)
+/*void determine_best_GPU(main_datas_t* main_datas)
 {
 	main_datas->config->gpu = (char*)realloc(main_datas->config->gpu, strlen(main_datas->vulkanDatas.physicalDevicesNames[0]) * sizeof(char));
 	strcpy(main_datas->config->gpu, main_datas->vulkanDatas.physicalDevicesNames[0]);
-}
+}*/
 
-int check_gpu_calculation_available(main_datas_t* main_datas)
+/*int check_gpu_calculation_available(main_datas_t* maint_datas)
 {
 	//printf("%i - %i = %i\n", main_datas->vulkanDatas.physicalDevicesCount, 1, main_datas->vulkanDatas.physicalDevicesCount - 1);
 	return main_datas->vulkanDatas.physicalDevicesCount - 1;
-}
+}*/
 
-int check_config(main_datas_t* main_datas)
+int check_config(config_t* config)
 {
 	int result = 1;
 	/*printf("main_datas->config->gpu : %s\n", main_datas->config->gpu);
@@ -121,71 +121,71 @@ int check_config(main_datas_t* main_datas)
 	{
 		printf("main_datas->vulkanDatas).physicalDevicesNames[%i] : %s\n", i, main_datas->vulkanDatas.physicalDevicesNames[i]);
 	}*/
-	if(0 > is_string_in_strings_array(main_datas->config->gpu, ((main_datas->vulkanDatas).physicalDevicesNames), main_datas->vulkanDatas.physicalDevicesCount))
+	/*if(0 > is_string_in_strings_array(config->gpu, ((main_datas->vulkanDatas).physicalDevicesNames), main_datas->vulkanDatas.physicalDevicesCount))
 	{
-		printf("GPU %s NOT FOUND!!!\n", main_datas->config->gpu);
-		determine_best_GPU(main_datas);
-		printf("REPLACED WITH %s!!!\n", main_datas->config->gpu);
+		printf("GPU %s NOT FOUND!!!\n", config->gpu);
+		//determine_best_GPU(main_datas);
+		printf("REPLACED WITH %s!!!\n", config->gpu);
 		result = -1; //GPU not found
 	}
-	main_datas->config->available_gpu_calculation = check_gpu_calculation_available(main_datas);
-	if(0 >= main_datas->config->available_gpu_calculation)
-		main_datas->config->gpu_calculation = 0;
+	config->available_gpu_calculation = check_gpu_calculation_available(config);
+	if(0 >= config->available_gpu_calculation)
+		config->gpu_calculation = 0;
 	//printf("gpu_calculation : %i\n", main_datas->config->gpu_calculation);
-	return result;
+	*/return result;
 }
 
-void reset_config(main_datas_t* main_datas)
+void reset_config(config_t* config)
 {
 }
 
-int load_locale_langs(main_datas_t* main_datas)
+int load_locale_langs(config_t* config)
 {
 	size_t i = 0;
-	if(NULL == main_datas->config->langs || NULL == main_datas->config->langs[0])
+	if(NULL == config->langs || NULL == config->langs[0])
 		return -1;
 	char* locale_lang = NULL;
 	size_t locale_length = -1;
-	main_datas->config->locale_langs = (char**)malloc(i * sizeof(char*));
-	for(i = 0; NULL != main_datas->config->langs[i]; i++)
+	config->locale_langs = (char**)malloc(i * sizeof(char*));
+	for(i = 0; NULL != config->langs[i]; i++)
 	{
-		main_datas->config->locale_langs = (char**)realloc(main_datas->config->locale_langs, (i+1) * sizeof(char*));
-		locale_lang = gettext(main_datas->config->langs[i]);
+		config->locale_langs = (char**)realloc(config->locale_langs, (i+1) * sizeof(char*));
+		locale_lang = gettext(config->langs[i]);
 		locale_length = strlen(locale_lang);
-		main_datas->config->locale_langs[i] = (char*)malloc((locale_length + 1) * sizeof(char*));
-		strcpy(main_datas->config->locale_langs[i], locale_lang);
-		main_datas->config->locale_langs[i][locale_length] = '\0';
+		config->locale_langs[i] = (char*)malloc((locale_length + 1) * sizeof(char*));
+		strcpy(config->locale_langs[i], locale_lang);
+		config->locale_langs[i][locale_length] = '\0';
 	}
 
-	main_datas->config->locale_langs = (char**)realloc(main_datas->config->locale_langs, (i+1) * sizeof(char*));
-	main_datas->config->locale_langs[i] = NULL;
+	config->locale_langs = (char**)realloc(config->locale_langs, (i+1) * sizeof(char*));
+	config->locale_langs[i] = NULL;
 	return 1;
 }
 
-int init_config(const char* filename, main_datas_t* main_datas)
+int init_config(const char* filename, config_t* config)
 {
-	if(0 == read_config(filename, main_datas->config))
+	if(0 == read_config(filename, config))
 	{
 		//reset_config(main_datas);
 		return -1;
 	}
 
-	if(0 > check_config(main_datas))
+	if(0 > check_config(config))
 	{
-		write_config(main_datas->config_ini, main_datas->config);
+		write_config(filename, config);
 		//reset_config(main_datas);
 		return -1;
 	}
 	return 1;
 }
 
-void free_config(main_datas_t* main_datas)
+void free_config(config_t* config)
 {
 	size_t i = 0;
-	for(i = 0; NULL != main_datas->config->langs[i]; i++)
+	for(i = 0; NULL != config->langs[i]; i++)
 	{
-		free(main_datas->config->langs[i]);
-		free(main_datas->config->locale_langs[i]);
+		free(config->langs[i]);
+		free(config->locale_langs[i]);
 	}
-	free(main_datas->config->langs);
+	free(config->langs);
 }

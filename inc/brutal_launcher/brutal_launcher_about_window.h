@@ -11,7 +11,7 @@ struct _BrutalLauncherAboutWindow
 
 	GtkWidget *ok_button;
 
-	main_datas_t* main_datas;
+	AbyssalDatas* datas;
 };
 
 #define BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE (brutal_launcher_about_window_get_type())

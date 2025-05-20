@@ -30,7 +30,7 @@ BrutalLauncherAboutWindow* brutal_launcher_about_window_new(BrutalLauncherAppWin
 {
 	BrutalLauncherAboutWindow* window = g_object_new(BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
 
-	window->main_datas = win->main_datas;
+	window->datas = win->datas;
 
 	// Définir la fenêtre principale (app) comme parent de la fenêtre de about
 	gtk_window_set_transient_for(GTK_WINDOW(window), GTK_WINDOW(win));

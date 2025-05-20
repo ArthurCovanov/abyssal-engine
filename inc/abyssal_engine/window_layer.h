@@ -23,6 +23,7 @@ typedef AbyssalReturnInfo (*WindowLayerFunction)(AbyssalWindowDatas* datas);
 
 typedef struct AbyssalWindowLayer
 {
+	WindowLayerFunction preInitialize;
 	WindowLayerFunction initialize;
 	//WindowLayerFunction run;
 	AbyssalReturnInfo (*createSurface)(AbyssalWindowDatas* windowDatas, AbyssalGraphicDatas* datas);

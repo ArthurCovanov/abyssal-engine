@@ -233,9 +233,9 @@ VkApplicationInfo _initVkApplicationInfo()
 	applicationInfo.pNext = NULL;
 	applicationInfo.pApplicationName = "Simple Triangle";
 	applicationInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-	applicationInfo.pEngineName = "No Engine";
+	applicationInfo.pEngineName = "Abyssal Engine";
 	applicationInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 2, 189); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
+	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 3, 290); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
 	return applicationInfo;
 }
 
@@ -323,7 +323,7 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
 
 /*int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
 {
-	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, glfwDatas->surface) != VK_SUCCESS)
+	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, &(vulkanDatas->surface)) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create window surface!\n");
 		return 7;
@@ -867,24 +867,25 @@ int createSwapChain(VulkanDatas *vulkanDatas)
 		switch(result)
 		{
 		case VK_ERROR_OUT_OF_HOST_MEMORY:
-		printf("VK_ERROR_OUT_OF_HOST_MEMORY\n");
+			printf("VK_ERROR_OUT_OF_HOST_MEMORY\n");
 		break;
 		case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-		printf("VK_ERROR_OUT_OF_DEVICE_MEMORY\n");
+			printf("VK_ERROR_OUT_OF_DEVICE_MEMORY\n");
 		break;
 		case VK_ERROR_DEVICE_LOST:
-		printf("VK_ERROR_DEVICE_LOST\n");
+			printf("VK_ERROR_DEVICE_LOST\n");
 		break;
 		case VK_ERROR_SURFACE_LOST_KHR:
-		printf("VK_ERROR_SURFACE_LOST_KHR\n");
+			printf("VK_ERROR_SURFACE_LOST_KHR\n");
 		break;
 		case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
-		printf("VK_ERROR_NATIVE_WINDOW_IN_USE_KHR\n");
+			printf("VK_ERROR_NATIVE_WINDOW_IN_USE_KHR\n");
 		break;
 		case VK_ERROR_INITIALIZATION_FAILED:
-		printf("VK_ERROR_INITIALIZATION_FAILED\n");
+			printf("VK_ERROR_INITIALIZATION_FAILED\n");
 		break;
 		default:
+			printf("UNEXPECTED SWAPCHAIN ERROR\n");
 		break;
 	}
 		fprintf(stderr, "failed to create swap chain!\n");
@@ -1319,7 +1320,7 @@ AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
 
-	printf("PreInitialize AbyssalGraphicEngine\n");
+	printf("Initialize AbyssalGraphicEngine\n");
 	//GLFWwindow* window = initGlfwWindow();
 
 	//VulkanDatas vulkanDatas = { 0 };
@@ -1344,7 +1345,6 @@ AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
 
 AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 {
-	printf("Initialize AbyssalGraphicEngine\n");
 	pickPhysicalDevice(&(datas->vulkanDatas));
 	initDeviceQueueCreateInfoArray(&(datas->vulkanDatas));
 	initDeviceCreateInfo(&(datas->vulkanDatas));

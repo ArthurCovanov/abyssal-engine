@@ -5,10 +5,10 @@
 
 G_DEFINE_TYPE(BrutalLauncherApp, brutal_launcher_app, GTK_TYPE_APPLICATION);
 
-BrutalLauncherApp* brutal_launcher_app_new(main_datas_t* main_datas)
+BrutalLauncherApp* brutal_launcher_app_new(AbyssalDatas* datas)
 {
 	BrutalLauncherApp *app = g_object_new(BRUTAL_LAUNCHER_APP_TYPE, "application-id", "org.gtk.exampleapp", "flags", G_APPLICATION_HANDLES_OPEN, NULL);
-	app->main_datas = main_datas;
+	app->datas = datas;
 	return app;
 }
 

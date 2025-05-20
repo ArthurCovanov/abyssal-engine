@@ -18,90 +18,15 @@
 #endif
 //#include <dirent.h>
 
-#include "inih-r58/ini.h"
+#include "e_libs/inih-r58/ini.h"
 
 #include "main.h"
-#include "config.h"
 
 #include "abyssal_engine/abyssal_engine.h"
 
 #include "vulkan_utils.h"
 #include "brutal_launcher.h"
 #include "brutal_engine.h"
-
-
-// initialize the VkApplicationInfo structure
-VkApplicationInfo initVkApplicationInfo()
-{
-	VkApplicationInfo applicationInfo;
-	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-	applicationInfo.pNext = NULL;
-	applicationInfo.pApplicationName = "Brutal_Application";
-	applicationInfo.applicationVersion = 1;
-	applicationInfo.pEngineName = "Brutal_Engine";
-	applicationInfo.engineVersion = VULKAN_UTILS_MAKE_VERSION(1, 0, 0);
-	//applicationInfo.apiVersion = VK_MAKE_VERSION(1, 0, 61); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
-	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 3, 290); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
-	return applicationInfo;
-}
-
-// initialize the VkInstanceCreateInfo structure
-VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
-{
-	VkInstanceCreateInfo instanceCreateInfo;
-	instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-	instanceCreateInfo.pNext = NULL;
-	instanceCreateInfo.flags = 0;
-	instanceCreateInfo.pApplicationInfo = applicationInfo;
-	instanceCreateInfo.enabledExtensionCount = 0;
-	instanceCreateInfo.ppEnabledExtensionNames = NULL;
-	instanceCreateInfo.enabledLayerCount = 0;
-	instanceCreateInfo.ppEnabledLayerNames = NULL;
-	return instanceCreateInfo;
-}
-
-int initVulkanDatas(vulkan_datas_t* vulkan_datas)
-{
-	VkResult result; //<- Will contains results of Vulkan functions
-
-	vulkan_datas->applicationInfo = initVkApplicationInfo();
-	vulkan_datas->instanceCreateInfo = initVkInstanceCreateInfo(&(vulkan_datas->applicationInfo));	// initialize the VkInstanceCreateInfo structure
-	VkInstance instance;
-
-	result = vkCreateInstance(&(vulkan_datas->instanceCreateInfo), NULL, &instance); // <- undefined Reference here
-	if(result != VK_SUCCESS)
-	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		return EXIT_FAILURE;
-	}
-
-	// ENUMERATE PHYSICAL DEVICES
-	vulkan_datas->physicalDevicesCount = 0;
-	VkPhysicalDevice *physicalDevices = NULL;
-	result = vkuGetPhysicalDevices(&instance, &(vulkan_datas->physicalDevicesCount), &physicalDevices);
-	if(result != VK_SUCCESS)
-	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		vkDestroyInstance(instance, NULL);				//Destroy Vulkan Instance
-		return EXIT_FAILURE;
-	}
-
-	//char **physicalDevicesNames = vulkan_datas->physicalDevicesNames;
-	vkuListPhysicalDevicesNamesIntoArray((vulkan_datas->physicalDevicesCount), physicalDevices, &(vulkan_datas->physicalDevicesNames));
-	vulkan_datas->physicalDevicesNames = (char**)realloc(vulkan_datas->physicalDevicesNames, ((vulkan_datas->physicalDevicesCount)+1) * sizeof(char*));
-	vulkan_datas->physicalDevicesNames[vulkan_datas->physicalDevicesCount] = NULL;
-	/*int i = 0;
-	for(i = 0; i < (vulkan_datas->physicalDevicesCount + 1); i++)
-	{
-		printf("%i/%i : %s\n", i+1, (vulkan_datas->physicalDevicesCount), (vulkan_datas->physicalDevicesNames)[i]);
-	}*/
-	/*for(i = 0; i < (vulkan_datas->physicalDevicesCount); i++)
-	{
-		free((vulkan_datas->physicalDevicesNames)[i]);
-	}
-	free((vulkan_datas->physicalDevicesNames));*/
-	return EXIT_SUCCESS;
-}
 
 
 
@@ -253,7 +178,7 @@ int get_parent_directory(char** path)
 
 int define_exec_directory()
 {
-	char* exePath = NULL;
+	char* exePath = NULL
 	char* parentPath = NULL;
 	if(EXIT_SUCCESS != get_executable_directory(&exePath))
 	{
@@ -308,8 +233,6 @@ int define_exec_directory()
 
 #endif
 
-
-
 #define _(String) gettext(String)
 int main(int argc, char** argv)
 {
@@ -324,77 +247,17 @@ int main(int argc, char** argv)
 	AbyssalDatas datas;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
 
-	int result=0;
+	//int result=0;
 
-	config_t config = {0};
-	main_datas_t main_datas = {"etc/config.ini", &config, {{0}}, 0, 0, 0};
-	initVulkanDatas(&(main_datas.vulkanDatas));
+	//initVulkanDatas(&(main_datas.vulkanDatas));
+	returnInfo = engine.preInitialize(&datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+		return EXIT_FAILURE;
 
 	do
 	{
-		main_datas.restart=0;
-		init_config(main_datas.config_ini, &main_datas);
-
-		// Initialisation de la localisation
-		char *lang = getenv("LANG");
-		//printf("LANG : %s\n", lang);
-		if (lang != NULL)
-		{
-			//printf("LANG PUTENV(%s)\n", lang);
-			putenv(lang);
-		}
-		else if(NULL != config.lang)
-		{
-			lang = (char*) calloc(strlen("LANG=") + strlen(config.lang) + 1, sizeof(char));
-			strcpy(lang, "LANG=\0");
-			strcat(lang, config.lang);
-			//putenv("LANG=en_US.UTF-8");
-			//printf("CONFIG.LANG PUTENV(%s)\n", lang);
-			putenv(lang);
-			free(lang);
-		}
-		bindtextdomain("messages", "res/locales"); // Définir le chemin personnalisé pour les fichiers .mo
-		bind_textdomain_codeset("messages", "UTF-8"); // Spécifier le coedeset de texte
-		textdomain("messages"); // Spécifier le domaine de texte
-
-		load_locale_langs(&main_datas);
-
-		if(!main_datas.launcherless)
-			result = g_application_run(G_APPLICATION(brutal_launcher_app_new(&main_datas)), argc, argv);
-
-		if(main_datas.restart)
-			putenv("LANG=");
-		else if(main_datas.launch)
-		{
-			//returnInfo = engine.preInitialize(&datas);
-			returnInfo = engine.initialize(&datas);
-			if(RETURN_SUCCESS != returnInfo.code)
-			{
-				PRINT_EXCEPTION(returnInfo);
-			}
-			returnInfo = engine.run(&datas);
-			if(RETURN_SUCCESS != returnInfo.code)
-			{
-				PRINT_EXCEPTION(returnInfo);
-			}
-			else
-			{
-				returnInfo = engine.shutdown(&datas);
-				if(RETURN_SUCCESS != returnInfo.code)
-				{
-					PRINT_EXCEPTION(returnInfo);
-				}
-
-				returnInfo = engine.clean(&datas);
-				if(RETURN_SUCCESS != returnInfo.code)
-				{
-					PRINT_EXCEPTION(returnInfo);
-				}
-			}
-		}
-
-		free_config(&main_datas);
-	} while(main_datas.restart);
+		engine.start(&datas, argc, argv);
+	} while(datas.main_datas.restart);
 
 	return EXIT_SUCCESS;
 }

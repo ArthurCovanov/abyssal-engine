@@ -1,11 +1,11 @@
 #ifndef _INC_CONFIG_H_
 #define _INC_CONFIG_H_
 
-#include "main.h"
+#include "abyssal_engine/abyssal_engine.h"
 
-void write_config(const char* filename, const config_t* config);
-int load_locale_langs(main_datas_t* main_datas);
-int init_config(const char* filename, main_datas_t* main_datas);
-void free_config(main_datas_t* main_datas);
+void write_config(const char* filename, /*const */config_t* config);
+int load_locale_langs(config_t* config);
+int init_config(const char* filename, config_t* config);
+void free_config(config_t* config);
 
 #endif /* INC_CONFIG_H_ */

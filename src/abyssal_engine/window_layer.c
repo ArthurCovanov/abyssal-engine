@@ -25,11 +25,6 @@ GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 
 AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
 {
-	if(!glfwInit())
-	{
-		fprintf(stderr, "failed to init Glfw\n");
-		return CREATE_RETURN_INFO(WINDOW_LAYER_EXCEPTION);
-	}
 
 	// Obtenir le moniteur principal et ses dimensions
 	GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
@@ -74,6 +69,20 @@ AbyssalReturnInfo createSurface(AbyssalWindowDatas* windowDatas, AbyssalGraphicD
 		return CREATE_RETURN_INFO(WINDOW_LAYER_SURFACE_CREATION_EXCEPTION);
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo abyssalWindowLayerPreInitialize(AbyssalWindowDatas* datas)
+{
+	//AbyssalReturnInfo returnInfo;
+
+	printf("Initialize abyssalWindowLayer\n");
+	if(!glfwInit())
+	{
+		fprintf(stderr, "failed to init Glfw\n");
+		return CREATE_RETURN_INFO(WINDOW_LAYER_EXCEPTION);
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	//return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 AbyssalReturnInfo abyssalWindowLayerInitialize(AbyssalWindowDatas* datas)
@@ -126,7 +135,6 @@ void destroyGlfwWindow(GLFWwindow* window)
 void destroyGlfwDatas(GlfwDatas *glfwDatas)
 {
 	destroyGlfwWindow(glfwDatas->window);
-	//free(glfwDatas->surface);
 }
 
 AbyssalReturnInfo abyssalWindowLayerClean(AbyssalWindowDatas* datas)
@@ -143,6 +151,7 @@ AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas *datas)
 {
 	AbyssalWindowLayer windowLayer;
 
+	windowLayer.preInitialize = abyssalWindowLayerPreInitialize;
 	windowLayer.initialize = abyssalWindowLayerInitialize;
 	windowLayer.createSurface = createSurface;
 	windowLayer.run = abyssalWindowLayerRun;
