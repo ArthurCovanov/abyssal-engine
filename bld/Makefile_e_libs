@@ -15,7 +15,7 @@ inih.o: $(E_LIBS_SDIR)/inih-r58/ini.c
 
 sqlite.o: $(E_LIBS_SDIR)/sqlite/sqlite3.c
 	mkdir -p $(E_LIBS_ODIR)
-	$(GCC) -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/sqlite
+	$(GCC) -Wno-unused-but-set-variable -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/sqlite
 
 $(E_LIBS_TARGET): $(E_LIBS_OBJS)
 	mkdir -p $(LDIR)
