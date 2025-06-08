@@ -1,4 +1,4 @@
-#include <catch2/catch.hpp>
+#include <e_libs/catch2/catch_amalgamated.hpp>
 #include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>

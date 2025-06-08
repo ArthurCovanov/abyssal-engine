@@ -4,11 +4,15 @@ TST_TDIR	= $(TDIR)/tst
 
 
 TSTMAIN	= 000_test_main.o
-TESTS	= 001_test_factorial.o 002_test_string_utils.o 003_test_cario.o 004_test_cario_freetype.o 005_test_libpng.o #$(TSTMAIN)
+TESTS	= catch2.o 001_test_factorial.o 002_test_string_utils.o 003_test_cario.o 004_test_cario_freetype.o 005_test_libpng.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
 
 OPENAL  =  al.exe
 
+
+catch2.o: $(E_LIBS_SDIR)/catch2/catch_amalgamated.cpp
+	mkdir -p $(E_LIBS_ODIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/catch2
 
 000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
@@ -34,9 +38,9 @@ OPENAL  =  al.exe
 	mkdir -p $(TST_ODIR)
 	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
-$(TEST): $(TESTS) #config.o $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(LAUNCHER_OBJS) $(ENGINE_OBJS)
+$(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
-	$(GPP) -I $(IDIR) -o $@ $(ODIR)/config.o $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
+	$(GPP) -I $(IDIR) -o $@ $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
