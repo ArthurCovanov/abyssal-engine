@@ -1,4 +1,4 @@
-#include <e_libs/catch2/catch_amalgamated.hpp>
+#include <catch2/catch_amalgamated.hpp>
 #include <string.h>
 #include "c_utils.h"
 

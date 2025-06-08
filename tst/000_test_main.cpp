@@ -6,7 +6,7 @@
 // Let Catch provide main():
 #define CATCH_CONFIG_MAIN
 
-#include <e_libs/catch2/catch_amalgamated.hpp>
+#include <catch2/catch_amalgamated.hpp>
 
 TEST_CASE( "000.000: All test cases reside in other .cpp files (empty)", "[multi-file:1]" ) {
 }

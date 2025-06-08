@@ -59,10 +59,10 @@ TARGET		= $(TDIR)/main
 
 
 config.o: $(SDIR)/config.c
-	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
 
 main.o: $(SDIR)/main.c
-	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm

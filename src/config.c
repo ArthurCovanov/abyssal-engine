@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "e_libs/inih-r58/ini.h"
+#include <inih-r58/ini.h>
+
 #include "config.h"
 #include "c_utils.h"
 

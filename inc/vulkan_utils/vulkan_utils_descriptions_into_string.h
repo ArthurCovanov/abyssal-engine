@@ -9,7 +9,7 @@
 #ifndef INC_VULKAN_UTILS_DESCRIPTIONS_INTO_STRING_H_
 #define INC_VULKAN_UTILS_DESCRIPTIONS_INTO_STRING_H_
 
-#include <e_libs/vulkan/vulkan.h>
+#include <vulkan/vulkan.h>
 
 int vkuDescribeSampleCountFlagsIntoString(const VkSampleCountFlags sampleCountFlags, char **target);
 int vkuDescribeMemoryPropertyFlagsIntoString(const VkMemoryPropertyFlags memoryPropertyFlags, char **target);

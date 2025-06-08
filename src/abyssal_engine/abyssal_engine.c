@@ -18,7 +18,7 @@
 #endif
 //#include <dirent.h>
 
-#include "e_libs/inih-r58/ini.h"
+#include <inih-r58/ini.h>
 
 
 

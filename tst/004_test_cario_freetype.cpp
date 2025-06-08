@@ -1,4 +1,4 @@
-#include <e_libs/catch2/catch_amalgamated.hpp>
+#include <catch2/catch_amalgamated.hpp>
 #include <cairo.h>
 #include <cairo-ft.h>
 #include <ft2build.h>

@@ -16,27 +16,27 @@ catch2.o: $(E_LIBS_SDIR)/catch2/catch_amalgamated.cpp
 
 000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
 
 001_test_factorial.o: $(TST_SDIR)/001_test_factorial.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
 
 002_test_string_utils.o: $(TST_SDIR)/002_test_string_utils.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
 
 003_test_cario.o: $(TST_SDIR)/003_test_cario.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
 
 004_test_cario_freetype.o: $(TST_SDIR)/004_test_cario_freetype.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
 
 005_test_libpng.o: $(TST_SDIR)/005_test_libpng.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $(TST_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
 
 $(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
