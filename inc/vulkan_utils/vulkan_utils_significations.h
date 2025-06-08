@@ -9,7 +9,7 @@
 #ifndef INC_VULKAN_UTILS_SIGNIFICATIONS_H_
 #define INC_VULKAN_UTILS_SIGNIFICATIONS_H_
 
-#include <vulkan/vulkan.h>
+#include <e_libs/vulkan/vulkan.h>
 
 const char* vkuGetResultSignification(const VkResult result);
 const char* vkuGetPhysicalDeviceTypeSignification(const VkPhysicalDeviceType physicalDeviceType);

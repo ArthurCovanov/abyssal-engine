@@ -6,7 +6,6 @@
 /* Description : Vulkan Utilitaries compatible with Vulkan >= 1.1.73.0 */
 /***********************************************************************/
 
-#include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

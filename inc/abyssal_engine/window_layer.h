@@ -1,8 +1,8 @@
 #ifndef _INC_WINDOW_LAYER_H_
 #define _INC_WINDOW_LAYER_H_
 
-#include <vulkan/vulkan.h>
-#include <GLFW/glfw3.h>
+#include <e_libs/vulkan/vulkan.h>
+#include <e_libs/GLFW/glfw3.h>
 
 #include "abyssal_engine/return_codes.h"
 

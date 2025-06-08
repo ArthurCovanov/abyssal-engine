@@ -9,7 +9,7 @@
 #ifndef INC_VULKAN_UTILS_ALLOCATOR_H_
 #define INC_VULKAN_UTILS_ALLOCATOR_H_
 
-#include <vulkan/vulkan.h>
+#include <e_libs/vulkan/vulkan.h>
 
 VkAllocationCallbacks vkuGenVkAllocationCallback();
 

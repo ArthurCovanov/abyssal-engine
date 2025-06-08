@@ -9,7 +9,7 @@
 #ifndef INC_VULKAN_UTILS_PHYSICAL_DEVICES_UTILS_H_
 #define INC_VULKAN_UTILS_PHYSICAL_DEVICES_UTILS_H_
 
-#include <vulkan/vulkan.h>
+#include <e_libs/vulkan/vulkan.h>
 
 int vkuListPhysicalDevicesNamesIntoArray(const uint32_t physicalDevicesCount, const VkPhysicalDevice* physicalDevices, char*** target);
 

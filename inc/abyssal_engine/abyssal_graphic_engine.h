@@ -3,7 +3,7 @@
 
 #include "abyssal_engine/return_codes.h"
 
-#include <vulkan/vulkan.h>
+#include <e_libs/vulkan/vulkan.h>
 
 #include <stdbool.h>
 #include <stddef.h>
