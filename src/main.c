@@ -18,15 +18,9 @@
 #endif
 //#include <dirent.h>
 
-#include "e_libs/inih-r58/ini.h"
-
 #include "main.h"
 
 #include "abyssal_engine/abyssal_engine.h"
-
-#include "vulkan_utils.h"
-#include "brutal_launcher.h"
-#include "brutal_engine.h"
 
 
 
