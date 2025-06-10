@@ -1,0 +1,9 @@
+TOOLS_SDIR	= src/abyssal_tools
+TOOLS_ODIR	= obj/abyssal_tools
+
+
+include bld/Makefile_tool_launcher
+
+tools: launcher
+
+clean_tools: clean_launcher

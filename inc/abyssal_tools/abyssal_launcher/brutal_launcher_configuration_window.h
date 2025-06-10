@@ -2,8 +2,8 @@
 #define _INC_BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_H_
 
 #include <gtk/gtk.h>
-#include "brutal_launcher/brutal_launcher_app.h"
-#include "brutal_launcher/brutal_launcher_app_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app_window.h"
 
 struct _BrutalLauncherConfigurationWindow
 {

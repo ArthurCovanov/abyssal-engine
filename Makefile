@@ -45,7 +45,7 @@ include bld/Makefile_e_libs
 include bld/Makefile_c_utils
 include bld/Makefile_vulkan_utils
 include bld/Makefile_locales
-include bld/Makefile_launcher
+include bld/Makefile_tools
 include bld/Makefile_shaders
 include bld/Makefile_engine
 include bld/Makefile_tests
@@ -73,7 +73,7 @@ $(TARGET): $(ODIRS_OBJS)
 
 install:	$(TARGET)
 
-clean: clean_tests clean_c_utils clean_vulkan_utils clean_launcher clean_engine clean_locales clean_shaders
+clean: clean_tests clean_c_utils clean_vulkan_utils clean_tools clean_engine clean_locales clean_shaders
 	rm -f $(ODIR)/*.o $(TARGET)
 
 all:		clean install

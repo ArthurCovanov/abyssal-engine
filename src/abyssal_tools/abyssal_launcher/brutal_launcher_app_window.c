@@ -1,8 +1,8 @@
 #include <gtk/gtk.h>
-#include "brutal_launcher/brutal_launcher_app_window.h"
-#include "brutal_launcher/brutal_launcher_configuration_window.h"
-#include "brutal_launcher/brutal_launcher_about_window.h"
-#include "brutal_launcher/center_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_configuration_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_about_window.h"
+#include "abyssal_tools/abyssal_launcher/center_window.h"
 
 #include <pthread.h>
 #include "abyssal_engine/abyssal_engine.h"

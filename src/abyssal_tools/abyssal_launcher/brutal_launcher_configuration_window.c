@@ -1,5 +1,5 @@
 #include <gtk/gtk.h>
-#include "brutal_launcher/brutal_launcher_configuration_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_configuration_window.h"
 #include "config.h"
 
 G_DEFINE_TYPE(BrutalLauncherConfigurationWindow, brutal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);

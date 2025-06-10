@@ -3,7 +3,7 @@
 
 #include <gtk/gtk.h>
 
-#include "brutal_launcher/brutal_launcher_app.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app.h"
 
 struct _BrutalLauncherAppWindow
 {

@@ -6,8 +6,8 @@
 /* Description : Vulkan Utilitaries compatible with Vulkan >= 1.1.73.0 */
 /***********************************************************************/
 
-#ifndef INC_BRUTAL_LAUNCHER_H_
-#define INC_BRUTAL_LAUNCHER_H_
+#ifndef INC_ABYSSAL_LAUNCHER_H_
+#define INC_ABYSSAL_LAUNCHER_H_
 
 // For C++ Linkage
 // extern "C" makes a function-name in C++ have 'C' linkage (compiler does not mangle the name) so that client C code can link to (i.e use) your function using a 'C' compatible header file that contains just the declaration of your function. Your function definition is contained in a binary format (that was compiled by your C++ compiler) that the client 'C' linker will then link to using the 'C' name.
@@ -34,15 +34,15 @@ extern "C"
 // - See Richard's comment: 'static' inside 'extern "C"' is valid; an entity so declared has internal linkage, and so does not have a language linkage
 // - Linkage from C++ to objects defined in other languages and to objects defined in C++ from other languages is implementation-defined and language-dependent. Only where the object layout strategies of two language implementations are similar enough can such linkage be achieved*/
 
-#include "brutal_launcher/brutal_launcher_about_window.h"
-#include "brutal_launcher/brutal_launcher_app.h"
-#include "brutal_launcher/brutal_launcher_app_window.h"
-#include "brutal_launcher/brutal_launcher_configuration_window.h"
-#include "brutal_launcher/center_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_about_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_app_window.h"
+#include "abyssal_tools/abyssal_launcher/brutal_launcher_configuration_window.h"
+#include "abyssal_tools/abyssal_launcher/center_window.h"
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* INC_BRUTAL_LAUNCHER_H_ */
+#endif /* INC_ABYSSAL_LAUNCHER_H_ */
 
