@@ -1,22 +1,22 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_app.h"
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_app_window.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_app.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_app_window.h"
 #include "abyssal_tools/abyssal_launcher/center_window.h"
 
-G_DEFINE_TYPE(BrutalLauncherApp, brutal_launcher_app, GTK_TYPE_APPLICATION);
+G_DEFINE_TYPE(BrutalLauncherApp, abyssal_launcher_app, GTK_TYPE_APPLICATION);
 
-BrutalLauncherApp* brutal_launcher_app_new(AbyssalDatas* datas)
+BrutalLauncherApp* abyssal_launcher_app_new(AbyssalDatas* datas)
 {
 	BrutalLauncherApp *app = g_object_new(BRUTAL_LAUNCHER_APP_TYPE, "application-id", "org.gtk.exampleapp", "flags", G_APPLICATION_HANDLES_OPEN, NULL);
 	app->datas = datas;
 	return app;
 }
 
-void brutal_launcher_app_init(BrutalLauncherApp* app)
+void abyssal_launcher_app_init(BrutalLauncherApp* app)
 {
 }
 
-void brutal_launcher_app_open(GApplication* app, GFile** files, int n_files, const char* hint)
+void abyssal_launcher_app_open(GApplication* app, GFile** files, int n_files, const char* hint)
 {
 }
 
@@ -45,18 +45,18 @@ static void load_css()
 	g_object_unref(css_provider_about_window);
 }
 
-void brutal_launcher_app_activate(GApplication* app)
+void abyssal_launcher_app_activate(GApplication* app)
 {
-	BrutalLauncherAppWindow* window = brutal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app));
+	BrutalLauncherAppWindow* window = abyssal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app));
 
 	load_css();
 
-	brutal_launcher_app_window_open(window, NULL);
+	abyssal_launcher_app_window_open(window, NULL);
 	center_window_on_screen(GTK_WINDOW(window));
 }
 
-void brutal_launcher_app_class_init(BrutalLauncherAppClass* class)
+void abyssal_launcher_app_class_init(BrutalLauncherAppClass* class)
 {
-	G_APPLICATION_CLASS(class)->activate = brutal_launcher_app_activate;
-	G_APPLICATION_CLASS(class)->open = brutal_launcher_app_open;
+	G_APPLICATION_CLASS(class)->activate = abyssal_launcher_app_activate;
+	G_APPLICATION_CLASS(class)->open = abyssal_launcher_app_open;
 }

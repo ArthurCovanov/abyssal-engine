@@ -1,12 +1,12 @@
 #include <gio/gio.h>
 
 #if defined (__ELF__) && ( __GNUC__ > 2 || (__GNUC__ == 2 && __GNUC_MINOR__ >= 6))
-# define SECTION __attribute__ ((section (".gresource.brutal_launcher_app"), aligned (sizeof(void *) > 8 ? sizeof(void *) : 8)))
+# define SECTION __attribute__ ((section (".gresource.abyssal_launcher_app"), aligned (sizeof(void *) > 8 ? sizeof(void *) : 8)))
 #else
 # define SECTION
 #endif
 
-static const SECTION union { const guint8 data[14181]; const double alignment; void * const ptr;}  brutal_launcher_app_resource_data = {
+static const SECTION union { const guint8 data[14181]; const double alignment; void * const ptr;}  abyssal_launcher_app_resource_data = {
   "\107\126\141\162\151\141\156\164\000\000\000\000\000\000\000\000"
   "\030\000\000\000\310\000\000\000\000\000\000\050\006\000\000\000"
   "\000\000\000\000\003\000\000\000\004\000\000\000\005\000\000\000"
@@ -895,11 +895,11 @@ static const SECTION union { const guint8 data[14181]; const double alignment; v
   "\141\171\051\057\005\000\000\000\142\162\165\164\141\154\057\000"
   "\002\000\000\000" };
 
-static GStaticResource static_resource = { brutal_launcher_app_resource_data.data, sizeof (brutal_launcher_app_resource_data.data) - 1 /* nul terminator */, NULL, NULL, NULL };
+static GStaticResource static_resource = { abyssal_launcher_app_resource_data.data, sizeof (abyssal_launcher_app_resource_data.data) - 1 /* nul terminator */, NULL, NULL, NULL };
 
 G_MODULE_EXPORT
-GResource *brutal_launcher_app_get_resource (void);
-GResource *brutal_launcher_app_get_resource (void)
+GResource *abyssal_launcher_app_get_resource (void);
+GResource *abyssal_launcher_app_get_resource (void)
 {
   return g_static_resource_get_resource (&static_resource);
 }
@@ -1047,24 +1047,24 @@ GResource *brutal_launcher_app_get_resource (void)
 #ifdef G_HAS_CONSTRUCTORS
 
 #ifdef G_DEFINE_CONSTRUCTOR_NEEDS_PRAGMA
-#pragma G_DEFINE_CONSTRUCTOR_PRAGMA_ARGS(brutal_launcher_appresource_constructor)
+#pragma G_DEFINE_CONSTRUCTOR_PRAGMA_ARGS(abyssal_launcher_appresource_constructor)
 #endif
-G_DEFINE_CONSTRUCTOR(brutal_launcher_appresource_constructor)
+G_DEFINE_CONSTRUCTOR(abyssal_launcher_appresource_constructor)
 #ifdef G_DEFINE_DESTRUCTOR_NEEDS_PRAGMA
-#pragma G_DEFINE_DESTRUCTOR_PRAGMA_ARGS(brutal_launcher_appresource_destructor)
+#pragma G_DEFINE_DESTRUCTOR_PRAGMA_ARGS(abyssal_launcher_appresource_destructor)
 #endif
-G_DEFINE_DESTRUCTOR(brutal_launcher_appresource_destructor)
+G_DEFINE_DESTRUCTOR(abyssal_launcher_appresource_destructor)
 
 #else
 #warning "Constructor not supported on this compiler, linking in resources will not work"
 #endif
 
-static void brutal_launcher_appresource_constructor (void)
+static void abyssal_launcher_appresource_constructor (void)
 {
   g_static_resource_init (&static_resource);
 }
 
-static void brutal_launcher_appresource_destructor (void)
+static void abyssal_launcher_appresource_destructor (void)
 {
   g_static_resource_fini (&static_resource);
 }

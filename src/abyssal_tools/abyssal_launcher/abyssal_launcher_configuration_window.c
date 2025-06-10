@@ -1,8 +1,8 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_configuration_window.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_configuration_window.h"
 #include "config.h"
 
-G_DEFINE_TYPE(BrutalLauncherConfigurationWindow, brutal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
+G_DEFINE_TYPE(BrutalLauncherConfigurationWindow, abyssal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
 
 static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
 {
@@ -74,7 +74,7 @@ int find_gtk_string_list_index(GtkStringList *string_list, const char *value)
 	return -1;
 }
 
-BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(BrutalLauncherAppWindow* win)
+BrutalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(BrutalLauncherAppWindow* win)
 {
 	BrutalLauncherConfigurationWindow* window = g_object_new(BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
 
@@ -150,7 +150,7 @@ BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(Brut
 	return window;
 }
 
-static void brutal_launcher_configuration_window_init(BrutalLauncherConfigurationWindow* window)
+static void abyssal_launcher_configuration_window_init(BrutalLauncherConfigurationWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
 	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
@@ -174,7 +174,7 @@ static void brutal_launcher_configuration_window_init(BrutalLauncherConfiguratio
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-static void brutal_launcher_configuration_window_class_init(BrutalLauncherConfigurationWindowClass* class)
+static void abyssal_launcher_configuration_window_class_init(BrutalLauncherConfigurationWindowClass* class)
 {
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/configuration_window.ui");
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_selection);
@@ -189,7 +189,7 @@ static void brutal_launcher_configuration_window_class_init(BrutalLauncherConfig
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, cancel_button);
 }
 
-void brutal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* window, GFile* file)
+void abyssal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* window, GFile* file)
 {
 	gtk_window_present(GTK_WINDOW(window));
 }

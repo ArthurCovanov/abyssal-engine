@@ -2,29 +2,29 @@ LAUNCHER_SDIR	= src/abyssal_tools/abyssal_launcher
 LAUNCHER_ODIR	= obj/abyssal_tools/abyssal_launcher
 
 
-LAUNCHER_OBJS	= center_window.o brutal_launcher_app.o brutal_launcher_app_window.o brutal_launcher_configuration_window.o brutal_launcher_about_window.o brutal_launcher_resource.o
+LAUNCHER_OBJS	= center_window.o abyssal_launcher_app.o abyssal_launcher_app_window.o abyssal_launcher_configuration_window.o abyssal_launcher_about_window.o abyssal_launcher_resource.o
 
 
-brutal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/brutal_launcher_app.gresource.xml
+abyssal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/abyssal_launcher_app.gresource.xml
 	glib-compile-resources --sourcedir=$(LAUNCHER_SDIR)/resources/ --target=$(LAUNCHER_SDIR)/resources/$@ --generate-source $^
 
-brutal_launcher_resource.o: brutal_launcher_resource.c
+abyssal_launcher_resource.o: abyssal_launcher_resource.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $(LAUNCHER_SDIR)/resources/$^ -I $(IDIR) $(PKGCCFLAGS)
 
-brutal_launcher_configuration_window.o: $(LAUNCHER_SDIR)/brutal_launcher_configuration_window.c
+abyssal_launcher_configuration_window.o: $(LAUNCHER_SDIR)/abyssal_launcher_configuration_window.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-brutal_launcher_about_window.o: $(LAUNCHER_SDIR)/brutal_launcher_about_window.c
+abyssal_launcher_about_window.o: $(LAUNCHER_SDIR)/abyssal_launcher_about_window.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-brutal_launcher_app_window.o: $(LAUNCHER_SDIR)/brutal_launcher_app_window.c
+abyssal_launcher_app_window.o: $(LAUNCHER_SDIR)/abyssal_launcher_app_window.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-brutal_launcher_app.o: $(LAUNCHER_SDIR)/brutal_launcher_app.c
+abyssal_launcher_app.o: $(LAUNCHER_SDIR)/abyssal_launcher_app.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $(LAUNCHER_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 

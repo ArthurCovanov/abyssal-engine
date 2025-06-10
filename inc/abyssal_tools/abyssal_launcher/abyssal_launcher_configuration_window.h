@@ -2,8 +2,8 @@
 #define _INC_BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_H_
 
 #include <gtk/gtk.h>
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_app.h"
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_app_window.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_app.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_app_window.h"
 
 struct _BrutalLauncherConfigurationWindow
 {
@@ -23,11 +23,11 @@ struct _BrutalLauncherConfigurationWindow
 	AbyssalDatas* datas;
 };
 
-#define BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE (brutal_launcher_configuration_window_get_type())
+#define BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE (abyssal_launcher_configuration_window_get_type())
 
-G_DECLARE_FINAL_TYPE(BrutalLauncherConfigurationWindow, brutal_launcher_configuration_window, BRUTAL_LAUNCHER, CONFIGURATION_WINDOW, GtkApplicationWindow)
+G_DECLARE_FINAL_TYPE(BrutalLauncherConfigurationWindow, abyssal_launcher_configuration_window, BRUTAL_LAUNCHER, CONFIGURATION_WINDOW, GtkApplicationWindow)
 
-BrutalLauncherConfigurationWindow* brutal_launcher_configuration_window_new(BrutalLauncherAppWindow* win);
-void brutal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* win, GFile* file);
+BrutalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(BrutalLauncherAppWindow* win);
+void abyssal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* win, GFile* file);
 
 #endif /* INC_BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_H_ */

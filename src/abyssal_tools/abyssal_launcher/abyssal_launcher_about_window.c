@@ -1,7 +1,7 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/abyssal_launcher/brutal_launcher_about_window.h"
+#include "abyssal_tools/abyssal_launcher/abyssal_launcher_about_window.h"
 
-G_DEFINE_TYPE(BrutalLauncherAboutWindow, brutal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
+G_DEFINE_TYPE(BrutalLauncherAboutWindow, abyssal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
 
 static void on_ok_button_clicked(GtkButton* button, gpointer user_data)
 {
@@ -26,7 +26,7 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
-BrutalLauncherAboutWindow* brutal_launcher_about_window_new(BrutalLauncherAppWindow* win)
+BrutalLauncherAboutWindow* abyssal_launcher_about_window_new(BrutalLauncherAppWindow* win)
 {
 	BrutalLauncherAboutWindow* window = g_object_new(BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
 
@@ -41,7 +41,7 @@ BrutalLauncherAboutWindow* brutal_launcher_about_window_new(BrutalLauncherAppWin
 	return window;
 }
 
-static void brutal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
+static void abyssal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
 	//gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
@@ -58,13 +58,13 @@ static void brutal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-static void brutal_launcher_about_window_class_init(BrutalLauncherAboutWindowClass* class)
+static void abyssal_launcher_about_window_class_init(BrutalLauncherAboutWindowClass* class)
 {
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/about_window.ui");
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAboutWindow, ok_button);
 }
 
-void brutal_launcher_about_window_open(BrutalLauncherAboutWindow* window, GFile* file)
+void abyssal_launcher_about_window_open(BrutalLauncherAboutWindow* window, GFile* file)
 {
 	gtk_window_present(GTK_WINDOW(window));
 }

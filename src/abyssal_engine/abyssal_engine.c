@@ -168,7 +168,7 @@ AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 
 	if(!datas->main_datas.launcherless)
 	{
-		result = g_application_run(G_APPLICATION(brutal_launcher_app_new(datas)), argc, argv);
+		result = g_application_run(G_APPLICATION(abyssal_launcher_app_new(datas)), argc, argv);
 		if(0 != result)
 			return CREATE_RETURN_INFO(RETURN_ERROR);
 	}
