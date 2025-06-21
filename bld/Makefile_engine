@@ -1,43 +1,43 @@
 ENGINE_SDIR	= src/abyssal_engine
 ENGINE_ODIR	= obj/abyssal_engine
 
-MANAGERS_OBJS = resources_manager.o threads_manager.o
-LAYERS_OBJS	  = window_layer.o
-ENGINES_OBJS  = abyssal_audio_engine.o abyssal_graphic_engine.o #brutal_engine.o
-CORE_OBJS     = return_codes.o abyssal_engine.o
+MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
+LAYERS_OBJS	  = $(ENGINE_ODIR)/window_layer.o
+ENGINES_OBJS  = $(ENGINE_ODIR)/abyssal_audio_engine.o $(ENGINE_ODIR)/abyssal_graphic_engine.o #$(ENGINE_ODIR)/brutal_engine.o
+CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/abyssal_engine.o
 ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
 
-return_codes.o: $(ENGINE_SDIR)/return_codes.c
+$(ENGINE_ODIR)/return_codes.o: $(ENGINE_SDIR)/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
+$(ENGINE_ODIR)/abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-resources_manager.o: $(ENGINE_SDIR)/resources_manager.c
+$(ENGINE_ODIR)/resources_manager.o: $(ENGINE_SDIR)/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-threads_manager.o: $(ENGINE_SDIR)/threads_manager.c
+$(ENGINE_ODIR)/threads_manager.o: $(ENGINE_SDIR)/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-window_layer.o: $(ENGINE_SDIR)/window_layer.c
+$(ENGINE_ODIR)/window_layer.o: $(ENGINE_SDIR)/window_layer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_G_DEFINITION -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
+$(ENGINE_ODIR)/abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-abyssal_graphic_engine.o: $(ENGINE_SDIR)/abyssal_graphic_engine.c
+$(ENGINE_ODIR)/abyssal_graphic_engine.o: $(ENGINE_SDIR)/abyssal_graphic_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_L_DEFINITION -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
+$(ENGINE_ODIR)/brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $(ENGINE_ODIR)/$@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
 engine: $(ENGINE_OBJS)
 

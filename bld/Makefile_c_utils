@@ -2,7 +2,7 @@ C_UTILS_SDIR	= src/c_utils
 C_UTILS_ODIR	= obj/c_utils
 
 
-C_UTILS_OBJS	= IO_utils.o string_utils.o
+C_UTILS_OBJS	= $(C_UTILS_ODIR)/IO_utils.o $(C_UTILS_ODIR)/string_utils.o
 
 C_UTILS_TARGET	= c_utils
 
@@ -12,13 +12,13 @@ C_UTILS_TARGET	= c_utils
 #	mkdir -p $(C_UTILS_ODIR)
 #	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)/inih-r58
 
-IO_utils.o: $(C_UTILS_SDIR)/IO_utils.c
+$(C_UTILS_ODIR)/IO_utils.o: $(C_UTILS_SDIR)/IO_utils.c
 	mkdir -p $(C_UTILS_ODIR)
-	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-string_utils.o: $(C_UTILS_SDIR)/string_utils.c
+$(C_UTILS_ODIR)/string_utils.o: $(C_UTILS_SDIR)/string_utils.c
 	mkdir -p $(C_UTILS_ODIR)
-	$(GCC) -o $(C_UTILS_ODIR)/$@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(C_UTILS_TARGET): $(C_UTILS_OBJS)
 	mkdir -p $(LDIR)

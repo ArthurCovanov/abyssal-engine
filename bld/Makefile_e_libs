@@ -3,19 +3,19 @@ E_LIBS_IDIR		= inc/e_libs
 E_LIBS_ODIR		= obj/e_libs
 
 
-E_LIBS_OBJS		= inih.o sqlite.o
+E_LIBS_OBJS		= $(E_LIBS_ODIR)/inih.o $(E_LIBS_ODIR)/sqlite.o
 
 E_LIBS_TARGET	= e_libs
 
 
 
-inih.o: $(E_LIBS_SDIR)/inih-r58/ini.c
+$(E_LIBS_ODIR)/inih.o: $(E_LIBS_SDIR)/inih-r58/ini.c
 	mkdir -p $(E_LIBS_ODIR)
-	$(GCC) -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/inih-r58
+	$(GCC) -o $@ -c $^ -I $(E_LIBS_IDIR)/inih-r58
 
-sqlite.o: $(E_LIBS_SDIR)/sqlite/sqlite3.c
+$(E_LIBS_ODIR)/sqlite.o: $(E_LIBS_SDIR)/sqlite/sqlite3.c
 	mkdir -p $(E_LIBS_ODIR)
-	$(GCC) -Wno-unused-but-set-variable -o $(E_LIBS_ODIR)/$@ -c $^ -I $(E_LIBS_IDIR)/sqlite
+	$(GCC) -Wno-unused-but-set-variable -o $@ -c $^ -I $(E_LIBS_IDIR)/sqlite
 
 $(E_LIBS_TARGET): $(E_LIBS_OBJS)
 	mkdir -p $(LDIR)

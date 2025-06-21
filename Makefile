@@ -51,18 +51,18 @@ include bld/Makefile_engine
 include bld/Makefile_tests
 
 
-OBJS		= main.o config.o locales shaders
+OBJS		= $(ODIR)/main.o $(ODIR)/config.o locales shaders
 ODIRS_OBJS	= $(OBJS) $(E_LIBS_OBJS) $(C_UTILS_OBJS) $(LAUNCHER_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS)
 
 ODIRS		= $(ODIR)/*.o $(E_LIBS_ODIR)/*.o  $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
 TARGET		= $(TDIR)/main
 
 
-config.o: $(SDIR)/config.c
-	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
+$(ODIR)/config.o: $(SDIR)/config.c
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
 
-main.o: $(SDIR)/main.c
-	$(GCC) -o $(ODIR)/$@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+$(ODIR)/main.o: $(SDIR)/main.c
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
