@@ -7,7 +7,7 @@
 #include <pthread.h>
 #include "abyssal_engine/abyssal_engine.h"
 
-G_DEFINE_TYPE(BrutalLauncherAppWindow, abyssal_launcher_app_window, GTK_TYPE_APPLICATION_WINDOW);
+G_DEFINE_TYPE(AbyssalLauncherAppWindow, abyssal_launcher_app_window, GTK_TYPE_APPLICATION_WINDOW);
 
 
 // Fonction pour gérer l'événement de focus
@@ -36,7 +36,7 @@ static GParamSpec *obj_properties[N_PROPERTIES] = { NULL, };
 void on_play_button_clicked(GtkButton *button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
-	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 1;
+	ABYSSAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 1;
 	gtk_window_close(window);
 }
 
@@ -46,13 +46,13 @@ void reset_main_window(GtkWidget *config_window, gpointer main_window)
 	// Retirer la classe assombrie
 	gtk_widget_remove_css_class(GTK_WIDGET(main_window), "disabled");
 
-	if(BRUTAL_LAUNCHER_APP_WINDOW(main_window)->datas->main_datas.restart)
+	if(ABYSSAL_LAUNCHER_APP_WINDOW(main_window)->datas->main_datas.restart)
 		gtk_window_close(GTK_WINDOW(main_window));
 }
 
 void on_options_button_clicked(GtkButton *button, gpointer user_data)
 {
-	BrutalLauncherConfigurationWindow* window = abyssal_launcher_configuration_window_new((BrutalLauncherAppWindow*)user_data);
+	AbyssalLauncherConfigurationWindow* window = abyssal_launcher_configuration_window_new((AbyssalLauncherAppWindow*)user_data);
 	
 	gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
 	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
@@ -63,7 +63,7 @@ void on_options_button_clicked(GtkButton *button, gpointer user_data)
 
 void on_about_button_clicked(GtkButton* button, gpointer user_data)
 {
-	BrutalLauncherAboutWindow* window = abyssal_launcher_about_window_new((BrutalLauncherAppWindow*)user_data);
+	AbyssalLauncherAboutWindow* window = abyssal_launcher_about_window_new((AbyssalLauncherAppWindow*)user_data);
 	
 	gtk_widget_add_css_class(GTK_WIDGET(user_data), "disabled");
 	g_signal_connect(window, "destroy", G_CALLBACK(reset_main_window), GTK_WIDGET(user_data));
@@ -75,13 +75,13 @@ void on_about_button_clicked(GtkButton* button, gpointer user_data)
 void on_quit_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
-	BRUTAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 0;
+	ABYSSAL_LAUNCHER_APP_WINDOW(user_data)->datas->main_datas.launch = 0;
 	gtk_window_close(window);
 }
 
 void abyssal_launcher_app_window_set_property(GObject* object, guint property_id, const GValue* value, GParamSpec* pspec)
 {
-	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW(object);
+	AbyssalLauncherAppWindow *self = ABYSSAL_LAUNCHER_APP_WINDOW(object);
 
 	switch (property_id)
 	{
@@ -96,7 +96,7 @@ void abyssal_launcher_app_window_set_property(GObject* object, guint property_id
 
 void abyssal_launcher_app_window_get_property(GObject* object, guint property_id, GValue* value, GParamSpec* pspec)
 {
-	BrutalLauncherAppWindow *self = BRUTAL_LAUNCHER_APP_WINDOW(object);
+	AbyssalLauncherAppWindow *self = ABYSSAL_LAUNCHER_APP_WINDOW(object);
 
 	switch (property_id)
 	{
@@ -127,22 +127,22 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 }
 
 
-BrutalLauncherAppWindow* abyssal_launcher_app_window_new(BrutalLauncherApp* app)
+AbyssalLauncherAppWindow* abyssal_launcher_app_window_new(AbyssalLauncherApp* app)
 {
-	BrutalLauncherAppWindow* window = g_object_new(BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, "datas", app->datas, NULL);
+	AbyssalLauncherAppWindow* window = g_object_new(ABYSSAL_LAUNCHER_APP_WINDOW_TYPE, "application", app, "datas", app->datas, NULL);
 	return window;
 }
 
-void abyssal_launcher_app_window_init(BrutalLauncherAppWindow* window)
+void abyssal_launcher_app_window_init(AbyssalLauncherAppWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
 	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
 	// Récupération des boutons depuis le fichier UI
-	GtkButton *play_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "play_button"));
-	GtkButton *options_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "options_button"));
-	GtkButton *about_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "about_button"));
-	GtkButton *quit_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_APP_WINDOW_TYPE, "quit_button"));
+	GtkButton *play_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_APP_WINDOW_TYPE, "play_button"));
+	GtkButton *options_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_APP_WINDOW_TYPE, "options_button"));
+	GtkButton *about_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_APP_WINDOW_TYPE, "about_button"));
+	GtkButton *quit_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_APP_WINDOW_TYPE, "quit_button"));
 
 	// Connexion des signaux
 	if (!play_button)
@@ -180,7 +180,7 @@ void abyssal_launcher_app_window_init(BrutalLauncherAppWindow* window)
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-void abyssal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
+void abyssal_launcher_app_window_class_init(AbyssalLauncherAppWindowClass* class)
 {	
 	GObjectClass *object_class = G_OBJECT_CLASS (class);
 	// Déclare les fonctions set_property et get_property
@@ -195,14 +195,14 @@ void abyssal_launcher_app_window_class_init(BrutalLauncherAppWindowClass* class)
 	g_object_class_install_property(object_class, PROP_MAIN_DATAS, obj_properties[PROP_MAIN_DATAS]);
 	
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/main_window.ui");
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, play_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, options_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, about_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, quit_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAppWindow, footer_version_number);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAppWindow, play_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAppWindow, options_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAppWindow, about_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAppWindow, quit_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAppWindow, footer_version_number);
 }
 
-void abyssal_launcher_app_window_open(BrutalLauncherAppWindow* window, GFile* file)
+void abyssal_launcher_app_window_open(AbyssalLauncherAppWindow* window, GFile* file)
 {
 	// Modifier le texte du label footer_version_number
 	const char *version = window->datas->config.version;

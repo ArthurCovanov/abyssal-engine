@@ -2,7 +2,7 @@
 #include "abyssal_tools/abyssal_launcher/abyssal_launcher_configuration_window.h"
 #include "config.h"
 
-G_DEFINE_TYPE(BrutalLauncherConfigurationWindow, abyssal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
+G_DEFINE_TYPE(AbyssalLauncherConfigurationWindow, abyssal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
 
 static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
 {
@@ -31,19 +31,19 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
 
-	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
+	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
 	GtkStringList *gpu_model = GTK_STRING_LIST(gtk_drop_down_get_model(gpu_selection));
-	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
-	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
-	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
+	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
+	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
+	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
 
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.gpu = (char*) gtk_string_list_get_string(gpu_model, gtk_drop_down_get_selected(gpu_selection));
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.lang = BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.langs[gtk_drop_down_get_selected(locale_selection)];
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.debug = gtk_check_button_get_active(debug_checkbox);
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.gpu_calculation = gtk_check_button_get_active(gpu_calculation_checkbox);
+	ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.gpu = (char*) gtk_string_list_get_string(gpu_model, gtk_drop_down_get_selected(gpu_selection));
+	ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.lang = ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.langs[gtk_drop_down_get_selected(locale_selection)];
+	ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.debug = gtk_check_button_get_active(debug_checkbox);
+	ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config.gpu_calculation = gtk_check_button_get_active(gpu_calculation_checkbox);
 
-	write_config(BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->main_datas.config_ini, &(BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config));
-	BRUTAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->main_datas.restart = 1;
+	write_config(ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->main_datas.config_ini, &(ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->config));
+	ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW(window)->datas->main_datas.restart = 1;
 
 	gtk_window_close(window);
 }
@@ -74,17 +74,17 @@ int find_gtk_string_list_index(GtkStringList *string_list, const char *value)
 	return -1;
 }
 
-BrutalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(BrutalLauncherAppWindow* win)
+AbyssalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(AbyssalLauncherAppWindow* win)
 {
-	BrutalLauncherConfigurationWindow* window = g_object_new(BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
+	AbyssalLauncherConfigurationWindow* window = g_object_new(ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
 
-	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
-	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
-	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
-	GtkLabel *gpu_calculation_label = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_label"));
-	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
-	GtkLabel *gpu_calculation_checkbox_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_description"));
-	GtkLabel *gpu_calculation_checkbox_unavailable_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_unavailable_description"));
+	GtkDropDown *gpu_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_selection"));
+	GtkDropDown *locale_selection = GTK_DROP_DOWN(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "locale_selection"));
+	GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
+	GtkLabel *gpu_calculation_label = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_label"));
+	GtkCheckButton *gpu_calculation_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox"));
+	GtkLabel *gpu_calculation_checkbox_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_description"));
+	GtkLabel *gpu_calculation_checkbox_unavailable_description = GTK_LABEL(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "gpu_calculation_checkbox_unavailable_description"));
 
 	window->datas = win->datas;
 
@@ -150,14 +150,14 @@ BrutalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(Bru
 	return window;
 }
 
-static void abyssal_launcher_configuration_window_init(BrutalLauncherConfigurationWindow* window)
+static void abyssal_launcher_configuration_window_init(AbyssalLauncherConfigurationWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
 	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
-	GtkButton *save_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "save_button"));
-	GtkButton *cancel_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "cancel_button"));
-	//GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
+	GtkButton *save_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "save_button"));
+	GtkButton *cancel_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "cancel_button"));
+	//GtkCheckButton *debug_checkbox = GTK_CHECK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "debug_checkbox"));
 
 	if (!save_button)
 		g_warning("Failed to get save_button widget");
@@ -174,22 +174,22 @@ static void abyssal_launcher_configuration_window_init(BrutalLauncherConfigurati
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-static void abyssal_launcher_configuration_window_class_init(BrutalLauncherConfigurationWindowClass* class)
+static void abyssal_launcher_configuration_window_class_init(AbyssalLauncherConfigurationWindowClass* class)
 {
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/configuration_window.ui");
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_selection);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, locale_selection);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, debug_checkbox);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_label);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox_description);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, gpu_calculation_checkbox_unavailable_description);
-	//gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, default_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, save_button);
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherConfigurationWindow, cancel_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, gpu_selection);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, locale_selection);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, debug_checkbox);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, gpu_calculation_label);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, gpu_calculation_checkbox);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, gpu_calculation_checkbox_description);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, gpu_calculation_checkbox_unavailable_description);
+	//gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, default_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, save_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, cancel_button);
 }
 
-void abyssal_launcher_configuration_window_open(BrutalLauncherConfigurationWindow* window, GFile* file)
+void abyssal_launcher_configuration_window_open(AbyssalLauncherConfigurationWindow* window, GFile* file)
 {
 	gtk_window_present(GTK_WINDOW(window));
 }

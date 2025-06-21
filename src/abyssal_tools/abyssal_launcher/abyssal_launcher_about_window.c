@@ -1,7 +1,7 @@
 #include <gtk/gtk.h>
 #include "abyssal_tools/abyssal_launcher/abyssal_launcher_about_window.h"
 
-G_DEFINE_TYPE(BrutalLauncherAboutWindow, abyssal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
+G_DEFINE_TYPE(AbyssalLauncherAboutWindow, abyssal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
 
 static void on_ok_button_clicked(GtkButton* button, gpointer user_data)
 {
@@ -26,9 +26,9 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
-BrutalLauncherAboutWindow* abyssal_launcher_about_window_new(BrutalLauncherAppWindow* win)
+AbyssalLauncherAboutWindow* abyssal_launcher_about_window_new(AbyssalLauncherAppWindow* win)
 {
-	BrutalLauncherAboutWindow* window = g_object_new(BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
+	AbyssalLauncherAboutWindow* window = g_object_new(ABYSSAL_LAUNCHER_ABOUT_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
 
 	window->datas = win->datas;
 
@@ -41,12 +41,12 @@ BrutalLauncherAboutWindow* abyssal_launcher_about_window_new(BrutalLauncherAppWi
 	return window;
 }
 
-static void abyssal_launcher_about_window_init(BrutalLauncherAboutWindow* window)
+static void abyssal_launcher_about_window_init(AbyssalLauncherAboutWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
 	//gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
 
-	GtkButton *ok_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), BRUTAL_LAUNCHER_ABOUT_WINDOW_TYPE, "ok_button"));
+	GtkButton *ok_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_ABOUT_WINDOW_TYPE, "ok_button"));
 
 	if (!ok_button)
 		g_warning("Failed to get ok_button widget");
@@ -58,13 +58,13 @@ static void abyssal_launcher_about_window_init(BrutalLauncherAboutWindow* window
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
-static void abyssal_launcher_about_window_class_init(BrutalLauncherAboutWindowClass* class)
+static void abyssal_launcher_about_window_class_init(AbyssalLauncherAboutWindowClass* class)
 {
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/about_window.ui");
-	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), BrutalLauncherAboutWindow, ok_button);
+	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherAboutWindow, ok_button);
 }
 
-void abyssal_launcher_about_window_open(BrutalLauncherAboutWindow* window, GFile* file)
+void abyssal_launcher_about_window_open(AbyssalLauncherAboutWindow* window, GFile* file)
 {
 	gtk_window_present(GTK_WINDOW(window));
 }

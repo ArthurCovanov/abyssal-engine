@@ -3,16 +3,16 @@
 #include "abyssal_tools/abyssal_launcher/abyssal_launcher_app_window.h"
 #include "abyssal_tools/abyssal_launcher/center_window.h"
 
-G_DEFINE_TYPE(BrutalLauncherApp, abyssal_launcher_app, GTK_TYPE_APPLICATION);
+G_DEFINE_TYPE(AbyssalLauncherApp, abyssal_launcher_app, GTK_TYPE_APPLICATION);
 
-BrutalLauncherApp* abyssal_launcher_app_new(AbyssalDatas* datas)
+AbyssalLauncherApp* abyssal_launcher_app_new(AbyssalDatas* datas)
 {
-	BrutalLauncherApp *app = g_object_new(BRUTAL_LAUNCHER_APP_TYPE, "application-id", "org.gtk.exampleapp", "flags", G_APPLICATION_HANDLES_OPEN, NULL);
+	AbyssalLauncherApp *app = g_object_new(ABYSSAL_LAUNCHER_APP_TYPE, "application-id", "org.gtk.exampleapp", "flags", G_APPLICATION_HANDLES_OPEN, NULL);
 	app->datas = datas;
 	return app;
 }
 
-void abyssal_launcher_app_init(BrutalLauncherApp* app)
+void abyssal_launcher_app_init(AbyssalLauncherApp* app)
 {
 }
 
@@ -47,7 +47,7 @@ static void load_css()
 
 void abyssal_launcher_app_activate(GApplication* app)
 {
-	BrutalLauncherAppWindow* window = abyssal_launcher_app_window_new(BRUTAL_LAUNCHER_APP(app));
+	AbyssalLauncherAppWindow* window = abyssal_launcher_app_window_new(ABYSSAL_LAUNCHER_APP(app));
 
 	load_css();
 
@@ -55,7 +55,7 @@ void abyssal_launcher_app_activate(GApplication* app)
 	center_window_on_screen(GTK_WINDOW(window));
 }
 
-void abyssal_launcher_app_class_init(BrutalLauncherAppClass* class)
+void abyssal_launcher_app_class_init(AbyssalLauncherAppClass* class)
 {
 	G_APPLICATION_CLASS(class)->activate = abyssal_launcher_app_activate;
 	G_APPLICATION_CLASS(class)->open = abyssal_launcher_app_open;

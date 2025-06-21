@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.14"/>
-	<template class="BrutalLauncherConfigurationWindow" parent="GtkApplicationWindow">
+	<template class="AbyssalLauncherConfigurationWindow" parent="GtkApplicationWindow">
 		<property name="title" translatable="yes">Brütal Config</property>
 		<property name="name">brutal-launcher-config-window</property>
 		<property name="default-width">700</property>

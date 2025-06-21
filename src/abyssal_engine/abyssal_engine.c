@@ -37,9 +37,9 @@ VkApplicationInfo initVkApplicationInfo()
 	VkApplicationInfo applicationInfo;
 	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
 	applicationInfo.pNext = NULL;
-	applicationInfo.pApplicationName = "Brutal_Application";
+	applicationInfo.pApplicationName = "Abyssal_Application";
 	applicationInfo.applicationVersion = 1;
-	applicationInfo.pEngineName = "Brutal_Engine";
+	applicationInfo.pEngineName = "Abyssal_Engine";
 	applicationInfo.engineVersion = VULKAN_UTILS_MAKE_VERSION(1, 0, 0);
 	//applicationInfo.apiVersion = VK_MAKE_VERSION(1, 0, 61); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
 	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 3, 290); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);

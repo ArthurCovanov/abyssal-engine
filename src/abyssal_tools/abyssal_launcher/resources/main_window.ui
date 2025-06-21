@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
 	<requires lib="gtk" version="4.14"/>
-	<template class="BrutalLauncherAppWindow" parent="GtkApplicationWindow">
+	<template class="AbyssalLauncherAppWindow" parent="GtkApplicationWindow">
 		<property name="title" translatable="yes">Brütal Launcher</property>
 		<property name="name">brutal-launcher-app-window</property>
 		<property name="default-width">600</property>
