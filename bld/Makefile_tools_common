@@ -1,0 +1,16 @@
+TOOLS_COMMON_SDIR	= src/abyssal_tools/common
+TOOLS_COMMON_ODIR	= obj/abyssal_tools/common
+
+
+TOOLS_COMMON_OBJS	= $(TOOLS_COMMON_ODIR)/center_window.o
+
+
+$(TOOLS_COMMON_ODIR)/center_window.o: $(TOOLS_COMMON_SDIR)/center_window.c
+	mkdir -p $(TOOLS_COMMON_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+tools_common: $(TOOLS_COMMON_OBJS)
+
+clean_tools_common:
+	rm -rf $(TOOLS_COMMON_ODIR)
+	mkdir -p $(TOOLS_COMMON_ODIR)

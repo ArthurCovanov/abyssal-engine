@@ -2,8 +2,13 @@ TOOLS_SDIR	= src/abyssal_tools
 TOOLS_ODIR	= obj/abyssal_tools
 
 
+include bld/Makefile_tools_common
 include bld/Makefile_tool_launcher
 
-tools: launcher
+TOOLS_OBJS  = $(LAUNCHER_OBJS) $(TOOLS_COMMON_OBJS)
 
-clean_tools: clean_launcher
+TOOLS_ODIRS = $(LAUNCHER_ODIR)/*.o $(TOOLS_COMMON_ODIR)/*.o
+
+tools: tools_commons tool_launcher
+
+clean_tools: clean_tool_launcher clean_tools_common

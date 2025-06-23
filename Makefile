@@ -52,9 +52,9 @@ include bld/Makefile_tests
 
 
 OBJS		= $(ODIR)/main.o $(ODIR)/config.o locales shaders
-ODIRS_OBJS	= $(OBJS) $(E_LIBS_OBJS) $(C_UTILS_OBJS) $(LAUNCHER_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS)
+ODIRS_OBJS	= $(OBJS) $(E_LIBS_OBJS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS) $(ENGINE_OBJS) $(TOOLS_OBJS)
 
-ODIRS		= $(ODIR)/*.o $(E_LIBS_ODIR)/*.o  $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(LAUNCHER_ODIR)/*.o $(ENGINE_ODIR)/*.o
+ODIRS		= $(ODIR)/*.o $(E_LIBS_ODIR)/*.o  $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(ENGINE_ODIR)/*.o $(TOOLS_ODIRS)
 TARGET		= $(TDIR)/main
 
 
@@ -71,11 +71,19 @@ $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
 	$(GPP) -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS)
 
-install:	$(TARGET)
-
 clean: clean_tests clean_c_utils clean_vulkan_utils clean_tools clean_engine clean_locales clean_shaders
 	rm -f $(ODIR)/*.o $(TARGET)
 
-all:		clean install
-Debug:		clean $(TARGET)
-Release:	clean $(TARGET)
+
+
+.PHONY:    build rebuild install uninstall all clean
+
+build:     $(TARGET)
+rebuild:   clean build
+install:
+uninstall:
+debug:     rebuild
+release:   rebuild
+all:       build
+run:
+	$(TARGET)

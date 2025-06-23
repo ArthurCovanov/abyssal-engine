@@ -1,8 +1,8 @@
-LAUNCHER_SDIR	= src/abyssal_tools/abyssal_launcher
-LAUNCHER_ODIR	= obj/abyssal_tools/abyssal_launcher
+LAUNCHER_SDIR	= src/abyssal_tools/launcher
+LAUNCHER_ODIR	= obj/abyssal_tools/launcher
 
 
-LAUNCHER_OBJS	= $(LAUNCHER_ODIR)/center_window.o $(LAUNCHER_ODIR)/abyssal_launcher_app.o $(LAUNCHER_ODIR)/abyssal_launcher_app_window.o $(LAUNCHER_ODIR)/abyssal_launcher_configuration_window.o $(LAUNCHER_ODIR)/abyssal_launcher_about_window.o $(LAUNCHER_ODIR)/abyssal_launcher_resource.o
+LAUNCHER_OBJS	= $(LAUNCHER_ODIR)/abyssal_launcher_app.o $(LAUNCHER_ODIR)/abyssal_launcher_app_window.o $(LAUNCHER_ODIR)/abyssal_launcher_configuration_window.o $(LAUNCHER_ODIR)/abyssal_launcher_about_window.o $(LAUNCHER_ODIR)/abyssal_launcher_resource.o
 
 
 $(LAUNCHER_SDIR)/resources/abyssal_launcher_resource.c: $(LAUNCHER_SDIR)/resources/abyssal_launcher_app.gresource.xml
@@ -28,13 +28,9 @@ $(LAUNCHER_ODIR)/abyssal_launcher_app.o: $(LAUNCHER_SDIR)/abyssal_launcher_app.c
 	mkdir -p $(LAUNCHER_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
 
-$(LAUNCHER_ODIR)/center_window.o: $(LAUNCHER_SDIR)/center_window.c
-	mkdir -p $(LAUNCHER_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+tool_launcher: $(LAUNCHER_OBJS)
 
-launcher: $(LAUNCHER_OBJS)
-
-clean_launcher:
+clean_tool_launcher:
 	rm -rf $(LAUNCHER_ODIR)
 	mkdir -p $(LAUNCHER_ODIR)
 	rm -f $(LAUNCHER_SDIR)/resources/*.c

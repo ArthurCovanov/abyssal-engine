@@ -1,8 +1,8 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/abyssal_launcher/abyssal_launcher_app_window.h"
-#include "abyssal_tools/abyssal_launcher/abyssal_launcher_configuration_window.h"
-#include "abyssal_tools/abyssal_launcher/abyssal_launcher_about_window.h"
-#include "abyssal_tools/abyssal_launcher/center_window.h"
+#include "abyssal_tools/launcher/abyssal_launcher_app_window.h"
+#include "abyssal_tools/launcher/abyssal_launcher_configuration_window.h"
+#include "abyssal_tools/launcher/abyssal_launcher_about_window.h"
+#include "abyssal_tools/common/center_window.h"
 
 #include <pthread.h>
 #include "abyssal_engine/abyssal_engine.h"
