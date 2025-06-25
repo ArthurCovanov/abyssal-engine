@@ -5,10 +5,10 @@ char* abyssalErrorCodeToString(const AbyssalReturnCode code)
 	switch(code)
 	{
 		#define RETURN(name, value, description) case name: return description;
-			CORE_RETURNS
+			BASIC_RETURNS
 		#undef RETURN
 		#define EXCEPTION(name, description) case name: return description;
-			CORE_EXCEPTIONS
+			BASIC_EXCEPTIONS
 			MANAGERS_EXCEPTIONS
 			LAYERS_EXCEPTIONS
 			AUDIO_EXCEPTIONS

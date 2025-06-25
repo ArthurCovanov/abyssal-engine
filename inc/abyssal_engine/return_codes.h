@@ -8,11 +8,11 @@
 #include "abyssal_engine/audio_engine/audio_exceptions.h"
 #include "abyssal_engine/graphic_engine/graphic_exceptions.h"
 
-#define CORE_RETURNS \
+#define BASIC_RETURNS \
 	RETURN(RETURN_SUCCESS, 0, "Success") \
 	RETURN(RETURN_ERROR,   1, "Generic error")
 
-#define CORE_EXCEPTIONS \
+#define BASIC_EXCEPTIONS \
 	EXCEPTION(NULL_POINTER_EXCEPTION,      "Null pointer passed as an argument") \
 	EXCEPTION(MEMORY_ALLOCATION_EXCEPTION, "Memory allocation failed") \
 	EXCEPTION(INVALID_PARAMETER_EXCEPTION, "Invalid parameter") \
@@ -22,10 +22,10 @@
 typedef enum
 {
 	#define RETURN(name, value, description) name = value,
-		CORE_RETURNS
+		BASIC_RETURNS
 	#undef RETURN
 	#define EXCEPTION(name, description) name,
-		CORE_EXCEPTIONS
+		BASIC_EXCEPTIONS
 		MANAGERS_EXCEPTIONS
 		LAYERS_EXCEPTIONS
 		AUDIO_EXCEPTIONS
