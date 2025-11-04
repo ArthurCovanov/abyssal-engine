@@ -3,7 +3,7 @@
 
 #include <gtk/gtk.h>
 
-#include "abyssal_tools/launcher/abyssal_launcher_app.h"
+#include "abyssal/tools/launcher/abyssal_launcher_app.h"
 
 struct _AbyssalLauncherAppWindow
 {

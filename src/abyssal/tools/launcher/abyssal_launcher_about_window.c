@@ -1,5 +1,5 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/launcher/abyssal_launcher_about_window.h"
+#include "abyssal/tools/launcher/abyssal_launcher_about_window.h"
 
 G_DEFINE_TYPE(AbyssalLauncherAboutWindow, abyssal_launcher_about_window, GTK_TYPE_APPLICATION_WINDOW);
 

@@ -2,8 +2,8 @@
 #define _INC_ABYSSAL_LAUNCHER_ABOUT_WINDOW_H_
 
 #include <gtk/gtk.h>
-#include "abyssal_tools/launcher/abyssal_launcher_app.h"
-#include "abyssal_tools/launcher/abyssal_launcher_app_window.h"
+#include "abyssal/tools/launcher/abyssal_launcher_app.h"
+#include "abyssal/tools/launcher/abyssal_launcher_app_window.h"
 
 struct _AbyssalLauncherAboutWindow
 {

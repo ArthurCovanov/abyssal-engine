@@ -1,5 +1,5 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/common/center_window.h"
+#include "abyssal/tools/common/center_window.h"
 
 #ifdef _WIN32
 

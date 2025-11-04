@@ -1,5 +1,5 @@
-TOOLS_COMMON_SDIR	= src/abyssal_tools/common
-TOOLS_COMMON_ODIR	= obj/abyssal_tools/common
+TOOLS_COMMON_SDIR	= $(TOOLS_SDIR)/common
+TOOLS_COMMON_ODIR	= $(TOOLS_ODIR)/common
 
 
 TOOLS_COMMON_OBJS	= $(TOOLS_COMMON_ODIR)/center_window.o

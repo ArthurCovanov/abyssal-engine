@@ -23,7 +23,7 @@
 
 
 
-#include "abyssal_tools/abyssal_launcher.h"
+#include "abyssal/tools/abyssal_launcher.h"
 #include "abyssal_engine/abyssal_engine.h"
 #include "config.h"
 

@@ -1,8 +1,6 @@
 #ifndef _INC_MAIN_H_
 #define _INC_MAIN_H_
 
-#include <vulkan/vulkan.h>
-
 #endif /* INC_MAIN_H_ */
 
 

@@ -1,0 +1,15 @@
+APPS_SDIR	= src/abyssal/apps
+APPS_ODIR	= obj/abyssal/apps
+
+
+APPS_BDIR	= bld/apps
+
+include $(APPS_BDIR)/Makefile_apps_001
+
+APPS_OBJS  = $(001_OBJS)
+
+APPS_ODIRS = $(001_ODIR)/*.o
+
+apps: app_001
+
+clean_apps: clean_app_001

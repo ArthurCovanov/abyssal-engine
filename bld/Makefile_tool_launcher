@@ -1,5 +1,5 @@
-LAUNCHER_SDIR	= src/abyssal_tools/launcher
-LAUNCHER_ODIR	= obj/abyssal_tools/launcher
+LAUNCHER_SDIR	= $(TOOLS_SDIR)/launcher
+LAUNCHER_ODIR	= $(TOOLS_ODIR)/launcher
 
 
 LAUNCHER_OBJS	= $(LAUNCHER_ODIR)/abyssal_launcher_app.o $(LAUNCHER_ODIR)/abyssal_launcher_app_window.o $(LAUNCHER_ODIR)/abyssal_launcher_configuration_window.o $(LAUNCHER_ODIR)/abyssal_launcher_about_window.o $(LAUNCHER_ODIR)/abyssal_launcher_resource.o

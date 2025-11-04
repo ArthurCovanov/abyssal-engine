@@ -1,7 +1,7 @@
 #include <gtk/gtk.h>
-#include "abyssal_tools/launcher/abyssal_launcher_app.h"
-#include "abyssal_tools/launcher/abyssal_launcher_app_window.h"
-#include "abyssal_tools/common/center_window.h"
+#include "abyssal/tools/launcher/abyssal_launcher_app.h"
+#include "abyssal/tools/launcher/abyssal_launcher_app_window.h"
+#include "abyssal/tools/common/center_window.h"
 
 G_DEFINE_TYPE(AbyssalLauncherApp, abyssal_launcher_app, GTK_TYPE_APPLICATION);
 

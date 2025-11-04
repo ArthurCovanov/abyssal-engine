@@ -34,7 +34,7 @@ extern "C"
 // - See Richard's comment: 'static' inside 'extern "C"' is valid; an entity so declared has internal linkage, and so does not have a language linkage
 // - Linkage from C++ to objects defined in other languages and to objects defined in C++ from other languages is implementation-defined and language-dependent. Only where the object layout strategies of two language implementations are similar enough can such linkage be achieved*/
 
-#include "abyssal_tools/common/center_window.h"
+#include "abyssal/tools/common/center_window.h"
 
 #ifdef __cplusplus
 }

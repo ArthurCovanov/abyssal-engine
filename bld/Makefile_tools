@@ -1,5 +1,5 @@
-TOOLS_SDIR	= src/abyssal_tools
-TOOLS_ODIR	= obj/abyssal_tools
+TOOLS_SDIR	= src/abyssal/tools
+TOOLS_ODIR	= obj/abyssal/tools
 
 
 include bld/Makefile_tools_common
