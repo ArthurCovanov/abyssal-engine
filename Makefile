@@ -75,7 +75,6 @@ clean: clean_tests clean_c_utils clean_vulkan_utils clean_tools clean_engine cle
 	rm -f $(ODIR)/*.o $(TARGET)
 
 
-
 .PHONY:    build rebuild install uninstall all clean
 
 build:     $(TARGET)
