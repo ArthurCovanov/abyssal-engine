@@ -2,9 +2,11 @@ TST_SDIR	= tst
 TST_ODIR	= $(ODIR)/tst
 TST_TDIR	= $(TDIR)/tst
 
+PKGCCFLAGS_CATCH2 = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags catch2`
+PKGCLIBS_CATCH2   = -Wl,-Bstatic `PKG_CONFIG_PATH=/usr/local/pkgconfig ${PKGCMD} --libs catch2`
 
 TSTMAIN	= $(TST_ODIR)/000_test_main.o
-TESTS	= $(TST_ODIR)/catch2.o $(TST_ODIR)/001_test_factorial.o $(TST_ODIR)/002_test_string_utils.o $(TST_ODIR)/003_test_cario.o $(TST_ODIR)/004_test_cario_freetype.o $(TST_ODIR)/005_test_libpng.o #$(TSTMAIN)
+TESTS	= $(TST_ODIR)/001_test_factorial.o $(TST_ODIR)/003_test_cario.o $(TST_ODIR)/004_test_cario_freetype.o $(TST_ODIR)/005_test_libpng.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
 
 OPENAL  =  al.exe
@@ -16,31 +18,27 @@ $(TST_ODIR)/catch2.o: $(E_LIBS_SDIR)/catch2/catch_amalgamated.cpp
 
 $(TST_ODIR)/000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
+	$(GPP) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_CATCH2)
 
 $(TST_ODIR)/001_test_factorial.o: $(TST_SDIR)/001_test_factorial.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
-
-$(TST_ODIR)/002_test_string_utils.o: $(TST_SDIR)/002_test_string_utils.cpp
-	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR)
+	$(GPP) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_CATCH2)
 
 $(TST_ODIR)/003_test_cario.o: $(TST_SDIR)/003_test_cario.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS) $(PKGCCFLAGS_CATCH2)
 
 $(TST_ODIR)/004_test_cario_freetype.o: $(TST_SDIR)/004_test_cario_freetype.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS) $(PKGCCFLAGS_CATCH2)
 
 $(TST_ODIR)/005_test_libpng.o: $(TST_SDIR)/005_test_libpng.cpp
 	mkdir -p $(TST_ODIR)
-	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGPPFLAGS)
+	$(GPP) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS) $(PKGCCFLAGS_CATCH2)
 
 $(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
-	$(GPP) -I $(IDIR) -o $@ $(C_UTILS_ODIR)/*.o $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS)
+	$(GPP) -I $(IDIR) -o $@ $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_CATCH2)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)

@@ -11,7 +11,7 @@
 #include <string.h>
 #include <stdbool.h>
 
-#include "c_utils.h"
+#include <c_utils/c_utils.h>
 #include "vulkan_utils.h"
 
 // Définir une macro pour gérer le format de l'entier 64-bit

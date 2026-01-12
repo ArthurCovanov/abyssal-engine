@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "c_utils.h"
+#include <c_utils/c_utils.h>
 #include "vulkan_utils.h"
 
 int vkuListPhysicalDevicesNamesIntoArray(const uint32_t physicalDevicesCount, const VkPhysicalDevice* physicalDevices, char*** target)

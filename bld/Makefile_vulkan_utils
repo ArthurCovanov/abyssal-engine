@@ -21,31 +21,31 @@ $(VULKAN_UTILS_ODIR)/allocator.o: $(VULKAN_UTILS_SDIR)/allocator.c
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils.o: $(VULKAN_UTILS_SDIR)/vulkan_utils.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_descriptions_into_string.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_descriptions_into_string.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GPP) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_descriptions.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_descriptions.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_getters.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_getters.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_significations.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_significations.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_allocator.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_allocator.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_ODIR)/vulkan_utils_physical_devices_utils.o: $(VULKAN_UTILS_SDIR)/vulkan_utils_physical_devices_utils.c
 	mkdir -p $(VULKAN_UTILS_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) -I $(C_UTILS_IDIR) $(PKGCCFLAGS)
 
 $(VULKAN_UTILS_TARGET): $(C_UTILS_TARGET) $(VULKAN_UTILS_OBJS)
 	mkdir -p $(LDIR)

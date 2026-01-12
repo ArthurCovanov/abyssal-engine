@@ -11,7 +11,7 @@
 #include <string.h>
 #include <inttypes.h>
 
-#include "c_utils.h"
+#include <c_utils/c_utils.h>
 #include "vulkan_utils.h"
 
 VkAllocationCallbacks vkuGenVkAllocationCallback()

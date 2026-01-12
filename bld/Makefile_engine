@@ -13,7 +13,7 @@ $(ENGINE_ODIR)/return_codes.o: $(ENGINE_SDIR)/return_codes.c
 
 $(ENGINE_ODIR)/abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/resources_manager.o: $(ENGINE_SDIR)/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
@@ -25,7 +25,7 @@ $(ENGINE_ODIR)/threads_manager.o: $(ENGINE_SDIR)/threads_manager.c
 
 $(ENGINE_ODIR)/window_layer.o: $(ENGINE_SDIR)/window_layer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
@@ -33,7 +33,7 @@ $(ENGINE_ODIR)/abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
 
 $(ENGINE_ODIR)/abyssal_graphic_engine.o: $(ENGINE_SDIR)/abyssal_graphic_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(E_LIBS_IDIR) $(PKGCCFLAGS)
+	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)

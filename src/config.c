@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <inih-r58/ini.h>
+#include <inih/ini.h>
+#include <c_utils/c_utils.h>
 
 #include "config.h"
-#include "c_utils.h"
 
 #define _(String) gettext(String)
 
