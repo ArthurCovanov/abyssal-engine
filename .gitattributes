@@ -1,0 +1,10 @@
+# Own sources: LF line endings (UTF-8)
+*.c    text eol=lf
+*.h    text eol=lf
+*.cpp  text eol=lf
+*.hpp  text eol=lf
+*.sh   text eol=lf
+# Third-party / generated: never touch
+enc/** -text
+src/e_libs/** -text
+src/abyssal/tools/launcher/resources/*.c -text
