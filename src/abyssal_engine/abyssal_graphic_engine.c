@@ -1,3 +1,25 @@
+/**
+ * @file    abyssal_graphic_engine.c
+ * @brief   Vulkan graphic engine implementation (instance through draw).
+ *
+ * @details Implements the Abyssal graphic subsystem as a vulkan-tutorial-style
+ *          setup: instance and validation layers, debug callback, physical
+ *          device selection, logical device and queues, swapchain, image
+ *          views, render pass, graphics pipeline, framebuffers, command
+ *          pool/buffers, semaphores, and drawFrame. Lifecycle hooks
+ *          (preInitialize, initialize, run, shutdown, clean) are wired by
+ *          abyssalGraphicEngineCreation into AbyssalGraphicEngine.
+ *
+ * @par Français
+ *          Implémentation du moteur graphique Vulkan. Suit une séquence de
+ *          type vulkan-tutorial : instance et couches de validation, callback
+ *          de debug, choix du GPU, device logique et files, swapchain, vues
+ *          d'images, render pass, pipeline, framebuffers, pool/tampons de
+ *          commandes, sémaphores et drawFrame. Les hooks de cycle de vie sont
+ *          reliés par abyssalGraphicEngineCreation.
+ *
+ * @note    Abyssal Engine
+ */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -6,10 +28,25 @@
 
 /*const int WIDTH = 800;
 const int HEIGHT = 600;*/
+/* Default swap extent fallback width/height (EN) / Largeur/hauteur de repli (FR). */
 static const int WIDTH = 1920;
 static const int HEIGHT = 1080;
 
 
+/* ------------------------------------------------------------------ */
+/* String helpers, validation layers & instance (EN / FR)             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Check that all requested validation layers are available.
+ *
+ * @par Français
+ *		Vérifie que toutes les couches de validation demandées sont disponibles.
+ *
+ * @param[in]	vulkanDatas	Vulkan state holding validationLayers list.
+ *
+ * @return	true if every requested layer is present; false otherwise.
+ */
 bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 {
 	uint32_t layerCount;
@@ -42,6 +79,18 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 	return true;
 }
 
+/**
+ * @brief	Create the Vulkan instance from instanceCreateInfo.
+ *
+ * @par Français
+ *		Crée l'instance Vulkan à partir de instanceCreateInfo.
+ *
+ * @warning Return codes are bare ints, not AbyssalReturnInfo.
+ *
+ * @param[in,out]	vulkanDatas	Holds create info and receives instance handle.
+ *
+ * @return	0 on success; 4 if layers missing; 5 if vkCreateInstance fails.
+ */
 int createInstance(VulkanDatas *vulkanDatas)
 {
 	if(enableValidationLayers && !checkValidationLayerSupport(vulkanDatas))
@@ -59,6 +108,16 @@ int createInstance(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/**
+ * @brief	Allocate NULL-terminated list of required instance extensions.
+ *
+ * @par Français
+ *		Alloue la liste terminée par NULL des extensions d'instance requises.
+ *
+ * @warning sizeof(VK_EXT_DEBUG_REPORT_EXTENSION_NAME)*sizeof(char) under-allocates the string buffer.
+ *
+ * @return	Owned char** (GLFW extensions plus debug report if validation on); free with freeRequiredStringArray.
+ */
 char** getRequiredCreateInfoExtensions()
 {
 	char** requiredCreateInfoExtensions = NULL;
@@ -91,6 +150,14 @@ char** getRequiredCreateInfoExtensions()
 	return requiredCreateInfoExtensions;
 }
 
+/**
+ * @brief	Allocate the Khronos validation layer name list when enabled.
+ *
+ * @par Français
+ *		Alloue la liste du nom de couche Khronos si la validation est active.
+ *
+ * @return	Owned NULL-terminated char** or NULL when validation is disabled.
+ */
 char** getRequiredValidationLayers()
 {
 	if(enableValidationLayers)
@@ -104,6 +171,16 @@ char** getRequiredValidationLayers()
 	return NULL;
 }
 
+/**
+ * @brief	Allocate required device extension names (swapchain).
+ *
+ * @par Français
+ *		Alloue les noms d'extensions de périphérique requis (swapchain).
+ *
+ * @note Local variable is misnamed requiredValidationLayers.
+ *
+ * @return	Owned NULL-terminated char** containing VK_KHR_swapchain.
+ */
 char** getRequiredDeviceExtensions()
 {
 	char** requiredValidationLayers = (char**)malloc(2*sizeof(char*));
@@ -113,6 +190,14 @@ char** getRequiredDeviceExtensions()
 	return requiredValidationLayers;
 }
 
+/**
+ * @brief	Free a NULL-terminated owned string array from the getRequired* helpers.
+ *
+ * @par Français
+ *		Libère un tableau de chaînes possédé terminé par NULL des helpers getRequired*.
+ *
+ * @param[in]	requiredValidationLayers	Array to free; NULL is a no-op.
+ */
 void freeRequiredStringArray(char** requiredValidationLayers)
 {
 	if(NULL == requiredValidationLayers)
@@ -126,6 +211,15 @@ void freeRequiredStringArray(char** requiredValidationLayers)
 	free(requiredValidationLayers);
 }
 
+/**
+ * @brief	Append a copy of string to a StringArray (grows with realloc).
+ *
+ * @par Français
+ *		Ajoute une copie de string à un StringArray (croît via realloc).
+ *
+ * @param[in,out]	stringArray	Target array.
+ * @param[in]	string	NUL-terminated string to copy.
+ */
 void pushInStringArray(StringArray* stringArray, const char* string)
 {
 	if(NULL == stringArray || NULL == string)
@@ -142,6 +236,14 @@ void pushInStringArray(StringArray* stringArray, const char* string)
 	(stringArray->strings)[stringArray->count-1][stringLength] = '\0';
 }
 
+/**
+ * @brief	Free all strings and the pointer table of a StringArray.
+ *
+ * @par Français
+ *		Libère toutes les chaînes et le tableau de pointeurs d'un StringArray.
+ *
+ * @param[in,out]	stringArray	Array to clear; count set to 0.
+ */
 void freeStringArray(StringArray* stringArray)
 {
 	if(NULL == stringArray)
@@ -155,6 +257,14 @@ void freeStringArray(StringArray* stringArray)
 	stringArray->count = 0;
 }
 
+/**
+ * @brief	Print each entry of a StringArray to stdout.
+ *
+ * @par Français
+ *		Affiche chaque entrée d'un StringArray sur stdout.
+ *
+ * @param[in]	stringArray	Array to print.
+ */
 void printStringArray(StringArray* stringArray)
 {
 	if(NULL == stringArray)
@@ -166,6 +276,15 @@ void printStringArray(StringArray* stringArray)
 	}
 }
 
+/**
+ * @brief	Fill a StringArray from a getRequired*-style callback then free it.
+ *
+ * @par Français
+ *		Remplit un StringArray depuis un callback style getRequired* puis le libère.
+ *
+ * @param[out]	stringArray	Destination array (starts empty).
+ * @param[in]	callback	Returns owned NULL-terminated char**.
+ */
 void initStringArray(StringArray* stringArray, char** (*callback)())
 {
 	if(NULL == stringArray || NULL == callback)
@@ -186,6 +305,16 @@ void initStringArray(StringArray* stringArray, char** (*callback)())
 	freeRequiredStringArray(requiredDeviceExtensions);
 }
 
+/**
+ * @brief	Deep-copy StringArray entries into a new char** (not NULL-terminated).
+ *
+ * @par Français
+ *		Copie profonde des entrées StringArray dans un nouveau char** (non NULL-terminé).
+ *
+ * @param[in]	stringArray	Source array.
+ *
+ * @return	Owned char** of count entries, or NULL if source empty.
+ */
 char** duplicateStringsFromStringArray(const StringArray* stringArray)
 {
 	if(NULL == stringArray || NULL==stringArray->strings)
@@ -203,6 +332,15 @@ char** duplicateStringsFromStringArray(const StringArray* stringArray)
 	return result;
 }
 
+/**
+ * @brief	Point instance create-info at createInfoExtensions strings.
+ *
+ * @par Français
+ *		Fait pointer le create-info d'instance vers createInfoExtensions.
+ *
+ * @param[in,out]	instanceCreateInfo	Create info to fill.
+ * @param[in]	vulkanDatas	Source of extension list.
+ */
 void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->createInfoExtensions.strings || 0 == vulkanDatas->createInfoExtensions.count)
@@ -216,6 +354,15 @@ void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo
 	instanceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->createInfoExtensions.strings;
 }
 
+/**
+ * @brief	Point instance create-info at validationLayers strings.
+ *
+ * @par Français
+ *		Fait pointer le create-info d'instance vers validationLayers.
+ *
+ * @param[in,out]	instanceCreateInfo	Create info to fill.
+ * @param[in]	vulkanDatas	Source of layer list.
+ */
 void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
@@ -225,7 +372,14 @@ void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCrea
 	instanceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
 }
 
-// initialize the VkApplicationInfo structure
+/**
+ * @brief	Build a default VkApplicationInfo for Abyssal / Simple Triangle.
+ *
+ * @par Français
+ *		Construit un VkApplicationInfo par défaut pour Abyssal / Simple Triangle.
+ *
+ * @return	Filled VkApplicationInfo (apiVersion 1.3.290).
+ */
 VkApplicationInfo _initVkApplicationInfo()
 {
 	VkApplicationInfo applicationInfo = {};
@@ -239,13 +393,29 @@ VkApplicationInfo _initVkApplicationInfo()
 	return applicationInfo;
 }
 
-// initialize the VkApplicationInfo structure
+/**
+ * @brief	Public wrapper that returns _initVkApplicationInfo().
+ *
+ * @par Français
+ *		Enveloppe publique qui renvoie _initVkApplicationInfo().
+ *
+ * @return	Filled VkApplicationInfo.
+ */
 VkApplicationInfo createVkApplicationInfo()
 {
 	return _initVkApplicationInfo();
 }
 
-// initialize the VkInstanceCreateInfo structure
+/**
+ * @brief	Build a bare VkInstanceCreateInfo referencing applicationInfo.
+ *
+ * @par Français
+ *		Construit un VkInstanceCreateInfo minimal référençant applicationInfo.
+ *
+ * @param[in]	applicationInfo	Application info pointer stored in create info.
+ *
+ * @return	VkInstanceCreateInfo with extensions/layers left empty.
+ */
 VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
 {
 	VkInstanceCreateInfo instanceCreateInfo = {};
@@ -260,6 +430,16 @@ VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicat
 	return instanceCreateInfo;
 }
 
+/**
+ * @brief	Build instance create-info with extensions and validation layers.
+ *
+ * @par Français
+ *		Construit le create-info d'instance avec extensions et couches.
+ *
+ * @param[in]	vulkanDatas	Provides applicationInfo and string lists.
+ *
+ * @return	Fully populated VkInstanceCreateInfo.
+ */
 VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	VkInstanceCreateInfo vkInstanceCreateInfo = _initVkInstanceCreateInfo(&(vulkanDatas->applicationInfo));
@@ -268,6 +448,14 @@ VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
 	return vkInstanceCreateInfo;
 }
 
+/**
+ * @brief	Build debug-report callback create-info (errors and warnings).
+ *
+ * @par Français
+ *		Construit le create-info du callback de debug (erreurs et warnings).
+ *
+ * @return	VkDebugReportCallbackCreateInfoEXT using debugCallback.
+ */
 VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
 {
 	VkDebugReportCallbackCreateInfoEXT debugReportCallbackCreateInfo = {};
@@ -279,11 +467,27 @@ VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
 	return debugReportCallbackCreateInfo;
 }
 
+/**
+ * @brief	Wrapper around initVkDebugReportCallbackCreateInfoEXT().
+ *
+ * @par Français
+ *		Enveloppe autour de initVkDebugReportCallbackCreateInfoEXT().
+ *
+ * @return	Filled debug-report create-info.
+ */
 VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoEXT()
 {
 	return initVkDebugReportCallbackCreateInfoEXT();
 }
 
+/**
+ * @brief	Populate extension/layer lists and instance-related create infos.
+ *
+ * @par Français
+ *		Remplit listes d'extensions/couches et create-infos liés à l'instance.
+ *
+ * @param[in,out]	vulkanDatas	Vulkan state to initialize.
+ */
 void _initVulkanDatas(VulkanDatas *vulkanDatas)
 {
 	initStringArray(&(vulkanDatas->createInfoExtensions), &getRequiredCreateInfoExtensions);
@@ -297,7 +501,22 @@ void _initVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
 }
 
-// TODO : Move to vulkan_utils
+/* ------------------------------------------------------------------ */
+/* Debug callback (EN / FR)                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Destroy a debug-report callback via instance proc address.
+ *
+ * @par Français
+ *		Détruit un callback de debug via l'adresse de procédure d'instance.
+ *
+ * @todo Move to vulkan_utils (existing TODO in source).
+ *
+ * @param[in]	instance	Vulkan instance.
+ * @param[in]	callback	Callback handle to destroy.
+ * @param[in]	pAllocator	Optional allocator (may be NULL).
+ */
 void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator)
 {
 	PFN_vkDestroyDebugReportCallbackEXT func = (PFN_vkDestroyDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkDestroyDebugReportCallbackEXT");
@@ -307,6 +526,16 @@ void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT
 	}
 }
 
+/**
+ * @brief	Allocate and register the EXT debug-report callback if validation is on.
+ *
+ * @par Français
+ *		Alloue et enregistre le callback EXT de debug si la validation est active.
+ *
+ * @param[in,out]	vulkanDatas	Receives debugReportCallback allocation.
+ *
+ * @return	0 on success or when validation off; 6 on CreateDebugReportCallbackEXT failure.
+ */
 int setupDebugCallback(VulkanDatas* vulkanDatas)
 {
 	if(!enableValidationLayers)
@@ -331,11 +560,37 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
 	return 0;
 }*/
 
+/* ------------------------------------------------------------------ */
+/* Physical device pick & queue families (EN / FR)                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Return whether both graphics and presentation family indices are set.
+ *
+ * @par Français
+ *		Indique si les indices des familles graphique et présentation sont fixés.
+ *
+ * @warning Compares uint32_t indices with >= 0 (always true for unsigned).
+ *
+ * @param[in]	queueFamilyIndices	Indices to test (uses >= 0).
+ *
+ * @return	true if both families look valid.
+ */
 bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
 {
 	return queueFamilyIndices.graphicsFamily >= 0 && queueFamilyIndices.presentationFamily >= 0;
 }
 
+/**
+ * @brief	Enumerate queue family properties into a freshly malloc'd array.
+ *
+ * @par Français
+ *		Énumère les propriétés de familles de files dans un tableau malloc.
+ *
+ * @param[in]	device	Physical device.
+ * @param[out]	queueFamilyPropertiesCount	Receives count.
+ * @param[out]	queueFamilyProperties	Receives owned array (caller frees).
+ */
 void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, uint32_t* queueFamilyPropertiesCount, VkQueueFamilyProperties** queueFamilyProperties)
 {
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, NULL);
@@ -344,6 +599,17 @@ void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, ui
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, *queueFamilyProperties);
 }
 
+/**
+ * @brief	Find graphics and presentation queue family indices on a device.
+ *
+ * @par Français
+ *		Trouve les indices des familles graphique et présentation sur un device.
+ *
+ * @param[in]	device	Physical device to query.
+ * @param[in]	vulkanDatas	Provides surface for present support.
+ *
+ * @return	QueueFamilyIndices (-1,-1) if incomplete.
+ */
 QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	QueueFamilyIndices indices = {-1, -1};
@@ -375,6 +641,18 @@ QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice dev
 	return indices;
 }
 
+/**
+ * @brief	Enumerate device extension properties into a malloc'd array.
+ *
+ * @par Français
+ *		Énumère les propriétés d'extensions device dans un tableau malloc.
+ *
+ * @param[in]	device	Physical device.
+ * @param[out]	extensionPropertiesCount	Receives count.
+ * @param[out]	extensionProperties	Receives owned array on success.
+ *
+ * @return	VkResult from vkEnumerateDeviceExtensionProperties.
+ */
 VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice device, uint32_t* extensionPropertiesCount, VkExtensionProperties** extensionProperties)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
@@ -389,6 +667,17 @@ VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice device, ui
 	return result;
 }
 
+/**
+ * @brief	Verify the device exposes every required device extension.
+ *
+ * @par Français
+ *		Vérifie que le device expose chaque extension de périphérique requise.
+ *
+ * @param[in]	device	Physical device.
+ * @param[in]	vulkanDatas	Holds deviceExtensions list.
+ *
+ * @return	true if all required extensions are present.
+ */
 bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
 	uint32_t deviceExtensionPropertiesCount;
@@ -420,6 +709,13 @@ bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDat
 	return true;
 }
 
+/**
+ * @brief	Cached swapchain support query results for a physical device.
+ *
+ * @par Français
+ *		Résultats mis en cache de la requête de support swapchain pour un
+ *		périphérique physique.
+ */
 typedef struct
 {
 	VkSurfaceCapabilitiesKHR capabilities;
@@ -429,6 +725,19 @@ typedef struct
 	uint32_t presentModesCount;
 }SwapChainSupportDetails;
 
+/**
+ * @brief	Enumerate surface formats into a malloc'd array.
+ *
+ * @par Français
+ *		Énumère les formats de surface dans un tableau malloc.
+ *
+ * @param[in]	device	Physical device.
+ * @param[in]	surface	KHR surface.
+ * @param[out]	surfaceFormatsCount	Receives count.
+ * @param[out]	surfaceFormats	Receives owned array on success.
+ *
+ * @return	VkResult from vkGetPhysicalDeviceSurfaceFormatsKHR.
+ */
 VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* surfaceFormatsCount, VkSurfaceFormatKHR** surfaceFormats)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
@@ -443,6 +752,19 @@ VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevice devi
 	return result;
 }
 
+/**
+ * @brief	Enumerate present modes into a malloc'd array.
+ *
+ * @par Français
+ *		Énumère les modes de présentation dans un tableau malloc.
+ *
+ * @param[in]	device	Physical device.
+ * @param[in]	surface	KHR surface.
+ * @param[out]	presentModesCount	Receives count.
+ * @param[out]	presentModes	Receives owned array on success.
+ *
+ * @return	VkResult from vkGetPhysicalDeviceSurfacePresentModesKHR.
+ */
 VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* presentModesCount, VkPresentModeKHR** presentModes)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
@@ -457,6 +779,19 @@ VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice
 	return result;
 }
 
+/**
+ * @brief	Query surface capabilities, formats and present modes for a device.
+ *
+ * @par Français
+ *		Interroge capacités, formats et modes de présentation pour un device.
+ *
+ * @warning On enumerate failure still returns partially filled struct (//TO CHANGE).
+ *
+ * @param[in]	device	Physical device.
+ * @param[in]	vulkanDatas	Provides surface.
+ *
+ * @return	SwapChainSupportDetails; caller must destroySwapChainSupportDetails.
+ */
 SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	SwapChainSupportDetails swapChainSupportDetails;
@@ -497,6 +832,14 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Vul
 	return swapChainSupportDetails;
 }
 
+/**
+ * @brief	Free format and present-mode arrays inside SwapChainSupportDetails.
+ *
+ * @par Français
+ *		Libère les tableaux de formats et modes dans SwapChainSupportDetails.
+ *
+ * @param[in,out]	swapChainSupportDetails	Details to free (NULL-safe).
+ */
 void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails)
 {
 	if(NULL == swapChainSupportDetails)
@@ -507,6 +850,17 @@ void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDet
 		free(swapChainSupportDetails->presentModes);
 }
 
+/**
+ * @brief	Test queue families, device extensions and swapchain adequacy.
+ *
+ * @par Français
+ *		Teste familles de files, extensions device et adéquation swapchain.
+ *
+ * @param[in]	device	Candidate physical device.
+ * @param[in]	vulkanDatas	Engine Vulkan state / surface.
+ *
+ * @return	true if the device can run the engine path.
+ */
 bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices indices = findRequiredQueueFamilyIndicesFromDevice(device, vulkanDatas);
@@ -526,6 +880,16 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 	return isCompleteQueueFamilyIndices(indices) && extensionsSupported && swapChainAdequate;
 }
 
+/**
+ * @brief	Enumerate GPUs and pick the first suitable physical device.
+ *
+ * @par Français
+ *		Énumère les GPU et choisit le premier périphérique physique adapté.
+ *
+ * @param[in,out]	vulkanDatas	Receives physicalDevices and picked index.
+ *
+ * @return	0 on success; 8/9 enumerate failure; 10 if none suitable.
+ */
 int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
@@ -558,7 +922,22 @@ int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
-// initialize the VkDeviceQueueCreateInfo structure
+/* ------------------------------------------------------------------ */
+/* Logical device and queues (EN / FR)                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Build a VkDeviceQueueCreateInfo for one queue family.
+ *
+ * @par Français
+ *		Construit un VkDeviceQueueCreateInfo pour une famille de files.
+ *
+ * @param[in]	queueFamilyIndex	Family index.
+ * @param[in]	queueCount	Number of queues.
+ * @param[in]	queuePrioritiesArray	Priorities (must outlive create).
+ *
+ * @return	Filled VkDeviceQueueCreateInfo.
+ */
 VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, uint32_t queueCount, float* queuePrioritiesArray)
 {
 	VkDeviceQueueCreateInfo deviceQueueCreateInfo = {};
@@ -571,7 +950,16 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
 	return deviceQueueCreateInfo;
 }
 
-// initialize the VkDeviceQueueCreateInfo structure
+/**
+ * @brief	Build an empty VkDeviceCreateInfo skeleton.
+ *
+ * @par Français
+ *		Construit un squelette VkDeviceCreateInfo vide.
+ *
+ * @note Existing comment above wrongly says DeviceQueueCreateInfo.
+ *
+ * @return	Zeroed create-info with sType set.
+ */
 VkDeviceCreateInfo initVkDeviceCreateInfo()
 {
 	VkDeviceCreateInfo deviceCreateInfo = {0};
@@ -588,6 +976,15 @@ VkDeviceCreateInfo initVkDeviceCreateInfo()
 	return deviceCreateInfo;
 }
 
+/**
+ * @brief	Attach deviceExtensions list to the device create-info.
+ *
+ * @par Français
+ *		Attache la liste deviceExtensions au create-info du device.
+ *
+ * @param[in,out]	deviceCreateInfo	Create info to update.
+ * @param[in]	vulkanDatas	Source extension list.
+ */
 void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->deviceExtensions.strings || 0 == vulkanDatas->deviceExtensions.count)
@@ -597,6 +994,15 @@ void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInf
 	deviceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->deviceExtensions.strings;
 }
 
+/**
+ * @brief	Attach validationLayers list to the device create-info.
+ *
+ * @par Français
+ *		Attache la liste validationLayers au create-info du device.
+ *
+ * @param[in,out]	deviceCreateInfo	Create info to update.
+ * @param[in]	vulkanDatas	Source layer list.
+ */
 void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
@@ -606,6 +1012,20 @@ void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, V
 	deviceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
 }
 
+/**
+ * @brief	Append newValue to a unique uint32_t set (malloc/realloc).
+ *
+ * @par Français
+ *		Ajoute newValue à un ensemble unique de uint32_t (malloc/realloc).
+ *
+ * @warning Condition `newValue == *array[i]` parses as `*(array[i])` not `(*array)[i]`.
+ *
+ * @param[in,out]	array	Pointer to array pointer (may be uninitialized on first insert).
+ * @param[in,out]	currentArraySize	In/out element count.
+ * @param[in]	newValue	Value to insert if absent.
+ *
+ * @return	Possibly reallocated array pointer.
+ */
 uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t newValue)
 {
 	uint32_t* result = NULL;
@@ -635,6 +1055,16 @@ uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t new
 	return result;
 }
 
+/**
+ * @brief	Build unique queue create-infos for graphics and presentation families.
+ *
+ * @par Français
+ *		Construit les create-infos uniques pour familles graphique et présentation.
+ *
+ * @param[in]	vulkanDatas	Must have queueFamilyIndices set.
+ *
+ * @return	DeviceQueueCreateInfoArray with owned deviceQueueCreateInfos.
+ */
 DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
@@ -658,6 +1088,15 @@ DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas 
 	return requiredDeviceQueueCreateInfoArray;
 }
 
+/**
+ * @brief	Point device create-info at deviceQueueCreateInfoArray.
+ *
+ * @par Français
+ *		Fait pointer le create-info device vers deviceQueueCreateInfoArray.
+ *
+ * @param[in,out]	deviceCreateInfo	Create info to update.
+ * @param[in]	vulkanDatas	Source queue create-info array.
+ */
 void initVkDeviceCreateInfoQueueCreateInfos(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos || 0 == vulkanDatas->deviceQueueCreateInfoArray.count)
@@ -667,6 +1106,16 @@ void initVkDeviceCreateInfoQueueCreateInfos(VkDeviceCreateInfo *deviceCreateInfo
 	deviceCreateInfo->pQueueCreateInfos = vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos;
 }
 
+/**
+ * @brief	Assemble full logical-device create-info (queues, extensions, layers).
+ *
+ * @par Français
+ *		Assemble le create-info complet du device logique (files, extensions, couches).
+ *
+ * @param[in]	vulkanDatas	Source of queue array and string lists.
+ *
+ * @return	Filled VkDeviceCreateInfo.
+ */
 VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	VkDeviceCreateInfo deviceCreateInfo = initVkDeviceCreateInfo();
@@ -678,23 +1127,57 @@ VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
 	return deviceCreateInfo;
 }
 
+/**
+ * @brief	Resolve queue families then build deviceQueueCreateInfoArray.
+ *
+ * @par Français
+ *		Résout les familles de files puis construit deviceQueueCreateInfoArray.
+ *
+ * @param[in,out]	vulkanDatas	Uses pickedPhysicalDevice; fills queue data.
+ */
 void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->queueFamilyIndices = findRequiredQueueFamilyIndicesFromDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
 	vulkanDatas->deviceQueueCreateInfoArray = createRequiredDeviceQueueCreateInfoArray(vulkanDatas);
 }
 
+/**
+ * @brief	Free deviceQueueCreateInfos storage.
+ *
+ * @par Français
+ *		Libère le stockage de deviceQueueCreateInfos.
+ *
+ * @param[in,out]	vulkanDatas	Owner of the array.
+ */
 void destroyDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	if(NULL != vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos)
 		free(vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos);
 }
 
+/**
+ * @brief	Store createVkDeviceCreateInfo result into vulkanDatas.
+ *
+ * @par Français
+ *		Stocke le résultat de createVkDeviceCreateInfo dans vulkanDatas.
+ *
+ * @param[in,out]	vulkanDatas	Receives deviceCreateInfo.
+ */
 void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->deviceCreateInfo = createVkDeviceCreateInfo(vulkanDatas);
 }
 
+/**
+ * @brief	Create the logical device and fetch graphics/presentation queues.
+ *
+ * @par Français
+ *		Crée le device logique et récupère les files graphique/présentation.
+ *
+ * @param[in,out]	vulkanDatas	Uses deviceCreateInfo; receives handles.
+ *
+ * @return	0 on success; 11 if vkCreateDevice fails.
+ */
 int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
 {
 	if(vkCreateDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], &(vulkanDatas->deviceCreateInfo), NULL, &(vulkanDatas->logicalDevice)) != VK_SUCCESS)
@@ -709,6 +1192,21 @@ int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Swapchain (EN / FR)                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Prefer B8G8R8A8_UNORM + SRGB nonlinear; else first format.
+ *
+ * @par Français
+ *		Préfère B8G8R8A8_UNORM + SRGB non linéaire ; sinon le premier format.
+ *
+ * @param[in]	availableFormats	Surface formats array.
+ * @param[in]	availableFormatsCount	Element count.
+ *
+ * @return	Chosen VkSurfaceFormatKHR.
+ */
 VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats, uint32_t availableFormatsCount)
 {
 	VkSurfaceFormatKHR result = {};
@@ -731,6 +1229,17 @@ VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats,
 	return availableFormats[0];
 }
 
+/**
+ * @brief	Prefer MAILBOX, else IMMEDIATE if seen, else FIFO.
+ *
+ * @par Français
+ *		Préfère MAILBOX, sinon IMMEDIATE si vu, sinon FIFO.
+ *
+ * @param[in]	availablePresentModes	Present modes array.
+ * @param[in]	availablePresentModessCount	Element count (note spelling).
+ *
+ * @return	Chosen VkPresentModeKHR.
+ */
 VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, uint32_t availablePresentModessCount)
 {
 	VkPresentModeKHR bestMode = VK_PRESENT_MODE_FIFO_KHR;
@@ -751,6 +1260,16 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
 	return bestMode;
 }
 
+/**
+ * @brief	Pick swapchain extent from surface caps or WIDTH/HEIGHT clamped.
+ *
+ * @par Français
+ *		Choisit l'étendue swapchain depuis les caps ou WIDTH/HEIGHT bornés.
+ *
+ * @param[in]	capabilities	Surface capabilities.
+ *
+ * @return	VkExtent2D to use for the swapchain.
+ */
 VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
 {
 	if(capabilities->currentExtent.width != ((uint32_t)~0))
@@ -777,6 +1296,19 @@ VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
 	}
 }
 
+/**
+ * @brief	Retrieve swapchain images into a malloc'd array.
+ *
+ * @par Français
+ *		Récupère les images de la swapchain dans un tableau malloc.
+ *
+ * @param[in]	device	Logical device.
+ * @param[in]	swapchain	Swapchain handle.
+ * @param[out]	swapchainImageCount	Receives image count.
+ * @param[out]	swapchainImage	Receives owned image array.
+ *
+ * @return	VkResult from vkGetSwapchainImagesKHR.
+ */
 VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchainKHR swapchain, uint32_t* swapchainImageCount, VkImage** swapchainImage)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
@@ -791,6 +1323,21 @@ VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchainKHR sw
 	return result;
 }
 
+/**
+ * @brief	Fill a VkSwapchainCreateInfoKHR with common color-attachment defaults.
+ *
+ * @par Français
+ *		Remplit un VkSwapchainCreateInfoKHR avec défauts color-attachment.
+ *
+ * @param[in]	surface	Target surface.
+ * @param[in]	surfaceFormat	Image format/color space.
+ * @param[in]	presentMode	Present mode.
+ * @param[in]	extent	Image extent.
+ * @param[in]	imageCount	minImageCount.
+ * @param[in]	currentTransform	preTransform flag.
+ *
+ * @return	Swapchain create-info (sharing mode left unset).
+ */
 VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
 	VkSwapchainCreateInfoKHR swapchainCreateInfo = {};
@@ -813,6 +1360,18 @@ VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSu
 	return swapchainCreateInfo;
 }
 
+/**
+ * @brief	Query support details and build full swapchain create-info.
+ *
+ * @par Français
+ *		Interroge le support et construit le create-info swapchain complet.
+ *
+ * @warning pQueueFamilyIndices may dangle after concurrent path returns (stack array).
+ *
+ * @param[in,out]	vulkanDatas	Sets swapChainImageFormat and swapChainExtent.
+ *
+ * @return	Filled VkSwapchainCreateInfoKHR.
+ */
 VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
 	SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
@@ -850,11 +1409,29 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 	return swapchainCreateInfo;
 }
 
+/**
+ * @brief	Store createVkSwapchainCreateInfoKHR into vulkanDatas.
+ *
+ * @par Français
+ *		Stocke createVkSwapchainCreateInfoKHR dans vulkanDatas.
+ *
+ * @param[in,out]	vulkanDatas	Receives swapchainCreateInfo.
+ */
 void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);//*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
 }
 
+/**
+ * @brief	Create the swapchain and enumerate its images.
+ *
+ * @par Français
+ *		Crée la swapchain et énumère ses images.
+ *
+ * @param[in,out]	vulkanDatas	Uses swapchainCreateInfo; receives swapChain/images.
+ *
+ * @return	0 on success; 12 create failure; 13 image enumerate failure.
+ */
 int createSwapChain(VulkanDatas *vulkanDatas)
 {
 	VkResult result = vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain));
@@ -899,6 +1476,20 @@ int createSwapChain(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Image views (EN / FR)                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create a 2D color image view per swapchain image.
+ *
+ * @par Français
+ *		Crée une vue d'image 2D couleur par image de swapchain.
+ *
+ * @param[in,out]	vulkanDatas	Receives swapChainImageViews array.
+ *
+ * @return	0 on success; 14 if any vkCreateImageView fails.
+ */
 int createImageViews(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainImageViews = (VkImageView*)malloc((vulkanDatas->swapChainImagesCount)*sizeof(VkImageView));
@@ -931,6 +1522,20 @@ int createImageViews(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Render pass (EN / FR)                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create a single-subpass color render pass for the swapchain format.
+ *
+ * @par Français
+ *		Crée une render pass mono-sous-passe couleur au format swapchain.
+ *
+ * @param[in,out]	vulkanDatas	Receives renderPass handle.
+ *
+ * @return	0 on success; 15 on vkCreateRenderPass failure.
+ */
 int createRenderPass(VulkanDatas *vulkanDatas)
 {
 	VkAttachmentDescription colorAttachment = { };
@@ -977,7 +1582,21 @@ int createRenderPass(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
-// Fonction pour charger un fichier binaire SPIR-V
+/* ------------------------------------------------------------------ */
+/* Graphics pipeline & shaders (EN / FR)                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Load a binary SPIR-V file into a malloc'd buffer.
+ *
+ * @par Français
+ *		Charge un fichier SPIR-V binaire dans un tampon malloc.
+ *
+ * @param[in]	filename	Path to .spv file.
+ * @param[out]	fileSize	Receives byte size.
+ *
+ * @return	Owned uint32_t* buffer, or NULL on failure.
+ */
 uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
 {
 	FILE* file = fopen(filename, "rb");
@@ -1006,6 +1625,18 @@ uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
 	return buffer;
 }
 
+/**
+ * @brief	Create a VkShaderModule from SPIR-V bytes.
+ *
+ * @par Français
+ *		Crée un VkShaderModule à partir d'octets SPIR-V.
+ *
+ * @param[in]	device	Logical device.
+ * @param[in]	code	SPIR-V words.
+ * @param[in]	fileSize	Byte size of code.
+ *
+ * @return	Shader module handle (may be undefined on failure; //TOCHANGE).
+ */
 VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
 {
 	VkShaderModuleCreateInfo createInfo = { };
@@ -1023,6 +1654,19 @@ VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t 
 	return shaderModule;
 }
 
+/**
+ * @brief	Load triangle shaders and create layout plus graphics pipeline.
+ *
+ * @par Français
+ *		Charge les shaders triangle et crée layout plus pipeline graphique.
+ *
+ * @warning Shader modules/code not checked for NULL before use.
+ * @warning Missing return code 16 in the error sequence.
+ *
+ * @param[in,out]	vulkanDatas	Receives pipelineLayout and graphicsPipeline.
+ *
+ * @return	0 on success; 17 layout failure; 18 pipeline failure.
+ */
 int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
 	size_t vertShaderFileSize;
@@ -1147,6 +1791,20 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Framebuffers (EN / FR)                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create one framebuffer per swapchain image view.
+ *
+ * @par Français
+ *		Crée un framebuffer par vue d'image swapchain.
+ *
+ * @param[in,out]	vulkanDatas	Receives swapChainFramebuffers.
+ *
+ * @return	0 on success; 19 if any vkCreateFramebuffer fails.
+ */
 int createFramebuffers(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainFramebuffers=(VkFramebuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkFramebuffer));
@@ -1175,6 +1833,20 @@ int createFramebuffers(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Command pool and buffers (EN / FR)                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create a command pool for the graphics queue family.
+ *
+ * @par Français
+ *		Crée un pool de commandes pour la famille de file graphique.
+ *
+ * @param[in,out]	vulkanDatas	Receives commandPool.
+ *
+ * @return	0 on success; 20 on failure.
+ */
 int createCommandPool(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
@@ -1191,6 +1863,16 @@ int createCommandPool(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/**
+ * @brief	Allocate and record primary command buffers (clear, bind, draw 3).
+ *
+ * @par Français
+ *		Alloue et enregistre des command buffers primaires (clear, bind, draw 3).
+ *
+ * @param[in,out]	vulkanDatas	Receives commandBuffers array.
+ *
+ * @return	0 on success; 21 allocate failure; 22 record failure.
+ */
 int createCommandBuffers(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->commandBuffers=(VkCommandBuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkCommandBuffer));
@@ -1245,6 +1927,20 @@ int createCommandBuffers(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Semaphores and draw (EN / FR)                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create image-available and render-finished semaphores.
+ *
+ * @par Français
+ *		Crée les sémaphores image-available et render-finished.
+ *
+ * @param[in,out]	vulkanDatas	Receives both semaphore handles.
+ *
+ * @return	0 on success; 23 on failure.
+ */
 int createSemaphores(VulkanDatas *vulkanDatas)
 {
 	VkSemaphoreCreateInfo semaphoreInfo = { };
@@ -1259,6 +1955,16 @@ int createSemaphores(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/**
+ * @brief	Acquire swapchain image, submit draw, present, then wait idle.
+ *
+ * @par Français
+ *		Acquiert une image, soumet le draw, présente, puis attend idle.
+ *
+ * @param[in,out]	vulkanDatas	Uses queues, swapchain, command buffers, semaphores.
+ *
+ * @return	0 on success; 24 if vkQueueSubmit fails.
+ */
 int drawFrame(VulkanDatas *vulkanDatas)
 {
 	uint32_t imageIndex;
@@ -1306,16 +2012,22 @@ int drawFrame(VulkanDatas *vulkanDatas)
 }
 
 
+/* ------------------------------------------------------------------ */
+/* Lifecycle hooks & cleanup (EN / FR)                                */
+/* ------------------------------------------------------------------ */
 
-
-
-
-
-
-
-
-
-
+/**
+ * @brief	Reset string lists, init Vulkan datas, create instance and debug callback.
+ *
+ * @par Français
+ *		Réinitialise les listes, init Vulkan, crée instance et callback de debug.
+ *
+ * @warning createInstance/setupDebugCallback return codes are discarded.
+ *
+ * @param[in,out]	datas	Graphic datas / vulkanDatas.
+ *
+ * @return	CREATE_RETURN_INFO(RETURN_SUCCESS) (createInstance errors currently ignored).
+ */
 AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -1343,6 +2055,18 @@ AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief	Pick device through createSemaphores (full remaining Vulkan setup).
+ *
+ * @par Français
+ *		Choisit le device jusqu'à createSemaphores (reste de l'init Vulkan).
+ *
+ * @warning Individual create* return codes are not checked.
+ *
+ * @param[in,out]	datas	Graphic datas / vulkanDatas.
+ *
+ * @return	CREATE_RETURN_INFO(RETURN_SUCCESS) (step errors currently ignored).
+ */
 AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 {
 	pickPhysicalDevice(&(datas->vulkanDatas));
@@ -1362,6 +2086,18 @@ AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief	Run one frame via drawFrame.
+ *
+ * @par Français
+ *		Exécute une frame via drawFrame.
+ *
+ * @note Function name has a double "e" (Enginee).
+ *
+ * @param[in,out]	datas	Graphic datas.
+ *
+ * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
+ */
 AbyssalReturnInfo abyssalGraphicEngineeRun(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -1373,6 +2109,16 @@ AbyssalReturnInfo abyssalGraphicEngineeRun(AbyssalGraphicDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief	Soft shutdown hook (currently logs only).
+ *
+ * @par Français
+ *		Hook d'arrêt soft (journalise seulement pour l'instant).
+ *
+ * @param[in,out]	datas	Graphic datas (unused beyond signature).
+ *
+ * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
+ */
 AbyssalReturnInfo abyssalGraphicEngineShutdown(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -1382,6 +2128,14 @@ AbyssalReturnInfo abyssalGraphicEngineShutdown(AbyssalGraphicDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief	Free extension/layer StringArrays inside VulkanDatas.
+ *
+ * @par Français
+ *		Libère les StringArray d'extensions/couches dans VulkanDatas.
+ *
+ * @param[in,out]	vulkanDatas	State whose string lists are freed.
+ */
 void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas)
@@ -1395,6 +2149,14 @@ void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 	freeStringArray(&(vulkanDatas->deviceExtensions));
 }
 
+/**
+ * @brief	Destroy Vulkan objects in reverse init order then destroyVulkanDatas.
+ *
+ * @par Français
+ *		Détruit les objets Vulkan en ordre inverse d'init puis destroyVulkanDatas.
+ *
+ * @param[in,out]	vulkanDatas	Fully initialized Vulkan state to tear down.
+ */
 void cleanup(VulkanDatas *vulkanDatas)
 {
 	size_t i = 0;
@@ -1440,6 +2202,16 @@ void cleanup(VulkanDatas *vulkanDatas)
 	//destroyGlfwDatas(glfwDatas);
 }
 
+/**
+ * @brief	Public clean hook: print and call cleanup on vulkanDatas.
+ *
+ * @par Français
+ *		Hook clean public : affiche et appelle cleanup sur vulkanDatas.
+ *
+ * @param[in,out]	datas	Graphic datas to clean.
+ *
+ * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
+ */
 AbyssalReturnInfo abyssalGraphicEngineClean(AbyssalGraphicDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -1451,6 +2223,16 @@ AbyssalReturnInfo abyssalGraphicEngineClean(AbyssalGraphicDatas* datas)
 	//return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
+/**
+ * @brief	Wire lifecycle function pointers into the graphic engine vtable.
+ *
+ * @par Français
+ *		Relie les pointeurs de cycle de vie dans la vtable du moteur graphique.
+ *
+ * @param[in,out]	datas	Receives datas->graphicEngine assignment.
+ *
+ * @return	Copy of the filled AbyssalGraphicEngine.
+ */
 AbyssalGraphicEngine abyssalGraphicEngineCreation(AbyssalGraphicDatas *datas)
 {
 	AbyssalGraphicEngine graphicEngine;
