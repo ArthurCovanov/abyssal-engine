@@ -1,3 +1,20 @@
+/**
+ * @file    abyssal_audio_engine.c
+ * @brief   OpenAL/Vorbis helpers and audio engine lifecycle stubs.
+ *
+ * @details Provides load_ogg (decode OGG Vorbis into an OpenAL buffer) and
+ *          playSword (open default device, play a fixed res/audio clip). The
+ *          AbyssalAudioEngine initialize/run/shutdown/clean path is still a
+ *          stub / not implemented yet beyond logging success.
+ *
+ * @par Français
+ *          Aides OpenAL/Vorbis et stubs de cycle de vie du moteur audio.
+ *          load_ogg décode un OGG vers un buffer OpenAL ; playSword joue un
+ *          clip fixe. Le cycle initialize/run/shutdown/clean reste un stub.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +25,19 @@
 
 #include "abyssal_engine/abyssal_audio_engine.h"
 
+/**
+ * @brief   Decode an OGG Vorbis file into a newly generated OpenAL buffer.
+ *
+ * @par Français
+ *          Décode un fichier OGG Vorbis dans un buffer OpenAL nouvellement
+ *          généré.
+ *
+ * @param[in]  filename  Path to the .ogg file.
+ * @param[out] buffer    Receives the generated ALuint buffer name.
+ * @return  1 on success, 0 on failure.
+ *
+ * @note    ov_clear closes the FILE opened for ov_open; do not fclose again.
+ */
 int load_ogg(const char *filename, ALuint *buffer)
 {
 	FILE *file = fopen(filename, "rb");
@@ -79,6 +109,18 @@ int load_ogg(const char *filename, ALuint *buffer)
 	return 1;
 }
 
+/**
+ * @brief   Open default OpenAL device and play a fixed sword OGG clip.
+ *
+ * @par Français
+ *          Ouvre le périphérique OpenAL par défaut et joue un clip OGG d'épée
+ *          en dur.
+ *
+ * @return  0 on success, 1 on device/load failure.
+ *
+ * @note    Blocks with usleep until AL_PLAYING ends; demo/synchronous only.
+ * @todo    Integrate with AbyssalAudioDatas instead of local device/context.
+ */
 int playSword()
 {
 	// Initialisation d'OpenAL
@@ -129,6 +171,18 @@ int playSword()
 	return 0;
 }
 
+/**
+ * @brief   Initialize the audio engine (stub / not implemented yet).
+ *
+ * @par Français
+ *          Initialise le moteur audio (stub / pas encore implémenté).
+ *
+ * @param[in,out] datas  Audio datas (unused).
+ * @return  RETURN_SUCCESS.
+ *
+ * @note    Called from abyssalEnginePreInitialize with a NULL datas pointer
+ *          today — real init must tolerate or stop that.
+ */
 AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -138,6 +192,17 @@ AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Run the audio engine (stub / not implemented yet).
+ *
+ * @par Français
+ *          Exécute le moteur audio (stub / pas encore implémenté).
+ *
+ * @param[in,out] datas  Audio datas (unused).
+ * @return  RETURN_SUCCESS.
+ *
+ * @note    Symbol is abyssalAudioEngineeRun (double 'e' in "Enginee").
+ */
 AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -147,6 +212,15 @@ AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Shut down the audio engine (stub / not implemented yet).
+ *
+ * @par Français
+ *          Arrête le moteur audio (stub / pas encore implémenté).
+ *
+ * @param[in,out] datas  Audio datas (unused).
+ * @return  RETURN_SUCCESS.
+ */
 AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -156,6 +230,15 @@ AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Clean the audio engine (stub / not implemented yet).
+ *
+ * @par Français
+ *          Nettoie le moteur audio (stub / pas encore implémenté).
+ *
+ * @param[in,out] datas  Audio datas (unused).
+ * @return  RETURN_SUCCESS.
+ */
 AbyssalReturnInfo abyssalAudioEngineClean(AbyssalAudioDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -165,6 +248,15 @@ AbyssalReturnInfo abyssalAudioEngineClean(AbyssalAudioDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Create the audio engine vtable and attach it to datas.
+ *
+ * @par Français
+ *          Crée la vtable du moteur audio et l'attache à datas.
+ *
+ * @param[in,out] datas  Destination audio datas.
+ * @return  Wired AbyssalAudioEngine by value.
+ */
 AbyssalAudioEngine abyssalAudioEngineCreation(AbyssalAudioDatas* datas)
 {
 	AbyssalAudioEngine audioEngine;

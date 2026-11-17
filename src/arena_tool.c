@@ -1,3 +1,19 @@
+/**
+ * @file    arena_tool.c
+ * @brief   Standalone/sandbox copy of the entry bootstrap (arena tooling).
+ *
+ * @details Mirrors main.c path resolution and engine start loop without
+ *          including main.h. Appears to be an experimental or alternate
+ *          entry used for arena-related tooling.
+ *
+ * @par Français
+ *          Copie autonome/sandbox du bootstrap d'entrée (outillage arena).
+ *          Reprend la résolution de chemins et la boucle de démarrage du
+ *          moteur sans inclure main.h. Semble expérimental ou alternatif.
+ *
+ * @note    Abyssal Engine
+ */
+
 	#include <stdio.h>
 #include <stdlib.h>
 #include <gtk/gtk.h>
@@ -18,11 +34,18 @@
 #endif
 //#include <dirent.h>
 
-
-
-
 #ifdef _WIN32
 
+/**
+ * @brief   Fill buffer with the directory containing this executable.
+ *
+ * @par Français
+ *          Remplit buffer avec le répertoire de l'exécutable courant.
+ *
+ * @param[out] buffer  Destination path buffer.
+ * @param[in]  size    Capacity of buffer in characters (DWORD).
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ */
 int get_executable_directory(char* buffer, DWORD size)
 {
 	// Récupère le chemin complet de l'exécutable
@@ -44,7 +67,15 @@ int get_executable_directory(char* buffer, DWORD size)
 	return EXIT_SUCCESS;
 }
 
-// Fonction pour récupérer le répertoire parent
+/**
+ * @brief   Truncate path at its last directory separator (in place).
+ *
+ * @par Français
+ *          Tronque le chemin au dernier séparateur de répertoire (sur place).
+ *
+ * @param[in,out] path  Mutable path string.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE if path is empty.
+ */
 int get_parent_directory(char* path)
 {
 	size_t length = strlen(path);
@@ -63,6 +94,15 @@ int get_parent_directory(char* path)
 	return EXIT_SUCCESS;
 }
 
+/**
+ * @brief   chdir to the project root (parent of the executable directory).
+ *
+ * @par Français
+ *          Change le répertoire courant vers la racine projet (parent du
+ *          répertoire de l'exécutable).
+ *
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ */
 int define_exec_directory()
 {
 	char exePath[MAX_PATH];
@@ -105,7 +145,16 @@ int define_exec_directory()
 
 #elif defined(__linux__)
 
-// Fonction pour obtenir le répertoire de l'exécutable
+/**
+ * @brief   Allocate and fill *buffer with the executable directory path.
+ *
+ * @par Français
+ *          Alloue et remplit *buffer avec le chemin du répertoire de
+ *          l'exécutable (via /proc/self/exe).
+ *
+ * @param[out] buffer  Receives a malloc'd path; caller must free it.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ */
 int get_executable_directory(char** buffer)
 {
 	ssize_t len;
@@ -116,7 +165,7 @@ int get_executable_directory(char** buffer)
 		perror("malloc");
 		return EXIT_FAILURE;
 	}
-	
+
 	while((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
 	{
 		size *= 2; // Double la taille du buffer
@@ -128,13 +177,13 @@ int get_executable_directory(char** buffer)
 		}
 		*buffer = new_buffer;
 	}
-	
+
 	if(-1 == len) {
 		perror("readlink");
 		free(*buffer);
 		return EXIT_FAILURE;
 	}
-	
+
 	(*buffer)[len] = '\0'; // Termine la chaîne
 	path_end = strrchr(*buffer, '/'); // Trouve le dernier '/'
 	if (path_end != NULL)
@@ -150,7 +199,15 @@ int get_executable_directory(char** buffer)
 	return EXIT_SUCCESS;
 }
 
-// Fonction pour obtenir le répertoire parent
+/**
+ * @brief   Truncate *path at its last '/' (in place).
+ *
+ * @par Français
+ *          Tronque *path au dernier '/' (sur place).
+ *
+ * @param[in,out] path  Pointer to a mutable path string.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE if no separator found.
+ */
 int get_parent_directory(char** path)
 {
 	char *last_slash = strrchr(*path, '/');
@@ -166,6 +223,18 @@ int get_parent_directory(char** path)
 	return EXIT_SUCCESS;
 }
 
+/**
+ * @brief   chdir to the parent of the executable directory.
+ *
+ * @par Français
+ *          Change le répertoire courant vers le parent du répertoire de
+ *          l'exécutable.
+ *
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ *
+ * @warning Missing semicolon after `char* exePath = NULL` (same as main.c
+ *          Linux branch). Comments-only pass; not fixed.
+ */
 int define_exec_directory()
 {
 	char* exePath = NULL
@@ -224,6 +293,21 @@ int define_exec_directory()
 #endif
 
 #define _(String) gettext(String)
+
+/**
+ * @brief   Application-like entry for the arena tool binary.
+ *
+ * @par Français
+ *          Entrée de type application pour le binaire arena_tool.
+ *
+ * @param[in] argc  Argument count.
+ * @param[in] argv  Argument vector.
+ * @return  EXIT_SUCCESS, or EXIT_FAILURE on setup/preInitialize failure.
+ *
+ * @note    Does not include main.h / abyssal headers in the original sources
+ *          visible at top; relies on same symbols as main when linked.
+ * @todo    Confirm intended link set; this file looks like a main.c fork.
+ */
 int main(int argc, char** argv)
 {
 	if(EXIT_SUCCESS != define_exec_directory())

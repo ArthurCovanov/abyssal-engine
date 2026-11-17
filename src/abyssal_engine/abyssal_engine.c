@@ -1,3 +1,21 @@
+/**
+ * @file    abyssal_engine.c
+ * @brief   AbyssalEngine lifecycle orchestration and creation factory.
+ *
+ * @details Implements preInitialize (audio/window/graphics early setup +
+ *          config path + GPU name enumeration), start (INI, gettext, GTK
+ *          launcher, then initialize/run/shutdown/clean), and the remaining
+ *          lifecycle steps that fan out to each subsystem vtable.
+ *
+ * @par Français
+ *          Orchestration du cycle de vie AbyssalEngine et usine de création.
+ *          preInitialize prépare audio/fenêtre/graphiques, le chemin de
+ *          config et l'énumération GPU ; start charge l'INI, gettext, le
+ *          lanceur GTK, puis initialize/run/shutdown/clean.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <gtk/gtk.h>
@@ -20,18 +38,22 @@
 
 #include <inih-r58/ini.h>
 
-
-
-
 #include "abyssal/tools/abyssal_launcher.h"
 #include "abyssal_engine/abyssal_engine.h"
 #include "config.h"
 
+/* ------------------------------------------------------------------ */
+/* Vulkan application / instance helpers (EN / FR)                    */
+/* ------------------------------------------------------------------ */
 
-
-
-
-// initialize the VkApplicationInfo structure
+/**
+ * @brief   Build a default VkApplicationInfo for Abyssal.
+ *
+ * @par Français
+ *          Construit un VkApplicationInfo par défaut pour Abyssal.
+ *
+ * @return  Filled VkApplicationInfo by value.
+ */
 VkApplicationInfo initVkApplicationInfo()
 {
 	VkApplicationInfo applicationInfo;
@@ -46,7 +68,15 @@ VkApplicationInfo initVkApplicationInfo()
 	return applicationInfo;
 }
 
-// initialize the VkInstanceCreateInfo structure
+/**
+ * @brief   Build a minimal VkInstanceCreateInfo around applicationInfo.
+ *
+ * @par Français
+ *          Construit un VkInstanceCreateInfo minimal autour de applicationInfo.
+ *
+ * @param[in] applicationInfo  Pointer to the application info (must outlive use).
+ * @return  Filled VkInstanceCreateInfo by value.
+ */
 VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
 {
 	VkInstanceCreateInfo instanceCreateInfo;
@@ -61,6 +91,18 @@ VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicati
 	return instanceCreateInfo;
 }
 
+/**
+ * @brief   Create a temporary VkInstance and list physical device names.
+ *
+ * @par Français
+ *          Crée une VkInstance temporaire et liste les noms de GPU physiques.
+ *
+ * @param[in,out] vulkan_datas  Receives application/instance infos and names.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE on Vulkan errors.
+ *
+ * @warning The temporary VkInstance created here is never destroyed on the
+ *          success path (only destroyed when enumeration fails).
+ */
 int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
@@ -104,14 +146,32 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 	return EXIT_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ */
+/* Engine lifecycle (EN / FR)                                         */
+/* ------------------------------------------------------------------ */
 
-
+/**
+ * @brief   Early-init audio, window (GLFW), graphics; set config path; enum GPUs.
+ *
+ * @par Français
+ *          Init précoce audio, fenêtre (GLFW), graphiques ; chemin config ;
+ *          énumération des GPU.
+ *
+ * @param[in,out] datas  Global engine context.
+ * @return  AbyssalReturnInfo from the first failing step, or RETURN_SUCCESS.
+ *
+ * @warning Copies `datas->engine` by value (`AbyssalEngine engine =
+ *          datas->engine;`); subsequent calls use the local copy of function
+ *          pointers, not datas->engine directly.
+ * @note    windowLayer.preInitialize must run before graphicEngine.preinitialize
+ *          because glfwInit() is required before glfwGetRequiredInstanceExtensions().
+ */
 AbyssalReturnInfo abyssalEnginePreInitialize(AbyssalDatas* datas)
 {
 	AbyssalReturnInfo returnInfo;
 
 	printf("PreInitialize AbyssalEngine\n");
-    AbyssalEngine engine=datas->engine;
+	AbyssalEngine engine=datas->engine;
 
 	returnInfo = engine.audioEngine.initialize(NULL);
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
@@ -131,13 +191,30 @@ AbyssalReturnInfo abyssalEnginePreInitialize(AbyssalDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Load config, set locale, run launcher, then init/run/shutdown/clean.
+ *
+ * @par Français
+ *          Charge la config, fixe la locale, lance le launcher, puis
+ *          init/run/shutdown/clean.
+ *
+ * @param[in,out] datas  Global engine context (restart/launch flags).
+ * @param[in]     argc   argc forwarded to g_application_run.
+ * @param[in]     argv   argv forwarded to g_application_run.
+ * @return  AbyssalReturnInfo; currently often RETURN_SUCCESS even after
+ *          printed subsystem failures.
+ *
+ * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
+ * @warning shutdown and clean are only called when run() succeeds; on run
+ *          failure, resources may not be torn down here.
+ */
 AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 {
 	int result = 0;
 	AbyssalReturnInfo returnInfo;
-	
+
 	printf("PreInitialize AbyssalEngine\n");
-    AbyssalEngine engine=datas->engine;
+	AbyssalEngine engine=datas->engine;
 
 	datas->main_datas.restart=0;
 	init_config(datas->main_datas.config_ini, &(datas->config));
@@ -209,12 +286,24 @@ AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Create GLFW window, Vulkan surface, then initialize graphics.
+ *
+ * @par Français
+ *          Crée la fenêtre GLFW, la surface Vulkan, puis initialise le
+ *          graphique.
+ *
+ * @param[in,out] datas  Global engine context.
+ * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
+ *
+ * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
+ */
 AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 {
 	AbyssalReturnInfo returnInfo;
 
 	printf("Initialize AbyssalEngine\n");
-    AbyssalEngine engine=datas->engine;
+	AbyssalEngine engine=datas->engine;
 
 	returnInfo = engine.windowLayer.initialize(&(datas->windowDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
@@ -234,12 +323,24 @@ AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Run audio, graphics once, then the window event/render loop.
+ *
+ * @par Français
+ *          Lance audio, un passage graphique, puis la boucle événements/
+ *          rendu de la fenêtre.
+ *
+ * @param[in,out] datas  Global engine context.
+ * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
+ *
+ * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
+ */
 AbyssalReturnInfo abyssalEngineRun(AbyssalDatas* datas)
 {
 	AbyssalReturnInfo returnInfo;
 
 	//printf("Run AbyssalEngine\n");
-    AbyssalEngine engine=datas->engine;
+	AbyssalEngine engine=datas->engine;
 
 	returnInfo = engine.audioEngine.run(&(datas->audioDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
@@ -254,6 +355,17 @@ AbyssalReturnInfo abyssalEngineRun(AbyssalDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Shut down the engine (currently a no-op success stub).
+ *
+ * @par Français
+ *          Arrête le moteur (stub de succès pour l'instant).
+ *
+ * @param[in,out] datas  Global engine context (unused).
+ * @return  RETURN_SUCCESS wrapped in AbyssalReturnInfo.
+ *
+ * @todo    Delegate shutdown to subsystems when they gain real teardown.
+ */
 AbyssalReturnInfo abyssalEngineShutdown(AbyssalDatas* datas)
 {
 	printf("Shutdown AbyssalEngine\n");
@@ -261,12 +373,23 @@ AbyssalReturnInfo abyssalEngineShutdown(AbyssalDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Clean audio, window, then graphic subsystem resources.
+ *
+ * @par Français
+ *          Nettoie les ressources audio, fenêtre, puis graphiques.
+ *
+ * @param[in,out] datas  Global engine context.
+ * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
+ *
+ * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
+ */
 AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 {
 	AbyssalReturnInfo returnInfo;
 
 	printf("Clean AbyssalEngine\n");
-    AbyssalEngine engine=datas->engine;
+	AbyssalEngine engine=datas->engine;
 
 	returnInfo = engine.audioEngine.clean(&(datas->audioDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
@@ -280,6 +403,16 @@ AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Create all subsystem managers/engines and wire lifecycle pointers.
+ *
+ * @par Français
+ *          Crée tous les gestionnaires/moteurs et relie les pointeurs de
+ *          cycle de vie.
+ *
+ * @param[in,out] datas  Global context; nested *Datas are filled by factories.
+ * @return  Fully wired AbyssalEngine (also assigned to datas->engine).
+ */
 AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas)
 {
 	AbyssalEngine engine;

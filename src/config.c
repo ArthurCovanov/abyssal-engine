@@ -1,3 +1,20 @@
+/**
+ * @file    config.c
+ * @brief   INI configuration load/save and locale label helpers.
+ *
+ * @details Implements the inih callback that maps [app]/[fonts]/[graphics]
+ *          and [locales] keys into config_t, plus read/write/init/free and
+ *          gettext-based locale_langs generation for the launcher UI.
+ *
+ * @par Français
+ *          Chargement/sauvegarde de la configuration INI et aides pour les
+ *          libellés de locale. Implémente le callback inih qui mappe les
+ *          sections vers config_t, plus read/write/init/free et la génération
+ *          de locale_langs pour le lanceur.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <libintl.h>
 #include <locale.h>
 #include <stdio.h>
@@ -11,8 +28,25 @@
 
 #define _(String) gettext(String)
 
+/** Match INI section+name pair. / Correspondance section+clé INI. */
 #define MATCH(s, n) strcmp(section, s) == 0 && strcmp(name, n) == 0
 
+/**
+ * @brief   inih callback: copy known keys into config_t.
+ *
+ * @par Français
+ *          Callback inih : copie les clés connues dans config_t.
+ *
+ * @param[in,out] user     config_t* destination.
+ * @param[in]     section  Current INI section name.
+ * @param[in]     name     Current key name.
+ * @param[in]     value    Key value as text.
+ * @return  1 if the key was handled, 0 on unknown key / langs parse error.
+ *
+ * @warning The final else returns 0 for any non-langs key after a successful
+ *          earlier MATCH in the same call chain; structure may reject valid
+ *          keys depending on evaluation order. Left as-is (comments-only).
+ */
 int handler(void* user, const char* section, const char* name, const char* value)
 {
 	config_t* config = (config_t*)user;
@@ -64,18 +98,37 @@ int handler(void* user, const char* section, const char* name, const char* value
 	return 1;
 }
 
+/**
+ * @brief   Parse filename with inih into config via handler.
+ *
+ * @par Français
+ *          Parse filename avec inih dans config via handler.
+ *
+ * @param[in]     filename  Path to the INI file.
+ * @param[in,out] config    Destination configuration.
+ * @return  0 on success (ini_parse convention), non-zero on error.
+ */
 int read_config(const char* filename, config_t* config)
 {
 	return ini_parse(filename, handler, config);
 }
 
+/**
+ * @brief   Write config sections back to an INI file.
+ *
+ * @par Français
+ *          Réécrit les sections de configuration dans un fichier INI.
+ *
+ * @param[in] filename  Output path.
+ * @param[in] config    Configuration to serialize.
+ */
 void write_config(const char* filename, /*const */config_t* config)
 {
 	FILE* file = fopen(filename, "w");
-    if (!file) {
-        printf("Impossible d'ouvrir le fichier: %s\n", filename);
-        return;
-    }
+	if (!file) {
+		printf("Impossible d'ouvrir le fichier: %s\n", filename);
+		return;
+	}
 	fprintf(file, "[app]\n");
 	fprintf(file, "version=%s\n", config->version);
 	fprintf(file, "debug=%i\n", config->debug);
@@ -112,6 +165,18 @@ void write_config(const char* filename, /*const */config_t* config)
 	return main_datas->vulkanDatas.physicalDevicesCount - 1;
 }*/
 
+/**
+ * @brief   Validate configuration against runtime GPU list (mostly stub).
+ *
+ * @par Français
+ *          Valide la configuration face à la liste GPU runtime (surtout stub).
+ *
+ * @param[in,out] config  Configuration to check / possibly adjust.
+ * @return  1 always at present (GPU checks are commented out).
+ *
+ * @todo    GPU presence and gpu_calculation checks are disabled; restore when
+ *          vulkanDatas is wired back into this path.
+ */
 int check_config(config_t* config)
 {
 	int result = 1;
@@ -136,10 +201,28 @@ int check_config(config_t* config)
 	*/return result;
 }
 
+/**
+ * @brief   Reset configuration to defaults (stub / not implemented yet).
+ *
+ * @par Français
+ *          Réinitialise la configuration aux valeurs par défaut
+ *          (stub / pas encore implémenté).
+ *
+ * @param[in,out] config  Configuration to reset.
+ */
 void reset_config(config_t* config)
 {
 }
 
+/**
+ * @brief   Allocate locale_langs by gettext() on each langs entry.
+ *
+ * @par Français
+ *          Alloue locale_langs en passant chaque entrée de langs à gettext().
+ *
+ * @param[in,out] config  Must already hold a NULL-terminated langs array.
+ * @return  1 on success, -1 if langs is NULL or empty.
+ */
 int load_locale_langs(config_t* config)
 {
 	size_t i = 0;
@@ -163,6 +246,20 @@ int load_locale_langs(config_t* config)
 	return 1;
 }
 
+/**
+ * @brief   Load INI then validate; rewrite file if check fails.
+ *
+ * @par Français
+ *          Charge l'INI puis valide ; réécrit le fichier si la vérif échoue.
+ *
+ * @param[in]     filename  Path to config.ini.
+ * @param[in,out] config    Destination configuration.
+ * @return  1 on success, -1 on read or check failure.
+ *
+ * @note    read_config returns 0 on success (inih); the comparison treats 0
+ *          as failure, so init_config currently always fails the first branch
+ *          when parse succeeds — documented, not fixed.
+ */
 int init_config(const char* filename, config_t* config)
 {
 	if(0 == read_config(filename, config))
@@ -180,6 +277,16 @@ int init_config(const char* filename, config_t* config)
 	return 1;
 }
 
+/**
+ * @brief   Free langs and locale_langs string tables.
+ *
+ * @par Français
+ *          Libère les tables de chaînes langs et locale_langs.
+ *
+ * @param[in,out] config  Configuration owning the arrays.
+ *
+ * @warning Other strdup'd fields (version, fonts, gpu, lang) are not freed.
+ */
 void free_config(config_t* config)
 {
 	size_t i = 0;

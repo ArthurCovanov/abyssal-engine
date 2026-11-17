@@ -1,8 +1,36 @@
+/**
+ * @file    png.c
+ * @brief   Load PNG images via libpng into a contiguous pixel buffer.
+ *
+ * @details Opens the file, validates the signature, expands paletted/gray/
+ *          16-bit forms toward 8-bit with alpha when needed, and returns a
+ *          malloc'd row-major bitmap. Caller owns the buffer.
+ *
+ * @par Français
+ *          Charge des images PNG via libpng dans un buffer de pixels contigu.
+ *          Valide la signature, étend palette/gris/16 bits vers 8 bits avec
+ *          alpha si besoin, et renvoie un bitmap row-major malloc'd.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "abyssal_engine/resources_manager/png.h"
 
+/**
+ * @brief   Decode a PNG file to an 8-bit interleaved pixel buffer.
+ *
+ * @par Français
+ *          Décode un fichier PNG vers un buffer de pixels 8 bits entrelacés.
+ *
+ * @param[in]  filename  Path to read.
+ * @param[out] width     Receives image width.
+ * @param[out] height    Receives image height.
+ * @param[out] channels  Receives channel count after expansion.
+ * @return  Pixel bytes on success, NULL on any I/O or libpng error.
+ */
 unsigned char* load_png_image(const char* filename, int* width, int* height, int* channels)
 {
 	FILE* fp = fopen(filename, "rb");
