@@ -11,6 +11,11 @@ TEST	= $(TST_TDIR)/test.exe
 
 OPENAL  =  al.exe
 
+# Plain C unit tests (config / cli / gpu selection), no GPU or window needed
+UNIT_ODIR	= $(ODIR)/unit
+UNIT_TEST	= $(TST_TDIR)/unit_tests
+UNIT_OBJS	= $(UNIT_ODIR)/010_test_config_cli.o $(ODIR)/config.o $(ODIR)/cli.o $(ENGINE_ODIR)/gpu_selection.o
+
 
 $(TST_ODIR)/catch2.o: $(E_LIBS_SDIR)/catch2/catch_amalgamated.cpp
 	mkdir -p $(E_LIBS_ODIR)
@@ -40,6 +45,17 @@ $(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGIN
 	mkdir -p $(TST_TDIR)
 	$(GPP) -I $(IDIR) -o $@ $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_CATCH2)
 
+$(UNIT_ODIR)/010_test_config_cli.o: $(TST_SDIR)/010_test_config_cli.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(UNIT_TEST): $(UNIT_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^ $(PKGCLIBS_THIRD_PARTY)
+
+unit_tests: $(UNIT_TEST)
+	$(UNIT_TEST)
+
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
 	$(GCC) -o $(TST_SDIR)/$@ $^ $(PKGCCFLAGS) $(PKGCLIBS)
@@ -54,6 +70,7 @@ clean_tests:
 	mkdir -p $(TST_ODIR)
 	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
 	rm -f tst/*.exe
+	rm -rf $(UNIT_ODIR) tst/out
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
