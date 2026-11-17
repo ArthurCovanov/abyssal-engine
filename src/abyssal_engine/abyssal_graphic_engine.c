@@ -114,7 +114,8 @@ int createInstance(VulkanDatas *vulkanDatas)
  * @par Français
  *		Alloue la liste terminée par NULL des extensions d'instance requises.
  *
- * @warning sizeof(VK_EXT_DEBUG_REPORT_EXTENSION_NAME)*sizeof(char) under-allocates the string buffer.
+ * @note    sizeof(VK_EXT_DEBUG_REPORT_EXTENSION_NAME) is the right size for the
+ *          copy: sizeof on a string literal already counts the NUL terminator.
  *
  * @return	Owned char** (GLFW extensions plus debug report if validation on); free with freeRequiredStringArray.
  */
