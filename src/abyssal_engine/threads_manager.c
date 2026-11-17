@@ -2,14 +2,13 @@
  * @file    threads_manager.c
  * @brief   Threads manager lifecycle stubs and creation factory.
  *
- * @details initialize/run/shutdown log and return success. clean is a stub
- *          that currently returns GRAPHICS_INIT_EXCEPTION (copy-paste). No
- *          real thread pool is created yet.
+ * @details initialize/run/shutdown/clean log and return success. No real
+ *          thread pool is created yet.
  *
  * @par Français
  *          Stubs de cycle de vie du gestionnaire de threads et usine de
- *          création. initialize/run/shutdown réussissent ; clean renvoie
- *          GRAPHICS_INIT_EXCEPTION (copier-coller). Pas de pool réel encore.
+ *          création. initialize/run/shutdown/clean réussissent. Pas de pool
+ *          réel encore.
  *
  * @note    Abyssal Engine
  */
@@ -81,10 +80,7 @@ AbyssalReturnInfo abyssalThreadsManagerShutdown(AbyssalThreadsDatas* datas)
  *          Nettoie le gestionnaire de threads (stub / pas encore implémenté).
  *
  * @param[in,out] datas  Threads datas (unused).
- * @return  Currently GRAPHICS_INIT_EXCEPTION (see warning).
- *
- * @warning Returns GRAPHICS_INIT_EXCEPTION instead of RETURN_SUCCESS —
- *          likely copy-paste from the graphic engine clean stub.
+ * @return  RETURN_SUCCESS.
  */
 AbyssalReturnInfo abyssalThreadsManagerClean(AbyssalThreadsDatas* datas)
 {
@@ -92,7 +88,7 @@ AbyssalReturnInfo abyssalThreadsManagerClean(AbyssalThreadsDatas* datas)
 
 	printf("Clean AbyssalThreadsManager\n");
 
-	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**

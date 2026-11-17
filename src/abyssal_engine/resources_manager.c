@@ -2,15 +2,14 @@
  * @file    resources_manager.c
  * @brief   Resources manager lifecycle stubs and creation factory.
  *
- * @details initialize/run/shutdown currently only log and return success.
- *          clean is a stub that currently returns GRAPHICS_INIT_EXCEPTION
- *          (copy-paste). loadResource* hooks are not assigned yet.
+ * @details initialize/run/shutdown/clean currently only log and return
+ *          success. loadResource* hooks are not assigned yet.
  *
  * @par Français
  *          Stubs de cycle de vie du gestionnaire de ressources et usine de
- *          création. initialize/run/shutdown journalisent et réussissent ;
- *          clean renvoie GRAPHICS_INIT_EXCEPTION (copier-coller). Les hooks
- *          loadResource* ne sont pas encore branchés.
+ *          création. initialize/run/shutdown/clean journalisent et
+ *          réussissent. Les hooks loadResource* ne sont pas encore
+ *          branchés.
  *
  * @note    Abyssal Engine
  */
@@ -85,10 +84,7 @@ AbyssalReturnInfo abyssalResourcesManagerShutdown(AbyssalResourcesDatas* datas)
  *          implémenté).
  *
  * @param[in,out] datas  Resources datas (unused).
- * @return  Currently GRAPHICS_INIT_EXCEPTION (see warning).
- *
- * @warning Returns GRAPHICS_INIT_EXCEPTION instead of RETURN_SUCCESS —
- *          likely copy-paste from the graphic engine clean stub.
+ * @return  RETURN_SUCCESS.
  */
 AbyssalReturnInfo abyssalResourcesManagerClean(AbyssalResourcesDatas* datas)
 {
@@ -96,7 +92,7 @@ AbyssalReturnInfo abyssalResourcesManagerClean(AbyssalResourcesDatas* datas)
 
 	printf("Clean abyssalResourcesManager\n");
 
-	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**

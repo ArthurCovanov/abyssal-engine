@@ -3,14 +3,13 @@
  * @brief   Configuration layer lifecycle stubs and creation factory.
  *
  * @details Placeholder layer (header under abyssal_engine/layers/). initialize/
- *          run/shutdown log and return success. clean currently returns
- *          GRAPHICS_INIT_EXCEPTION (copy-paste). Stub / not implemented yet.
+ *          run/shutdown/clean log and return success. Stub / not implemented
+ *          yet.
  *
  * @par Français
  *          Stubs de cycle de vie de la couche configuration et usine de
- *          création. initialize/run/shutdown réussissent ; clean renvoie
- *          GRAPHICS_INIT_EXCEPTION (copier-coller). Stub / pas encore
- *          implémenté.
+ *          création. initialize/run/shutdown/clean réussissent. Stub / pas
+ *          encore implémenté.
  *
  * @note    Abyssal Engine
  */
@@ -83,10 +82,7 @@ AbyssalReturnInfo AbyssalConfigurationLayerShutdown(AbyssalConfigurationDatas* d
  *          Nettoie la couche configuration (stub / pas encore implémenté).
  *
  * @param[in,out] datas  Configuration datas (unused).
- * @return  Currently GRAPHICS_INIT_EXCEPTION (see warning).
- *
- * @warning Returns GRAPHICS_INIT_EXCEPTION instead of RETURN_SUCCESS —
- *          likely copy-paste from the graphic engine clean stub.
+ * @return  RETURN_SUCCESS.
  */
 AbyssalReturnInfo AbyssalConfigurationLayerClean(AbyssalConfigurationDatas* datas)
 {
@@ -94,7 +90,7 @@ AbyssalReturnInfo AbyssalConfigurationLayerClean(AbyssalConfigurationDatas* data
 
 	printf("Clean AbyssalConfigurationLayer\n");
 
-	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**
