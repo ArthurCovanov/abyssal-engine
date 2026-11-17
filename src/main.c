@@ -1,3 +1,21 @@
+/**
+ * @file    main.c
+ * @brief   Program entry point and working-directory bootstrap.
+ *
+ * @details Resolves the executable location, chdirs to the project parent
+ *          directory (so relative paths like etc/ and res/ work), then
+ *          creates the AbyssalEngine, runs preInitialize, and loops
+ *          engine.start() while the restart flag remains set.
+ *
+ * @par Français
+ *          Point d'entrée du programme et initialisation du répertoire de
+ *          travail. Localise l'exécutable, se place dans le répertoire parent
+ *          du projet, crée le moteur, appelle preInitialize, puis boucle sur
+ *          start() tant que le redémarrage est demandé.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <gtk/gtk.h>
@@ -22,11 +40,18 @@
 
 #include "abyssal_engine/abyssal_engine.h"
 
-
-
-
 #ifdef _WIN32
 
+/**
+ * @brief   Fill buffer with the directory containing this executable.
+ *
+ * @par Français
+ *          Remplit buffer avec le répertoire de l'exécutable courant.
+ *
+ * @param[out] buffer  Destination path buffer.
+ * @param[in]  size    Capacity of buffer in characters (DWORD).
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ */
 int get_executable_directory(char* buffer, DWORD size)
 {
 	// Récupère le chemin complet de l'exécutable
@@ -48,7 +73,15 @@ int get_executable_directory(char* buffer, DWORD size)
 	return EXIT_SUCCESS;
 }
 
-// Fonction pour récupérer le répertoire parent
+/**
+ * @brief   Truncate path at its last directory separator (in place).
+ *
+ * @par Français
+ *          Tronque le chemin au dernier séparateur de répertoire (sur place).
+ *
+ * @param[in,out] path  Mutable path string.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE if path is empty.
+ */
 int get_parent_directory(char* path)
 {
 	size_t length = strlen(path);
@@ -67,6 +100,18 @@ int get_parent_directory(char* path)
 	return EXIT_SUCCESS;
 }
 
+/**
+ * @brief   chdir to the project root (parent of the executable directory).
+ *
+ * @par Français
+ *          Change le répertoire courant vers la racine projet (parent du
+ *          répertoire de l'exécutable).
+ *
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ *
+ * @note    On Windows the executable often lives under bld/ or similar, so
+ *          get_parent_directory is applied twice.
+ */
 int define_exec_directory()
 {
 	char exePath[MAX_PATH];
@@ -109,7 +154,16 @@ int define_exec_directory()
 
 #elif defined(__linux__)
 
-// Fonction pour obtenir le répertoire de l'exécutable
+/**
+ * @brief   Allocate and fill *buffer with the executable directory path.
+ *
+ * @par Français
+ *          Alloue et remplit *buffer avec le chemin du répertoire de
+ *          l'exécutable (via /proc/self/exe).
+ *
+ * @param[out] buffer  Receives a malloc'd path; caller must free it.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ */
 int get_executable_directory(char** buffer)
 {
 	ssize_t len;
@@ -120,7 +174,7 @@ int get_executable_directory(char** buffer)
 		perror("malloc");
 		return EXIT_FAILURE;
 	}
-	
+
 	while((len = readlink("/proc/self/exe", *buffer, size - 1)) == -1 && errno == ERANGE)
 	{
 		size *= 2; // Double la taille du buffer
@@ -132,13 +186,13 @@ int get_executable_directory(char** buffer)
 		}
 		*buffer = new_buffer;
 	}
-	
+
 	if(-1 == len) {
 		perror("readlink");
 		free(*buffer);
 		return EXIT_FAILURE;
 	}
-	
+
 	(*buffer)[len] = '\0'; // Termine la chaîne
 	path_end = strrchr(*buffer, '/'); // Trouve le dernier '/'
 	if (path_end != NULL)
@@ -154,7 +208,15 @@ int get_executable_directory(char** buffer)
 	return EXIT_SUCCESS;
 }
 
-// Fonction pour obtenir le répertoire parent
+/**
+ * @brief   Truncate *path at its last '/' (in place).
+ *
+ * @par Français
+ *          Tronque *path au dernier '/' (sur place).
+ *
+ * @param[in,out] path  Pointer to a mutable path string.
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE if no separator found.
+ */
 int get_parent_directory(char** path)
 {
 	char *last_slash = strrchr(*path, '/');
@@ -170,6 +232,18 @@ int get_parent_directory(char** path)
 	return EXIT_SUCCESS;
 }
 
+/**
+ * @brief   chdir to the parent of the executable directory.
+ *
+ * @par Français
+ *          Change le répertoire courant vers le parent du répertoire de
+ *          l'exécutable.
+ *
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
+ *
+ * @warning Missing semicolon after `char* exePath = NULL` (syntax error on
+ *          Linux builds). Do not "fix" here; comments-only pass.
+ */
 int define_exec_directory()
 {
 	char* exePath = NULL
@@ -228,6 +302,22 @@ int define_exec_directory()
 #endif
 
 #define _(String) gettext(String)
+
+/**
+ * @brief   Application entry: fix CWD, create engine, pre-init, restart loop.
+ *
+ * @par Français
+ *          Point d'entrée : fixe le CWD, crée le moteur, preInitialize, puis
+ *          boucle start() tant que restart est vrai.
+ *
+ * @param[in] argc  Argument count.
+ * @param[in] argv  Argument vector (forwarded to the GTK launcher).
+ * @return  EXIT_SUCCESS, or EXIT_FAILURE if directory setup or preInitialize
+ *          fails.
+ *
+ * @note    start() return value is currently ignored; only preInitialize is
+ *          checked for failure.
+ */
 int main(int argc, char** argv)
 {
 	if(EXIT_SUCCESS != define_exec_directory())

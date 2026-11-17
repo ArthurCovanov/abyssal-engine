@@ -1,3 +1,23 @@
+/**
+ * @file    window_layer.c
+ * @brief   GLFW window creation, Vulkan surface and main poll/render loop.
+ *
+ * @details preInitialize calls glfwInit (required before graphics extension
+ *          queries). initialize creates a borderless-API window on the primary
+ *          monitor and centers it. createSurface builds the VkSurfaceKHR.
+ *          run polls events and invokes graphicEngine->run each frame until
+ *          the window should close. clean destroys the window and terminates
+ *          GLFW.
+ *
+ * @par Français
+ *          Création de fenêtre GLFW, surface Vulkan et boucle poll/rendu.
+ *          preInitialize appelle glfwInit ; initialize crée et centre la
+ *          fenêtre ; createSurface produit la VkSurfaceKHR ; run boucle jusqu'à
+ *          fermeture ; clean détruit la fenêtre et termine GLFW.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -8,6 +28,15 @@ const int HEIGHT = 600;*/
 static const int WIDTH = 1920;
 static const int HEIGHT = 1080;
 
+/**
+ * @brief   Create a GLFW window with Vulkan-friendly hints.
+ *
+ * @par Français
+ *          Crée une fenêtre GLFW avec des hints adaptés à Vulkan.
+ *
+ * @param[in] monitor  Target monitor (primary) or NULL for windowed default.
+ * @return  New GLFWwindow*, or NULL on failure.
+ */
 GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 {
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -23,6 +52,15 @@ GLFWwindow* initGlfwWindow(GLFWmonitor* monitor)
 	return glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", monitor, NULL);
 }
 
+/**
+ * @brief   Create the main window on the primary monitor and center it.
+ *
+ * @par Français
+ *          Crée la fenêtre principale sur le moniteur primaire et la centre.
+ *
+ * @param[in,out] glfwDatas  Receives the window handle.
+ * @return  RETURN_SUCCESS, or WINDOW_LAYER_EXCEPTION on failure.
+ */
 AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
 {
 
@@ -58,11 +96,21 @@ AbyssalReturnInfo initGlfw(GlfwDatas* glfwDatas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Create a Vulkan surface for the GLFW window.
+ *
+ * @par Français
+ *          Crée une surface Vulkan pour la fenêtre GLFW.
+ *
+ * @param[in]     windowDatas  Source of the GLFW window.
+ * @param[in,out] datas        Graphic datas whose vulkanDatas.surface is set.
+ * @return  RETURN_SUCCESS, or WINDOW_LAYER_SURFACE_CREATION_EXCEPTION.
+ */
 AbyssalReturnInfo createSurface(AbyssalWindowDatas* windowDatas, AbyssalGraphicDatas* datas)
 {
 	GlfwDatas* glfwDatas = &(windowDatas->glfwDatas);
 	VulkanDatas* vulkanDatas = &(datas->vulkanDatas);
-	
+
 	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, &(vulkanDatas->surface)) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create window surface!\n");
@@ -71,6 +119,15 @@ AbyssalReturnInfo createSurface(AbyssalWindowDatas* windowDatas, AbyssalGraphicD
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Call glfwInit before graphics preinitialize.
+ *
+ * @par Français
+ *          Appelle glfwInit avant le preinitialize graphique.
+ *
+ * @param[in,out] datas  Window datas (unused beyond logging).
+ * @return  RETURN_SUCCESS, or WINDOW_LAYER_EXCEPTION if glfwInit fails.
+ */
 AbyssalReturnInfo abyssalWindowLayerPreInitialize(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -85,6 +142,15 @@ AbyssalReturnInfo abyssalWindowLayerPreInitialize(AbyssalWindowDatas* datas)
 	//return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Create and center the application GLFW window.
+ *
+ * @par Français
+ *          Crée et centre la fenêtre GLFW de l'application.
+ *
+ * @param[in,out] datas  Window datas holding glfwDatas.
+ * @return  Result of initGlfw.
+ */
 AbyssalReturnInfo abyssalWindowLayerInitialize(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -94,6 +160,18 @@ AbyssalReturnInfo abyssalWindowLayerInitialize(AbyssalWindowDatas* datas)
 	//return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Window layer loop hook (stub / not implemented yet).
+ *
+ * @par Français
+ *          Hook de boucle de la couche fenêtre (stub / pas encore
+ *          implémenté).
+ *
+ * @param[in,out] datas  Window datas (unused).
+ * @return  RETURN_SUCCESS.
+ *
+ * @note    Not wired in abyssalWindowLayerCreation; run() is used instead.
+ */
 AbyssalReturnInfo abyssalWindowLayerLoop(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -103,6 +181,18 @@ AbyssalReturnInfo abyssalWindowLayerLoop(AbyssalWindowDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Poll GLFW events and run the graphic engine until window close.
+ *
+ * @par Français
+ *          Interroge les événements GLFW et exécute le moteur graphique
+ *          jusqu'à fermeture de la fenêtre.
+ *
+ * @param[in,out] datas          Window datas (GLFW window).
+ * @param[in]     graphicEngine  Graphic engine vtable (run each frame).
+ * @param[in,out] graphicDatas   Graphic engine state.
+ * @return  RETURN_SUCCESS when the loop exits.
+ */
 AbyssalReturnInfo abyssalWindowLayerRun(AbyssalWindowDatas* datas, AbyssalGraphicEngine *graphicEngine, AbyssalGraphicDatas* graphicDatas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -117,6 +207,15 @@ AbyssalReturnInfo abyssalWindowLayerRun(AbyssalWindowDatas* datas, AbyssalGraphi
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Shut down the window layer (stub / not implemented yet).
+ *
+ * @par Français
+ *          Arrête la couche fenêtre (stub / pas encore implémenté).
+ *
+ * @param[in,out] datas  Window datas (unused).
+ * @return  RETURN_SUCCESS.
+ */
 AbyssalReturnInfo abyssalWindowLayerShutdown(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -126,17 +225,42 @@ AbyssalReturnInfo abyssalWindowLayerShutdown(AbyssalWindowDatas* datas)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief   Destroy a GLFW window and terminate the library.
+ *
+ * @par Français
+ *          Détruit une fenêtre GLFW et termine la bibliothèque.
+ *
+ * @param[in] window  Window to destroy (may be NULL — GLFW-defined).
+ */
 void destroyGlfwWindow(GLFWwindow* window)
 {
 	glfwDestroyWindow(window);
 	glfwTerminate();
 }
 
+/**
+ * @brief   Destroy window resources held in GlfwDatas.
+ *
+ * @par Français
+ *          Détruit les ressources fenêtre détenues dans GlfwDatas.
+ *
+ * @param[in,out] glfwDatas  Wrapper containing the window pointer.
+ */
 void destroyGlfwDatas(GlfwDatas *glfwDatas)
 {
 	destroyGlfwWindow(glfwDatas->window);
 }
 
+/**
+ * @brief   Clean window layer: destroy GLFW window and terminate.
+ *
+ * @par Français
+ *          Nettoie la couche fenêtre : détruit la fenêtre GLFW et termine.
+ *
+ * @param[in,out] datas  Window datas.
+ * @return  RETURN_SUCCESS.
+ */
 AbyssalReturnInfo abyssalWindowLayerClean(AbyssalWindowDatas* datas)
 {
 	//AbyssalReturnInfo returnInfo;
@@ -147,6 +271,15 @@ AbyssalReturnInfo abyssalWindowLayerClean(AbyssalWindowDatas* datas)
 	//return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
+/**
+ * @brief   Create the window layer vtable and attach it to datas.
+ *
+ * @par Français
+ *          Crée la vtable de la couche fenêtre et l'attache à datas.
+ *
+ * @param[in,out] datas  Destination window datas.
+ * @return  Wired AbyssalWindowLayer by value.
+ */
 AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas *datas)
 {
 	AbyssalWindowLayer windowLayer;
