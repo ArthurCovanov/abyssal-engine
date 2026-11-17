@@ -1,3 +1,21 @@
+/**
+ * @file    al.c
+ * @brief   Standalone OpenAL demo: synthesized Do–Si scale.
+ *
+ * @details Opens the default OpenAL device/context, builds a mono16 buffer
+ *          of seven one-second sine tones (C major scale frequencies),
+ *          plays it, then tears down. Built via `bld/Makefile_tests` as
+ *          `al.exe` (`make test` also builds OPENAL). Run: `tst/al.exe`
+ *          or the path produced by the Makefile rule.
+ *
+ * @par Français
+ *          Démo OpenAL autonome : gamme Do–Si en sinusoïdes mono16.
+ *          Construit via `bld/Makefile_tests` en `al.exe` (`make test`
+ *          construit aussi OPENAL). Exécution : `tst/al.exe`.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +29,14 @@
 #define sleep(x) Sleep(1000 * (x))  // Windows utilise Sleep en millisecondes
 #endif
 
+/**
+ * @brief   Print OpenAL device names from a nul-separated device list.
+ *
+ * @par Français
+ *          Affiche les noms de périphériques OpenAL (liste séparée par \0).
+ *
+ * @param[in] devices  ALC device specifier string list.
+ */
 void list_audio_devices(const ALCchar *devices)
 {
 	const ALCchar *device = devices, *next = devices + 1;
@@ -23,6 +49,15 @@ void list_audio_devices(const ALCchar *devices)
 	}
 }
 
+/**
+ * @brief   Open default device, play a 7-note scale, then clean up.
+ *
+ * @par Français
+ *          Ouvre le périphérique par défaut, joue une gamme de 7 notes,
+ *          puis libère les ressources.
+ *
+ * @return  0 on success, -1 on OpenAL init failure.
+ */
 int main()
 {
 	printf("Initialisation d'OpenAL\n");

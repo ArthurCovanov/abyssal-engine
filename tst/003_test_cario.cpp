@@ -1,3 +1,22 @@
+/**
+ * @file    003_test_cario.cpp
+ * @brief   Catch2 tests for Cairo PNG load and BGRA pixel access.
+ *
+ * @details Loads `res/images/tst/003.001.png` via
+ *          `cairo_image_surface_create_from_png`, checks 4x4 size and
+ *          samples B channel values. Built via `bld/Makefile_tests` as
+ *          `003_test_cario.o` into `test.exe`. Run: `make test`.
+ *          (Filename keeps the historical "cario" spelling.)
+ *
+ * @par Français
+ *          Tests Catch2 du chargement PNG Cairo et de l'accès BGRA.
+ *          Charge `res/images/tst/003.001.png`, vérifie 4x4 et le canal B.
+ *          Construit via `bld/Makefile_tests` (`003_test_cario.o` /
+ *          `test.exe`). Exécution : `make test`.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <catch2/catch_amalgamated.hpp>
 #include <cairo.h>
 #include <stdio.h>

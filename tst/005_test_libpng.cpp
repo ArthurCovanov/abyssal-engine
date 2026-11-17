@@ -1,8 +1,39 @@
+/**
+ * @file    005_test_libpng.cpp
+ * @brief   Catch2 tests for libpng image loading.
+ *
+ * @details Implements `load_png_image` (libpng read path with expand-to-
+ *          RGBA) and a TEST_CASE that loads `res/images/tst/005.001.png`
+ *          expecting 4x4 RGBA. Built via `bld/Makefile_tests` as
+ *          `005_test_libpng.o` into `test.exe`. Run: `make test`.
+ *
+ * @par Français
+ *          Tests Catch2 du chargement d'images libpng. Fournit
+ *          `load_png_image` et un TEST_CASE sur
+ *          `res/images/tst/005.001.png` (4x4 RGBA). Construit via
+ *          `bld/Makefile_tests` (`005_test_libpng.o` / `test.exe`).
+ *          Exécution : `make test`.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <catch2/catch_amalgamated.hpp>
 #include <stdio.h>
 #include <stdlib.h>
 #include <png.h>
 
+/**
+ * @brief   Load a PNG file as 8-bit RGBA pixel buffer via libpng.
+ *
+ * @par Français
+ *          Charge un PNG en tampon pixels RGBA 8 bits via libpng.
+ *
+ * @param[in]  file_name Path to the PNG file.
+ * @param[out] width     Image width in pixels.
+ * @param[out] height    Image height in pixels.
+ * @param[out] channels  Channel count after conversion (typically 4).
+ * @return  Heap-allocated pixel buffer (caller frees), or NULL on error.
+ */
 unsigned char* load_png_image(const char* file_name, int* width, int* height, int* channels)
 {
 	FILE* fp = fopen(file_name, "rb");

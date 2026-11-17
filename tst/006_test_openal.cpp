@@ -1,3 +1,24 @@
+/**
+ * @file    006_test_openal.cpp
+ * @brief   OpenAL sine-scale experiment written as a Catch2-style case.
+ *
+ * @details Synthesizes Do–Re–Mi–Fa–Sol–La–Si tones with OpenAL and plays
+ *          them for seven seconds. Uses `TEST_CASE`/`REQUIRE` but does not
+ *          include Catch2 headers and is not listed in `bld/Makefile_tests`
+ *          (unlike `al.c` -> `al.exe`). Treat as a standalone experiment.
+ *
+ * @par Français
+ *          Expérience OpenAL (gamme Do–Si en sinusoïdes) au format
+ *          TEST_CASE, sans include Catch2 et hors `bld/Makefile_tests`
+ *          (contrairement à `al.c` -> `al.exe`). Expérience autonome.
+ *
+ * @note    Abyssal Engine
+ *
+ * @warning Missing `#include <catch2/...>` while using TEST_CASE/REQUIRE.
+ * @warning `return -1` inside TEST_CASE is not valid Catch usage.
+ * @warning Include Catch2 manquant ; `return -1` invalide dans un TEST_CASE.
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +32,14 @@
 #define sleep(x) Sleep(1000 * (x))  // Windows utilise Sleep en millisecondes
 #endif
 
+/**
+ * @brief   Print OpenAL device names from a nul-separated device list.
+ *
+ * @par Français
+ *          Affiche les noms de périphériques OpenAL (liste séparée par \0).
+ *
+ * @param[in] devices  ALC device specifier string list.
+ */
 void list_audio_devices(const ALCchar *devices)
 {
 	const ALCchar *device = devices, *next = devices + 1;

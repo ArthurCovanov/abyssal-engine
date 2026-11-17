@@ -1,9 +1,36 @@
-// 001_test_factorial.cpp
-
-// main() provided by Catch in file 020-TestCase-1.cpp.
+/**
+ * @file    001_test_factorial.cpp
+ * @brief   Catch2 sample: recursive factorial assertions.
+ *
+ * @details Classic Catch multi-file example adapted for Abyssal. Provides
+ *          `Factorial` and a TEST_CASE for n >= 1. Built via
+ *          `bld/Makefile_tests` into `001_test_factorial.o` and linked in
+ *          `test.exe`. `main()` comes from Catch (or 000_test_main when
+ *          enabled). Run: `make test`.
+ *
+ * @par Français
+ *          Exemple Catch multi-fichiers : `Factorial` et TEST_CASE pour
+ *          n >= 1. Construit via `bld/Makefile_tests` en
+ *          `001_test_factorial.o`, lié dans `test.exe`. Exécution :
+ *          `make test`.
+ *
+ * @note    Abyssal Engine
+ */
 
 #include <catch2/catch_amalgamated.hpp>
 
+/**
+ * @brief   Compute factorial of @p number (recursive; 0 path is wrong).
+ *
+ * @par Français
+ *          Calcule la factorielle de @p number (récursif ; cas 0 incorrect).
+ *
+ * @param[in] number  Non-negative integer input.
+ * @return  Factorial value (note: Factorial(0) returns 0, not 1).
+ *
+ * @warning Intentionally fails for 0 (returns number when <= 1).
+ * @warning Échoue volontairement pour 0 (retourne number si <= 1).
+ */
 int Factorial( int number ) {
    return number <= 1 ? number : Factorial( number - 1 ) * number;  // fail
 // return number <= 1 ? 1      : Factorial( number - 1 ) * number;  // pass
