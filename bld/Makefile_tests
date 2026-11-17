@@ -38,7 +38,7 @@ $(TST_ODIR)/005_test_libpng.o: $(TST_SDIR)/005_test_libpng.cpp
 
 $(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGINE_OBJS)
 	mkdir -p $(TST_TDIR)
-	$(GPP) -I $(IDIR) -o $@ $(VULKAN_UTILS_ODIR)/*.o $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_CATCH2)
+	$(GPP) -I $(IDIR) -o $@ $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_CATCH2)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)

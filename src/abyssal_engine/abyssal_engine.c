@@ -166,6 +166,8 @@ AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 
 	load_locale_langs(&(datas->config));
 
+	printf("datas->main_datas.launcherless : %i\n", datas->main_datas.launcherless);
+
 	if(!datas->main_datas.launcherless)
 	{
 		result = g_application_run(G_APPLICATION(abyssal_launcher_app_new(datas)), argc, argv);
