@@ -1,3 +1,19 @@
+/**
+ * @file    al_vorbis.c
+ * @brief   Standalone OpenAL + libvorbis OGG playback experiment.
+ *
+ * @details Loads an OGG Vorbis file into an OpenAL buffer (`load_ogg`) and
+ *          plays it to completion. Not referenced by `bld/Makefile_tests`
+ *          (no build rule observed) — standalone experiment. Typical
+ *          manual build would link OpenAL and vorbisfile.
+ *
+ * @par Français
+ *          Expérience OpenAL + libvorbis : charge et joue un OGG.
+ *          Absent de `bld/Makefile_tests` — expérience autonome.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,6 +22,20 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
+/**
+ * @brief   Decode an Ogg Vorbis file into a new OpenAL buffer.
+ *
+ * @par Français
+ *          Décode un fichier Ogg Vorbis dans un nouveau buffer OpenAL.
+ *
+ * @param[in]  filename  Path to the .ogg file.
+ * @param[out] buffer    Receives the generated ALuint buffer name.
+ * @return  1 on success, 0 on failure.
+ *
+ * @warning `ov_clear` already closes the FILE*; the trailing `fclose` is
+ *          commented out intentionally — do not double-close.
+ * @warning `ov_clear` ferme déjà le FILE* ; le `fclose` final est commenté.
+ */
 int load_ogg(const char *filename, ALuint *buffer)
 {
 	FILE *file = fopen(filename, "rb");
@@ -77,6 +107,14 @@ int load_ogg(const char *filename, ALuint *buffer)
 	return 1;
 }
 
+/**
+ * @brief   Play a sample OGG sword sound through OpenAL until finished.
+ *
+ * @par Français
+ *          Joue un sample OGG d'épée via OpenAL jusqu'à la fin.
+ *
+ * @return  0 on success, 1 on init/load failure.
+ */
 int main()
 {
 	// Initialisation d'OpenAL

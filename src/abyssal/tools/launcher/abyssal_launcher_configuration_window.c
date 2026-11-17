@@ -1,24 +1,66 @@
+/**
+ * @file    abyssal_launcher_configuration_window.c
+ * @brief   Configuration dialog: GPU, language, debug and GPU calc.
+ *
+ * @details Implements the modal configuration window. On construction it
+ *          fills GPU and locale dropdowns from shared datas, applies
+ *          current config, and enables/disables GPU-calculation UI.
+ *          Save writes config via `write_config` and sets restart; Escape
+ *          or Cancel closes without saving.
+ *
+ * @par Français
+ *          Implémente la fenêtre de configuration modale. À la création
+ *          elle remplit GPU/locale depuis les datas, applique la config
+ *          courante et active/désactive le calcul GPU. Enregistrer écrit
+ *          via `write_config` et pose restart ; Escape/Annuler ferme sans
+ *          sauver.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <gtk/gtk.h>
 #include "abyssal/tools/launcher/abyssal_launcher_configuration_window.h"
 #include "config.h"
 
 G_DEFINE_TYPE(AbyssalLauncherConfigurationWindow, abyssal_launcher_configuration_window, GTK_TYPE_APPLICATION_WINDOW);
 
+/**
+ * @brief   Close the configuration window without saving.
+ *
+ * @par Français
+ *          Ferme la fenêtre de configuration sans enregistrer.
+ *
+ * @param[in]     button    Cancel button.
+ * @param[in,out] user_data Configuration window.
+ */
 static void on_cancel_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
 	gtk_window_close(window);
 }
 
+/**
+ * @brief   Key handler: Escape cancels the configuration dialog.
+ *
+ * @par Français
+ *          Gestionnaire clavier : Escape annule la configuration.
+ *
+ * @param[in]     controller Key event controller.
+ * @param[in]     keyval     GDK key value.
+ * @param[in]     keycode    Hardware keycode.
+ * @param[in]     state      Modifier mask.
+ * @param[in,out] user_data  Configuration window.
+ * @return  TRUE if Escape was handled, else FALSE.
+ */
 static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, guint keycode, GdkModifierType state, gpointer user_data)
 {
-	// Vérifie si la touche pressée est Échap
+	// Check for Escape / Vérifie si la touche pressée est Échap
 	if (keyval == GDK_KEY_Escape)
 	{
 		//g_print("GDK_KEY_Escape\n");
-		// Appelle une autre fonction si nécessaire
+		// Call cancel path if needed / Appelle une autre fonction si nécessaire
 		on_cancel_button_clicked(NULL, user_data);
-		return TRUE; // Empêche la propagation de l'événement
+		return TRUE; // Stop event propagation / Empêche la propagation de l'événement
 	}
 	else
 	{
@@ -27,6 +69,15 @@ static gboolean on_key_press(GtkEventControllerKey *controller, guint keyval, gu
 	return FALSE;
 }
 
+/**
+ * @brief   Read UI widgets, write config, set restart and close.
+ *
+ * @par Français
+ *          Lit les widgets UI, écrit la config, pose restart et ferme.
+ *
+ * @param[in]     button    Save button.
+ * @param[in,out] user_data Configuration window.
+ */
 static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 {
 	GtkWindow *window = GTK_WINDOW(user_data);
@@ -48,32 +99,60 @@ static void on_save_button_clicked(GtkButton* button, gpointer user_data)
 	gtk_window_close(window);
 }
 
+/**
+ * @brief   Find the index of @p value in a GtkStringList.
+ *
+ * @par Français
+ *          Trouve l'index de @p value dans une GtkStringList.
+ *
+ * @param[in] string_list  List model to search.
+ * @param[in] value        String to look up.
+ * @return  Zero-based index, or -1 if not found.
+ */
 int find_gtk_string_list_index(GtkStringList *string_list, const char *value)
 	{
+	// Get number of items in the GtkStringList
 	// Obtenir le nombre d'éléments dans la GtkStringList
 	guint n_items = g_list_model_get_n_items(G_LIST_MODEL(string_list));
 
-	// Parcourir chaque élément
+	// Walk each item / Parcourir chaque élément
 	for (guint i = 0; i < n_items; i++)
 	{
-		// Obtenir l'élément à l'index i
+		// Get item at index i / Obtenir l'élément à l'index i
 		GObject *item = g_list_model_get_item(G_LIST_MODEL(string_list), i);
 		const char *item_str = gtk_string_object_get_string(GTK_STRING_OBJECT(item));
 
+		// Match against the searched value
 		// Vérifier si l'élément correspond à la valeur recherchée
 		if (g_strcmp0(item_str, value) == 0)
 		{
-			g_object_unref(item);  // Libérer la référence de l'élément obtenu
-			return i;  // Retourner l'index de l'élément correspondant
+			g_object_unref(item);  // Release item ref / Libérer la référence de l'élément obtenu
+			return i;  // Return matching index / Retourner l'index de l'élément correspondant
 		}
 
-		g_object_unref(item);  // Libérer la référence de l'élément après comparaison
+		g_object_unref(item);  // Release after compare / Libérer la référence de l'élément après comparaison
 	}
 
-	// Si aucun élément ne correspond, retourner -1
+	// No match / Si aucun élément ne correspond, retourner -1
 	return -1;
 }
 
+/**
+ * @brief   Build configuration UI from current datas and make it modal.
+ *
+ * @par Français
+ *          Construit l'UI de config depuis les datas et la rend modale.
+ *
+ * @param[in] win  Parent main launcher window.
+ * @return  New AbyssalLauncherConfigurationWindow.
+ *
+ * @see abyssal_launcher_configuration_window_new (header)
+ *
+ * @warning Locale dropdown model uses `locale_langs` while the selected
+ *          index is resolved against `config.langs` / `config.lang`.
+ * @warning Le modèle locale utilise `locale_langs` alors que l'index est
+ *          résolu sur `config.langs` / `config.lang`.
+ */
 AbyssalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(AbyssalLauncherAppWindow* win)
 {
 	AbyssalLauncherConfigurationWindow* window = g_object_new(ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "application", gtk_window_get_application(GTK_WINDOW(win)), NULL);
@@ -88,23 +167,28 @@ AbyssalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(Ab
 
 	window->datas = win->datas;
 
+	// Build GtkStringList of GPU options
 	// Créer un GtkStringList avec les options
 	GtkStringList *string_list = gtk_string_list_new((const char * const *) win->datas->main_datas.vulkanDatas.physicalDevicesNames);
 	//GtkStringList *string_list = gtk_string_list_new((const char * const *) gpu_options);
 
+	// Replace dropdown model with the new list
 	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
 	gtk_drop_down_set_model(gpu_selection, G_LIST_MODEL(string_list));
 	int index = find_gtk_string_list_index(string_list, window->datas->config.gpu);
 	index = (index < 0) ? 0 : index;
 	gtk_drop_down_set_selected(gpu_selection, index);
 
+	// Drop local ref (dropdown owns the model)
 	// Nettoyer après utilisation (le GtkDropDown prend la responsabilité de string_list)
 	g_object_unref(string_list);
 
+	// Build list from language codes to resolve selected index
 	// Créer un GtkStringList avec les options
 	string_list = gtk_string_list_new((const char * const *) win->datas->config.langs);
 	//GtkStringList *string_list = gtk_string_list_new((const char * const *) gpu_options);
 
+	// Resolve current language index
 	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
 	index = find_gtk_string_list_index(string_list, win->datas->config.lang);
 	index = (index < 0) ? 0 : index;
@@ -112,10 +196,12 @@ AbyssalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(Ab
 
 	string_list = gtk_string_list_new((const char * const *) win->datas->config.locale_langs);
 
+	// Install locale display names and selected index
 	// Remplacer le modèle du GtkDropDown par le nouveau GtkStringList
 	gtk_drop_down_set_model(locale_selection, G_LIST_MODEL(string_list));
 	gtk_drop_down_set_selected(locale_selection, index);
 
+	// Drop local ref (dropdown owns the model)
 	// Nettoyer après utilisation (le GtkDropDown prend la responsabilité de string_list)
 	g_object_unref(string_list);
 
@@ -141,19 +227,29 @@ AbyssalLauncherConfigurationWindow* abyssal_launcher_configuration_window_new(Ab
 		gtk_widget_set_visible(GTK_WIDGET(gpu_calculation_checkbox_unavailable_description), FALSE);
 	}
 
+	// Set main window as parent of the configuration window
 	// Définir la fenêtre principale (app) comme parent de la fenêtre de configuration
 	gtk_window_set_transient_for(GTK_WINDOW(window), GTK_WINDOW(win));
 
+	// Make modal to block the main window
 	// Rendre la fenêtre modale pour bloquer la fenêtre principale
 	gtk_window_set_modal(GTK_WINDOW(window), TRUE);
 
 	return window;
 }
 
+/**
+ * @brief   Init template, disable resize, wire save/cancel and Escape.
+ *
+ * @par Français
+ *          Init template, interdit le resize, branche save/cancel et Escape.
+ *
+ * @param[in,out] window  Configuration window instance.
+ */
 static void abyssal_launcher_configuration_window_init(AbyssalLauncherConfigurationWindow* window)
 {
 	gtk_widget_init_template(GTK_WIDGET(window));
-	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Interdire le redimensionnement
+	gtk_window_set_resizable(GTK_WINDOW(window), FALSE); // Disallow resizing / Interdire le redimensionnement
 
 	GtkButton *save_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "save_button"));
 	GtkButton *cancel_button = GTK_BUTTON(gtk_widget_get_template_child(GTK_WIDGET(window), ABYSSAL_LAUNCHER_CONFIGURATION_WINDOW_TYPE, "cancel_button"));
@@ -174,6 +270,14 @@ static void abyssal_launcher_configuration_window_init(AbyssalLauncherConfigurat
 	gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
+/**
+ * @brief   Class init: bind configuration UI resource and template children.
+ *
+ * @par Français
+ *          Class init : lie la ressource UI et les enfants de template.
+ *
+ * @param[in,out] class  Configuration window class.
+ */
 static void abyssal_launcher_configuration_window_class_init(AbyssalLauncherConfigurationWindowClass* class)
 {
 	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(class), "/brutal/launcher/configuration_window.ui");
@@ -189,6 +293,17 @@ static void abyssal_launcher_configuration_window_class_init(AbyssalLauncherConf
 	gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(class), AbyssalLauncherConfigurationWindow, cancel_button);
 }
 
+/**
+ * @brief   Present the configuration window.
+ *
+ * @par Français
+ *          Affiche la fenêtre de configuration.
+ *
+ * @param[in,out] window  Configuration window.
+ * @param[in]     file    Optional file (unused).
+ *
+ * @see abyssal_launcher_configuration_window_open (header)
+ */
 void abyssal_launcher_configuration_window_open(AbyssalLauncherConfigurationWindow* window, GFile* file)
 {
 	gtk_window_present(GTK_WINDOW(window));

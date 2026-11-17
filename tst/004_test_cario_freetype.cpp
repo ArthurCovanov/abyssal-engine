@@ -1,3 +1,23 @@
+/**
+ * @file    004_test_cario_freetype.cpp
+ * @brief   Catch2 tests for Cairo + FreeType + HarfBuzz text rendering.
+ *
+ * @details Renders sample strings with FreeType face
+ *          `res/fonts/BD_Cartoon_Shout.ttf` through Cairo, with and without
+ *          HarfBuzz shaping, writing PNGs under `tst/`. Built via
+ *          `bld/Makefile_tests` as `004_test_cario_freetype.o` into
+ *          `test.exe`. Run: `make test`.
+ *
+ * @par Français
+ *          Tests Catch2 du rendu texte Cairo + FreeType + HarfBuzz.
+ *          Utilise `res/fonts/BD_Cartoon_Shout.ttf` et écrit des PNG sous
+ *          `tst/`. Construit via `bld/Makefile_tests`
+ *          (`004_test_cario_freetype.o` / `test.exe`). Exécution :
+ *          `make test`.
+ *
+ * @note    Abyssal Engine
+ */
+
 #include <catch2/catch_amalgamated.hpp>
 #include <cairo.h>
 #include <cairo-ft.h>
