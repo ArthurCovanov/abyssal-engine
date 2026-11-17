@@ -240,13 +240,10 @@ int get_parent_directory(char** path)
  *          l'exécutable.
  *
  * @return  EXIT_SUCCESS on success, EXIT_FAILURE otherwise.
- *
- * @warning Missing semicolon after `char* exePath = NULL` (syntax error on
- *          Linux builds). Do not "fix" here; comments-only pass.
  */
 int define_exec_directory()
 {
-	char* exePath = NULL
+	char* exePath = NULL;
 	char* parentPath = NULL;
 	if(EXIT_SUCCESS != get_executable_directory(&exePath))
 	{
