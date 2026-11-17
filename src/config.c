@@ -42,33 +42,29 @@
  * @param[in]     name     Current key name.
  * @param[in]     value    Key value as text.
  * @return  1 if the key was handled, 0 on unknown key / langs parse error.
- *
- * @warning The final else returns 0 for any non-langs key after a successful
- *          earlier MATCH in the same call chain; structure may reject valid
- *          keys depending on evaluation order. Left as-is (comments-only).
  */
 int handler(void* user, const char* section, const char* name, const char* value)
 {
 	config_t* config = (config_t*)user;
 	if (MATCH("app", "version"))
 		config->version = strdup(value);
-	if (MATCH("app", "debug"))
+	else if (MATCH("app", "debug"))
 		config->debug = atoi(value);
-	if (MATCH("fonts", "launcher_font_path"))
+	else if (MATCH("fonts", "launcher_font_path"))
 		config->launcher_font_path = strdup(value);
-	if (MATCH("fonts", "launcher_font"))
+	else if (MATCH("fonts", "launcher_font"))
 		config->launcher_font = strdup(value);
-	if (MATCH("fonts", "launcher_main_window_font_path"))
+	else if (MATCH("fonts", "launcher_main_window_font_path"))
 		config->launcher_main_window_font_path = strdup(value);
-	if (MATCH("fonts", "launcher_main_window_font"))
+	else if (MATCH("fonts", "launcher_main_window_font"))
 		config->launcher_main_window_font = strdup(value);
-	if (MATCH("graphics", "gpu"))
+	else if (MATCH("graphics", "gpu"))
 		config->gpu = strdup(value);
-	if (MATCH("graphics", "gpu_calculation"))
+	else if (MATCH("graphics", "gpu_calculation"))
 		config->gpu_calculation = atoi(value);
-	if (MATCH("locales", "lang"))
+	else if (MATCH("locales", "lang"))
 		config->lang = strdup(value);
-	if (MATCH("locales", "langs"))
+	else if (MATCH("locales", "langs"))
 	{
 		size_t length = (strlen(value) + 1);
 		char* copied_value = (char*)malloc(length * sizeof(char));
@@ -256,13 +252,12 @@ int load_locale_langs(config_t* config)
  * @param[in,out] config    Destination configuration.
  * @return  1 on success, -1 on read or check failure.
  *
- * @note    read_config returns 0 on success (inih); the comparison treats 0
- *          as failure, so init_config currently always fails the first branch
- *          when parse succeeds — documented, not fixed.
+ * @note    read_config returns 0 on success (inih convention); any non-zero
+ *          value (parse error, missing file) is a failure.
  */
 int init_config(const char* filename, config_t* config)
 {
-	if(0 == read_config(filename, config))
+	if(0 != read_config(filename, config))
 	{
 		//reset_config(main_datas);
 		return -1;
