@@ -35,6 +35,8 @@
 
 #include "vulkan_utils.h"
 
+#include "abyssal_engine/graphic_engine/gpu_selection.h"
+
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
  *
@@ -104,6 +106,7 @@ typedef struct
 	uint32_t physicalDevicesCount; /**< Enumerated GPU count / Nombre de GPU énumérés. */
 	VkPhysicalDevice *physicalDevices; /**< Enumerated physical devices / Périphériques physiques. */
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
+	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	
     /*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR) / Surface de fenêtre (KHR). */

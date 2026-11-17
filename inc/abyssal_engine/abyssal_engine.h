@@ -32,30 +32,20 @@
 #include "abyssal_engine/abyssal_audio_engine.h"
 #include "abyssal_engine/abyssal_graphic_engine.h"
 
+#include "cli.h"
+
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
 /**
- * @brief   Early Vulkan enumeration data used by the launcher/config path.
+ * @brief   Runtime settings: defaults < etc/config.ini < command line.
  *
  * @par Français
- *          Données Vulkan précoces pour le lanceur / la configuration.
- */
-typedef struct
-{
-	VkApplicationInfo applicationInfo;       /**< App info for instance creation. / Infos app pour l'instance. */
-	VkInstanceCreateInfo instanceCreateInfo; /**< Instance create parameters. / Paramètres de création d'instance. */
-	uint32_t physicalDevicesCount;           /**< Number of physical GPUs. / Nombre de GPU physiques. */
-	char **physicalDevicesNames;             /**< NULL-terminated name list. / Liste de noms terminée par NULL. */
-} vulkan_datas_t;
-
-/**
- * @brief   Runtime settings loaded from etc/config.ini.
+ *          Réglages runtime : défauts < etc/config.ini < ligne de commande.
  *
- * @par Français
- *          Réglages runtime chargés depuis etc/config.ini.
+ * @see     docs/engine-contract.md
  */
 typedef struct
 {
@@ -67,29 +57,28 @@ typedef struct
 	char*launcher_main_window_font_path;  /**< Main window font path. / Chemin police fenêtre principale. */
 	char*launcher_main_window_font;       /**< Main window font family. / Famille police fenêtre principale. */
 
-	char* gpu;                      /**< Selected GPU name. / Nom du GPU sélectionné. */
+	char* gpu;                      /**< Selected GPU name (used when no gpu_id). / Nom du GPU (utilisé sans gpu_id). */
+	int has_gpu_id;                 /**< gpu_vendor_id/gpu_device_id are set. / gpu_vendor_id/gpu_device_id renseignés. */
+	uint32_t gpu_vendor_id;         /**< Selected GPU vendor id. / Identifiant fabricant du GPU. */
+	uint32_t gpu_device_id;         /**< Selected GPU device id. / Identifiant périphérique du GPU. */
+	int gpu_instance;               /**< Rank among GPUs sharing the id. / Rang parmi les GPU de même id. */
 	int gpu_calculation;            /**< Prefer GPU compute when set. / Préférer le calcul GPU. */
 	int available_gpu_calculation;  /**< Whether GPU compute is available. / Calcul GPU disponible. */
 
 	char* lang;           /**< Active language code. / Code langue active. */
 	char** langs;         /**< Available language codes (NULL-terminated). / Codes langues disponibles. */
-	char** locale_langs;  /**< Translated language labels. / Libellés de langues traduits. */
 } config_t;
 
 /**
- * @brief   Process-level flags and paths owned by the main loop.
+ * @brief   Process-level options and paths owned by main().
  *
  * @par Français
- *          Drapeaux et chemins de processus pour la boucle principale.
+ *          Options et chemins de processus détenus par main().
  */
 typedef struct
 {
-	char* config_ini;            /**< Path to config.ini. / Chemin vers config.ini. */
-	vulkan_datas_t vulkanDatas;  /**< Early GPU enumeration. / Énumération GPU précoce. */
-
-	int launch;       /**< User chose Launch in the launcher. / Lancement demandé. */
-	int launcherless; /**< Skip GTK launcher when non-zero. / Sans lanceur GTK. */
-	int restart;      /**< Restart start() loop (e.g. language change). / Redémarrer la boucle start(). */
+	char* config_ini;   /**< Config file path (malloc'd, NULL = default). / Chemin du fichier de config (NULL = défaut). */
+	cli_options_t cli;  /**< Parsed command line. / Ligne de commande analysée. */
 } main_datas_t;
 
 typedef struct AbyssalDatas AbyssalDatas;
@@ -113,8 +102,8 @@ typedef struct AbyssalEngine
 	AbyssalAudioEngine audioEngine;     /**< OpenAL audio subsystem. / Sous-système audio OpenAL. */
 	AbyssalGraphicEngine graphicEngine; /**< Vulkan graphics subsystem. / Sous-système graphique Vulkan. */
 
-	EngineFunction preInitialize; /**< Early init before launcher. / Init précoce avant le lanceur. */
-	AbyssalReturnInfo (*start)(AbyssalDatas* datas, int argc, char** argv); /**< Config, launcher, run. / Config, lanceur, run. */
+	EngineFunction preInitialize; /**< Early init before start. / Init précoce avant start. */
+	AbyssalReturnInfo (*start)(AbyssalDatas* datas, int argc, char** argv); /**< Settings, then initialize/run/shutdown/clean. / Réglages puis initialize/run/shutdown/clean. */
 	EngineFunction initialize; /**< Full subsystem initialize. / Initialisation complète. */
 	EngineFunction run;        /**< Main runtime loop orchestration. / Orchestration de la boucle runtime. */
 	EngineFunction shutdown;   /**< Orderly subsystem shutdown. / Arrêt ordonné des sous-systèmes. */
@@ -140,7 +129,7 @@ typedef struct AbyssalDatas
 	AbyssalEngine engine; /**< Owned copy of the engine vtable. / Copie détenue de la vtable moteur. */
 
 	config_t config;         /**< Loaded INI configuration. / Configuration INI chargée. */
-	main_datas_t main_datas; /**< Launch/restart flags and paths. / Drapeaux et chemins de lancement. */
+	main_datas_t main_datas; /**< Command line and config path. / Ligne de commande et chemin de config. */
 } AbyssalDatas;
 
 /**
@@ -153,6 +142,25 @@ typedef struct AbyssalDatas
  * @return  AbyssalEngine value (also stored in datas->engine).
  */
 AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas);
+
+/**
+ * @brief   Print the physical GPUs, one per line (--list-gpus).
+ *
+ * @details Creates a plain VkInstance (no surface extension), enumerates the
+ *          physical devices, prints `<index>\t<vendor>\t<device>\t<name>`
+ *          lines (hexadecimal ids, see docs/engine-contract.md) and destroys
+ *          the instance. Diagnostics go to stderr.
+ *
+ * @par Français
+ *          Affiche les GPU physiques, un par ligne (--list-gpus). Crée une
+ *          VkInstance simple (sans extension de surface), énumère les
+ *          périphériques, écrit les lignes `<index>\t<fabricant>\t<id>\t<nom>`
+ *          puis détruit l'instance. Les diagnostics vont sur stderr.
+ *
+ * @param[in] out  Destination stream (stdout).
+ * @return  EXIT_SUCCESS on success, EXIT_FAILURE if Vulkan fails.
+ */
+int abyssalListGpus(FILE* out);
 
 #ifdef __cplusplus
 }

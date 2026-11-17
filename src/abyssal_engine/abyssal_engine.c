@@ -3,25 +3,25 @@
  * @brief   AbyssalEngine lifecycle orchestration and creation factory.
  *
  * @details Implements preInitialize (audio/window/graphics early setup +
- *          config path + GPU name enumeration), start (INI, gettext, GTK
- *          launcher, then initialize/run/shutdown/clean), and the remaining
- *          lifecycle steps that fan out to each subsystem vtable.
+ *          default config path), start (settings: defaults < config file <
+ *          command line, GPU selection, then initialize/run/shutdown/clean),
+ *          the remaining lifecycle steps that fan out to each subsystem
+ *          vtable, and the --list-gpus enumeration (abyssalListGpus).
  *
  * @par Français
  *          Orchestration du cycle de vie AbyssalEngine et usine de création.
- *          preInitialize prépare audio/fenêtre/graphiques, le chemin de
- *          config et l'énumération GPU ; start charge l'INI, gettext, le
- *          lanceur GTK, puis initialize/run/shutdown/clean.
+ *          preInitialize prépare audio/fenêtre/graphiques et le chemin de
+ *          config par défaut ; start charge les réglages (défauts < fichier
+ *          < ligne de commande), la sélection du GPU, puis
+ *          initialize/run/shutdown/clean. abyssalListGpus implémente
+ *          --list-gpus.
  *
  * @note    Abyssal Engine
  */
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <gtk/gtk.h>
-
-#include <libintl.h>
-#include <locale.h>
+#include <string.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -38,7 +38,6 @@
 
 #include <inih-r58/ini.h>
 
-#include "abyssal/tools/abyssal_launcher.h"
 #include "abyssal_engine/abyssal_engine.h"
 #include "config.h"
 
@@ -92,57 +91,68 @@ VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicati
 }
 
 /**
- * @brief   Create a temporary VkInstance and list physical device names.
+ * @brief   Print the physical GPUs, one per line (--list-gpus).
  *
  * @par Français
- *          Crée une VkInstance temporaire et liste les noms de GPU physiques.
+ *          Affiche les GPU physiques, un par ligne (--list-gpus).
  *
- * @param[in,out] vulkan_datas  Receives application/instance infos and names.
+ * @param[in] out  Destination stream (stdout).
  * @return  EXIT_SUCCESS on success, EXIT_FAILURE on Vulkan errors.
  *
- * @warning The temporary VkInstance created here is never destroyed on the
- *          success path (only destroyed when enumeration fails).
+ * @note    The temporary VkInstance is always destroyed before returning.
  */
-int initVulkanDatas(vulkan_datas_t* vulkan_datas)
+int abyssalListGpus(FILE* out)
 {
-	VkResult result; //<- Will contains results of Vulkan functions
+	VkApplicationInfo applicationInfo = initVkApplicationInfo();
+	VkInstanceCreateInfo instanceCreateInfo = initVkInstanceCreateInfo(&applicationInfo);
+	VkInstance instance = VK_NULL_HANDLE;
 
-	vulkan_datas->applicationInfo = initVkApplicationInfo();
-	vulkan_datas->instanceCreateInfo = initVkInstanceCreateInfo(&(vulkan_datas->applicationInfo));	// initialize the VkInstanceCreateInfo structure
-	VkInstance instance;
-
-	result = vkCreateInstance(&(vulkan_datas->instanceCreateInfo), NULL, &instance); // <- undefined Reference here
-	if(result != VK_SUCCESS)
+	VkResult result = vkCreateInstance(&instanceCreateInfo, NULL, &instance);
+	if(VK_SUCCESS != result)
 	{
 		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
 		return EXIT_FAILURE;
 	}
 
-	// ENUMERATE PHYSICAL DEVICES
-	vulkan_datas->physicalDevicesCount = 0;
-	VkPhysicalDevice *physicalDevices = NULL;
-	result = vkuGetPhysicalDevices(&instance, &(vulkan_datas->physicalDevicesCount), &physicalDevices);
-	if(result != VK_SUCCESS)
+	uint32_t count = 0;
+	result = vkEnumeratePhysicalDevices(instance, &count, NULL);
+	if(VK_SUCCESS != result)
 	{
 		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		vkDestroyInstance(instance, NULL);				//Destroy Vulkan Instance
+		vkDestroyInstance(instance, NULL);
 		return EXIT_FAILURE;
 	}
 
-	//char **physicalDevicesNames = vulkan_datas->physicalDevicesNames;
-	vkuListPhysicalDevicesNamesIntoArray((vulkan_datas->physicalDevicesCount), physicalDevices, &(vulkan_datas->physicalDevicesNames));
-	vulkan_datas->physicalDevicesNames = (char**)realloc(vulkan_datas->physicalDevicesNames, ((vulkan_datas->physicalDevicesCount)+1) * sizeof(char*));
-	vulkan_datas->physicalDevicesNames[vulkan_datas->physicalDevicesCount] = NULL;
-	/*int i = 0;
-	for(i = 0; i < (vulkan_datas->physicalDevicesCount + 1); i++)
+	VkPhysicalDevice* physicalDevices = NULL;
+	if(0 < count)
 	{
-		printf("%i/%i : %s\n", i+1, (vulkan_datas->physicalDevicesCount), (vulkan_datas->physicalDevicesNames)[i]);
-	}*/
-	/*for(i = 0; i < (vulkan_datas->physicalDevicesCount); i++)
-	{
-		free((vulkan_datas->physicalDevicesNames)[i]);
+		physicalDevices = (VkPhysicalDevice*)malloc(count * sizeof(VkPhysicalDevice));
+		if(NULL == physicalDevices)
+		{
+			fprintf(stderr, "Out of memory while listing GPUs.\n");
+			vkDestroyInstance(instance, NULL);
+			return EXIT_FAILURE;
+		}
+		result = vkEnumeratePhysicalDevices(instance, &count, physicalDevices);
+		if(VK_SUCCESS != result && VK_INCOMPLETE != result)
+		{
+			fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
+			free(physicalDevices);
+			vkDestroyInstance(instance, NULL);
+			return EXIT_FAILURE;
+		}
 	}
-	free((vulkan_datas->physicalDevicesNames));*/
+
+	for(uint32_t i = 0; i < count; i++)
+	{
+		VkPhysicalDeviceProperties properties;
+		vkGetPhysicalDeviceProperties(physicalDevices[i], &properties);
+		fprintf(out, "%u\t%04x\t%04x\t%s\n", i, properties.vendorID, properties.deviceID, properties.deviceName);
+	}
+	fflush(out);
+
+	free(physicalDevices);
+	vkDestroyInstance(instance, NULL);
 	return EXIT_SUCCESS;
 }
 
@@ -151,11 +161,11 @@ int initVulkanDatas(vulkan_datas_t* vulkan_datas)
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief   Early-init audio, window (GLFW), graphics; set config path; enum GPUs.
+ * @brief   Early-init audio, window (GLFW), graphics; default config path.
  *
  * @par Français
- *          Init précoce audio, fenêtre (GLFW), graphiques ; chemin config ;
- *          énumération des GPU.
+ *          Init précoce audio, fenêtre (GLFW), graphiques ; chemin de config
+ *          par défaut.
  *
  * @param[in,out] datas  Global engine context.
  * @return  AbyssalReturnInfo from the first failing step, or RETURN_SUCCESS.
@@ -182,27 +192,29 @@ AbyssalReturnInfo abyssalEnginePreInitialize(AbyssalDatas* datas)
 	returnInfo = engine.graphicEngine.preinitialize(&(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	//config_t config = {0};
-	//main_datas_t main_datas = {"etc/config.ini", {{0}}, 0, 0, 0};
-	datas->main_datas.config_ini=calloc(sizeof("etc/config.ini")+1, sizeof(char));
-	strcpy((datas->main_datas.config_ini), "etc/config.ini");
-	initVulkanDatas(&(datas->main_datas.vulkanDatas));
+	if(NULL == datas->main_datas.config_ini)
+	{
+		datas->main_datas.config_ini = strdup(CONFIG_DEFAULT_PATH);
+		if(NULL == datas->main_datas.config_ini)
+			return CREATE_RETURN_INFO(RETURN_ERROR);
+	}
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**
- * @brief   Load config, set locale, run launcher, then init/run/shutdown/clean.
+ * @brief   Load settings, select the GPU, then init/run/shutdown/clean.
  *
  * @par Français
- *          Charge la config, fixe la locale, lance le launcher, puis
+ *          Charge les réglages, choisit le GPU, puis
  *          init/run/shutdown/clean.
  *
- * @param[in,out] datas  Global engine context (restart/launch flags).
- * @param[in]     argc   argc forwarded to g_application_run.
- * @param[in]     argv   argv forwarded to g_application_run.
- * @return  AbyssalReturnInfo; currently often RETURN_SUCCESS even after
- *          printed subsystem failures.
+ * @param[in,out] datas  Global engine context (config path, parsed CLI).
+ * @param[in]     argc   Unused (the command line is parsed by main into
+ *                       datas->main_datas.cli); kept for the vtable.
+ * @param[in]     argv   Unused, see argc.
+ * @return  RETURN_ERROR if the settings cannot be loaded; otherwise
+ *          RETURN_SUCCESS even after printed subsystem failures.
  *
  * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
  * @warning shutdown and clean are only called when run() succeeds; on run
@@ -210,79 +222,55 @@ AbyssalReturnInfo abyssalEnginePreInitialize(AbyssalDatas* datas)
  */
 AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 {
-	int result = 0;
 	AbyssalReturnInfo returnInfo;
 
-	printf("PreInitialize AbyssalEngine\n");
+	printf("Start AbyssalEngine\n");
 	AbyssalEngine engine=datas->engine;
 
-	datas->main_datas.restart=0;
-	init_config(datas->main_datas.config_ini, &(datas->config));
-
-	// Initialisation de la localisation
-	char *lang = getenv("LANG");
-	//printf("LANG : %s\n", lang);
-	if (lang != NULL)
+	// Settings: defaults < config file < command line
+	// Réglages : défauts < fichier de config < ligne de commande
+	if(0 > load_settings(&(datas->config), datas->main_datas.config_ini, &(datas->main_datas.cli)))
 	{
-		//printf("LANG PUTENV(%s)\n", lang);
-		putenv(lang);
-	}
-	else if(NULL != datas->config.lang)
-	{
-		lang = (char*) calloc(strlen("LANG=") + strlen(datas->config.lang) + 1, sizeof(char));
-		strcpy(lang, "LANG=\0");
-		strcat(lang, datas->config.lang);
-		//putenv("LANG=en_US.UTF-8");
-		//printf("CONFIG.LANG PUTENV(%s)\n", lang);
-		putenv(lang);
-		free(lang);
-	}
-	bindtextdomain("messages", "res/locales"); // Définir le chemin personnalisé pour les fichiers .mo
-	bind_textdomain_codeset("messages", "UTF-8"); // Spécifier le coedeset de texte
-	textdomain("messages"); // Spécifier le domaine de texte
-
-	load_locale_langs(&(datas->config));
-
-	printf("datas->main_datas.launcherless : %i\n", datas->main_datas.launcherless);
-
-	if(!datas->main_datas.launcherless)
-	{
-		result = g_application_run(G_APPLICATION(abyssal_launcher_app_new(datas)), argc, argv);
-		if(0 != result)
-			return CREATE_RETURN_INFO(RETURN_ERROR);
+		fprintf(stderr, "Unable to load the settings.\n");
+		return CREATE_RETURN_INFO(RETURN_ERROR);
 	}
 
-	if(datas->main_datas.restart)
-		putenv("LANG=");
-	else if(datas->main_datas.launch)
+	// GPU request consumed by pickPhysicalDevice
+	// Demande de GPU utilisée par pickPhysicalDevice
+	GpuSelection* gpuSelection = &(datas->graphicDatas.vulkanDatas.gpuSelection);
+	gpuSelection->hasId = datas->config.has_gpu_id;
+	gpuSelection->vendorID = datas->config.gpu_vendor_id;
+	gpuSelection->deviceID = datas->config.gpu_device_id;
+	gpuSelection->instance = (uint32_t)datas->config.gpu_instance;
+	gpuSelection->name = datas->config.gpu;
+
+	returnInfo = engine.initialize(datas);
+	if(RETURN_SUCCESS != returnInfo.code)
 	{
-		returnInfo = engine.initialize(datas);
+		PRINT_EXCEPTION(returnInfo);
+	}
+	returnInfo = engine.run(datas);
+	if(RETURN_SUCCESS != returnInfo.code)
+	{
+		PRINT_EXCEPTION(returnInfo);
+	}
+	else
+	{
+		returnInfo = engine.shutdown(datas);
 		if(RETURN_SUCCESS != returnInfo.code)
 		{
 			PRINT_EXCEPTION(returnInfo);
 		}
-		returnInfo = engine.run(datas);
+
+		returnInfo = engine.clean(datas);
 		if(RETURN_SUCCESS != returnInfo.code)
 		{
 			PRINT_EXCEPTION(returnInfo);
 		}
-		else
-		{
-			returnInfo = engine.shutdown(datas);
-			if(RETURN_SUCCESS != returnInfo.code)
-			{
-				PRINT_EXCEPTION(returnInfo);
-			}
-
-			returnInfo = engine.clean(datas);
-			if(RETURN_SUCCESS != returnInfo.code)
-			{
-				PRINT_EXCEPTION(returnInfo);
-			}
-		}
 	}
 
-	//free_config(&main_datas);
+	gpuSelection->name = NULL;
+	free_config(&(datas->config));
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
@@ -307,12 +295,6 @@ AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
 
 	returnInfo = engine.windowLayer.initialize(&(datas->windowDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	//config_t config = {0};
-	/*main_datas_t main_datas = {"etc/config.ini", {{0}}, 0, 0, 0};
-	datas->main_datas.config_ini=calloc(sizeof("etc/config.ini")+1, sizeof(char));
-	strcpy((datas->main_datas.config_ini), "etc/config.ini");
-	initVulkanDatas(&(datas->main_datas.vulkanDatas));*/
 
 	returnInfo = engine.windowLayer.createSurface(&(datas->windowDatas), &(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;

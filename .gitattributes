@@ -7,4 +7,3 @@
 # Third-party / generated: never touch
 enc/** -text
 src/e_libs/** -text
-src/abyssal/tools/launcher/resources/*.c -text

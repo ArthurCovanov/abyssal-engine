@@ -17,17 +17,17 @@ CPPFLAGS = $(CFLAGS) -std=c++14
 PKGCMD   = pkg-config --dont-define-prefix
 PKGLOCAL = /usr/local/pkgconfig
 
-PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags glfw3 vulkan gtk4 openal`
+PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags glfw3 vulkan openal`
 PKGCCFLAGS_LOCAL     = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags c_utils vulkan_utils`
 PKGCCFLAGS_THIRD_PARTY = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags sqlite inih`
 PKGCCFLAGS = ${PKGCCFLAGS_INSTALLED} ${PKGCCFLAGS_LOCAL} $(PKGCCFLAGS_THIRD_PARTY)
 PKGPPFLAGS = ${PKGCCFLAGS}
-PKGPPFLAGS = `${PKGCMD} --cflags glfw3 vulkan gtk4`
+PKGPPFLAGS = `${PKGCMD} --cflags glfw3 vulkan`
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `${PKGCMD} --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2 x11` -lpng -lz -lfontconfig
+	PKGCLIBS   = `${PKGCMD} --libs glfw3 vulkan openal vorbis ogg vorbisfile cairo freetype2 x11` -lpng -lz -lfontconfig
 else
-	PKGCLIBS   = `${PKGCMD} --libs glfw3 vulkan gtk4 openal vorbis ogg vorbisfile cairo freetype2`     -lpng -lz -lgdi32 -lintl
+	PKGCLIBS   = `${PKGCMD} --libs glfw3 vulkan openal vorbis ogg vorbisfile cairo freetype2`     -lpng -lz -lgdi32
 endif
 PKGCLIBS_LOCAL =  -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs c_utils vulkan_utils`
 PKGCLIBS_THIRD_PARTY = -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs sqlite inih`
@@ -50,21 +50,22 @@ TDIR	= bin
 all:       build
 
 
-include bld/Makefile_locales
-include bld/Makefile_tools
 include bld/Makefile_shaders
 include bld/Makefile_engine
 include bld/Makefile_tests
 
 
-OBJS		= $(ODIR)/main.o $(ODIR)/config.o locales shaders
-ODIRS_OBJS	= $(OBJS) $(ENGINE_OBJS) $(TOOLS_OBJS)
+OBJS		= $(ODIR)/main.o $(ODIR)/config.o $(ODIR)/cli.o shaders
+ODIRS_OBJS	= $(OBJS) $(ENGINE_OBJS)
 
-ODIRS		= $(ODIR)/*.o $(ENGINE_ODIR)/*.o $(TOOLS_ODIRS)
+ODIRS		= $(ODIR)/*.o $(ENGINE_ODIR)/*.o
 TARGET		= $(TDIR)/main
 
 $(ODIR)/config.o: $(SDIR)/config.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+
+$(ODIR)/cli.o: $(SDIR)/cli.c
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ODIR)/main.o: $(SDIR)/main.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
@@ -76,7 +77,7 @@ $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
 	$(GPP) -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
 
-clean: clean_tests clean_tools clean_engine clean_locales clean_shaders
+clean: clean_tests clean_engine clean_shaders
 	rm -f $(ODIR)/*.o $(TARGET)
 
 

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<gresources>
-	<gresource prefix="/brutal/launcher">
-		<file preprocess="xml-stripblanks">main_window.ui</file>
-		<file preprocess="xml-stripblanks">configuration_window.ui</file>
-		<file preprocess="xml-stripblanks">about_window.ui</file>
-	</gresource>
-</gresources>
-

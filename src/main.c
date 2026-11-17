@@ -2,29 +2,33 @@
  * @file    main.c
  * @brief   Program entry point and working-directory bootstrap.
  *
- * @details Resolves the executable location, chdirs to the project parent
- *          directory (so relative paths like etc/ and res/ work), then
- *          creates the AbyssalEngine, runs preInitialize, and loops
- *          engine.start() while the restart flag remains set.
+ * @details Parses the command line first (--help, --list-gpus and errors
+ *          exit before any side effect; a relative --config is made
+ *          absolute against the caller's directory), then resolves the
+ *          executable location, chdirs to the project parent directory (so
+ *          relative paths like etc/ and res/ work), creates the
+ *          AbyssalEngine, runs preInitialize and start() once.
  *
  * @par Français
  *          Point d'entrée du programme et initialisation du répertoire de
- *          travail. Localise l'exécutable, se place dans le répertoire parent
- *          du projet, crée le moteur, appelle preInitialize, puis boucle sur
- *          start() tant que le redémarrage est demandé.
+ *          travail. Analyse d'abord la ligne de commande (--help,
+ *          --list-gpus et les erreurs sortent sans effet de bord ; un
+ *          --config relatif est rendu absolu par rapport au répertoire de
+ *          l'appelant), puis localise l'exécutable, se place dans le
+ *          répertoire parent du projet, crée le moteur, appelle
+ *          preInitialize puis start() une fois.
  *
  * @note    Abyssal Engine
  */
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <gtk/gtk.h>
-
-#include <libintl.h>
-#include <locale.h>
+#include <string.h>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #elif defined(__linux__)
 //#include <fontconfig/fontconfig.h>  // Nécessaire pour charger une police localement
 //#include <dirent.h>
@@ -39,6 +43,7 @@
 #include "main.h"
 
 #include "abyssal_engine/abyssal_engine.h"
+#include "cli.h"
 
 #ifdef _WIN32
 
@@ -298,47 +303,78 @@ int define_exec_directory()
 
 #endif
 
-#define _(String) gettext(String)
-
 /**
- * @brief   Application entry: fix CWD, create engine, pre-init, restart loop.
+ * @brief   Application entry: parse CLI, fix CWD, create engine, pre-init, start.
  *
  * @par Français
- *          Point d'entrée : fixe le CWD, crée le moteur, preInitialize, puis
- *          boucle start() tant que restart est vrai.
+ *          Point d'entrée : analyse la ligne de commande, fixe le CWD, crée
+ *          le moteur, preInitialize puis start.
  *
  * @param[in] argc  Argument count.
- * @param[in] argv  Argument vector (forwarded to the GTK launcher).
- * @return  EXIT_SUCCESS, or EXIT_FAILURE if directory setup or preInitialize
- *          fails.
- *
- * @note    start() return value is currently ignored; only preInitialize is
- *          checked for failure.
+ * @param[in] argv  Argument vector (options of docs/engine-contract.md).
+ * @return  EXIT_SUCCESS; CLI_EXIT_USAGE (2) on command-line error;
+ *          EXIT_FAILURE if --list-gpus, directory setup, preInitialize or
+ *          start fails.
  */
 int main(int argc, char** argv)
 {
+	cli_options_t options;
+	if(0 != cli_parse(argc, argv, &options, stderr))
+	{
+		cli_print_usage(stderr, argv[0]);
+		return CLI_EXIT_USAGE;
+	}
+	if(options.help)
+	{
+		cli_print_usage(stdout, argv[0]);
+		return EXIT_SUCCESS;
+	}
+	if(options.list_gpus)
+	{
+#ifdef _WIN32
+		_setmode(_fileno(stdout), _O_BINARY); // "\n" line endings as documented / fins de ligne "\n" comme documenté
+#endif
+		return abyssalListGpus(stdout);
+	}
+
+	// Resolve a relative --config before changing directory
+	// Résout un --config relatif avant de changer de répertoire
+	char* configPath = NULL;
+	if(NULL != options.config_path)
+	{
+		configPath = cli_absolute_path(options.config_path);
+		if(NULL == configPath)
+		{
+			fprintf(stderr, "Error, unable to resolve config path '%s'.\n", options.config_path);
+			return EXIT_FAILURE;
+		}
+	}
+
 	if(EXIT_SUCCESS != define_exec_directory())
 	{
 		fprintf(stderr, "Error, unable to define exec directory.\n");
+		free(configPath);
 		return EXIT_FAILURE;
 	}
 
 	AbyssalReturnInfo returnInfo;
 
-	AbyssalDatas datas;
+	AbyssalDatas datas = {0};
+	datas.main_datas.cli = options;
+	datas.main_datas.config_ini = configPath;
 	AbyssalEngine engine = abyssalEngineCreation(&datas);
 
-	//int result=0;
-
-	//initVulkanDatas(&(main_datas.vulkanDatas));
 	returnInfo = engine.preInitialize(&datas);
 	if(RETURN_SUCCESS != returnInfo.code)
-		return EXIT_FAILURE;
-
-	do
 	{
-		engine.start(&datas, argc, argv);
-	} while(datas.main_datas.restart);
+		free(datas.main_datas.config_ini);
+		return EXIT_FAILURE;
+	}
+
+	returnInfo = engine.start(&datas, argc, argv);
+	free(datas.main_datas.config_ini);
+	if(RETURN_SUCCESS != returnInfo.code)
+		return EXIT_FAILURE;
 
 	return EXIT_SUCCESS;
 }

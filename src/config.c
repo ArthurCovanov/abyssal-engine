@@ -1,152 +1,175 @@
 /**
  * @file    config.c
- * @brief   INI configuration load/save and locale label helpers.
+ * @brief   Engine settings: defaults, INI loading and command-line overrides.
  *
  * @details Implements the inih callback that maps [app]/[fonts]/[graphics]
- *          and [locales] keys into config_t, plus read/write/init/free and
- *          gettext-based locale_langs generation for the launcher UI.
+ *          and [locales] keys into config_t (unknown keys are ignored), the
+ *          built-in defaults, the command-line overrides and the complete
+ *          load sequence defaults < config file < command line described in
+ *          docs/engine-contract.md. The engine never writes the config file.
  *
  * @par Français
- *          Chargement/sauvegarde de la configuration INI et aides pour les
- *          libellés de locale. Implémente le callback inih qui mappe les
- *          sections vers config_t, plus read/write/init/free et la génération
- *          de locale_langs pour le lanceur.
+ *          Réglages du moteur : valeurs par défaut, chargement INI et
+ *          surcharges de la ligne de commande. Implémente le callback inih
+ *          qui mappe les sections vers config_t (clés inconnues ignorées),
+ *          les valeurs par défaut, les surcharges CLI et la séquence
+ *          complète défauts < fichier < ligne de commande décrite dans
+ *          docs/engine-contract.md. Le moteur n'écrit jamais le fichier.
  *
  * @note    Abyssal Engine
  */
 
-#include <libintl.h>
-#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <inih/ini.h>
-#include <c_utils/c_utils.h>
 
 #include "config.h"
-
-#define _(String) gettext(String)
+#include "abyssal_engine/graphic_engine/gpu_selection.h"
 
 /** Match INI section+name pair. / Correspondance section+clé INI. */
 #define MATCH(s, n) strcmp(section, s) == 0 && strcmp(name, n) == 0
 
 /**
- * @brief   inih callback: copy known keys into config_t.
+ * @brief   Replace an owned string by a copy of value.
  *
  * @par Français
- *          Callback inih : copie les clés connues dans config_t.
+ *          Remplace une chaîne détenue par une copie de value.
+ *
+ * @param[in,out] destination  Owned string pointer (freed then replaced).
+ * @param[in]     value        New value to copy.
+ * @return  1 on success, 0 on allocation failure (destination unchanged).
+ */
+static int replace_string(char** destination, const char* value)
+{
+	char* copy = strdup(value);
+	if(NULL == copy)
+		return 0;
+	free(*destination);
+	*destination = copy;
+	return 1;
+}
+
+/**
+ * @brief   Free a NULL-terminated array of owned strings.
+ *
+ * @par Français
+ *          Libère un tableau de chaînes détenues terminé par NULL.
+ *
+ * @param[in,out] strings  Array to free (may be NULL).
+ */
+static void free_strings(char** strings)
+{
+	if(NULL == strings)
+		return;
+	for(size_t i = 0; NULL != strings[i]; i++)
+		free(strings[i]);
+	free(strings);
+}
+
+/**
+ * @brief   Split a comma/space separated list into a NULL-terminated array.
+ *
+ * @par Français
+ *          Découpe une liste séparée par virgules/espaces en tableau terminé
+ *          par NULL.
+ *
+ * @param[in] value  List text, e.g. "de_DE, en_US".
+ * @return  malloc'd array (caller frees), or NULL if empty / out of memory.
+ */
+static char** split_langs(const char* value)
+{
+	char* copied_value = strdup(value);
+	if(NULL == copied_value)
+		return NULL;
+
+	char** langs = NULL;
+	size_t count = 0;
+	for(char* token = strtok(copied_value, ", "); NULL != token; token = strtok(NULL, ", "))
+	{
+		char** grown = (char**)realloc(langs, (count + 2) * sizeof(char*));
+		if(NULL == grown)
+			break;
+		langs = grown;
+		langs[count] = strdup(token);
+		if(NULL == langs[count])
+			break;
+		count++;
+		langs[count] = NULL;
+	}
+	free(copied_value);
+	if(0 == count)
+	{
+		free(langs);
+		return NULL;
+	}
+	return langs;
+}
+
+/**
+ * @brief   inih callback: copy known keys into config_t, ignore the others.
+ *
+ * @par Français
+ *          Callback inih : copie les clés connues dans config_t, ignore les
+ *          autres.
  *
  * @param[in,out] user     config_t* destination.
  * @param[in]     section  Current INI section name.
  * @param[in]     name     Current key name.
  * @param[in]     value    Key value as text.
- * @return  1 if the key was handled, 0 on unknown key / langs parse error.
+ * @return  1 if the line is accepted (known or unknown key), 0 on an empty
+ *          langs list or allocation failure (inih reports the line).
  */
 int handler(void* user, const char* section, const char* name, const char* value)
 {
 	config_t* config = (config_t*)user;
+	int ok = 1;
 	if (MATCH("app", "version"))
-		config->version = strdup(value);
+		ok = replace_string(&(config->version), value);
 	else if (MATCH("app", "debug"))
 		config->debug = atoi(value);
 	else if (MATCH("fonts", "launcher_font_path"))
-		config->launcher_font_path = strdup(value);
+		ok = replace_string(&(config->launcher_font_path), value);
 	else if (MATCH("fonts", "launcher_font"))
-		config->launcher_font = strdup(value);
+		ok = replace_string(&(config->launcher_font), value);
 	else if (MATCH("fonts", "launcher_main_window_font_path"))
-		config->launcher_main_window_font_path = strdup(value);
+		ok = replace_string(&(config->launcher_main_window_font_path), value);
 	else if (MATCH("fonts", "launcher_main_window_font"))
-		config->launcher_main_window_font = strdup(value);
+		ok = replace_string(&(config->launcher_main_window_font), value);
 	else if (MATCH("graphics", "gpu"))
-		config->gpu = strdup(value);
+		ok = replace_string(&(config->gpu), value);
+	else if (MATCH("graphics", "gpu_id"))
+	{
+		if('\0' == value[0])
+			config->has_gpu_id = 0;
+		else if(gpuSelectionParseId(value, &(config->gpu_vendor_id), &(config->gpu_device_id)))
+			config->has_gpu_id = 1;
+		else
+			fprintf(stderr, "Warning: config: invalid gpu_id '%s' (expected VVVV:DDDD), ignored.\n", value);
+	}
+	else if (MATCH("graphics", "gpu_instance"))
+	{
+		int instance = atoi(value);
+		if(0 <= instance)
+			config->gpu_instance = instance;
+		else
+			fprintf(stderr, "Warning: config: invalid gpu_instance '%s', ignored.\n", value);
+	}
 	else if (MATCH("graphics", "gpu_calculation"))
 		config->gpu_calculation = atoi(value);
 	else if (MATCH("locales", "lang"))
-		config->lang = strdup(value);
+		ok = replace_string(&(config->lang), value);
 	else if (MATCH("locales", "langs"))
 	{
-		size_t length = (strlen(value) + 1);
-		char* copied_value = (char*)malloc(length * sizeof(char));
-		strcpy(copied_value, value);
-		copied_value[length-1] = '\0';
-		char* token = strtok(copied_value, ", ");
-		if(NULL == token)
-			return 0;
-		size_t i = 1;
-		config->langs = (char**)malloc(i * sizeof(char*));
-		while(token != NULL)
-		{
-			config->langs = (char**)realloc(config->langs, i * sizeof(char*));
-			length = strlen(token);
-			config->langs[i-1] = (char*)malloc((length + 1) * sizeof(char*));
-			strcpy(config->langs[i-1], token);
-			config->langs[i-1][length] = '\0';
-			i++;
-			token = strtok(NULL, ", ");
-		}
-		config->langs = (char**)realloc(config->langs, i * sizeof(char*));
-		config->langs[i-1] = NULL;
-		free(copied_value);
+		char** langs = split_langs(value);
+		if(NULL == langs)
+			return 0;  /* empty langs list, error / liste vide, erreur */
+		free_strings(config->langs);
+		config->langs = langs;
 	}
-	else
-		return 0;  /* unknown section/name, error */
-	return 1;
-}
-
-/**
- * @brief   Parse filename with inih into config via handler.
- *
- * @par Français
- *          Parse filename avec inih dans config via handler.
- *
- * @param[in]     filename  Path to the INI file.
- * @param[in,out] config    Destination configuration.
- * @return  0 on success (ini_parse convention), non-zero on error.
- */
-int read_config(const char* filename, config_t* config)
-{
-	return ini_parse(filename, handler, config);
-}
-
-/**
- * @brief   Write config sections back to an INI file.
- *
- * @par Français
- *          Réécrit les sections de configuration dans un fichier INI.
- *
- * @param[in] filename  Output path.
- * @param[in] config    Configuration to serialize.
- */
-void write_config(const char* filename, /*const */config_t* config)
-{
-	FILE* file = fopen(filename, "w");
-	if (!file) {
-		printf("Impossible d'ouvrir le fichier: %s\n", filename);
-		return;
-	}
-	fprintf(file, "[app]\n");
-	fprintf(file, "version=%s\n", config->version);
-	fprintf(file, "debug=%i\n", config->debug);
-
-	fprintf(file, "[fonts]\n");
-	fprintf(file, "launcher_font_path=%s\n", config->launcher_font_path);
-	fprintf(file, "launcher_font=%s\n", config->launcher_font);
-	fprintf(file, "launcher_main_window_font_path=%s\n", config->launcher_main_window_font_path);
-	fprintf(file, "launcher_main_window_font=%s\n", config->launcher_main_window_font);
-
-	fprintf(file, "[graphics]\n");
-	fprintf(file, "gpu=%s\n", config->gpu);
-	fprintf(file, "gpu_calculation=%i\n", config->gpu_calculation);
-
-	fprintf(file, "[locales]\n");
-	fprintf(file, "lang=%s\n", config->lang);
-	fprintf(file, "langs=");
-	size_t i = 0;
-	for(i = 0; NULL != config->langs[i+1]; i++)
-		fprintf(file, "%s, ", config->langs[i]);
-	fprintf(file, "%s\n", config->langs[i]);
-	fclose(file);
+	/* else: unknown section/name, ignored (tolerant parsing) / clé inconnue ignorée */
+	return ok;
 }
 
 /*void determine_best_GPU(main_datas_t* main_datas)
@@ -170,8 +193,8 @@ void write_config(const char* filename, /*const */config_t* config)
  * @param[in,out] config  Configuration to check / possibly adjust.
  * @return  1 always at present (GPU checks are commented out).
  *
- * @todo    GPU presence and gpu_calculation checks are disabled; restore when
- *          vulkanDatas is wired back into this path.
+ * @todo    GPU presence and gpu_calculation checks are disabled; the GPU
+ *          is now validated by pickPhysicalDevice (fallback with warning).
  */
 int check_config(config_t* config)
 {
@@ -198,97 +221,158 @@ int check_config(config_t* config)
 }
 
 /**
- * @brief   Reset configuration to defaults (stub / not implemented yet).
+ * @brief   Set every field of config to its built-in default.
  *
  * @par Français
- *          Réinitialise la configuration aux valeurs par défaut
- *          (stub / pas encore implémenté).
+ *          Met chaque champ de config à sa valeur par défaut.
  *
- * @param[in,out] config  Configuration to reset.
+ * @param[out] config  Configuration to reset (must not own memory).
+ * @return  1 on success, -1 on allocation failure.
  */
-void reset_config(config_t* config)
+int reset_config(config_t* config)
 {
-}
+	memset(config, 0, sizeof(*config));
 
-/**
- * @brief   Allocate locale_langs by gettext() on each langs entry.
- *
- * @par Français
- *          Alloue locale_langs en passant chaque entrée de langs à gettext().
- *
- * @param[in,out] config  Must already hold a NULL-terminated langs array.
- * @return  1 on success, -1 if langs is NULL or empty.
- */
-int load_locale_langs(config_t* config)
-{
-	size_t i = 0;
-	if(NULL == config->langs || NULL == config->langs[0])
-		return -1;
-	char* locale_lang = NULL;
-	size_t locale_length = -1;
-	config->locale_langs = (char**)malloc(i * sizeof(char*));
-	for(i = 0; NULL != config->langs[i]; i++)
+	config->version = strdup("");
+	config->launcher_font_path = strdup("");
+	config->launcher_font = strdup("");
+	config->launcher_main_window_font_path = strdup("");
+	config->launcher_main_window_font = strdup("");
+	config->gpu = strdup("");
+	config->lang = strdup("en_US");
+	config->langs = split_langs("en_US");
+
+	if(NULL == config->version || NULL == config->launcher_font_path || NULL == config->launcher_font
+		|| NULL == config->launcher_main_window_font_path || NULL == config->launcher_main_window_font
+		|| NULL == config->gpu || NULL == config->lang || NULL == config->langs)
 	{
-		config->locale_langs = (char**)realloc(config->locale_langs, (i+1) * sizeof(char*));
-		locale_lang = gettext(config->langs[i]);
-		locale_length = strlen(locale_lang);
-		config->locale_langs[i] = (char*)malloc((locale_length + 1) * sizeof(char*));
-		strcpy(config->locale_langs[i], locale_lang);
-		config->locale_langs[i][locale_length] = '\0';
+		free_config(config);
+		return -1;
 	}
-
-	config->locale_langs = (char**)realloc(config->locale_langs, (i+1) * sizeof(char*));
-	config->locale_langs[i] = NULL;
 	return 1;
 }
 
 /**
- * @brief   Load INI then validate; rewrite file if check fails.
+ * @brief   Parse an INI file on top of the current config values.
  *
  * @par Français
- *          Charge l'INI puis valide ; réécrit le fichier si la vérif échoue.
+ *          Analyse un fichier INI par-dessus les valeurs courantes de config.
  *
  * @param[in]     filename  Path to config.ini.
  * @param[in,out] config    Destination configuration.
- * @return  1 on success, -1 on read or check failure.
+ * @return  1 if read, 0 if missing (defaults kept), -1 on fatal error.
  *
- * @note    read_config returns 0 on success (inih convention); any non-zero
- *          value (parse error, missing file) is a failure.
+ * @note    ini_parse returns 0 on success, -1 if the file cannot be opened,
+ *          -2 on memory error, or the first erroneous line number.
  */
 int init_config(const char* filename, config_t* config)
 {
-	if(0 != read_config(filename, config))
+	int result = ini_parse(filename, handler, config);
+	if(-1 == result)
 	{
-		//reset_config(main_datas);
+		fprintf(stderr, "Warning: config file '%s' not found, using defaults.\n", filename);
+		return 0;
+	}
+	if(-2 == result)
+	{
+		fprintf(stderr, "Error: out of memory while reading config file '%s'.\n", filename);
 		return -1;
 	}
+	if(0 < result)
+		fprintf(stderr, "Warning: config file '%s': invalid line %i (other lines applied).\n", filename, result);
 
-	if(0 > check_config(config))
-	{
-		write_config(filename, config);
-		//reset_config(main_datas);
-		return -1;
-	}
+	check_config(config);
 	return 1;
 }
 
 /**
- * @brief   Free langs and locale_langs string tables.
+ * @brief   Apply command-line overrides on top of config.
  *
  * @par Français
- *          Libère les tables de chaînes langs et locale_langs.
+ *          Applique les surcharges de la ligne de commande sur config.
  *
- * @param[in,out] config  Configuration owning the arrays.
+ * @param[in]     options  Parsed command line.
+ * @param[in,out] config   Configuration to override.
+ * @return  1 on success, -1 on allocation failure.
+ */
+int apply_cli_options(const cli_options_t* options, config_t* config)
+{
+	if(NULL == options)
+		return 1;
+
+	if(options->has_gpu_id)
+	{
+		config->has_gpu_id = 1;
+		config->gpu_vendor_id = options->gpu_vendor_id;
+		config->gpu_device_id = options->gpu_device_id;
+	}
+	if(NULL != options->gpu_name)
+	{
+		if(!replace_string(&(config->gpu), options->gpu_name))
+			return -1;
+		if(!options->has_gpu_id)
+			config->has_gpu_id = 0;  /* name given alone: use it / nom seul : il est utilisé */
+	}
+	if(options->has_gpu_instance)
+		config->gpu_instance = (int)options->gpu_instance;
+	if(options->has_gpu_calculation)
+		config->gpu_calculation = options->gpu_calculation;
+	if(options->has_debug)
+		config->debug = options->debug;
+	if(NULL != options->lang && !replace_string(&(config->lang), options->lang))
+		return -1;
+	return 1;
+}
+
+/**
+ * @brief   Build the final settings: defaults < config file < command line.
  *
- * @warning Other strdup'd fields (version, fonts, gpu, lang) are not freed.
+ * @par Français
+ *          Construit les réglages finaux : défauts < fichier < ligne de
+ *          commande.
+ *
+ * @param[out] config    Configuration to fill (must not own memory).
+ * @param[in]  filename  Config file path (NULL means CONFIG_DEFAULT_PATH).
+ * @param[in]  options   Parsed command line (may be NULL).
+ * @return  1 on success, -1 on fatal error.
+ */
+int load_settings(config_t* config, const char* filename, const cli_options_t* options)
+{
+	if(0 > reset_config(config))
+		return -1;
+	if(0 > init_config((NULL != filename) ? filename : CONFIG_DEFAULT_PATH, config))
+		return -1;
+	if(0 > apply_cli_options(options, config))
+		return -1;
+	return 1;
+}
+
+/**
+ * @brief   Free every string owned by config and reset the pointers.
+ *
+ * @par Français
+ *          Libère toutes les chaînes détenues par config et remet les
+ *          pointeurs à NULL.
+ *
+ * @param[in,out] config  Configuration to release.
  */
 void free_config(config_t* config)
 {
-	size_t i = 0;
-	for(i = 0; NULL != config->langs[i]; i++)
-	{
-		free(config->langs[i]);
-		free(config->locale_langs[i]);
-	}
-	free(config->langs);
+	free(config->version);
+	free(config->launcher_font_path);
+	free(config->launcher_font);
+	free(config->launcher_main_window_font_path);
+	free(config->launcher_main_window_font);
+	free(config->gpu);
+	free(config->lang);
+	free_strings(config->langs);
+
+	config->version = NULL;
+	config->launcher_font_path = NULL;
+	config->launcher_font = NULL;
+	config->launcher_main_window_font_path = NULL;
+	config->launcher_main_window_font = NULL;
+	config->gpu = NULL;
+	config->lang = NULL;
+	config->langs = NULL;
 }

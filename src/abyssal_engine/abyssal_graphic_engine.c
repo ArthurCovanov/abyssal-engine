@@ -882,10 +882,23 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Enumerate GPUs and pick the first suitable physical device.
+ * @brief	Enumerate GPUs and pick the requested one, else the first suitable.
  *
  * @par Français
- *		Énumère les GPU et choisit le premier périphérique physique adapté.
+ *		Énumère les GPU et choisit celui demandé, sinon le premier adapté.
+ *
+ * @details The request (vulkanDatas->gpuSelection, from config/CLI) is
+ *		resolved by gpuSelectionFind (id + instance, else name). If it is
+ *		not found or not suitable a warning is printed on stderr and the
+ *		first suitable device is used. Prints one "Using GPU:" line on
+ *		stdout (format in docs/engine-contract.md).
+ *
+ * @par Français
+ *		La demande (vulkanDatas->gpuSelection, issue de la config/CLI) est
+ *		résolue par gpuSelectionFind (id + instance, sinon nom). Si elle est
+ *		introuvable ou inadaptée, un avertissement est écrit sur stderr et le
+ *		premier périphérique adapté est utilisé. Écrit une ligne
+ *		"Using GPU:" sur stdout.
  *
  * @param[in,out]	vulkanDatas	Receives physicalDevices and picked index.
  *
@@ -905,21 +918,63 @@ int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 		return 9;
 	}
 
-	uint32_t i=0;
-	for(i = 0; i < vulkanDatas->physicalDevicesCount; i++)
+	uint32_t count = vulkanDatas->physicalDevicesCount;
+	VkPhysicalDeviceProperties *properties = (VkPhysicalDeviceProperties*)malloc(count * sizeof(VkPhysicalDeviceProperties));
+	GpuDescription *descriptions = (GpuDescription*)malloc(count * sizeof(GpuDescription));
+	if(NULL == properties || NULL == descriptions)
 	{
-		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas))
-		{
-			vulkanDatas->pickedPhysicalDevice = i;
-			break;
-		}
+		free(properties);
+		free(descriptions);
+		fprintf(stderr, "failed to get physical devices!\n");
+		return 8;
+	}
+	uint32_t i=0;
+	for(i = 0; i < count; i++)
+	{
+		vkGetPhysicalDeviceProperties((vulkanDatas->physicalDevices)[i], &(properties[i]));
+		descriptions[i].vendorID = properties[i].vendorID;
+		descriptions[i].deviceID = properties[i].deviceID;
+		descriptions[i].name = properties[i].deviceName;
 	}
 
-	if(0 > vulkanDatas->pickedPhysicalDevice)
+	int picked = -1;
+	const GpuSelection *selection = &(vulkanDatas->gpuSelection);
+	if(gpuSelectionIsRequested(selection))
 	{
+		int requested = gpuSelectionFind(descriptions, count, selection);
+		if(0 > requested)
+		{
+			if(selection->hasId)
+				fprintf(stderr, "Warning: requested GPU %04x:%04x instance %u not found, falling back to the default GPU.\n", selection->vendorID, selection->deviceID, selection->instance);
+			else
+				fprintf(stderr, "Warning: requested GPU '%s' not found, falling back to the default GPU.\n", selection->name);
+		}
+		else if(!isDeviceSuitable((vulkanDatas->physicalDevices)[requested], vulkanDatas))
+			fprintf(stderr, "Warning: requested GPU '%s' is not suitable, falling back to the default GPU.\n", descriptions[requested].name);
+		else
+			picked = requested;
+	}
+
+	for(i = 0; 0 > picked && i < count; i++)
+	{
+		if(isDeviceSuitable((vulkanDatas->physicalDevices)[i], vulkanDatas))
+			picked = (int)i;
+	}
+
+	if(0 > picked)
+	{
+		free(properties);
+		free(descriptions);
 		fprintf(stderr, "failed to find a suitable GPU!\n");
 		return 10;
 	}
+
+	vulkanDatas->pickedPhysicalDevice = (uint32_t)picked;
+	printf("Using GPU: %s (%04x:%04x instance %u)\n", descriptions[picked].name, descriptions[picked].vendorID, descriptions[picked].deviceID, gpuSelectionInstanceOf(descriptions, count, (uint32_t)picked));
+	fflush(stdout);
+
+	free(properties);
+	free(descriptions);
 	return 0;
 }
 
