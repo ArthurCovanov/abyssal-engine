@@ -79,6 +79,7 @@ typedef struct AbyssalWindowDatas
 	AbyssalWindowLayer windowLayer; /**< Owned vtable copy. / Copie de vtable. */
 
 	GlfwDatas glfwDatas; /**< GLFW window handle. / Handle fenêtre GLFW. */
+	unsigned long maxFrames; /**< Stop the loop after this many frames (0 = until the window is closed). / Arrêt après ce nombre d'images (0 = jusqu'à fermeture). */
 } AbyssalWindowDatas;
 
 /**

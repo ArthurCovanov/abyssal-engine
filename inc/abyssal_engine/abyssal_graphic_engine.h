@@ -107,6 +107,7 @@ typedef struct
 	VkPhysicalDevice *physicalDevices; /**< Enumerated physical devices / Périphériques physiques. */
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
+	const char* shadersDir; /**< Directory of the .spv shaders (NULL = "res/shaders"), not owned / Répertoire des shaders .spv (NULL = "res/shaders"), non détenu. */
 	
     /*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR) / Surface de fenêtre (KHR). */

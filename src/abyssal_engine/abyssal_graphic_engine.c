@@ -1725,10 +1725,23 @@ VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t 
  */
 int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
-	size_t vertShaderFileSize;
-	size_t fragShaderFileSize;
-	uint32_t* vertShaderCode = readSPIRVFile("res/shaders/triangle.vert.spv", &vertShaderFileSize);
-	uint32_t* fragShaderCode = readSPIRVFile("res/shaders/base.frag.spv", &fragShaderFileSize);
+	size_t vertShaderFileSize = 0;
+	size_t fragShaderFileSize = 0;
+	const char* shadersDir = (NULL != vulkanDatas->shadersDir && '\0' != vulkanDatas->shadersDir[0]) ? vulkanDatas->shadersDir : "res/shaders";
+	char vertShaderPath[1024];
+	char fragShaderPath[1024];
+	snprintf(vertShaderPath, sizeof(vertShaderPath), "%s/triangle.vert.spv", shadersDir);
+	snprintf(fragShaderPath, sizeof(fragShaderPath), "%s/base.frag.spv", shadersDir);
+	uint32_t* vertShaderCode = readSPIRVFile(vertShaderPath, &vertShaderFileSize);
+	uint32_t* fragShaderCode = readSPIRVFile(fragShaderPath, &fragShaderFileSize);
+	if(NULL == vertShaderCode || NULL == fragShaderCode)
+	{
+		// Missing shader: fail instead of creating a module from NULL
+		// Shader manquant : échec au lieu de créer un module depuis NULL
+		free(vertShaderCode);
+		free(fragShaderCode);
+		return 16;
+	}
 
 	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode, vertShaderFileSize);
 	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode, fragShaderFileSize);
@@ -2125,21 +2138,30 @@ AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
  */
 AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 {
-	pickPhysicalDevice(&(datas->vulkanDatas));
-	initDeviceQueueCreateInfoArray(&(datas->vulkanDatas));
-	initDeviceCreateInfo(&(datas->vulkanDatas));
-	createLogicalDeviceWithQueues(&(datas->vulkanDatas));
-	initSwapchainCreateInfo(&(datas->vulkanDatas));
-	createSwapChain(&(datas->vulkanDatas));
-	createImageViews(&(datas->vulkanDatas));
-	createRenderPass(&(datas->vulkanDatas));
-	createGraphicsPipeline(&(datas->vulkanDatas));
-	createFramebuffers(&(datas->vulkanDatas));
-	createCommandPool(&(datas->vulkanDatas));
-	createCommandBuffers(&(datas->vulkanDatas));
-	createSemaphores(&(datas->vulkanDatas));
+	VulkanDatas* vulkanDatas = &(datas->vulkanDatas);
+	int code;
+
+	// Each step returns 0 on success; stop at the first failure
+	// Chaque étape renvoie 0 en cas de succès ; arrêt au premier échec
+	if(0 != (code = pickPhysicalDevice(vulkanDatas))) goto failure;
+	initDeviceQueueCreateInfoArray(vulkanDatas);
+	initDeviceCreateInfo(vulkanDatas);
+	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas))) goto failure;
+	initSwapchainCreateInfo(vulkanDatas);
+	if(0 != (code = createSwapChain(vulkanDatas))) goto failure;
+	if(0 != (code = createImageViews(vulkanDatas))) goto failure;
+	if(0 != (code = createRenderPass(vulkanDatas))) goto failure;
+	if(0 != (code = createGraphicsPipeline(vulkanDatas))) goto failure;
+	if(0 != (code = createFramebuffers(vulkanDatas))) goto failure;
+	if(0 != (code = createCommandPool(vulkanDatas))) goto failure;
+	if(0 != (code = createCommandBuffers(vulkanDatas))) goto failure;
+	if(0 != (code = createSemaphores(vulkanDatas))) goto failure;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+
+failure:
+	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
+	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
 /**
@@ -2216,6 +2238,9 @@ void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 void cleanup(VulkanDatas *vulkanDatas)
 {
 	size_t i = 0;
+	// The last frame may still be in flight / La dernière image peut être en cours
+	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
+		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
 	vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphore, NULL);
 	vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphore, NULL);
 

@@ -55,10 +55,37 @@ include bld/Makefile_engine
 include bld/Makefile_tests
 
 
-OBJS		= $(ODIR)/main.o $(ODIR)/config.o $(ODIR)/cli.o shaders
-ODIRS_OBJS	= $(OBJS) $(ENGINE_OBJS)
+# ------------------------------------------------------------------
+# libabyssal_engine (static .a + .dll/.dll.a + pkg-config), same layout
+# as libs/c_utils and libs/vulkan_utils. One object set is used for both
+# the static and the dynamic library (MinGW exports every symbol when no
+# dllexport attribute is used).
+# ------------------------------------------------------------------
+LIB_TARGET  = abyssal_engine
+LIBNAME     = lib$(LIB_TARGET)
+VERSION     = 1.0.0
+LIB_STATIC  = $(LDIR)/$(LIBNAME).a
+ifeq ($(UNAME_S), Linux)
+	LIB_DYNAMIC = $(LDIR)/$(LIBNAME).so
+else
+	LIB_DYNAMIC = $(LDIR)/$(LIBNAME).dll
+	LIB_IMPLIB  = $(LDIR)/$(LIBNAME).dll.a
+endif
+LIB_OBJS    = $(ENGINE_OBJS) $(ENGINE_ODIR)/abyssal_engine_api.o $(ODIR)/config.o $(ODIR)/cli.o
+PUBLIC_HEADER = $(IDIR)/abyssal_engine/abyssal_engine_api.h
 
-ODIRS		= $(ODIR)/*.o $(ENGINE_ODIR)/*.o
+PREFIX    ?= /usr/local
+PC_PREFIX ?= /usr/local
+LIBDIR    = lib
+INCDIR    = include
+PKGDIR    = pkgconfig
+SHAREDIR  = share
+PC_FOLD   = $(LDIR)/pkgconfig
+PC_FILE   = $(LIB_TARGET).pc
+
+OBJS		= $(ODIR)/main.o shaders
+ODIRS_OBJS	= $(OBJS) $(LIB_STATIC)
+
 TARGET		= $(TDIR)/main
 
 $(ODIR)/config.o: $(SDIR)/config.c
@@ -73,20 +100,73 @@ $(ODIR)/main.o: $(SDIR)/main.c
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
 
+$(ENGINE_ODIR)/abyssal_engine_api.o: $(ENGINE_SDIR)/abyssal_engine_api.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+
+$(LIB_STATIC): $(LIB_OBJS)
+	mkdir -p $(LDIR)
+	$(AR) $@ $^
+
+$(LIB_DYNAMIC): $(LIB_OBJS)
+	mkdir -p $(LDIR)
+ifeq ($(UNAME_S), Linux)
+	$(GPP) -shared -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
+else
+	$(GPP) -shared -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) -Wl,--out-implib,$(LIB_IMPLIB)
+endif
+
+$(PC_FOLD)/$(PC_FILE): Makefile
+	mkdir -p $(PC_FOLD)
+	printf "prefix=$(PC_PREFIX)\n\
+exec_prefix=\$${prefix}\n\
+libdir=\$${prefix}/$(LIBDIR)\n\
+includedir=\$${prefix}/$(INCDIR)/$(LIB_TARGET)\n\
+datadir=\$${prefix}/$(SHAREDIR)/$(LIB_TARGET)\n\
+\n\
+Name: $(LIB_TARGET)\n\
+Description: Abyssal Engine library (GLFW window + Vulkan renderer)\n\
+Version: $(VERSION)\n\
+Requires.private: glfw3 vulkan openal vorbisfile vorbis ogg cairo freetype2 libpng zlib\n\
+Cflags: -I\$${includedir}\n\
+Libs: -L\$${libdir} -l$(LIB_TARGET)\n\
+Libs.private: -lvulkan_utils -lc_utils -linih -lsqlite -lstdc++\n" > $@
+
+lib: shaders $(LIB_STATIC) $(LIB_DYNAMIC) $(PC_FOLD)/$(PC_FILE)
+
 $(TARGET): $(ODIRS_OBJS)
 	mkdir -p $(TDIR)
-	$(GPP) -o $@ $(ODIRS) -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
+	$(GPP) -o $@ $(ODIR)/main.o $(LIB_STATIC) -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
 
 clean: clean_tests clean_engine clean_shaders
 	rm -f $(ODIR)/*.o $(TARGET)
+	rm -f $(LIB_STATIC) $(LIB_DYNAMIC) $(LIB_IMPLIB) $(PC_FOLD)/$(PC_FILE)
 
 
-.PHONY:    build rebuild install uninstall all clean
+.PHONY:    build rebuild install uninstall all clean lib
 
-build:     $(TARGET)
+build:     lib $(TARGET)
 rebuild:   clean build
-install:
+install:   lib
+	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
+	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)
+	mkdir -p $(DESTDIR)$(PREFIX)/$(PKGDIR)
+	mkdir -p $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
+	cp $(LIB_STATIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
+	cp $(LIB_DYNAMIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
+ifneq ($(UNAME_S), Linux)
+	cp $(LIB_IMPLIB) $(DESTDIR)$(PREFIX)/$(LIBDIR)
+endif
+	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)
+	cp $(PC_FOLD)/$(PC_FILE) $(DESTDIR)$(PREFIX)/$(PKGDIR)
+	cp $(SHADERS_DIR)/*.spv $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
 uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).a
+	rm -f $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).dll $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).dll.a $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).so
+	rm -rf $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)
+	rm -f $(DESTDIR)$(PREFIX)/$(PKGDIR)/$(PC_FILE)
+	rm -rf $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)
+reinstall: uninstall install
 debug:
 	$(MAKE) rebuild MODE=debug
 release:

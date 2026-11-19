@@ -247,7 +247,12 @@ AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
 	returnInfo = engine.initialize(datas);
 	if(RETURN_SUCCESS != returnInfo.code)
 	{
+		// Do not render with a half-initialised device
+		// Pas de rendu avec un périphérique à moitié initialisé
 		PRINT_EXCEPTION(returnInfo);
+		gpuSelection->name = NULL;
+		free_config(&(datas->config));
+		return returnInfo;
 	}
 	returnInfo = engine.run(datas);
 	if(RETURN_SUCCESS != returnInfo.code)
@@ -376,10 +381,12 @@ AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
 	returnInfo = engine.audioEngine.clean(&(datas->audioDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.windowLayer.clean(&(datas->windowDatas));
+	// Vulkan objects (surface included) before the GLFW window / glfwTerminate
+	// Objets Vulkan (surface comprise) avant la fenêtre GLFW / glfwTerminate
+	returnInfo = engine.graphicEngine.clean(&(datas->graphicDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
-	returnInfo = engine.graphicEngine.clean(&(datas->graphicDatas));
+	returnInfo = engine.windowLayer.clean(&(datas->windowDatas));
 	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

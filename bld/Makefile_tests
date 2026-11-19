@@ -53,8 +53,20 @@ $(UNIT_TEST): $(UNIT_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^ $(PKGCLIBS_THIRD_PARTY)
 
-unit_tests: $(UNIT_TEST)
+# Public library API tests (link the static library, no window opened)
+API_TEST	= $(TST_TDIR)/api_tests
+
+$(UNIT_ODIR)/011_test_api.o: $(TST_SDIR)/011_test_api.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
+	mkdir -p $(TST_TDIR)
+	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
+
+unit_tests: $(UNIT_TEST) $(API_TEST)
 	$(UNIT_TEST)
+	$(API_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)

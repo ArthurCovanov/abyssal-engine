@@ -198,10 +198,14 @@ AbyssalReturnInfo abyssalWindowLayerRun(AbyssalWindowDatas* datas, AbyssalGraphi
 	//AbyssalReturnInfo returnInfo;
 
 	//printf("Run abyssalWindowLayer\n");
+	unsigned long frames = 0;
 	while(!glfwWindowShouldClose(datas->glfwDatas.window))
 	{
 		glfwPollEvents();
 		graphicEngine->run(graphicDatas);
+		// Optional bounded run (tests, demos) / Exécution bornée optionnelle
+		if(0 < datas->maxFrames && ++frames >= datas->maxFrames)
+			glfwSetWindowShouldClose(datas->glfwDatas.window, GLFW_TRUE);
 	}
 
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
