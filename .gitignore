@@ -31,3 +31,4 @@ tst/out/
 # Assets
 assets/audio/music/*
 assets/shaders/*
+.worktrees/
