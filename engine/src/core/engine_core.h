@@ -4,14 +4,14 @@
  *
  * @details Never installed. api/engine.c checks the public arguments and
  *          forwards here. The engine lives entirely in the host-provided
- *          memory block (memory layout below); no platform type and no
- *          Vulkan type appear here: the renderer is reached only through
- *          rendering/renderer.h.
+ *          memory block, carved by memory/arena (same code to measure and to
+ *          carve). No platform type and no Vulkan type appear here: the
+ *          renderer is reached only through rendering/renderer.h, and it
+ *          only ever receives RenderExtracts (never the SimState).
  *
  * @par Français
  *          Interne : struct abyssal_engine privée et orchestration de la
- *          frame. Le moteur vit entièrement dans le bloc mémoire fourni par
- *          l'hôte ; aucun type plateforme ni Vulkan ici.
+ *          frame. Le moteur vit entièrement dans le bloc mémoire de l'hôte.
  *
  * @note    Abyssal Engine
  */
@@ -24,7 +24,16 @@
 
 #include "api/engine.h"
 #include "core/return_codes.h"
+#include "core/timing.h"
+#include "events/event_queue.h"
 #include "rendering/renderer.h"
+#include "simulation/render_extract.h"
+#include "simulation/sim_state.h"
+
+/** Defaults applied when the matching config field is 0 (engine.h). */
+#define ENGINE_DEFAULT_STEP_NS            16666667ull
+#define ENGINE_DEFAULT_MAX_STEPS          5u
+#define ENGINE_DEFAULT_MAX_PENDING_EVENTS 256u
 
 /** Lifecycle state of an engine instance. / État de cycle de vie. */
 typedef enum
@@ -41,54 +50,69 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings point into the block. */
+	abyssal_engine_config config;             /**< Copy; strings point into the block; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
+	/* Core */
+	engine_timing timing;                     /**< Fixed-timestep accumulator. */
+	engine_event_queue pending;               /**< Input waiting for the next step (storage in the block). */
+	engine_sim_state* sim;                    /**< SimState (block). */
+	abyssal_engine_render_extract* previous;  /**< Extract of the step before `current` (block). */
+	abyssal_engine_render_extract* current;   /**< Extract of the last step (block). */
+	uint64_t frame_index;
+	uint8_t quit_requested;                   /**< EV_QUIT received. */
+
+	/* Rendering */
 	renderer* renderer;                       /**< In the block; untouched until the first surface. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
-	uint8_t quit_requested;
-	uint64_t frame_index;
+	char* shaders_dir;                        /**< "<resources_dir>/shaders" (block). */
 };
 
 /* ------------------------------------------------------------------ */
-/* Memory layout: one block, carved once at create                     */
+/* Memory: one block, carved once at create                            */
 /* ------------------------------------------------------------------ */
 
-typedef struct engine_memory_layout
-{
-	size_t engine_offset;     /**< struct abyssal_engine. */
-	size_t renderer_offset;   /**< struct renderer (renderer_state_size()). */
-	size_t strings_offset;    /**< Copies of settings strings + shaders dir. */
-	size_t strings_size;
-	size_t total;
-	size_t alignment;
-} engine_memory_layout;
-
-/** Used by abyssal_engine_query_memory and abyssal_engine_create (same numbers).
- *  @return 0, or -1 when config is invalid (layout zeroed). */
-int engine_memory_layout_compute(const abyssal_engine_config* config, engine_memory_layout* layout);
-
-/** Carve the block, copy host/config/strings, set up the renderer (no Vulkan). */
-abyssal_engine* engine_core_create(const abyssal_engine_host* host, const abyssal_engine_config* config,
-                                   void* base, const engine_memory_layout* layout);
+/** Block alignment (alignof(max_align_t): malloc is enough). */
+size_t engine_memory_alignment(void);
 
 /**
- * Frame-level events: SURFACE_* -> renderer lifecycle (sets stats->surface_changed),
- * QUIT -> quit flag, input -> ignored until B3. Bounded: O(event_count).
+ * Carve (or, with base == NULL, only measure) the engine block for config.
+ * *required receives the block size (0 when config is invalid).
+ * @return the engine pointer (sub-blocks wired, contents zero) when base is
+ *         not NULL and size is enough; NULL otherwise.
+ */
+abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
+
+/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan). */
+void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
+
+/* ------------------------------------------------------------------ */
+/* Frame pieces (mission names)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * SURFACE_* -> renderer lifecycle (sets stats->surface_changed), QUIT -> flag,
+ * input -> pending queue (overflow counted in stats->events_dropped).
+ * Bounded: O(event_count). Returns the first error, keeps processing.
  */
 abyssal_engine_status engine_process_events(abyssal_engine* engine,
                                             const abyssal_engine_event* events,
                                             uint32_t event_count,
                                             abyssal_engine_frame_stats* stats);
 
-abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
-                                        const abyssal_engine_event* events, uint32_t event_count,
-                                        abyssal_engine_frame_stats* stats);
+/** One fixed step: swap previous/current, sim_step(pending), clear pending, build current. */
+void engine_core_step(abyssal_engine* engine);
 
+/** Render previous/current with alpha once, then host.present. No-op without surface / when minimized. */
 abyssal_engine_status engine_core_render(abyssal_engine* engine,
                                          const abyssal_engine_render_extract* previous,
                                          const abyssal_engine_render_extract* current,
                                          float alpha, abyssal_engine_frame_stats* stats);
+
+/** Full frame: events -> timing -> N steps -> render -> present (stats zeroed by the caller). */
+abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
+                                        const abyssal_engine_event* events, uint32_t event_count,
+                                        abyssal_engine_frame_stats* stats);
 
 void engine_core_destroy(abyssal_engine* engine);
 

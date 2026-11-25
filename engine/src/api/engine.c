@@ -52,11 +52,12 @@ void abyssal_engine_config_init(abyssal_engine_config* config)
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config)
 {
 	abyssal_engine_memory_req req = { 0, 0 };
-	engine_memory_layout layout;
-	if(0 == engine_memory_layout_compute(config, &layout))
+	size_t required = 0;
+	(void)engine_memory_carve(config, NULL, 0, &required);
+	if(0 != required)
 	{
-		req.size = layout.total;
-		req.alignment = layout.alignment;
+		req.size = required;
+		req.alignment = engine_memory_alignment();
 	}
 	return req;
 }
@@ -66,20 +67,25 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_memory* memory,
                                             abyssal_engine** out)
 {
-	engine_memory_layout layout;
+	size_t required = 0;
 	if(NULL != out)
 		*out = NULL;
 	if(NULL == host || NULL == config || NULL == memory || NULL == out)
 		return NULL_POINTER_EXCEPTION;
-	if(0 != engine_memory_layout_compute(config, &layout))
+	(void)engine_memory_carve(config, NULL, 0, &required);
+	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;
 	if(0 != host->vk_instance_extension_count && NULL == host->vk_instance_extensions)
 		return INVALID_PARAMETER_EXCEPTION;
-	if(NULL == memory->base || memory->size < layout.total
-		|| 0 != ((uintptr_t)memory->base % layout.alignment))
+	if(NULL == memory->base || memory->size < required
+		|| 0 != ((uintptr_t)memory->base % engine_memory_alignment()))
 		return ENGINE_MEMORY_EXCEPTION;
 
-	*out = engine_core_create(host, config, memory->base, &layout);
+	abyssal_engine* engine = engine_memory_carve(config, memory->base, memory->size, &required);
+	if(NULL == engine)
+		return ENGINE_MEMORY_EXCEPTION;
+	engine_core_init(engine, host, config);
+	*out = engine;
 	return RETURN_SUCCESS;
 }
 
@@ -116,8 +122,8 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine)
 
 size_t abyssal_engine_render_extract_size(const abyssal_engine* engine)
 {
-	(void)engine;
-	return 0; // B3
+	(void)engine; // fixed size in this binary / taille fixe pour ce binaire
+	return sizeof(abyssal_engine_render_extract);
 }
 
 abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
@@ -125,10 +131,17 @@ abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
                                           uint32_t event_count,
                                           abyssal_engine_render_extract* extract_out)
 {
-	(void)events; (void)event_count; (void)extract_out;
+	abyssal_engine_frame_stats stats;
 	if(!is_live(engine))
 		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
-	return ENGINE_STATE_EXCEPTION; // simulation arrives in B3
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	memset(&stats, 0, sizeof(stats));
+	abyssal_engine_status status = engine_process_events(engine, events, event_count, &stats);
+	engine_core_step(engine);
+	if(NULL != extract_out)
+		*extract_out = *(engine->current);
+	return status;
 }
 
 abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
@@ -143,8 +156,9 @@ abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
 
 uint64_t abyssal_engine_state_hash(const abyssal_engine* engine)
 {
-	(void)engine;
-	return 0; // B3
+	if(!is_live(engine))
+		return 0;
+	return sim_state_hash(engine->sim);
 }
 
 abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
