@@ -1,32 +1,31 @@
 # Abyssal Engine
 
-Vulkan/GLFW/OpenAL game engine written in C. The engine is built as a library,
-`libabyssal_engine`, that games link against, and it ships a generic demo
-executable, `bin/main.exe`, built on top of that library. The engine is
-self-sufficient: it runs without any launcher, from its config file and
-command-line arguments. The GTK launcher is a separate project
-(`launcher/`, its own git repository) that only talks to the engine through the
-contract in [docs/engine-contract.md](docs/engine-contract.md).
+Vulkan/OpenAL game engine written in C. The engine is built as a passive
+library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
+`platform/glfw` (`libabyssal_platform_glfw` + demo `bin/main.exe`): window,
+surface, INI/CLI, main loop. The engine itself has no window toolkit dependency.
+The GTK launcher is a separate project (`launcher/`, its own git repository)
+that only talks to the engine through the contract in
+[docs/engine-contract.md](docs/engine-contract.md).
 
-> **Français** : moteur de jeu en C (Vulkan/GLFW/OpenAL), livré sous forme de
-> bibliothèque `libabyssal_engine` (API publique `abyssal_engine_api.h`) et d'un
-> exécutable de démonstration générique `bin/main.exe`. Il se lance sans lanceur,
-> à partir de `etc/config.ini` et des arguments de ligne de commande (priorité :
-> défauts < fichier < ligne de commande). Le lanceur GTK est un projet séparé ;
-> le contrat entre les deux est [docs/engine-contract.md](docs/engine-contract.md).
+> **Français** : moteur de jeu en C (Vulkan/OpenAL), livré sous forme de
+> bibliothèque passive `libabyssal_engine` (API publique `engine.h`, boucle frame
+> par frame). L'hôte PC est `platform/glfw` (démo `bin/main.exe`). Le lanceur
+> GTK est un projet séparé ; le contrat est
+> [docs/engine-contract.md](docs/engine-contract.md).
 
 ## Repository layout
 
 ```
-engine/            core engine: src/ (headers next to sources: api/ public API,
-                   core/, config/, audio/, rendering/, resources/), tst/, res/, etc/, lib/,
-                   bld/, Makefile, build_win.sh, CMakeLists.txt  (build commands below run here)
-platform/glfw/     PC runtime: demo entry point demo/main.c, GLFW window layer src/window/
-                   (still built into the engine library until the GLFW extraction of phase B)
+engine/            core library: src/ (api/engine.{c,h}, core/, audio/,
+                   rendering/{vulkan,gpu,shaders}/, resources/), tst/, res/, etc/,
+                   lib/, bld/, Makefile, build_win.sh, CMakeLists.txt
+platform/glfw/     PC runtime: libabyssal_platform_glfw + demo/main.c
+                   (window, surface, input, config/cli, glfw_main)
 platform/android/  Android runtime (nested git repository, Gradle + NDK)
 launcher/          GTK4 launcher (nested git repository)
 docs/              engine-contract.md, CONVENTIONS.md
-Makefile, CMakeLists.txt  top-level dispatchers
+Makefile, CMakeLists.txt  top-level dispatchers (engine, platform/glfw, launcher)
 ```
 
 CMake (alongside the Makefiles): `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build`.
@@ -34,12 +33,13 @@ See [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 
 ## Library: `libabyssal_engine`
 
-Games link the engine as a library. The public API is a single header,
-`engine/src/api/engine_api.h` (installed as
-`<prefix>/include/abyssal_engine/abyssal_engine_api.h`), and uses an opaque handle: the
-engine internals stay private.
+Games and hosts link the engine as a library. The public header is
+`engine/src/api/engine.h` (installed as
+`<prefix>/include/abyssal_engine/engine.h`, with `core/return_codes.h` and
+`core/*_exceptions.h` under `include/abyssal_engine/core/`). Consumers write
+`#include <abyssal_engine/engine.h>`.
 
-Produced by `./build_win.sh lib` in `engine/` (also part of the default build):
+Produced by `./build_win.sh lib` in `engine/` (also the default build):
 
 ```
 lib/libabyssal_engine.a           static library
@@ -48,83 +48,78 @@ lib/libabyssal_engine.dll.a       import library for the DLL
 lib/pkgconfig/abyssal_engine.pc   pkg-config file
 ```
 
-Public functions (see the header for the full documentation):
-
-| Function | Role |
-|----------|------|
-| `abyssal_engine_options_init()` | Set every option to its default. |
-| `abyssal_engine_create()` | Parse overrides, `chdir` to `base_dir`, early initialisation (audio, GLFW, Vulkan instance). No window yet. |
-| `abyssal_engine_run()` | Load settings, select the GPU, open the window, render until closed (or `max_frames`), release. Once per handle. |
-| `abyssal_engine_destroy()` | Free the handle (`NULL` accepted). |
-| `abyssal_engine_list_gpus()` | Enumerate GPUs into a caller array, without a window. |
-| `abyssal_engine_print_gpus()` | Print the GPU list in the `--list-gpus` format. |
-| `abyssal_engine_main()` | Whole `main.exe` behaviour (command line, `--help`, `--list-gpus`, working directory, run). |
-| `abyssal_engine_version()` | Library version string. |
-
-Options (`AbyssalEngineOptions`):
-
-* `base_dir`: game root; the engine changes the working directory to it. `NULL` keeps the current directory.
-* `config_path`: config file (`etc/config.ini` under `base_dir` when `NULL`). A missing file is not an error.
-* `resources_dir`: engine resources, must contain `shaders/triangle.vert.spv` and `shaders/base.frag.spv`. `NULL` means `res` under `base_dir`. The caller provides these files; the engine does not impose a location.
-* `argc` / `argv`: optional command-line overrides, same syntax as `main.exe` (`argv[0]` skipped). `--help` and `--list-gpus` are refused there.
-* `max_frames`: stop after N frames (`0` = until the window is closed).
-
-Return codes are the `main.exe` exit codes: `ABYSSAL_ENGINE_OK` (0),
-`ABYSSAL_ENGINE_FAILURE` (1), `ABYSSAL_ENGINE_USAGE` (2). Call every function
-from the main thread (GLFW requirement).
-
-Minimal game `main`:
+Frame API sketch (PC host = `libabyssal_platform_glfw`):
 
 ```c
-#include <abyssal_engine_api.h>   /* with pkg-config Cflags; otherwise abyssal_engine/abyssal_engine_api.h with -I<prefix>/include */
+#include <abyssal_engine/engine.h>
+#include <abyssal_platform_glfw/platform_glfw.h>
+#include <stdlib.h>
 
 int main(void)
 {
-	AbyssalEngineOptions options;
-	AbyssalEngineHandle *engine = NULL;
-	int status;
+	abyssal_engine_settings settings;
+	abyssal_engine_config config;
+	abyssal_engine_memory_req req;
+	abyssal_engine_memory memory;
+	abyssal_engine_host host = {0};
+	abyssal_engine *engine = NULL;
+	abyssal_platform_glfw *platform = NULL;
+	abyssal_platform_glfw_run_options run = {0};
+	abyssal_engine_status st;
 
-	abyssal_engine_options_init(&options);
-	options.base_dir      = "C:/Games/MyGame";  /* holds etc/ and res/ */
-	options.config_path   = "etc/config.ini";
-	options.resources_dir = "res";              /* res/shaders/*.spv */
+	abyssal_platform_glfw_load_settings(NULL, 0, NULL, &settings); /* defaults < INI < CLI */
+	abyssal_engine_config_init(&config);
+	config.settings = settings;
 
-	status = abyssal_engine_create(&options, &engine);
-	if (ABYSSAL_ENGINE_OK == status)
-		status = abyssal_engine_run(engine);    /* returns when the window closes */
-	abyssal_engine_destroy(engine);
-	return status;
+	req = abyssal_engine_query_memory(&config);
+	memory.base = malloc(req.size);
+	memory.size = req.size;
+
+	/* host.vk_* filled by the platform layer for a real window */
+	st = abyssal_engine_create(&host, &config, &memory, &engine);
+	if (st == RETURN_SUCCESS) {
+		/* platform init omitted: see platform_glfw.h */
+		abyssal_platform_glfw_run(platform, engine, &run, NULL);
+		abyssal_engine_destroy(engine);
+		abyssal_platform_glfw_shutdown(platform);
+	}
+	free(memory.base);
+	return st == RETURN_SUCCESS ? 0 : 1;
 }
 ```
 
-Linking: `pkg-config --cflags --libs abyssal_engine` gives the flags. Link with
-`g++` (or add `-lstdc++`): the `Libs.private` of the `.pc` file requires the C++
-runtime for the static library. At run time, `libabyssal_engine.dll` must be
-found next to the game executable (or in `PATH`), together with the DLLs of its
-dependencies (see [Packaging](#packaging)).
+Core calls: `abyssal_engine_query_memory` (pure) → host-allocated block →
+`abyssal_engine_create` (no Vulkan call, no allocation) → loop
+`poll_events` + `abyssal_engine_frame(now_ns, events)` (render + present inside;
+GPU objects follow `ABYSSAL_EV_SURFACE_*`) → `abyssal_engine_destroy` before
+platform shutdown. GPU list: `abyssal_engine_list_gpus` /
+`abyssal_platform_glfw_print_gpus`.
 
-## Usage: standalone demo `bin/main.exe`
+Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or
+`-lstdc++`): `Libs.private` needs the C++ runtime for the static library. At run
+time, `libabyssal_engine.dll` must be found next to the game executable (or in
+`PATH`), together with the DLLs of its dependencies (see [Packaging](#packaging)).
 
-`bin/main.exe` is the generic demo of the engine. Its `main` only calls
-`abyssal_engine_main()`: it opens a fullscreen GLFW window on the primary monitor
-(1920x1080) and draws an RGB Vulkan triangle until the window is closed. It contains
-no game-specific asset: game assets belong to the games (`apps/*`), not to the engine.
+## Usage: PC demo `platform/glfw/bin/main.exe`
+
+`bin/main.exe` is built by `platform/glfw`. Its entry point is
+`abyssal_platform_glfw_main()`: fullscreen GLFW window on the primary monitor,
+Vulkan triangle until closed. From `engine/`, `./launch.sh` / `launch.bat`
+forward to that demo.
 
 ```
 bin/main.exe [--config <path>] [--gpu-id=VVVV:DDDD] [--gpu-instance=N] [--gpu=<name>]
              [--gpu-calculation=0|1] [--debug[=0|1]] [--list-gpus] [--help]
+             [--max-frames N] [--windowed] [--resizable] [--surface-cycle N]
+             [--resize-test] [--stats]
 ```
 
 * Precedence: built-in defaults < config file (`etc/config.ini`) < command line.
 * A missing config file is not an error (defaults are used); unknown keys are ignored.
 * `--list-gpus` prints `<index>\t<vendor>\t<device>\t<name>` lines and exits.
-* At start the engine prints `Using GPU: <name> (<vendor>:<device> instance N)`.
-
-Run the demo (MSYS2 UCRT64 runtime DLLs on `PATH`):
 
 ```
-./build_win.sh && PATH=/c/msys64/ucrt64/bin:$PATH bin/main.exe
-PATH=/c/msys64/ucrt64/bin:$PATH bin/main.exe --list-gpus
+(cd platform/glfw && ./build_win.sh && PATH=/c/msys64/ucrt64/bin:$PATH bin/main.exe)
 ```
 
 See [docs/engine-contract.md](docs/engine-contract.md) for every key and option.
@@ -139,9 +134,8 @@ See [docs/engine-contract.md](docs/engine-contract.md) for every key and option.
 <game>/res/...             resources (launcher resources under res/launcher/)
 ```
 
-With `bin/main.exe`, the engine changes its working directory to `<game>/` (parent of `bin/`).
-A game that uses the library sets its own `base_dir` and `resources_dir` (see
-[Library](#library-libabyssal_engine)).
+With `bin/main.exe`, the PC runtime changes its working directory to `<game>/`
+(parent of `bin/`).
 
 # MSYS2 - UCRT64 (Windows)
 
@@ -167,13 +161,11 @@ must be installed in `C:/msys64/usr/local`: `make third-party` from the workspac
 
 ## Build and test
 
-From `engine/`:
-
 ```
-./build_win.sh              # default target: lib + bin/main.exe
-./build_win.sh lib          # libabyssal_engine (.a, .dll, .dll.a, .pc) only
-./build_win.sh rebuild      # clean + default build (overrides Makefile variables)
-./build_win.sh unit_tests   # config / CLI / GPU selection tests + public API tests (no GPU or window needed)
+(cd engine && ./build_win.sh)                 # libabyssal_engine only
+(cd engine && ./build_win.sh unit_tests)      # gpu selection + API tests + GLFW-free check
+(cd platform/glfw && ./build_win.sh)          # libabyssal_platform_glfw + bin/main.exe
+(cd platform/glfw && ./build_win.sh unit_tests)
 ```
 
 `build_win.sh` passes `PREFIX=C:/msys64/usr/local` and `PC_PREFIX=/usr/local`
@@ -182,22 +174,21 @@ to `make`. The `.pc` file therefore uses `prefix=/usr/local`.
 ## Install
 
 ```
-./build_win.sh install      # library, public header, .pc file and default shaders
-./build_win.sh uninstall    # removes what install copied
-./build_win.sh reinstall    # uninstall + install
+(cd engine && ./build_win.sh install)
+(cd platform/glfw && ./build_win.sh install)
 ```
 
-`install` copies to `C:/msys64/usr/local`:
+Engine `install` copies to `C:/msys64/usr/local`:
 
-* `lib/libabyssal_engine.a`, `libabyssal_engine.dll`, `libabyssal_engine.dll.a` to `lib/`;
-* only the public header `src/api/engine_api.h`, as `include/abyssal_engine/abyssal_engine_api.h`
-  (installed name unchanged);
+* `lib/libabyssal_engine.a`, `.dll`, `.dll.a` to `lib/`;
+* `include/abyssal_engine/engine.h` and `include/abyssal_engine/core/{return_codes.h,*_exceptions.h}`;
+* removes obsolete `include/abyssal_engine/abyssal_engine_api.h` if present;
 * `abyssal_engine.pc` to `pkgconfig/`;
-* the generic default shaders `res/shaders/*.spv` to `share/abyssal_engine/res/shaders/`.
+* default shaders `res/shaders/*.spv` to `share/abyssal_engine/res/shaders/`.
 
 ## Packaging
 
-ldd bin/main.exe | grep -i '/ucrt64/' | awk '{print $3}' | sort -u | xargs -I{} cp -v {} bin/
+ldd platform/glfw/bin/main.exe | grep -i '/ucrt64/' | awk '{print $3}' | sort -u | xargs -I{} cp -v {} platform/glfw/bin/
 
 For a game that links the library, copy `lib/libabyssal_engine.dll` next to the
 game executable and apply the same procedure to that executable.

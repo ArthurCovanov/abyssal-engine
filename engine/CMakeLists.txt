@@ -118,10 +118,70 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Install (mirrors engine/Makefile install rules)
+# ---------------------------------------------------------------------------
+install(TARGETS abyssal_engine
+	ARCHIVE DESTINATION lib
+	LIBRARY DESTINATION lib
+	RUNTIME DESTINATION lib)
+install(FILES src/api/engine.h
+	DESTINATION include/abyssal_engine)
+install(FILES
+	src/core/return_codes.h
+	src/core/managers_exceptions.h
+	src/core/layers_exceptions.h
+	src/core/audio_exceptions.h
+	src/core/graphic_exceptions.h
+	src/core/engine_exceptions.h
+	DESTINATION include/abyssal_engine/core)
+# Drop the obsolete public header name if a previous install left it behind.
+install(CODE "file(REMOVE \"\${CMAKE_INSTALL_PREFIX}/include/abyssal_engine/abyssal_engine_api.h\")")
+if(ABYSSAL_GLSLANG)
+	install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/"
+		DESTINATION share/abyssal_engine/res/shaders
+		OPTIONAL
+		FILES_MATCHING PATTERN "*.spv")
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests (bld/Makefile_tests: unit_tests). The Catch2 'test' target is not
 # ported (Makefile only; needs third_party/catch2 installed).
 # ---------------------------------------------------------------------------
 if(ABYSSAL_ENGINE_BUILD_TESTS)
 	enable_testing()
-	# Test targets: see the phase B test wiring (headless API, gpu selection)
+
+	# GPU selection unit test (source lands in parallel with stubs during wiring)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/012_test_gpu_selection.c")
+		add_executable(abyssal_engine_unit_tests
+			tst/012_test_gpu_selection.c
+			src/rendering/gpu/gpu_selection.c)
+		target_include_directories(abyssal_engine_unit_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_unit_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_unit_tests COMMAND abyssal_engine_unit_tests)
+	endif()
+
+	# Public API tests (link abyssal_engine only, no GLFW; g++ link like the Makefile)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/011_test_api.c")
+		add_executable(abyssal_engine_api_tests tst/011_test_api.c)
+		target_include_directories(abyssal_engine_api_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_link_libraries(abyssal_engine_api_tests PRIVATE abyssal_engine)
+		set_target_properties(abyssal_engine_api_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_api_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_api_tests COMMAND abyssal_engine_api_tests)
+	endif()
+
+	# GLFW-free gate (sources + build files + static archive symbols)
+	find_program(ABYSSAL_BASH bash)
+	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
+		add_test(NAME abyssal_engine_glfw_free
+			COMMAND "${ABYSSAL_BASH}"
+				"${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh"
+				"${CMAKE_CURRENT_SOURCE_DIR}"
+				"$<TARGET_FILE:abyssal_engine>")
+	else()
+		message(STATUS "bash or check_glfw_free.sh not found: abyssal_engine_glfw_free test skipped")
+	endif()
 endif()

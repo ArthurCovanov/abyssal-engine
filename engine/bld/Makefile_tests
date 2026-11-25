@@ -15,10 +15,10 @@ TEST	= $(TST_TDIR)/test.exe
 
 OPENAL  =  al.exe
 
-# Plain C unit tests (config / cli / gpu selection), no GPU or window needed
+# Plain C unit tests: GPU selection only (config/cli live in platform/glfw)
 UNIT_ODIR	= $(ODIR)/unit
 UNIT_TEST	= $(TST_TDIR)/unit_tests
-UNIT_OBJS	= $(UNIT_ODIR)/010_test_config_cli.o $(ODIR)/config.o $(ODIR)/cli.o $(ENGINE_ODIR)/gpu_selection.o
+UNIT_OBJS	= $(UNIT_ODIR)/012_test_gpu_selection.o $(ENGINE_ODIR)/gpu_selection.o
 
 
 $(TST_ODIR)/000_test_main.o: $(TST_SDIR)/000_test_main.cpp
@@ -45,26 +45,26 @@ $(TEST): $(TESTS) $(C_UTILS_OBJS) $(VULKAN_UTILS_OBJS)# $(LAUNCHER_OBJS) $(ENGIN
 	mkdir -p $(TST_TDIR)
 	$(GPP) -I $(IDIR) -o $@ $(TST_ODIR)/*.o -L $(LDIR) $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_CATCH2) $(PKGCLIBS_TST_IMAGE)
 
-$(UNIT_ODIR)/010_test_config_cli.o: $(TST_SDIR)/010_test_config_cli.c
+$(UNIT_ODIR)/012_test_gpu_selection.o: $(TST_SDIR)/012_test_gpu_selection.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(UNIT_TEST): $(UNIT_OBJS)
 	mkdir -p $(TST_TDIR)
-	$(GCC) -o $@ $^ $(PKGCLIBS_THIRD_PARTY)
+	$(GCC) -o $@ $^
 
-# Public library API tests (link the static library, no window opened)
+# Public library API tests (link the static library, no window, no GLFW)
 API_TEST	= $(TST_TDIR)/api_tests
 
 $(UNIT_ODIR)/011_test_api.o: $(TST_SDIR)/011_test_api.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
 
 $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
-	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY)
+	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
-unit_tests: $(UNIT_TEST) $(API_TEST)
+unit_tests: $(UNIT_TEST) $(API_TEST) check_glfw_free
 	$(UNIT_TEST)
 	$(API_TEST)
 
@@ -83,6 +83,7 @@ clean_tests:
 	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
 	rm -f tst/*.exe
 	rm -rf $(UNIT_ODIR) tst/out
+	rm -f $(UNIT_TEST) $(API_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

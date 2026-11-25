@@ -10,7 +10,7 @@ files; code-level renaming is left for later phases.
 AbyssalEngine/                    workspace root (NOT a git repo)
 ├── apps/<NN>_<Name>/             games (one git repo each)
 ├── abyssal-engine/               this repo
-│   ├── engine/                   core engine library (no platform code once phase B is done)
+│   ├── engine/                   core engine library (no platform code)
 │   │   ├── src/                  sources + headers side by side (include root), see section 3
 │   │   ├── tst/  res/  etc/  lib/  bld/
 │   │   ├── Makefile  build_win.sh  CMakeLists.txt
@@ -35,9 +35,7 @@ Android uses the NDK headers (Vulkan) and Gradle prefab packages.
 
 Dependency rules: `engine` depends on no platform; `platform/*` depend on
 `engine`; `launcher` depends on neither and talks to the engine only through
-`docs/engine-contract.md` (config file + command line). Phase A exception:
-`platform/glfw/src/window/window_layer.c` is still compiled into `libabyssal_engine`
-(marked TRANSITIONAL in the build files); phase B removes it.
+`docs/engine-contract.md` (config file + command line).
 
 ## 2. Git repositories
 
@@ -60,12 +58,21 @@ Every C module uses the same short names:
 | `docs/`    | documentation |
 
 No separate `include/` directory. A **public** header (the one installed for
-consumers) lives in `src/api/` next to its `.c`. The install rule gives it its
-frozen public name under the library namespace, so consumers never change:
-`engine/src/api/engine_api.h` -> `<prefix>/include/abyssal_engine/abyssal_engine_api.h`,
-`launcher/src/api/launcher_api.h` -> `<prefix>/include/abyssal_launcher/abyssal_launcher_api.h`.
-In-tree code includes `"api/engine_api.h"` / `"api/launcher_api.h"`. `make install`
-copies only these public headers.
+consumers) lives in `src/api/` next to its `.c`. Install rules:
+
+* `engine/src/api/engine.h` -> `<prefix>/include/abyssal_engine/engine.h`, plus
+  `core/return_codes.h` and `core/*_exceptions.h` under
+  `<prefix>/include/abyssal_engine/core/`
+* `platform/glfw/src/api/platform_glfw.h` ->
+  `<prefix>/include/abyssal_platform_glfw/platform_glfw.h`
+* `launcher/src/api/launcher_api.h` ->
+  `<prefix>/include/abyssal_launcher/abyssal_launcher_api.h` (launcher unchanged)
+
+In-tree includes: inside the engine, `"api/engine.h"` (and `"core/..."`);
+platform code includes `"engine.h"` with include dirs `engine/src` +
+`engine/src/api`. Consumers of the installed layout write
+`#include <abyssal_engine/engine.h>` (pkg-config
+`Cflags: -I${prefix}/include -I${prefix}/include/abyssal_engine`).
 
 Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
 
@@ -73,19 +80,25 @@ Source trees (headers beside sources):
 
 ```
 engine/src/
-├── api/              public API: engine_api.{c,h} (installed as abyssal_engine/abyssal_engine_api.h)
-├── core/             engine lifecycle (engine_core: vtable, context, config_t), threads_manager,
-│                     return_codes + *_exceptions.h X-macro tables
-├── config/           config file (config) and command line (cli)
+├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
+├── core/             engine_core, threads_manager, return_codes + *_exceptions.h
+│                     (incl. engine_exceptions.h)
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
-│   ├── vulkan/       vulkan_renderer (Vulkan graphic engine)
+│   ├── renderer.h
+│   ├── vulkan/       vulkan_renderer
 │   ├── gpu/          gpu_selection (pure GPU id parsing/selection)
 │   └── shaders/      GLSL sources (compiled to res/shaders/*.spv)
 └── resources/        resources_manager, resources_loader, png loader
 platform/glfw/
-├── src/window/       window_layer.{c,h}: GLFW window + Vulkan surface
-└── demo/main.c       generic demo entry point (public API only)
+├── src/
+│   ├── api/          platform_glfw.{c,h}
+│   ├── window/       glfw_window, glfw_surface
+│   ├── input/        glfw_input
+│   ├── config/       config + cli (INI/CLI -> abyssal_engine_settings)
+│   └── runtime/      glfw_main (abyssal_platform_glfw_main)
+├── demo/main.c       generic demo entry point
+└── tst/              010_test_config_cli, 020_test_glfw_input, ...
 platform/android/src/
 ├── bridge/           main.cpp (GameActivity android_main, GLES path, not built)
 ├── rendering/        renderer, shader, model (GLES path, not built)
@@ -112,9 +125,11 @@ launcher/src/
   repository already says which project it is. The name states the
   responsibility, so a file title is clear on its own: `audio_engine.c`,
   `vulkan_renderer.c`, `main_window.c`, `configuration_window.c`.
-- Public API sources are `src/api/<module>_api.{c,h}` (`engine_api`,
-  `launcher_api`); only the *installed* header keeps the library-prefixed name
-  (`abyssal_engine_api.h`, `abyssal_launcher_api.h`), set by the install rule.
+- Public API sources are `src/api/<module>.{c,h}` for the engine and platform
+  (`engine`, `platform_glfw`); the launcher keeps `launcher_api`. Only the
+  *installed* path is namespaced (`include/abyssal_engine/engine.h`,
+  `include/abyssal_platform_glfw/platform_glfw.h`,
+  `include/abyssal_launcher/abyssal_launcher_api.h`).
 - The rule covers file names only: library names (`libabyssal_engine`),
   pkg-config names, executable names, installed include paths and code symbols
   (functions, types, macros) keep their `abyssal_`/`Abyssal` prefix.
@@ -132,12 +147,14 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 - CMake: one independent target per artefact, prefixed with the module name
   (`abyssal_engine`, `abyssal_glfw_demo`, `abyssal_launcher*`); default build
   type Debug; tests registered with `add_test` (run `ctest`).
-- `abyssal_engine` never links GLFW; executables (hosts) do.
+- `abyssal_engine` never includes or links GLFW (checked by
+  `tst/check_glfw_free.sh`); `platform/glfw` does.
 - Locally installed libraries are found under `ABYSSAL_LOCAL_PREFIX`
   (default `C:/msys64/usr/local`), the same prefix as `build_win.sh` / `make install`.
 
 ```
-(cd engine   && ./build_win.sh && ./build_win.sh unit_tests && ./build_win.sh install)
+(cd engine && ./build_win.sh && ./build_win.sh unit_tests && ./build_win.sh install)
+(cd platform/glfw && ./build_win.sh && ./build_win.sh unit_tests && ./build_win.sh install)
 (cd launcher && ./build_win.sh && ./build_win.sh check && ./build_win.sh install)
 cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 ```

@@ -75,10 +75,10 @@ else
 	LIB_IMPLIB  = $(LDIR)/$(LIBNAME).dll.a
 endif
 LIB_OBJS    = $(ENGINE_OBJS)
-# Public header: src/api/engine_api.h, installed under its frozen public name
-# <prefix>/include/abyssal_engine/abyssal_engine_api.h (consumers unchanged)
-PUBLIC_HEADER = $(IDIR)/api/engine_api.h
-PUBLIC_HEADER_INSTALLED = abyssal_engine_api.h
+# Public header: src/api/engine.h -> <prefix>/include/abyssal_engine/engine.h
+# plus core/return_codes.h and core/*_exceptions.h under include/abyssal_engine/core/
+PUBLIC_HEADER = $(IDIR)/api/engine.h
+CORE_PUBLIC_HEADERS = $(IDIR)/core/return_codes.h $(wildcard $(IDIR)/core/*_exceptions.h)
 
 PREFIX    ?= /usr/local
 PC_PREFIX ?= /usr/local
@@ -110,10 +110,10 @@ includedir=\$${prefix}/$(INCDIR)/$(LIB_TARGET)\n\
 datadir=\$${prefix}/$(SHAREDIR)/$(LIB_TARGET)\n\
 \n\
 Name: $(LIB_TARGET)\n\
-Description: Abyssal Engine library (platform independent core + Vulkan renderer)\n\
+Description: Abyssal Engine library (platform-independent frame API + Vulkan renderer)\n\
 Version: $(VERSION)\n\
 Requires.private: vulkan openal vorbisfile vorbis ogg cairo freetype2 libpng zlib\n\
-Cflags: -I\$${includedir}\n\
+Cflags: -I\$${prefix}/include -I\$${prefix}/include/$(LIB_TARGET)\n\
 Libs: -L\$${libdir} -l$(LIB_TARGET)\n\
 Libs.private: -lvulkan_utils -lc_utils -linih -lsqlite -lstdc++\n" > $@
 
@@ -124,13 +124,13 @@ clean: clean_tests clean_engine clean_shaders
 	rm -f $(LIB_STATIC) $(LIB_DYNAMIC) $(LIB_IMPLIB) $(PC_FOLD)/$(PC_FILE)
 
 
-.PHONY:    build rebuild install uninstall all clean lib
+.PHONY:    build rebuild install uninstall all clean lib check_glfw_free
 
 build:     lib
 rebuild:   clean build
 install:   lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
-	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)
+	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core
 	mkdir -p $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	mkdir -p $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
 	cp $(LIB_STATIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
@@ -138,7 +138,9 @@ install:   lib
 ifneq ($(UNAME_S), Linux)
 	cp $(LIB_IMPLIB) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 endif
-	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/$(PUBLIC_HEADER_INSTALLED)
+	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/engine.h
+	cp $(CORE_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/
+	rm -f $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/abyssal_engine_api.h
 	cp $(PC_FOLD)/$(PC_FILE) $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	cp $(SHADERS_DIR)/*.spv $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
 uninstall:
@@ -152,3 +154,7 @@ debug:
 	$(MAKE) rebuild MODE=debug
 release:
 	$(MAKE) rebuild MODE=release
+
+# GLFW-free gate (sources, build files, optional static archive symbols)
+check_glfw_free: $(LIB_STATIC)
+	./tst/check_glfw_free.sh . $(LIB_STATIC)

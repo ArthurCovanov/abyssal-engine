@@ -1,7 +1,7 @@
 # Abyssal Engine repository — top-level CMake entry point.
 #
 #   engine/            core engine library (abyssal_engine), no GLFW link
-#   platform/glfw/     PC runtime (demo executable; GLFW window layer, transitional)
+#   platform/glfw/     abyssal_platform_glfw library + demo (bin/main); depends on engine
 #   launcher/          independent GTK4 launcher (nested git repository, optional)
 #   platform/android/  Android runtime, built by Gradle/NDK (not part of this build)
 #
