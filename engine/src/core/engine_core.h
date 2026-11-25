@@ -52,11 +52,6 @@ typedef struct
 	char* version; /**< App version string. / Chaîne de version. */
 	int debug;     /**< Debug flag. / Indicateur de debug. */
 
-	char*launcher_font_path;              /**< Launcher UI font file path. / Chemin police lanceur. */
-	char*launcher_font;                   /**< Launcher UI font family name. / Nom famille police lanceur. */
-	char*launcher_main_window_font_path;  /**< Main window font path. / Chemin police fenêtre principale. */
-	char*launcher_main_window_font;       /**< Main window font family. / Famille police fenêtre principale. */
-
 	char* gpu;                      /**< Selected GPU name (used when no gpu_id). / Nom du GPU (utilisé sans gpu_id). */
 	int has_gpu_id;                 /**< gpu_vendor_id/gpu_device_id are set. / gpu_vendor_id/gpu_device_id renseignés. */
 	uint32_t gpu_vendor_id;         /**< Selected GPU vendor id. / Identifiant fabricant du GPU. */

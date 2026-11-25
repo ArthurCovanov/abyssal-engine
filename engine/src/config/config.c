@@ -2,8 +2,8 @@
  * @file    config.c
  * @brief   Engine settings: defaults, INI loading and command-line overrides.
  *
- * @details Implements the inih callback that maps [app]/[fonts]/[graphics]
- *          keys into config_t (unknown keys, e.g. [locales], are ignored), the
+ * @details Implements the inih callback that maps [app]/[graphics]
+ *          keys into config_t (unknown keys, e.g. [locales], [fonts], are ignored), the
  *          built-in defaults, the command-line overrides and the complete
  *          load sequence defaults < config file < command line described in
  *          docs/engine-contract.md. The engine never writes the config file.
@@ -73,14 +73,6 @@ int handler(void* user, const char* section, const char* name, const char* value
 		ok = replace_string(&(config->version), value);
 	else if (MATCH("app", "debug"))
 		config->debug = atoi(value);
-	else if (MATCH("fonts", "launcher_font_path"))
-		ok = replace_string(&(config->launcher_font_path), value);
-	else if (MATCH("fonts", "launcher_font"))
-		ok = replace_string(&(config->launcher_font), value);
-	else if (MATCH("fonts", "launcher_main_window_font_path"))
-		ok = replace_string(&(config->launcher_main_window_font_path), value);
-	else if (MATCH("fonts", "launcher_main_window_font"))
-		ok = replace_string(&(config->launcher_main_window_font), value);
 	else if (MATCH("graphics", "gpu"))
 		ok = replace_string(&(config->gpu), value);
 	else if (MATCH("graphics", "gpu_id"))
@@ -168,15 +160,9 @@ int reset_config(config_t* config)
 	memset(config, 0, sizeof(*config));
 
 	config->version = strdup("");
-	config->launcher_font_path = strdup("");
-	config->launcher_font = strdup("");
-	config->launcher_main_window_font_path = strdup("");
-	config->launcher_main_window_font = strdup("");
 	config->gpu = strdup("");
 
-	if(NULL == config->version || NULL == config->launcher_font_path || NULL == config->launcher_font
-		|| NULL == config->launcher_main_window_font_path || NULL == config->launcher_main_window_font
-		|| NULL == config->gpu)
+	if(NULL == config->version || NULL == config->gpu)
 	{
 		free_config(config);
 		return -1;
@@ -289,16 +275,8 @@ int load_settings(config_t* config, const char* filename, const cli_options_t* o
 void free_config(config_t* config)
 {
 	free(config->version);
-	free(config->launcher_font_path);
-	free(config->launcher_font);
-	free(config->launcher_main_window_font_path);
-	free(config->launcher_main_window_font);
 	free(config->gpu);
 
 	config->version = NULL;
-	config->launcher_font_path = NULL;
-	config->launcher_font = NULL;
-	config->launcher_main_window_font_path = NULL;
-	config->launcher_main_window_font = NULL;
 	config->gpu = NULL;
 }

@@ -109,6 +109,7 @@ static void test_file_over_defaults(void)
 		"; comment\n"
 		"[app]\nversion=alpha-0.1\ndebug=1\nnew_app_key=1\n"
 		"[graphics]\ngpu=NVIDIA X\ngpu_id=10DE:2db8\ngpu_instance=1\ngpu_calculation=1\n"
+		"[fonts]\nlauncher_font_path=\nlauncher_font=x\nlauncher_main_window_font_path=a.otf\nlauncher_main_window_font=Y\n"
 		"[future]\nanything=goes\n"
 		"[locales]\nlang=fr_FR\nlangs=de_DE, en_US, fr_FR\n");
 	config_t config;

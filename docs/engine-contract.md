@@ -57,10 +57,6 @@ INI syntax (inih): `[section]`, `key=value`, `;` or `#` comments.
 |--------------|----------------------------------|----------------------------------|---------|---------|
 | `[app]`      | `version`                        | string                           | `""`    | Display version (read only for tools). |
 | `[app]`      | `debug`                          | `0` / `1`                        | `0`     | Debug mode. |
-| `[fonts]`    | `launcher_font_path`             | path                             | `""`    | Kept for the launcher; not used by the engine. |
-| `[fonts]`    | `launcher_font`                  | string                           | `""`    | idem |
-| `[fonts]`    | `launcher_main_window_font_path` | path                             | `""`    | idem |
-| `[fonts]`    | `launcher_main_window_font`      | string                           | `""`    | idem |
 | `[graphics]` | `gpu_id`                         | `VVVV:DDDD` (hex vendorID:deviceID) | unset | Preferred GPU identity. |
 | `[graphics]` | `gpu_instance`                   | integer >= 0                     | `0`     | 0-based rank among the devices that share the same `gpu_id`. |
 | `[graphics]` | `gpu`                            | string (device name)             | `""`    | Human readable name. Used for selection only when `gpu_id` is absent (first device with that exact name). |
@@ -75,6 +71,10 @@ An invalid `gpu_id` value is reported on stderr and ignored.
 The engine has no language concept: a `[locales]` section (`lang`, `langs`)
 belongs to the launcher and the game, which read it themselves (the launcher
 through its own INI reader). The engine ignores it like any unknown section.
+Likewise the engine has no launcher concern: legacy `[fonts]` keys
+(`launcher_font_path`, `launcher_font`, `launcher_main_window_font_path`,
+`launcher_main_window_font`) are not parsed and are ignored; launcher fonts come
+from the launcher theme (`<theme_dir>/fonts/`, see `abyssal_launcher_api.h`).
 
 ## 4. Command line
 
