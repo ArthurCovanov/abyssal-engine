@@ -20,9 +20,9 @@
 
 #include "input/glfw_input.h"
 
-static int failures = 0;
 
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
+
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); *failures++; } } while(0)
 
 /* Stub: glfw_input.c timestamps events through this symbol (no GLFW timer here). */
 uint64_t abyssal_platform_glfw_now_ns(void)
@@ -39,7 +39,7 @@ static abyssal_engine_event make_event(uint32_t tag)
 	return ev;
 }
 
-static void test_ring_order(void)
+static void test_ring_order(int* failures)
 {
 	abyssal_engine_event storage[4];
 	abyssal_engine_event out[8];
@@ -65,7 +65,7 @@ static void test_ring_order(void)
 	printf("  ok ring push/drain order\n");
 }
 
-static void test_ring_overflow(void)
+static void test_ring_overflow(int* failures)
 {
 	abyssal_engine_event storage[4];
 	abyssal_engine_event out[4];
@@ -90,7 +90,7 @@ static void test_ring_overflow(void)
 	printf("  ok ring overflow\n");
 }
 
-static void test_ring_wraparound(void)
+static void test_ring_wraparound(int* failures)
 {
 	abyssal_engine_event storage[4];
 	abyssal_engine_event out[4];
@@ -121,7 +121,7 @@ static void test_ring_wraparound(void)
 	printf("  ok ring wraparound\n");
 }
 
-static void test_ring_partial_drain(void)
+static void test_ring_partial_drain(int* failures)
 {
 	abyssal_engine_event storage[4];
 	abyssal_engine_event out[4];
@@ -146,51 +146,51 @@ static void test_ring_partial_drain(void)
 	printf("  ok ring partial drain\n");
 }
 
-static void expect_hid(int glfw_key, uint32_t expected, const char* name)
+static void expect_hid(int glfw_key, uint32_t expected, const char* name, int* failures)
 {
 	if (glfw_input_key_to_hid(glfw_key) != expected)
 	{
 		fprintf(stderr, "  FAIL key %s: got 0x%02X expected 0x%02X (%s:%d)\n", name,
 		        glfw_input_key_to_hid(glfw_key), expected, __FILE__, __LINE__);
-		failures++;
+		*failures++;
 	}
 }
 
-static void test_key_table(void)
+static void test_key_table(int* failures)
 {
-	expect_hid(GLFW_KEY_A, ABYSSAL_KEY_A, "A");
-	expect_hid(GLFW_KEY_Z, 0x1Du, "Z");
-	expect_hid(GLFW_KEY_1, ABYSSAL_KEY_1, "1");
-	expect_hid(GLFW_KEY_9, 0x26u, "9");
-	expect_hid(GLFW_KEY_0, ABYSSAL_KEY_0, "0");
-	expect_hid(GLFW_KEY_ESCAPE, ABYSSAL_KEY_ESCAPE, "ESCAPE");
-	expect_hid(GLFW_KEY_ENTER, ABYSSAL_KEY_ENTER, "ENTER");
-	expect_hid(GLFW_KEY_SPACE, ABYSSAL_KEY_SPACE, "SPACE");
-	expect_hid(GLFW_KEY_F1, ABYSSAL_KEY_F1, "F1");
-	expect_hid(GLFW_KEY_F12, ABYSSAL_KEY_F1 + 11u, "F12");
-	expect_hid(GLFW_KEY_F13, 0x68u, "F13");
-	expect_hid(GLFW_KEY_F24, 0x73u, "F24");
-	expect_hid(GLFW_KEY_RIGHT, ABYSSAL_KEY_RIGHT, "RIGHT");
-	expect_hid(GLFW_KEY_LEFT, ABYSSAL_KEY_LEFT, "LEFT");
-	expect_hid(GLFW_KEY_DOWN, ABYSSAL_KEY_DOWN, "DOWN");
-	expect_hid(GLFW_KEY_UP, ABYSSAL_KEY_UP, "UP");
-	expect_hid(GLFW_KEY_LEFT_CONTROL, ABYSSAL_KEY_LEFT_CTRL, "LEFT_CONTROL");
-	expect_hid(GLFW_KEY_LEFT_SHIFT, ABYSSAL_KEY_LEFT_SHIFT, "LEFT_SHIFT");
-	expect_hid(GLFW_KEY_LEFT_ALT, ABYSSAL_KEY_LEFT_ALT, "LEFT_ALT");
-	expect_hid(GLFW_KEY_RIGHT_SUPER, 0xE7u, "RIGHT_SUPER");
-	expect_hid(GLFW_KEY_KP_0, 0x62u, "KP_0");
-	expect_hid(GLFW_KEY_KP_1, 0x59u, "KP_1");
-	expect_hid(GLFW_KEY_KP_ENTER, 0x58u, "KP_ENTER");
-	expect_hid(GLFW_KEY_UNKNOWN, 0, "UNKNOWN");
-	expect_hid(9999, 0, "9999");
-	expect_hid(0, 0, "0 (not a GLFW key)");
+	expect_hid(GLFW_KEY_A, ABYSSAL_KEY_A, "A", failures);
+	expect_hid(GLFW_KEY_Z, 0x1Du, "Z", failures);
+	expect_hid(GLFW_KEY_1, ABYSSAL_KEY_1, "1", failures);
+	expect_hid(GLFW_KEY_9, 0x26u, "9", failures);
+	expect_hid(GLFW_KEY_0, ABYSSAL_KEY_0, "0", failures);
+	expect_hid(GLFW_KEY_ESCAPE, ABYSSAL_KEY_ESCAPE, "ESCAPE", failures);
+	expect_hid(GLFW_KEY_ENTER, ABYSSAL_KEY_ENTER, "ENTER", failures);
+	expect_hid(GLFW_KEY_SPACE, ABYSSAL_KEY_SPACE, "SPACE", failures);
+	expect_hid(GLFW_KEY_F1, ABYSSAL_KEY_F1, "F1", failures);
+	expect_hid(GLFW_KEY_F12, ABYSSAL_KEY_F1 + 11u, "F12", failures);
+	expect_hid(GLFW_KEY_F13, 0x68u, "F13", failures);
+	expect_hid(GLFW_KEY_F24, 0x73u, "F24", failures);
+	expect_hid(GLFW_KEY_RIGHT, ABYSSAL_KEY_RIGHT, "RIGHT", failures);
+	expect_hid(GLFW_KEY_LEFT, ABYSSAL_KEY_LEFT, "LEFT", failures);
+	expect_hid(GLFW_KEY_DOWN, ABYSSAL_KEY_DOWN, "DOWN", failures);
+	expect_hid(GLFW_KEY_UP, ABYSSAL_KEY_UP, "UP", failures);
+	expect_hid(GLFW_KEY_LEFT_CONTROL, ABYSSAL_KEY_LEFT_CTRL, "LEFT_CONTROL", failures);
+	expect_hid(GLFW_KEY_LEFT_SHIFT, ABYSSAL_KEY_LEFT_SHIFT, "LEFT_SHIFT", failures);
+	expect_hid(GLFW_KEY_LEFT_ALT, ABYSSAL_KEY_LEFT_ALT, "LEFT_ALT", failures);
+	expect_hid(GLFW_KEY_RIGHT_SUPER, 0xE7u, "RIGHT_SUPER", failures);
+	expect_hid(GLFW_KEY_KP_0, 0x62u, "KP_0", failures);
+	expect_hid(GLFW_KEY_KP_1, 0x59u, "KP_1", failures);
+	expect_hid(GLFW_KEY_KP_ENTER, 0x58u, "KP_ENTER", failures);
+	expect_hid(GLFW_KEY_UNKNOWN, 0, "UNKNOWN", failures);
+	expect_hid(9999, 0, "9999", failures);
+	expect_hid(0, 0, "0 (not a GLFW key)", failures);
 	printf("  ok key table samples\n");
 }
 
-static void test_key_codes_distinct(void)
+static void test_key_codes_distinct(int* failures)
 {
 	/* Sweep past GLFW_KEY_LAST: unknown values must map to 0. */
-	static uint32_t code[512];
+	uint32_t code[512];
 	int k, j, mapped = 0;
 
 	for (k = 0; k < 512; k++)
@@ -207,7 +207,7 @@ static void test_key_codes_distinct(void)
 			if (code[j] == code[k])
 			{
 				fprintf(stderr, "  FAIL GLFW keys %d and %d share HID 0x%02X\n", j, k, code[k]);
-				failures++;
+				*failures++;
 			}
 		}
 	}
@@ -215,7 +215,7 @@ static void test_key_codes_distinct(void)
 	printf("  ok %d GLFW keys mapped to distinct HID codes\n", mapped);
 }
 
-static void test_mods(void)
+static void test_mods(int* failures)
 {
 	CHECK(0 == glfw_input_mods(0), "no mods");
 	CHECK(ABYSSAL_MOD_SHIFT == glfw_input_mods(GLFW_MOD_SHIFT), "shift");
@@ -228,7 +228,7 @@ static void test_mods(void)
 	printf("  ok mods\n");
 }
 
-static void test_quit_sticky(void)
+static void test_quit_sticky(int* failures)
 {
 	abyssal_engine_event storage[4];
 	abyssal_engine_event out[8];
@@ -298,26 +298,28 @@ static void test_quit_sticky(void)
 	printf("  ok sticky quit edge cases\n");
 }
 
-static void test_layout(void)
+static void test_layout(int* failures)
 {
 	CHECK(32 == sizeof(abyssal_engine_event), "abyssal_engine_event is 32 bytes");
 }
 
 int main(void)
 {
-	test_layout();
-	test_ring_order();
-	test_ring_overflow();
-	test_ring_wraparound();
-	test_ring_partial_drain();
-	test_key_table();
-	test_key_codes_distinct();
-	test_mods();
-	test_quit_sticky();
+	int failure_count = 0;
+	int* failures = &failure_count;
+	test_layout(failures);
+	test_ring_order(failures);
+	test_ring_overflow(failures);
+	test_ring_wraparound(failures);
+	test_ring_partial_drain(failures);
+	test_key_table(failures);
+	test_key_codes_distinct(failures);
+	test_mods(failures);
+	test_quit_sticky(failures);
 
-	if (0 != failures)
+	if (0 != failure_count)
 	{
-		fprintf(stderr, "%d glfw_input test failure(s)\n", failures);
+		fprintf(stderr, "%d glfw_input test failure(s)\\n", failure_count);
 		return 1;
 	}
 	printf("All glfw_input tests passed\n");
