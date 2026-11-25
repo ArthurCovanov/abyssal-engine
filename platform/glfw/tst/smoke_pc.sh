@@ -7,7 +7,10 @@ set -u
 DEMO_EXE="${1:-bin/main.exe}"
 SMOKE_LOG_DIR="${SMOKE_LOG_DIR:-tst/out/smoke}"
 DEMO_DIR="$(cd "$(dirname "$0")/.." && pwd)"  # platform/glfw directory
-DEMO_PATH="${DEMO_DIR}/${DEMO_EXE}"
+case "$DEMO_EXE" in
+    /*|[A-Za-z]:*) DEMO_PATH="$DEMO_EXE" ;;
+    *) DEMO_PATH="${DEMO_DIR}/${DEMO_EXE}" ;;
+esac
 
 # Ensure log directory exists
 mkdir -p "$SMOKE_LOG_DIR"
@@ -307,7 +310,7 @@ run_s7 || failed=1
 echo ""
 echo "Smoke test summary:"
 if [ "$failed" -gt 0 ]; then
-    echo "$failed scenario(s) FAILED (or SKIPPED)"
+    echo "at least one scenario FAILED"
     exit 1
 else
     echo "All scenarios passed (or were skipped as expected)"

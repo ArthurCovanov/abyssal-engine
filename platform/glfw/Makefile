@@ -112,7 +112,7 @@ clean: clean_tests clean_platform clean_demo
 	rm -rf res/shaders
 
 smoke:
-	@export PATH=/c/msys64/ucrt64/bin:$PATH \
+	@export PATH=/c/msys64/ucrt64/bin:$$PATH \
 	&& bash tst/smoke_pc.sh bin/main.exe
 
 install: lib

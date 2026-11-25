@@ -81,10 +81,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_glfw_input.c")
 	add_test(NAME abyssal_platform_glfw_input_tests COMMAND abyssal_platform_glfw_input_tests)
 endif()
 
-# Opt-in smoke test
-option(ABYSSAL_PLATFORM_GLFW_SMOKE "Enable opt-in smoke ctest" OFF)
+# Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
+option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)
+	find_program(ABYSSAL_SMOKE_BASH bash REQUIRED)
 	add_test(NAME abyssal_platform_glfw_smoke
-		COMMAND ${CMAKE_CURRENT_BINARY_DIR}/bin/main.exe --windowed --max-frames 120 --stats
+		COMMAND "${ABYSSAL_SMOKE_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tst/smoke_pc.sh" "$<TARGET_FILE:abyssal_glfw_demo>"
 		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
