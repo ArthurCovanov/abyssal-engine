@@ -166,6 +166,22 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_unit_tests COMMAND abyssal_engine_unit_tests)
 	endif()
 
+	# Core blocks unit test (timing, event queue, arena, sim step, extract interpolation; no libm)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/013_test_core.c")
+		add_executable(abyssal_engine_core_tests
+			tst/013_test_core.c
+			src/core/timing.c
+			src/events/event_queue.c
+			src/memory/arena.c
+			src/simulation/sim_state.c
+			src/simulation/render_extract.c)
+		target_include_directories(abyssal_engine_core_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_compile_options(abyssal_engine_core_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_core_tests COMMAND abyssal_engine_core_tests)
+	endif()
+
 	# Public API tests (link abyssal_engine only, no GLFW; g++ link like the Makefile)
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/011_test_api.c")
 		add_executable(abyssal_engine_api_tests tst/011_test_api.c)

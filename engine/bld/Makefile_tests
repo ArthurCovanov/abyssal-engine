@@ -20,6 +20,10 @@ UNIT_ODIR	= $(ODIR)/unit
 UNIT_TEST	= $(TST_TDIR)/unit_tests
 UNIT_OBJS	= $(UNIT_ODIR)/012_test_gpu_selection.o $(ENGINE_ODIR)/gpu_selection.o
 
+# Core blocks unit tests: timing, event queue, arena, sim step, extract interpolation
+CORE_UNIT_TEST	= $(TST_TDIR)/core_tests
+CORE_UNIT_OBJS	= $(UNIT_ODIR)/013_test_core.o $(ENGINE_ODIR)/timing.o $(ENGINE_ODIR)/event_queue.o $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
+
 
 $(TST_ODIR)/000_test_main.o: $(TST_SDIR)/000_test_main.cpp
 	mkdir -p $(TST_ODIR)
@@ -53,6 +57,14 @@ $(UNIT_TEST): $(UNIT_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+$(UNIT_ODIR)/013_test_core.o: $(TST_SDIR)/013_test_core.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(CORE_UNIT_TEST): $(CORE_UNIT_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # Public library API tests (link the static library, no window, no GLFW)
 API_TEST	= $(TST_TDIR)/api_tests
 
@@ -64,8 +76,9 @@ $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
-unit_tests: $(UNIT_TEST) $(API_TEST) check_glfw_free
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) check_glfw_free
 	$(UNIT_TEST)
+	$(CORE_UNIT_TEST)
 	$(API_TEST)
 
 al.exe: $(TST_SDIR)/al.c
@@ -83,7 +96,7 @@ clean_tests:
 	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
 	rm -f tst/*.exe
 	rm -rf $(UNIT_ODIR) tst/out
-	rm -f $(UNIT_TEST) $(API_TEST)
+	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
