@@ -9,17 +9,25 @@
  *          + create callback), settings. It never sees the simulation state,
  *          window toolkit, Android or OS window types.
  *
- *          Object lifetimes:
+ *          Object lifetimes (three groups):
+ *            INSTANCE  renderer_init: VkInstance (+ debug report); destroyed in renderer_shutdown.
+ *            DEVICE    first renderer_create_resources only, kept until renderer_shutdown:
+ *                      physical device pick, VkDevice + queues, command pool
+ *                      (RESET_COMMAND_BUFFER), frames-in-flight sync, pipeline layout
+ *                      (vertex push constants), render pass + graphics pipeline
+ *                      (recreated only when the swapchain image format changes).
+ *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
+ *                      renderer_create_resources; destroyed by renderer_destroy_resources.
+ *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
+ *                      per-image command buffers + render-finished semaphores —
+ *                      destroyed/recreated by resize, OUT_OF_DATE/SUBOPTIMAL, destroy_resources.
  *            renderer_setup             no Vulkan call (abyssal_engine_create)
- *            renderer_init              VkInstance (+ debug report)        first SURFACE_CREATED
- *            renderer_create_resources  VkSurfaceKHR (host callback); on the first call also
- *                                       physical device, VkDevice, queues, command pool, sync
- *                                       objects; then swapchain-level objects  every SURFACE_CREATED
- *            renderer_resize            swapchain-level objects            SURFACE_RESIZED / OUT_OF_DATE
- *            renderer_destroy_resources swapchain-level objects + surface  SURFACE_DESTROYED
- *            renderer_shutdown          everything (device, instance)      abyssal_engine_destroy
- *          Allocations happen in these functions only (surface (re)creation);
- *          renderer_render never allocates.
+ *            renderer_resize            store drawable size; 0x0 = minimized (keep resources,
+ *                                       skip render); else recreate swapchain-level objects
+ *            renderer_destroy_resources swapchain-level + surface ONLY (device kept)
+ *            renderer_shutdown          destroy_resources + device + instance (idempotent)
+ *          Allocations happen in init/create/resize/destroy only;
+ *          renderer_render never allocates (may recreate swapchain on OUT_OF_DATE).
  *
  * @par Français
  *          Frontière interne du renderer : extraits de rendu, tailles du
@@ -77,18 +85,18 @@ int renderer_has_surface(const renderer* r);
 /** New drawable size; 0x0 = minimized (render skipped until a non-zero size). */
 AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px);
 
-/** Wait idle, destroy swapchain-level objects and the surface. */
+/** Wait idle, destroy swapchain-level objects and the surface; keep the device. */
 void renderer_destroy_resources(renderer* r);
 
-/** acquire -> record from extracts -> submit -> vkQueuePresentKHR. No allocation
- *  unless the swapchain has to be recreated. */
+/** acquire -> record from extracts (clear + push-constant angle) -> submit -> present.
+ *  No allocation unless the swapchain has to be recreated (OUT_OF_DATE/SUBOPTIMAL). */
 AbyssalReturnInfo renderer_render(renderer* r,
                                   const abyssal_engine_render_extract* previous,
                                   const abyssal_engine_render_extract* current,
                                   float alpha,
                                   renderer_frame_result* result);
 
-/** renderer_destroy_resources if needed, then device, debug callback, instance. */
+/** destroy_resources if needed, then device-level objects, debug callback, instance. */
 void renderer_shutdown(renderer* r);
 
 /** Plain instance enumeration (no surface, no window). */

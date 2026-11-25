@@ -87,6 +87,16 @@ typedef struct
  *          (extensions, couches). Rempli par la séquence d'init dans
  *          vulkan_renderer.c.
  */
+/** Frames in flight (device-level fences + acquire semaphores). */
+#define ABYSSAL_MAX_FRAMES_IN_FLIGHT 2
+
+/** Vertex push constants: interpolated angle + drawable aspect. */
+typedef struct
+{
+	float angle;
+	float aspect;
+} RendererPushConstants;
+
 typedef struct
 {
 	StringArray createInfoExtensions; /**< Instance extension names / Noms d'extensions d'instance. */
@@ -106,14 +116,16 @@ typedef struct
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	const char* shadersDir; /**< Directory of the .spv shaders (NULL = "res/shaders"), not owned / Répertoire des shaders .spv (NULL = "res/shaders"), non détenu. */
-	
-    /*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
+
+	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
 	VkExtent2D drawableExtent; /**< Drawable size of the last surface event (swap extent fallback) / Taille du drawable. */
 
 	QueueFamilyIndices queueFamilyIndices; /**< Selected queue families / Familles de files choisies. */
 	DeviceQueueCreateInfoArray deviceQueueCreateInfoArray; /**< Queue create infos for device / Infos files pour le device. */
 	VkDeviceCreateInfo deviceCreateInfo; /**< Logical device create info / Infos création device logique. */
+	float queuePriority; /**< Stable priority storage for device queue create infos. */
+	uint32_t concurrentQueueFamilyIndices[2]; /**< Graphics + present families for concurrent swapchain sharing. */
 
 	VkDevice logicalDevice; /**< Logical device handle / Handle du périphérique logique. */
 	VkQueue graphicsQueue; /**< Graphics queue handle / Handle de la file graphique. */
@@ -130,16 +142,24 @@ typedef struct
 	uint32_t swapChainFramebuffersCount; /**< Number of framebuffers / Nombre de framebuffers. */
 	VkFramebuffer* swapChainFramebuffers; /**< Per-image framebuffers / Framebuffers par image. */
 
-	VkRenderPass renderPass; /**< Main render pass / Passe de rendu principale. */
-	VkPipelineLayout pipelineLayout; /**< Graphics pipeline layout / Layout du pipeline. */
+	VkRenderPass renderPass; /**< Main render pass (recreated if swapchain format changes). */
+	VkFormat renderPassFormat; /**< Format used to build renderPass/pipeline (VK_FORMAT_UNDEFINED if none). */
+	VkPipelineLayout pipelineLayout; /**< Graphics pipeline layout (push constants) / Layout du pipeline. */
 	VkPipeline graphicsPipeline; /**< Graphics pipeline object / Objet pipeline graphique. */
 
-	VkCommandPool commandPool; /**< Command pool (graphics family) / Pool de commandes. */
-	uint32_t commandBuffersCount; /**< Recorded primary command buffers / Nombre de command buffers. */
+	VkCommandPool commandPool; /**< Command pool (RESET_COMMAND_BUFFER) / Pool de commandes. */
+	uint32_t commandBuffersCount; /**< Primary command buffers (one per swapchain image). */
 	VkCommandBuffer* commandBuffers; /**< Primary command buffers / Tampons de commandes primaires. */
 
-	VkSemaphore imageAvailableSemaphore; /**< Image acquired from swapchain / Image acquise. */
-	VkSemaphore renderFinishedSemaphore; /**< Render complete before present / Rendu terminé avant present. */
+	/* Device-level frames-in-flight sync */
+	VkSemaphore imageAvailableSemaphores[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Acquire signal per in-flight frame. */
+	VkFence inFlightFences[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< CPU wait per in-flight frame. */
+	uint32_t currentFrame; /**< Round-robin index into the frames-in-flight slots. */
+
+	/* Swapchain-level present-complete signal (one per image; avoids semaphore reuse). */
+	VkSemaphore* renderFinishedSemaphores; /**< Signal before present, indexed by swapchain image. */
+	uint32_t renderFinishedSemaphoresCount; /**< Length of renderFinishedSemaphores. */
+	VkFence* imagesInFlight; /**< Fence currently using each swapchain image (non-owning). */
 } VulkanDatas;
 
 
