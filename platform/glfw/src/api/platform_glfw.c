@@ -151,7 +151,6 @@ void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_en
 	host->user = platform;
 	host->present = NULL;
 	host->log = NULL;
-	host->read_file = NULL;
 	host->vk_instance_extensions = glfw_surface_instance_extensions(&count);
 	host->vk_instance_extension_count = count;
 	host->vk_create_surface = glfw_surface_create;

@@ -8,17 +8,22 @@
  *          Vulkan. Every GLFW call of the project lives under platform/glfw.
  *
  *          The platform owns the window, the Vulkan surface creation (host
- *          callback), the event loop, the monotonic clock, the INI file and
- *          the command line of docs/engine-contract.md. It contains no
- *          gameplay and no rendering.
+ *          callback), the event loop, the monotonic clock, the INI file,
+ *          the command line of docs/engine-contract.md and the file reads
+ *          (the engine does no file IO). It contains no gameplay and no
+ *          rendering. The application owns the shader code; the engine
+ *          owns the pipeline built from it.
  *
  *          Typical use (the loop belongs to the platform, not the engine):
  *
  *            abyssal_platform_glfw_init(&pcfg, &platform);
  *            abyssal_platform_glfw_fill_host(platform, &host);
+ *            abyssal_platform_glfw_load_shaders("res/shaders/triangle.vert.spv",
+ *                                               "res/shaders/base.frag.spv", &ecfg.shaders);
  *            req = abyssal_engine_query_memory(&ecfg);
  *            memory.base = malloc(req.size); memory.size = req.size;
  *            abyssal_engine_create(&host, &ecfg, &memory, &engine);
+ *            abyssal_platform_glfw_free_shaders(&ecfg.shaders); // engine kept a copy
  *            abyssal_platform_glfw_run(platform, engine, &run, &summary);
  *              // = do { poll_events; abyssal_engine_frame(now_ns) } until quit
  *            abyssal_engine_destroy(engine);            // before the window goes
@@ -72,7 +77,7 @@ abyssal_engine_status abyssal_platform_glfw_init(const abyssal_platform_glfw_con
 void abyssal_platform_glfw_shutdown(abyssal_platform_glfw* platform);
 
 /** user = platform, vk_instance_extensions = glfwGetRequiredInstanceExtensions,
- *  vk_create_surface = glfwCreateWindowSurface wrapper, present/log/read_file = NULL. */
+ *  vk_create_surface = glfwCreateWindowSurface wrapper, present/log = NULL. */
 void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_engine_host* host);
 
 /** glfwPollEvents + gamepad polling, then move up to capacity queued events
@@ -93,6 +98,32 @@ uint64_t abyssal_platform_glfw_now_ns(void);
 /** Framebuffer size in pixels (glfwGetFramebufferSize). */
 void abyssal_platform_glfw_get_drawable_size(const abyssal_platform_glfw* platform,
                                              uint32_t* width_px, uint32_t* height_px);
+
+/* ------------------------------------------------------------------ */
+/* Files and shaders (the engine does no file IO)                       */
+/* ------------------------------------------------------------------ */
+
+/** Read a whole file into a malloc'd buffer (aligned for uint32_t, so a
+ *  SPIR-V file can be passed as is). path is relative to the current
+ *  directory. Free with abyssal_platform_glfw_free_file.
+ *  Errors: NULL_POINTER_EXCEPTION, FILE_NOT_FOUND_EXCEPTION (open/size/read),
+ *  EMPTY_DATAS_EXCEPTION (empty file), MEMORY_ALLOCATION_EXCEPTION. */
+abyssal_engine_status abyssal_platform_glfw_read_file(const char* path, void** data, size_t* size);
+
+/** free() of a buffer returned by abyssal_platform_glfw_read_file. NULL = no-op. */
+void abyssal_platform_glfw_free_file(void* data);
+
+/** Read the application's compiled vertex + fragment SPIR-V files into
+ *  *shaders (both or none: *shaders is zeroed on error). The SPIR-V checks
+ *  (size, magic) are done by abyssal_engine_create, which copies the code:
+ *  call abyssal_platform_glfw_free_shaders right after create.
+ *  Errors: those of abyssal_platform_glfw_read_file. */
+abyssal_engine_status abyssal_platform_glfw_load_shaders(const char* vertex_path,
+                                                         const char* fragment_path,
+                                                         abyssal_engine_shaders* shaders);
+
+/** Free the buffers of abyssal_platform_glfw_load_shaders and zero *shaders. NULL = no-op. */
+void abyssal_platform_glfw_free_shaders(abyssal_engine_shaders* shaders);
 
 /* ------------------------------------------------------------------ */
 /* Main loop (owned by the platform)                                    */
@@ -146,12 +177,21 @@ void abyssal_platform_glfw_free_settings(abyssal_engine_settings* settings);
  *  abyssal_engine_list_gpus. Returns 0 / 1 (process exit code). */
 int abyssal_platform_glfw_print_gpus(FILE* out);
 
+/** What the calling executable brings to abyssal_platform_glfw_main. */
+typedef struct abyssal_platform_glfw_app
+{
+	const char* title;                 /**< Window title; NULL = "Abyssal Engine demo". */
+	const char* vertex_shader_path;    /**< Compiled vertex SPIR-V, relative to <game>/ (parent of bin/). */
+	const char* fragment_shader_path;  /**< Compiled fragment SPIR-V, relative to <game>/. */
+} abyssal_platform_glfw_app;
+
 /** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,
- *  --list-gpus, chdir <game>/, settings, window, loop, teardown.
- *  Exit codes 0 / 1 / 2 (contract §4). Platform options on top of the
- *  contract: --max-frames N, --windowed, --resizable, --surface-cycle N,
- *  --resize-test, --stats. */
-int abyssal_platform_glfw_main(int argc, char** argv);
+ *  --list-gpus, chdir <game>/, settings, shaders of app, window, loop,
+ *  teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when a shader file
+ *  is missing). Platform options on top of the contract: --max-frames N,
+ *  --windowed, --resizable, --surface-cycle N, --resize-test, --stats.
+ *  app == NULL or a NULL shader path: exit 1. */
+int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glfw_app* app);
 
 #ifdef __cplusplus
 }

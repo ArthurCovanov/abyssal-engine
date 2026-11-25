@@ -94,10 +94,22 @@ Libs: -L\$${libdir} -l$(LIB_TARGET)\n" > $@
 
 lib: $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
 
-# Copy engine shaders so bin/main finds res/shaders after chdir to platform/glfw
-resources:
-	mkdir -p res/shaders
-	cp -f $(ENGINE_DIR)/res/shaders/*.spv res/shaders/ 2>/dev/null || true
+# Demo shaders: the demo (not the engine) owns its shader code.
+# demo/shaders/<name> -> res/shaders/<name>.spv (generated, gitignored), read by
+# bin/main after its chdir to platform/glfw and passed to the engine as blobs.
+DEMO_SHADERS_SRC = demo/shaders
+DEMO_SHADERS_DIR = res/shaders
+DEMO_SHADERS     = triangle.vert base.frag
+DEMO_SPV         = $(addprefix $(DEMO_SHADERS_DIR)/,$(addsuffix .spv,$(DEMO_SHADERS)))
+GLSLANG         ?= glslangValidator
+
+$(DEMO_SHADERS_DIR)/%.spv: $(DEMO_SHADERS_SRC)/%
+	mkdir -p $(DEMO_SHADERS_DIR)
+	$(GLSLANG) -V $< -o $@
+
+shaders: $(DEMO_SPV)
+
+resources: shaders
 	mkdir -p etc
 	if [ ! -f etc/config.ini ] && [ -f $(ENGINE_DIR)/etc/config.ini ]; then cp -f $(ENGINE_DIR)/etc/config.ini etc/config.ini; fi
 
@@ -128,4 +140,4 @@ uninstall:
 	rm -rf $(DESTDIR)$(PREFIX)/$(INCDIR)/abyssal_platform_glfw
 	rm -f $(DESTDIR)$(PREFIX)/$(PKGDIR)/$(PC_FILE)
 
-.PHONY: all build rebuild clean lib demo resources install uninstall unit_tests smoke
+.PHONY: all build rebuild clean lib demo resources shaders install uninstall unit_tests smoke

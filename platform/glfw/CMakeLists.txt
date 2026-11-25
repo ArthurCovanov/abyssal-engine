@@ -21,7 +21,8 @@ set(ABYSSAL_PLATFORM_GLFW_SOURCES
 	src/runtime/glfw_main.c
 	src/input/glfw_input.c
 	src/config/config.c
-	src/config/cli.c)
+	src/config/cli.c
+	src/resources/file_loader.c)
 
 add_library(abyssal_platform_glfw STATIC ${ABYSSAL_PLATFORM_GLFW_SOURCES})
 target_compile_options(abyssal_platform_glfw PRIVATE -Wall -fmessage-length=0
@@ -48,6 +49,26 @@ target_compile_options(abyssal_glfw_demo PRIVATE -Wall -fmessage-length=0
 target_link_libraries(abyssal_glfw_demo PRIVATE abyssal_platform_glfw)
 if(WIN32)
 	target_link_libraries(abyssal_glfw_demo PRIVATE gdi32)
+endif()
+
+# Demo shaders (the demo owns its shader code, not the engine):
+# demo/shaders/<name> -> <build>/platform/glfw/res/shaders/<name>.spv, next to bin/
+find_program(ABYSSAL_GLSLANG glslangValidator)
+if(ABYSSAL_GLSLANG)
+	set(_demo_spv_outputs)
+	foreach(shader triangle.vert base.frag)
+		set(_spv "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/${shader}.spv")
+		add_custom_command(OUTPUT "${_spv}"
+			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/res/shaders"
+			COMMAND "${ABYSSAL_GLSLANG}" -V "${CMAKE_CURRENT_SOURCE_DIR}/demo/shaders/${shader}" -o "${_spv}"
+			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/demo/shaders/${shader}"
+			VERBATIM)
+		list(APPEND _demo_spv_outputs "${_spv}")
+	endforeach()
+	add_custom_target(abyssal_glfw_demo_shaders ALL DEPENDS ${_demo_spv_outputs})
+	add_dependencies(abyssal_glfw_demo abyssal_glfw_demo_shaders)
+else()
+	message(STATUS "glslangValidator not found: demo shaders not built (bin/main will exit 1)")
 endif()
 
 # Tests (sources land in parallel; configure succeeds if absent)

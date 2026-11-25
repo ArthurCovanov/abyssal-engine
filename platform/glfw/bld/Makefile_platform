@@ -7,7 +7,8 @@ PLATFORM_OBJS = \
 	$(PLATFORM_ODIR)/glfw_main.o \
 	$(PLATFORM_ODIR)/glfw_input.o \
 	$(PLATFORM_ODIR)/config.o \
-	$(PLATFORM_ODIR)/cli.o
+	$(PLATFORM_ODIR)/cli.o \
+	$(PLATFORM_ODIR)/file_loader.o
 
 $(PLATFORM_ODIR)/platform_glfw.o: $(SDIR)/api/platform_glfw.c
 	mkdir -p $(PLATFORM_ODIR)
@@ -34,6 +35,10 @@ $(PLATFORM_ODIR)/config.o: $(SDIR)/config/config.c
 	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
 
 $(PLATFORM_ODIR)/cli.o: $(SDIR)/config/cli.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/file_loader.o: $(SDIR)/resources/file_loader.c
 	mkdir -p $(PLATFORM_ODIR)
 	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
 

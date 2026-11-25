@@ -327,7 +327,7 @@ static char** strip_config_argv(int argc, char** argv, int* out_argc)
 	return filtered;
 }
 
-int abyssal_platform_glfw_main(int argc, char** argv)
+int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glfw_app* app)
 {
 	platform_cli plat;
 	char** filtered = NULL;
@@ -446,10 +446,25 @@ int abyssal_platform_glfw_main(int argc, char** argv)
 
 	abyssal_engine_config_init(&ecfg);
 	ecfg.settings = settings;
-	ecfg.resources_dir = "res";
+
+	// Shader code belongs to the executable; paths are relative to <game>/ (cwd now)
+	// Le code des shaders appartient à l'exécutable ; chemins relatifs à <game>/ (cwd)
+	if(NULL == app || NULL == app->vertex_shader_path || NULL == app->fragment_shader_path)
+	{
+		fprintf(stderr, "Error, no shader files given to the platform runtime.\n");
+		abyssal_platform_glfw_free_settings(&settings);
+		return EXIT_FAILURE;
+	}
+	status = abyssal_platform_glfw_load_shaders(app->vertex_shader_path, app->fragment_shader_path, &ecfg.shaders);
+	if(RETURN_SUCCESS != status)
+	{
+		fprintf(stderr, "Error loading shaders: %s\n", abyssal_engine_status_string(status));
+		abyssal_platform_glfw_free_settings(&settings);
+		return EXIT_FAILURE;
+	}
 
 	abyssal_platform_glfw_config_init(&pcfg);
-	pcfg.title = "Abyssal Engine demo";
+	pcfg.title = (NULL != app->title) ? app->title : "Abyssal Engine demo";
 	pcfg.fullscreen = plat.windowed ? 0 : 1;
 	pcfg.resizable = plat.resizable;
 
@@ -457,6 +472,7 @@ int abyssal_platform_glfw_main(int argc, char** argv)
 	if(RETURN_SUCCESS != status)
 	{
 		fprintf(stderr, "Platform init failed: %s\n", abyssal_engine_status_string(status));
+		abyssal_platform_glfw_free_shaders(&ecfg.shaders);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
 	}
@@ -465,7 +481,8 @@ int abyssal_platform_glfw_main(int argc, char** argv)
 	req = abyssal_engine_query_memory(&ecfg);
 	if(0u == req.size)
 	{
-		fprintf(stderr, "Engine query_memory failed\n");
+		fprintf(stderr, "Engine query_memory failed (invalid config or shader blob)\n");
+		abyssal_platform_glfw_free_shaders(&ecfg.shaders);
 		abyssal_platform_glfw_shutdown(platform);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
@@ -476,12 +493,15 @@ int abyssal_platform_glfw_main(int argc, char** argv)
 	if(NULL == memory.base)
 	{
 		fprintf(stderr, "Out of memory for engine block\n");
+		abyssal_platform_glfw_free_shaders(&ecfg.shaders);
 		abyssal_platform_glfw_shutdown(platform);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
 	}
 
 	status = abyssal_engine_create(&host, &ecfg, &memory, &engine);
+	// The engine copied the SPIR-V into its block / le moteur a copié le SPIR-V
+	abyssal_platform_glfw_free_shaders(&ecfg.shaders);
 	if(RETURN_SUCCESS != status)
 	{
 		fprintf(stderr, "Engine create failed: %s\n", abyssal_engine_status_string(status));
