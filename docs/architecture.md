@@ -66,7 +66,7 @@ abyssal_engine_host (api/engine.h)
 ```
 
 There is no `host.read_file`: the engine never opens files. The host loads SPIR-V
-(PC: `abyssal_platform_glfw_load_shaders`; Android later: `AAssetManager`) and
+(PC: `abyssal_platform_glfw_load_shaders`; Android uses `AAssetManager`) and
 passes `abyssal_engine_config.shaders` blobs; create **copies** the words into the
 engine memory block so the host may free its buffers immediately after create.
 
@@ -365,10 +365,28 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 
 ## 10. Not in this tree, known limits
 
-- Android (`platform/android`): not present in this repository; the same engine API is meant to
-  sit on an NDK bridge. The Android platform will read the same SPIR-V from APK assets with
-  `AAssetManager` and pass the same `abyssal_engine_shaders` blobs — no engine change needed.
-  That replaces any earlier plan of an engine-side `host.read_file` (removed in API v3).
+- Android (`platform/android`): the runtime exists in the nested repo `platform/android`, driving
+  the same engine.h API. The Android platform reads SPIR-V from APK assets with `AAssetManager`
+  and passes the same `abyssal_engine_shaders` blobs — no engine change needed. See the
+  Android platform subsection for the surface lifecycle and Vulkan/EGL details.
+
+- Android platform
+
+**Vulkan, not EGL**: the engine backend is Vulkan and presents itself with `vkQueuePresentKHR`
+inside `abyssal_engine_frame`. There is no EGL context; the host gives
+`vk_instance_extensions = {VK_KHR_surface, VK_KHR_android_surface}` and
+`vk_create_surface = vkCreateAndroidSurfaceKHR` on the `ANativeWindow`. An EGL context would
+not be connected to anything.
+
+**Surface lifecycle mapping**:
+
+| Android command | Engine event |
+|---|---|
+| `APP_CMD_INIT_WINDOW` | `ABYSSAL_EV_SURFACE_CREATED` (pixel size from `ANativeWindow_getWidth/Height`) |
+| `APP_CMD_TERM_WINDOW` | `ABYSSAL_EV_SURFACE_DESTROYED` (delivered immediately via `abyssal_engine_frame` so the engine releases VkSurfaceKHR/swapchain while the ANativeWindow still exists) |
+| `APP_CMD_WINDOW_RESIZED` / `CONTENT_RECT_CHANGED` / `CONFIG_CHANGED` | `ABYSSAL_EV_SURFACE_RESIZED` (if size differs from last sent) |
+| Back key | `ABYSSAL_EV_QUIT` -> `stats.quit_requested` -> `GameActivity_finish` |
+
 - Launcher: independent repository. It talks to the engine only through `docs/engine-contract.md`.
 - Shader interface is a **v0 limitation**, not a material system: one triangle, `gl_VertexIndex`,
   push constants `{float angle; float aspect;}` (vertex stage), one colour attachment, dynamic
