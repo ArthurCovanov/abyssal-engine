@@ -370,16 +370,48 @@ static void on_iconify(GLFWwindow* window, int iconified)
 static void on_close(GLFWwindow* window)
 {
 	glfw_input_state* state = (glfw_input_state*)glfwGetWindowUserPointer(window);
-	abyssal_engine_event ev;
 
 	if (NULL == state)
 	{
 		return;
 	}
-	init_event(&ev, ABYSSAL_EV_QUIT, 0);
-	emit(state, &ev);
-	/* The platform loop decides when to stop. */
+	glfw_input_request_quit(state);
+	/* The QUIT lives in state->quit_pending, not in the ring: it cannot be lost
+	 * to a full ring, so GLFW's close flag is cleared as before. */
 	glfwSetWindowShouldClose(window, GLFW_FALSE);
+}
+
+void glfw_input_request_quit(glfw_input_state* state)
+{
+	if (NULL != state)
+	{
+		state->quit_pending = 1;
+	}
+}
+
+uint32_t glfw_input_drain(glfw_input_state* state, abyssal_engine_event* out, uint32_t capacity)
+{
+	uint32_t n;
+	abyssal_engine_event quit;
+
+	if (NULL == state || NULL == state->ring || NULL == out || 0u == capacity)
+	{
+		return 0;
+	}
+	if (!state->quit_pending)
+	{
+		return glfw_event_ring_drain(state->ring, out, capacity);
+	}
+	/* Reserve the last slot for QUIT. It is placed after the events moved in
+	 * this batch; the platform loop stops at QUIT, so events still queued
+	 * behind it are not needed. */
+	n = glfw_event_ring_drain(state->ring, out, capacity - 1u);
+	init_event(&quit, ABYSSAL_EV_QUIT, 0);
+	quit.timestamp_ns = abyssal_platform_glfw_now_ns();
+	out[n] = quit;
+	n++;
+	state->quit_pending = 0;
+	return n;
 }
 
 void glfw_input_attach(glfw_input_state* state, GLFWwindow* window, glfw_event_ring* ring)

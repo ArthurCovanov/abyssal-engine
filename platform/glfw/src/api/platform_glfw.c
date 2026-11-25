@@ -175,7 +175,7 @@ void abyssal_platform_glfw_poll_events(abyssal_platform_glfw* platform,
 		fflush(stderr);
 		platform->overflow_warned = 1;
 	}
-	*event_count = glfw_event_ring_drain(&platform->ring, events, capacity);
+	*event_count = glfw_input_drain(&platform->input, events, capacity);
 }
 
 int abyssal_platform_glfw_push_event(abyssal_platform_glfw* platform, const abyssal_engine_event* event)
