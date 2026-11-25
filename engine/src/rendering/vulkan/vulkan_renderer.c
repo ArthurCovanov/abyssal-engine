@@ -200,24 +200,7 @@ static void freeStringArray(StringArray* stringArray)
 	stringArray->count = 0;
 }
 
-/**
- * @brief	Print each entry of a StringArray to stdout.
- *
- * @par Français
- *		Affiche chaque entrée d'un StringArray sur stdout.
- *
- * @param[in]	stringArray	Array to print.
- */
-static void printStringArray(StringArray* stringArray)
-{
-	if(NULL == stringArray)
-		return;
-	int i=0;
-	for(i=0; i < stringArray->count; i++)
-	{
-		printf("%i : %s\n", i, stringArray->strings[i]);
-	}
-}
+
 
 /**
  * @brief	Fill a StringArray from a getRequired*-style callback then free it.
@@ -239,7 +222,7 @@ static void initStringArray(StringArray* stringArray, char** (*callback)())
 		stringArray->strings=NULL;
 		return;
 	}
-	//printStringArray(deviceExtensions);
+
 	int i=0;
 	for(i=0; NULL != requiredDeviceExtensions[i]; i++)
 	{
@@ -248,32 +231,7 @@ static void initStringArray(StringArray* stringArray, char** (*callback)())
 	freeRequiredStringArray(requiredDeviceExtensions);
 }
 
-/**
- * @brief	Deep-copy StringArray entries into a new char** (not NULL-terminated).
- *
- * @par Français
- *		Copie profonde des entrées StringArray dans un nouveau char** (non NULL-terminé).
- *
- * @param[in]	stringArray	Source array.
- *
- * @return	Owned char** of count entries, or NULL if source empty.
- */
-static char** duplicateStringsFromStringArray(const StringArray* stringArray)
-{
-	if(NULL == stringArray || NULL==stringArray->strings)
-		return NULL;
 
-	char** result = (char**)malloc((stringArray->count)*sizeof(char*));
-	int i = 0;
-	for(i = 0; i < stringArray->count; i++)
-	{
-		size_t stringSize = strlen(stringArray->strings[i]);
-		result[i] = (char*) malloc((stringSize+1)*sizeof(char));
-		strcpy(result[i], stringArray->strings[i]);
-		result[i][stringSize] = '\0';
-	}
-	return result;
-}
 
 /**
  * @brief	Point instance create-info at createInfoExtensions strings.
@@ -289,9 +247,7 @@ static void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCre
 	if(NULL == vulkanDatas || NULL == vulkanDatas->createInfoExtensions.strings || 0 == vulkanDatas->createInfoExtensions.count)
 		return;
 
-	//char** extensions = duplicateStringsFromStringArray(&(vulkanDatas->createInfoExtensions));
-	//instanceCreateInfo->enabledExtensionCount = vulkanDatas->createInfoExtensions.count;
-	//instanceCreateInfo->ppEnabledExtensionNames = extensions;
+
 
 	instanceCreateInfo->enabledExtensionCount = vulkanDatas->createInfoExtensions.count;
 	instanceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->createInfoExtensions.strings;
@@ -991,23 +947,7 @@ static void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCr
 	deviceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->deviceExtensions.strings;
 }
 
-/**
- * @brief	Attach validationLayers list to the device create-info.
- *
- * @par Français
- *		Attache la liste validationLayers au create-info du device.
- *
- * @param[in,out]	deviceCreateInfo	Create info to update.
- * @param[in]	vulkanDatas	Source layer list.
- */
-static void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
-{
-	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
-		return;
 
-	deviceCreateInfo->enabledLayerCount = vulkanDatas->validationLayers.count;
-	deviceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
-}
 
 /**
  * @brief	Append newValue to a unique uint32_t set (malloc/realloc).
