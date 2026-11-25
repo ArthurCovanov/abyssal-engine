@@ -93,10 +93,12 @@ platform/android/src/
 ├── assets/           texture_asset
 └── util/             android_out (log stream), utility
 launcher/src/
-├── abyssal_launcher/ public API: abyssal_launcher_api.{c,h} (installed header)
+├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
 ├── core/             engine_spawn, gpu_list, ini_file, launcher_state, paths, theme
-├── ui/               GTK windows + abyssal_launcher.h umbrella header
-├── resources/  locales/   GResource XML/UI/CSS, .po translations
+├── ui/               app (GtkApplication), main_window, configuration_window,
+│                     about_window, center_window + launcher_ui.h umbrella header
+├── resources/        launcher.gresource.xml, *.ui, default.css
+├── locales/          <lang>.po launcher translations (domain abyssal_launcher)
 └── main.c            launcher executable entry point
 ```
 
