@@ -4,8 +4,8 @@
  *
  * @details Implements host.vk_create_surface and the WSI extension query used
  *          by abyssal_platform_glfw_fill_host. user is the opaque platform;
- *          the platform struct keeps GLFWwindow* as its first member so this
- *          file can read it without including the full private layout.
+ *          the GLFWwindow* is obtained through the accessor
+ *          abyssal_platform_glfw_window_of(user) (no layout assumption).
  *
  * @par Français
  *          Pont surface Vulkan GLFW : extensions WSI et glfwCreateWindowSurface.
