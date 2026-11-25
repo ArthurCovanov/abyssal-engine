@@ -2,21 +2,18 @@
  * @file    config.h
  * @brief   API for loading the engine settings (defaults, config file, CLI).
  *
- * @details Exposes the helpers used by AbyssalEngine.start to populate the
- *          shared config_t inside AbyssalDatas with the precedence
- *          built-in defaults < config file (etc/config.ini) < command line.
- *          The config_t type itself lives in core/engine_core.h; the keys are
- *          documented in docs/engine-contract.md. The engine never writes
- *          the config file.
+ * @details PC runtime (platform/glfw) helpers that fill the engine settings
+ *          (config_t = abyssal_engine_settings of engine.h) with the
+ *          precedence built-in defaults < config file (etc/config.ini) <
+ *          command line. The keys are documented in docs/engine-contract.md.
+ *          Nothing here writes the config file.
  *
  * @par Français
- *          API de chargement des réglages du moteur (défauts, fichier,
- *          ligne de commande). Utilisée par AbyssalEngine.start pour remplir
- *          config_t dans AbyssalDatas avec la priorité
- *          défauts < fichier (etc/config.ini) < ligne de commande.
- *          Le type config_t est déclaré dans core/engine_core.h ; les clés
- *          sont décrites dans docs/engine-contract.md. Le moteur n'écrit
- *          jamais le fichier de configuration.
+ *          Aides du runtime PC qui remplissent les réglages du moteur
+ *          (config_t = abyssal_engine_settings) avec la priorité
+ *          défauts < fichier (etc/config.ini) < ligne de commande. Les clés
+ *          sont décrites dans docs/engine-contract.md. Rien ici n'écrit le
+ *          fichier de configuration.
  *
  * @note    Abyssal Engine
  */
@@ -24,8 +21,12 @@
 #ifndef _INC_CONFIG_H_
 #define _INC_CONFIG_H_
 
-#include "core/engine_core.h"
+#include "engine.h"
 #include "config/cli.h"
+
+/** The settings parsed here are the engine settings (same 9 fields as the
+ *  historical config_t). / Les réglages analysés ici sont ceux du moteur. */
+typedef abyssal_engine_settings config_t;
 
 /** Default config file, relative to the game directory. / Fichier par défaut, relatif au répertoire du jeu. */
 #define CONFIG_DEFAULT_PATH "etc/config.ini"
