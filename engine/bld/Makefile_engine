@@ -1,4 +1,3 @@
-ENGINE_SDIR	= src/abyssal_engine
 ENGINE_ODIR	= obj/abyssal_engine
 
 MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
@@ -7,39 +6,39 @@ ENGINES_OBJS  = $(ENGINE_ODIR)/abyssal_audio_engine.o $(ENGINE_ODIR)/abyssal_gra
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/abyssal_engine.o
 ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
 
-$(ENGINE_ODIR)/return_codes.o: $(ENGINE_SDIR)/return_codes.c
+$(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/abyssal_engine.o: $(ENGINE_SDIR)/abyssal_engine.c
+$(ENGINE_ODIR)/abyssal_engine.o: $(SDIR)/core/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/resources_manager.o: $(ENGINE_SDIR)/resources_manager.c
+$(ENGINE_ODIR)/resources_manager.o: $(SDIR)/resources/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/threads_manager.o: $(ENGINE_SDIR)/threads_manager.c
+$(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/window_layer.o: $(ENGINE_SDIR)/window_layer.c
+$(ENGINE_ODIR)/window_layer.o: $(SDIR)/window/window_layer.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/abyssal_audio_engine.o: $(ENGINE_SDIR)/abyssal_audio_engine.c
+$(ENGINE_ODIR)/abyssal_audio_engine.o: $(SDIR)/audio/abyssal_audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/abyssal_graphic_engine.o: $(ENGINE_SDIR)/abyssal_graphic_engine.c
+$(ENGINE_ODIR)/abyssal_graphic_engine.o: $(SDIR)/rendering/abyssal_graphic_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/gpu_selection.o: $(ENGINE_SDIR)/graphic_engine/gpu_selection.c
+$(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ENGINE_ODIR)/brutal_engine.o: $(ENGINE_SDIR)/graphic_engine/brutal_engine.c
+$(ENGINE_ODIR)/brutal_engine.o: $(SDIR)/rendering/brutal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 

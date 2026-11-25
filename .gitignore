@@ -22,11 +22,11 @@ src/brutal_launcher/resources/*.c
 # Builds
 bin/
 # Library outputs (libabyssal_engine.{a,dll,dll.a}, generated .pc)
-lib/libabyssal_engine.dll
-lib/pkgconfig/
+engine/lib/libabyssal_engine.dll
+engine/lib/pkgconfig/
 
 # Unit test scratch files
-tst/out/
+engine/tst/out/
 
 # Assets
 assets/audio/music/*
