@@ -228,6 +228,76 @@ static void test_mods(void)
 	printf("  ok mods\n");
 }
 
+static void test_quit_sticky(void)
+{
+	abyssal_engine_event storage[4];
+	abyssal_engine_event out[8];
+	glfw_event_ring ring;
+	glfw_input_state st;
+	uint32_t i, n;
+
+	glfw_event_ring_init(&ring, storage, 4);
+	memset(&st, 0, sizeof(st));
+	st.ring = &ring;
+
+	/* Ring full, then one more event refused: the close must not depend on space. */
+	for (i = 1; i <= 4; i++)
+	{
+		abyssal_engine_event ev = make_event(i);
+		CHECK(0 == glfw_event_ring_push(&ring, &ev), "fill ring to capacity");
+	}
+	{
+		abyssal_engine_event ev = make_event(5);
+		CHECK(-1 == glfw_event_ring_push(&ring, &ev), "ring full: extra event refused");
+	}
+	CHECK(1 == ring.dropped, "dropped == 1 before close");
+
+	glfw_input_request_quit(&st);
+	CHECK(1 == st.quit_pending, "close sets sticky quit_pending");
+	CHECK(4 == ring.count && 1 == ring.dropped, "close leaves full ring and dropped untouched");
+
+	/* Small batch: 3 ring events + reserved last slot for QUIT. */
+	n = glfw_input_drain(&st, out, 4);
+	CHECK(4 == n, "drain 4 with pending quit: 3 events + QUIT");
+	CHECK(1 == out[0].data.key.key && 2 == out[1].data.key.key && 3 == out[2].data.key.key, "events before QUIT in order");
+	CHECK(ABYSSAL_EV_QUIT == out[3].type, "QUIT delivered in the reserved last slot");
+	CHECK(0 == st.quit_pending, "quit_pending cleared once delivered");
+	CHECK(1 == ring.count && 1 == ring.dropped, "one event left queued, dropped unchanged");
+
+	/* Next drain: leftover event only, QUIT not duplicated. */
+	n = glfw_input_drain(&st, out, 4);
+	CHECK(1 == n && ABYSSAL_EV_KEY_DOWN == out[0].type && 4 == out[0].data.key.key, "leftover delivered, no duplicate QUIT");
+	n = glfw_input_drain(&st, out, 4);
+	CHECK(0 == n, "empty drain after quit delivered");
+	printf("  ok sticky quit with full ring\n");
+
+	/* Capacity 1 with a pending quit: QUIT alone, ring events kept. */
+	{
+		abyssal_engine_event ev = make_event(7);
+		glfw_event_ring_push(&ring, &ev);
+		ev = make_event(8);
+		glfw_event_ring_push(&ring, &ev);
+	}
+	glfw_input_request_quit(&st);
+	n = glfw_input_drain(&st, out, 1);
+	CHECK(1 == n && ABYSSAL_EV_QUIT == out[0].type, "capacity 1: only QUIT delivered");
+	CHECK(2 == ring.count, "capacity 1: ring events kept queued");
+	n = glfw_input_drain(&st, out, 8);
+	CHECK(2 == n && 7 == out[0].data.key.key && 8 == out[1].data.key.key, "queued events delivered after QUIT");
+
+	/* Quit on an empty ring, then a second close delivers QUIT again exactly once. */
+	glfw_input_request_quit(&st);
+	n = glfw_input_drain(&st, out, 8);
+	CHECK(1 == n && ABYSSAL_EV_QUIT == out[0].type, "quit alone on empty ring");
+	n = glfw_input_drain(&st, out, 8);
+	CHECK(0 == n, "no QUIT duplicate on the next drain");
+
+	/* Without a request, drain never invents a QUIT. */
+	CHECK(0 == glfw_input_drain(&st, out, 0), "drain capacity 0 moves nothing");
+	CHECK(0 == glfw_input_drain(NULL, out, 8), "drain NULL state returns 0");
+	printf("  ok sticky quit edge cases\n");
+}
+
 static void test_layout(void)
 {
 	CHECK(32 == sizeof(abyssal_engine_event), "abyssal_engine_event is 32 bytes");
@@ -243,6 +313,7 @@ int main(void)
 	test_key_table();
 	test_key_codes_distinct();
 	test_mods();
+	test_quit_sticky();
 
 	if (0 != failures)
 	{

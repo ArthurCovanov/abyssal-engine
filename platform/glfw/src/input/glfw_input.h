@@ -55,6 +55,7 @@ typedef struct glfw_input_state
 	glfw_event_ring* ring;        /**< Destination of every event. */
 	uint32_t width_px, height_px; /**< Last framebuffer size sent. */
 	int iconified;
+	int quit_pending;             /**< Sticky: set by a window close, cleared once QUIT is drained. */
 	struct
 	{
 		int connected;
@@ -65,6 +66,15 @@ typedef struct glfw_input_state
 
 /** Zero state, set ring, install every callback on window (user pointer = state). */
 void glfw_input_attach(glfw_input_state* state, GLFWwindow* window, glfw_event_ring* ring);
+
+/** Mark a quit as pending (window close). Never depends on ring space. */
+void glfw_input_request_quit(glfw_input_state* state);
+
+/** Drain up to capacity events into out, oldest first. While a quit is pending,
+ *  one ABYSSAL_EV_QUIT is always delivered: it reserves the last output slot, so
+ *  a full ring or a full batch cannot cut it off. It is delivered once, then the
+ *  flag is cleared. Returns the number of events written. */
+uint32_t glfw_input_drain(glfw_input_state* state, abyssal_engine_event* out, uint32_t capacity);
 
 /** Diff the gamepads (GLFW_JOYSTICK_1..ABYSSAL_PAD_SLOTS) against the last
  *  state and push CONNECTED, DISCONNECTED, BUTTON_DOWN/UP and AXIS events (axis change
