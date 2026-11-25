@@ -1103,7 +1103,9 @@ VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
 
 	initVkDeviceCreateInfoQueueCreateInfos(&deviceCreateInfo, vulkanDatas);
 	initVkDeviceCreateInfoEnabledExtensions(&deviceCreateInfo, vulkanDatas);
-	initVkDeviceCreateInfoEnabledLayers(&deviceCreateInfo, vulkanDatas);
+	// Device layers are legacy (VUID-VkDeviceCreateInfo-enabledLayerCount-12384):
+	// validation is enabled on the instance only.
+	// Couches de périphérique obsolètes : validation sur l'instance uniquement.
 
 	return deviceCreateInfo;
 }

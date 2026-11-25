@@ -26,7 +26,7 @@
 #include "window/glfw_window.h"
 #include "window/glfw_surface.h"
 
-/** Opaque platform state. GLFWwindow* must stay first (glfw_surface_create). */
+/** Opaque platform state. */
 struct abyssal_platform_glfw
 {
 	GLFWwindow* window;                      /**< Main window. */
@@ -37,6 +37,11 @@ struct abyssal_platform_glfw
 	int overflow_warned;                     /**< One-shot ring overflow message. */
 	uint32_t drops_at_last_poll;             /**< ring.dropped snapshot for summary. */
 };
+
+GLFWwindow* abyssal_platform_glfw_window_of(void* user)
+{
+	return (NULL != user) ? ((abyssal_platform_glfw*)user)->window : NULL;
+}
 
 void abyssal_platform_glfw_config_init(abyssal_platform_glfw_config* config)
 {

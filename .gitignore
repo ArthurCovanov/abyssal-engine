@@ -49,3 +49,4 @@ platform/glfw/bin/
 platform/glfw/lib/
 platform/glfw/res/shaders/
 platform/glfw/tst/out/
+platform/glfw/etc/

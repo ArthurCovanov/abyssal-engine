@@ -29,13 +29,8 @@ target_compile_options(abyssal_platform_glfw PRIVATE -Wall -fmessage-length=0
 target_include_directories(abyssal_platform_glfw
 	PUBLIC
 		"${CMAKE_CURRENT_SOURCE_DIR}/src"
-		"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
-	PRIVATE
-		"${CMAKE_SOURCE_DIR}/engine/src"
-		"${CMAKE_SOURCE_DIR}/engine/src/api")
-# When built standalone from engine tree via parent, engine includes already PUBLIC.
-target_include_directories(abyssal_platform_glfw PRIVATE
-	"$<TARGET_PROPERTY:abyssal_engine,INTERFACE_INCLUDE_DIRECTORIES>")
+		"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+# engine/src and engine/src/api come from abyssal_engine (PUBLIC include dirs)
 target_link_libraries(abyssal_platform_glfw
 	PUBLIC abyssal_engine PkgConfig::ABYSSAL_GLFW abyssal::inih)
 if(WIN32)

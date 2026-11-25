@@ -32,7 +32,6 @@ const char* const* glfw_surface_instance_extensions(uint32_t* count)
 
 abyssal_engine_status glfw_surface_create(void* user, void* vk_instance, uint64_t* vk_surface)
 {
-	/* platform struct begins with GLFWwindow* window (platform_glfw.c). */
 	GLFWwindow* window = NULL;
 	VkSurfaceKHR surface = VK_NULL_HANDLE;
 	VkResult result;
@@ -40,7 +39,7 @@ abyssal_engine_status glfw_surface_create(void* user, void* vk_instance, uint64_
 	if(NULL == user || NULL == vk_instance || NULL == vk_surface)
 		return NULL_POINTER_EXCEPTION;
 
-	window = *(GLFWwindow* const*)user;
+	window = abyssal_platform_glfw_window_of(user);
 	if(NULL == window)
 		return NULL_POINTER_EXCEPTION;
 

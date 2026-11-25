@@ -19,6 +19,8 @@
 
 #include "engine.h"
 
+typedef struct GLFWwindow GLFWwindow;  /* same typedef as <GLFW/glfw3.h> */
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -41,12 +43,15 @@ const char* const* glfw_surface_instance_extensions(uint32_t* count);
  * @par Français
  *          Callback host.vk_create_surface : crée la VkSurfaceKHR de la fenêtre.
  *
- * @param[in]  user         abyssal_platform_glfw* (opaque; first field = GLFWwindow*).
+ * @param[in]  user         abyssal_platform_glfw* (opaque, see abyssal_platform_glfw_window_of).
  * @param[in]  vk_instance  VkInstance as void*.
  * @param[out] vk_surface   Receives VkSurfaceKHR as uint64_t.
  * @return  RETURN_SUCCESS, or WINDOW_LAYER_SURFACE_CREATION_EXCEPTION.
  */
 abyssal_engine_status glfw_surface_create(void* user, void* vk_instance, uint64_t* vk_surface);
+
+/** Window of the platform given as host user pointer (implemented in platform_glfw.c). */
+GLFWwindow* abyssal_platform_glfw_window_of(void* user);
 
 #ifdef __cplusplus
 }
