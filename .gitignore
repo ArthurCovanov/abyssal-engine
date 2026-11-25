@@ -39,3 +39,7 @@ assets/shaders/*
 
 # Object directories
 obj/
+
+# CMake build trees
+/build/
+build-*/
