@@ -5,7 +5,7 @@ Vulkan/GLFW/OpenAL game engine written in C. The engine is built as a library,
 executable, `bin/main.exe`, built on top of that library. The engine is
 self-sufficient: it runs without any launcher, from its config file and
 command-line arguments. The GTK launcher is a separate project
-(`apps/tools/abyssal-launcher`) that only talks to the engine through the
+(`launcher/`, its own git repository) that only talks to the engine through the
 contract in [docs/engine-contract.md](docs/engine-contract.md).
 
 > **Français** : moteur de jeu en C (Vulkan/GLFW/OpenAL), livré sous forme de
@@ -15,13 +15,30 @@ contract in [docs/engine-contract.md](docs/engine-contract.md).
 > défauts < fichier < ligne de commande). Le lanceur GTK est un projet séparé ;
 > le contrat entre les deux est [docs/engine-contract.md](docs/engine-contract.md).
 
+## Repository layout
+
+```
+engine/            core engine: include/, src/{core,rendering}/, tst/, res/, etc/, lib/, bld/,
+                   Makefile, build_win.sh, CMakeLists.txt  (build commands below run here)
+platform/glfw/     PC runtime: demo entry point src/main.c, GLFW window layer (still built
+                   into the engine library until the GLFW extraction of phase B)
+platform/android/  Android runtime (nested git repository, Gradle + NDK)
+launcher/          GTK4 launcher (nested git repository)
+docs/              engine-contract.md, CONVENTIONS.md
+enc/, src/e_libs/  vendored third-party code (unchanged)
+Makefile, CMakeLists.txt  top-level dispatchers
+```
+
+CMake (alongside the Makefiles): `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build`.
+See [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
+
 ## Library: `libabyssal_engine`
 
 Games link the engine as a library. The public API is a single header,
-`inc/abyssal_engine/abyssal_engine_api.h`, and uses an opaque handle: the
+`engine/include/abyssal_engine/abyssal_engine_api.h`, and uses an opaque handle: the
 engine internals stay private.
 
-Produced by `./build_win.sh lib` (also part of the default build):
+Produced by `./build_win.sh lib` in `engine/` (also part of the default build):
 
 ```
 lib/libabyssal_engine.a           static library
@@ -144,6 +161,8 @@ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucr
   mingw-w64-ucrt-x86_64-vulkan-validation-layers
 
 ## Build and test
+
+From `engine/`:
 
 ```
 ./build_win.sh              # default target: lib + bin/main.exe

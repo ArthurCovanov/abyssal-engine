@@ -1,0 +1,88 @@
+# Conventions — layout, naming, build
+
+Scope: the Abyssal workspace (`AbyssalEngine/`) and this repository. Phase A
+(layout only) applied these rules to the file and folder names and to the build
+files; code-level renaming is left for later phases.
+
+## 1. Workspace layout
+
+```
+AbyssalEngine/                    workspace root (NOT a git repo)
+├── apps/<NN>_<Name>/             games (one git repo each)
+├── abyssal-engine/               this repo
+│   ├── engine/                   core engine library (no platform code once phase B is done)
+│   │   ├── include/              headers (public: abyssal_engine/abyssal_engine_api.h)
+│   │   ├── src/<area>/           core/, rendering/ today; simulation/, memory/, events/ when they have code
+│   │   ├── tst/  res/  etc/  lib/  bld/
+│   │   ├── Makefile  build_win.sh  CMakeLists.txt
+│   ├── platform/
+│   │   ├── glfw/                 PC runtime: include/, src/, CMakeLists.txt
+│   │   └── android/              Android runtime: src/ (C/C++), java/ (Kotlin glue), CMakeLists.txt + Gradle project
+│   ├── launcher/                 GTK4 launcher, independent of the engine
+│   ├── docs/                     contract between modules (engine-contract.md), this file
+│   ├── enc/  src/e_libs/         vendored third-party code, left untouched for now
+│   ├── Makefile  CMakeLists.txt  top-level dispatchers
+├── libs/<name>/                  reusable internal C libraries (c_utils, vulkan_utils)
+├── third_party/                  external code that we build/install
+├── tools/                        game creation tools; tools/archive/ = obsolete files kept for reference
+├── Makefile  CMakeLists.txt      workspace-level entry points
+```
+
+Dependency rules: `engine` depends on no platform; `platform/*` depend on
+`engine`; `launcher` depends on neither and talks to the engine only through
+`docs/engine-contract.md` (config file + command line). Phase A exception:
+`platform/glfw/src/window_layer.c` is still compiled into `libabyssal_engine`
+(marked TRANSITIONAL in the build files); phase B removes it.
+
+## 2. Git repositories
+
+One repo per component (no monorepo). `launcher/` and `platform/android/` are
+**independent nested repositories** (their own `.git`, full history kept), listed
+in this repo's `.gitignore`. Run git commands inside the directory of the repo
+you change. Branches: `agent/<profile>/<topic>`; never work on `main`/`master`.
+
+## 3. Module directory names
+
+Every C module uses the same short names:
+
+| Dir        | Content |
+|------------|---------|
+| `include/` | headers, included as `"<module>/<file>.h"` relative to `include/` |
+| `src/`     | sources, one sub-folder per responsibility; `src/main.c` only for an executable entry point |
+| `tst/`     | tests (`NNN_test_<subject>.c`), scratch output in `tst/out/` (ignored) |
+| `bld/`     | Makefile fragments `Makefile_<section>` |
+| `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`) |
+| `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
+| `enc/`     | vendored headers |
+| `docs/`    | documentation |
+
+Exception: `libs/c_utils` and `libs/vulkan_utils` still use `inc/` (frozen in
+phase A); `include/` is the target name.
+
+## 4. File naming
+
+- `snake_case` for every C/C++ file and folder; prefix public headers with the
+  module (`abyssal_engine_*`, `abyssal_launcher_*`).
+- One responsibility per file; error codes stay in `return_codes.h` and the
+  `*_exceptions.h` X-macro tables.
+- Generated files never go into the source tree with CMake (build tree only).
+
+## 5. Build files
+
+Each module has **both** a `Makefile` (+ `bld/Makefile_*`, + `build_win.sh` for
+MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
+
+- Makefile: `MODE=debug|release`, dirs `SDIR IDIR ODIR TDIR LDIR`, targets
+  `all build rebuild clean install uninstall`, tests via `unit_tests` / `check`.
+- CMake: one independent target per artefact, prefixed with the module name
+  (`abyssal_engine`, `abyssal_glfw_demo`, `abyssal_launcher*`); default build
+  type Debug; tests registered with `add_test` (run `ctest`).
+- `abyssal_engine` never links GLFW; executables (hosts) do.
+- Locally installed libraries are found under `ABYSSAL_LOCAL_PREFIX`
+  (default `C:/msys64/usr/local`), the same prefix as `build_win.sh` / `make install`.
+
+```
+(cd engine   && ./build_win.sh && ./build_win.sh unit_tests && ./build_win.sh install)
+(cd launcher && ./build_win.sh && ./build_win.sh check && ./build_win.sh install)
+cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
+```
