@@ -64,9 +64,6 @@ typedef struct
 	int gpu_instance;               /**< Rank among GPUs sharing the id. / Rang parmi les GPU de même id. */
 	int gpu_calculation;            /**< Prefer GPU compute when set. / Préférer le calcul GPU. */
 	int available_gpu_calculation;  /**< Whether GPU compute is available. / Calcul GPU disponible. */
-
-	char* lang;           /**< Active language code. / Code langue active. */
-	char** langs;         /**< Available language codes (NULL-terminated). / Codes langues disponibles. */
 } config_t;
 
 /**

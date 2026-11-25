@@ -112,7 +112,7 @@ no game-specific asset: game assets belong to the games (`apps/*`), not to the e
 
 ```
 bin/main.exe [--config <path>] [--gpu-id=VVVV:DDDD] [--gpu-instance=N] [--gpu=<name>]
-             [--gpu-calculation=0|1] [--lang=<code>] [--debug[=0|1]] [--list-gpus] [--help]
+             [--gpu-calculation=0|1] [--debug[=0|1]] [--list-gpus] [--help]
 ```
 
 * Precedence: built-in defaults < config file (`etc/config.ini`) < command line.

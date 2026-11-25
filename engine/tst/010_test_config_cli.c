@@ -93,8 +93,6 @@ static void test_defaults_when_file_missing(void)
 	assert(0 == config.has_gpu_id);
 	assert(0 == config.gpu_instance);
 	assert(0 == config.gpu_calculation);
-	assert(0 == strcmp(config.lang, "en_US"));
-	assert(0 == strcmp(config.langs[0], "en_US") && NULL == config.langs[1]);
 	free_config(&config);
 	printf("  ok defaults when config file is missing\n");
 }
@@ -121,8 +119,6 @@ static void test_file_over_defaults(void)
 	assert(1 == config.has_gpu_id && 0x10de == config.gpu_vendor_id && 0x2db8 == config.gpu_device_id);
 	assert(1 == config.gpu_instance);
 	assert(1 == config.gpu_calculation);
-	assert(0 == strcmp(config.lang, "fr_FR"));
-	assert(0 == strcmp(config.langs[2], "fr_FR") && NULL == config.langs[3]);
 	free_config(&config);
 	printf("  ok config file over defaults, unknown keys/sections ignored\n");
 }
@@ -142,8 +138,6 @@ static void test_invalid_values_tolerated(void)
 	assert(1 == load_settings(&config, OUT_DIR "/invalid.ini", NULL));
 	assert(0 == config.has_gpu_id);
 	assert(0 == config.gpu_instance);
-	assert(0 == strcmp(config.langs[0], "en_US"));
-	assert(0 == strcmp(config.lang, "ru_RU"));
 	free_config(&config);
 	printf("  ok invalid values reported and ignored, other lines applied\n");
 }
@@ -157,7 +151,7 @@ static void test_invalid_values_tolerated(void)
 static void test_cli_over_file(void)
 {
 	cli_options_t options;
-	const char* args[] = { "main", "--gpu-id", "8086:7d67", "--lang=de_DE", "--debug=0", "--gpu-calculation=0", NULL };
+	const char* args[] = { "main", "--gpu-id", "8086:7d67", "--debug=0", "--gpu-calculation=0", NULL };
 	assert(0 == parse(&options, args));
 
 	config_t config;
@@ -167,7 +161,6 @@ static void test_cli_over_file(void)
 	assert(0 == strcmp(config.gpu, "NVIDIA X"));      /* not given on CLI: file value kept */
 	assert(0 == config.debug);
 	assert(0 == config.gpu_calculation);
-	assert(0 == strcmp(config.lang, "de_DE"));
 	free_config(&config);
 
 	const char* byName[] = { "main", "--gpu=Intel(R) Graphics", "--gpu-instance=0", "--debug", NULL };
@@ -179,9 +172,9 @@ static void test_cli_over_file(void)
 	assert(1 == config.debug);
 	free_config(&config);
 
-	assert(0 == parse(&options, (const char*[]){ "main", "--lang=sp_SP", NULL }));
+	assert(0 == parse(&options, (const char*[]){ "main", "--gpu-instance=2", NULL }));
 	assert(1 == load_settings(&config, OUT_DIR "/does_not_exist.ini", &options));
-	assert(0 == strcmp(config.lang, "sp_SP"));        /* CLI over defaults */
+	assert(2 == config.gpu_instance);                /* CLI over defaults */
 	free_config(&config);
 	printf("  ok command line over config file (and over defaults)\n");
 }

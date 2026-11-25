@@ -3,7 +3,7 @@
  * @brief   Command-line parsing for the engine executable.
  *
  * @details Parses the options of docs/engine-contract.md (--config,
- *          --gpu-id, --gpu-instance, --gpu, --gpu-calculation, --lang,
+ *          --gpu-id, --gpu-instance, --gpu, --gpu-calculation,
  *          --debug, --list-gpus, --help). Value options accept both
  *          "--opt=value" and "--opt value". Any unknown option, positional
  *          argument, missing or invalid value is an error.
@@ -147,7 +147,7 @@ int cli_parse(int argc, char** argv, cli_options_t* options, FILE* err)
 		}
 
 		int known = (0 == strcmp(name, "config") || 0 == strcmp(name, "gpu-id") || 0 == strcmp(name, "gpu-instance")
-				|| 0 == strcmp(name, "gpu") || 0 == strcmp(name, "gpu-calculation") || 0 == strcmp(name, "lang"));
+				|| 0 == strcmp(name, "gpu") || 0 == strcmp(name, "gpu-calculation"));
 		if(!known)
 		{
 			if(err) fprintf(err, "Error: unknown option '%s'.\n", argument);
@@ -179,10 +179,8 @@ int cli_parse(int argc, char** argv, cli_options_t* options, FILE* err)
 			valid = options->has_gpu_instance = parse_uint(value, &(options->gpu_instance));
 		else if(0 == strcmp(name, "gpu"))
 			options->gpu_name = value;
-		else if(0 == strcmp(name, "gpu-calculation"))
-			valid = options->has_gpu_calculation = parse_flag(value, &(options->gpu_calculation));
 		else
-			options->lang = value;
+			valid = options->has_gpu_calculation = parse_flag(value, &(options->gpu_calculation));
 
 		if(!valid)
 		{
@@ -213,7 +211,6 @@ void cli_print_usage(FILE* out, const char* program)
 		"  --gpu-instance=N         Rank among GPUs sharing the same ids (default 0)\n"
 		"  --gpu=<name>             GPU name (used when no gpu id is given)\n"
 		"  --gpu-calculation=0|1    Prefer GPU compute\n"
-		"  --lang=<code>            Language code (e.g. en_US)\n"
 		"  --debug[=0|1]            Debug mode (--debug alone means 1)\n"
 		"  --list-gpus              Print the GPUs (index, vendor, device, name; TAB separated) and exit\n"
 		"  --help                   Print this help and exit\n"

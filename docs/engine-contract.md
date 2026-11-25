@@ -65,14 +65,16 @@ INI syntax (inih): `[section]`, `key=value`, `;` or `#` comments.
 | `[graphics]` | `gpu_instance`                   | integer >= 0                     | `0`     | 0-based rank among the devices that share the same `gpu_id`. |
 | `[graphics]` | `gpu`                            | string (device name)             | `""`    | Human readable name. Used for selection only when `gpu_id` is absent (first device with that exact name). |
 | `[graphics]` | `gpu_calculation`                | `0` / `1`                        | `0`     | Prefer GPU compute. |
-| `[locales]`  | `lang`                           | locale code, e.g. `en_US`        | `en_US` | Active language. |
-| `[locales]`  | `langs`                          | comma separated codes            | `en_US` | Available languages. |
 
 `VVVV` and `DDDD` are the `vendorID` / `deviceID` of `VkPhysicalDeviceProperties`,
 written as hexadecimal (case-insensitive on input, 4 lower-case digits on output
 of `--list-gpus`; values above `0xFFFF` are written with as many digits as needed).
 
 An invalid `gpu_id` value is reported on stderr and ignored.
+
+The engine has no language concept: a `[locales]` section (`lang`, `langs`)
+belongs to the launcher and the game, which read it themselves (the launcher
+through its own INI reader). The engine ignores it like any unknown section.
 
 ## 4. Command line
 
@@ -89,7 +91,6 @@ Value options accept both `--opt=value` and `--opt value`.
 | `--gpu-instance=N`         | Overrides `[graphics] gpu_instance`. |
 | `--gpu=<name>`             | Overrides `[graphics] gpu`. |
 | `--gpu-calculation=0\|1`   | Overrides `[graphics] gpu_calculation`. |
-| `--lang=<code>`            | Overrides `[locales] lang`. |
 | `--debug[=0\|1]`           | Overrides `[app] debug` (`--debug` alone means `1`). |
 | `--list-gpus`              | Print the GPU list (section 5) and exit. No window is opened. |
 | `--help`                   | Print usage on stdout and exit 0. |

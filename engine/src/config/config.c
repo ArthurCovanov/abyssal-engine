@@ -3,7 +3,7 @@
  * @brief   Engine settings: defaults, INI loading and command-line overrides.
  *
  * @details Implements the inih callback that maps [app]/[fonts]/[graphics]
- *          and [locales] keys into config_t (unknown keys are ignored), the
+ *          keys into config_t (unknown keys, e.g. [locales], are ignored), the
  *          built-in defaults, the command-line overrides and the complete
  *          load sequence defaults < config file < command line described in
  *          docs/engine-contract.md. The engine never writes the config file.
@@ -52,62 +52,6 @@ static int replace_string(char** destination, const char* value)
 }
 
 /**
- * @brief   Free a NULL-terminated array of owned strings.
- *
- * @par Français
- *          Libère un tableau de chaînes détenues terminé par NULL.
- *
- * @param[in,out] strings  Array to free (may be NULL).
- */
-static void free_strings(char** strings)
-{
-	if(NULL == strings)
-		return;
-	for(size_t i = 0; NULL != strings[i]; i++)
-		free(strings[i]);
-	free(strings);
-}
-
-/**
- * @brief   Split a comma/space separated list into a NULL-terminated array.
- *
- * @par Français
- *          Découpe une liste séparée par virgules/espaces en tableau terminé
- *          par NULL.
- *
- * @param[in] value  List text, e.g. "de_DE, en_US".
- * @return  malloc'd array (caller frees), or NULL if empty / out of memory.
- */
-static char** split_langs(const char* value)
-{
-	char* copied_value = strdup(value);
-	if(NULL == copied_value)
-		return NULL;
-
-	char** langs = NULL;
-	size_t count = 0;
-	for(char* token = strtok(copied_value, ", "); NULL != token; token = strtok(NULL, ", "))
-	{
-		char** grown = (char**)realloc(langs, (count + 2) * sizeof(char*));
-		if(NULL == grown)
-			break;
-		langs = grown;
-		langs[count] = strdup(token);
-		if(NULL == langs[count])
-			break;
-		count++;
-		langs[count] = NULL;
-	}
-	free(copied_value);
-	if(0 == count)
-	{
-		free(langs);
-		return NULL;
-	}
-	return langs;
-}
-
-/**
  * @brief   inih callback: copy known keys into config_t, ignore the others.
  *
  * @par Français
@@ -118,8 +62,8 @@ static char** split_langs(const char* value)
  * @param[in]     section  Current INI section name.
  * @param[in]     name     Current key name.
  * @param[in]     value    Key value as text.
- * @return  1 if the line is accepted (known or unknown key), 0 on an empty
- *          langs list or allocation failure (inih reports the line).
+ * @return  1 if the line is accepted (known or unknown key), 0 on an
+ *          allocation failure (inih reports the line).
  */
 int handler(void* user, const char* section, const char* name, const char* value)
 {
@@ -158,16 +102,6 @@ int handler(void* user, const char* section, const char* name, const char* value
 	}
 	else if (MATCH("graphics", "gpu_calculation"))
 		config->gpu_calculation = atoi(value);
-	else if (MATCH("locales", "lang"))
-		ok = replace_string(&(config->lang), value);
-	else if (MATCH("locales", "langs"))
-	{
-		char** langs = split_langs(value);
-		if(NULL == langs)
-			return 0;  /* empty langs list, error / liste vide, erreur */
-		free_strings(config->langs);
-		config->langs = langs;
-	}
 	/* else: unknown section/name, ignored (tolerant parsing) / clé inconnue ignorée */
 	return ok;
 }
@@ -239,12 +173,10 @@ int reset_config(config_t* config)
 	config->launcher_main_window_font_path = strdup("");
 	config->launcher_main_window_font = strdup("");
 	config->gpu = strdup("");
-	config->lang = strdup("en_US");
-	config->langs = split_langs("en_US");
 
 	if(NULL == config->version || NULL == config->launcher_font_path || NULL == config->launcher_font
 		|| NULL == config->launcher_main_window_font_path || NULL == config->launcher_main_window_font
-		|| NULL == config->gpu || NULL == config->lang || NULL == config->langs)
+		|| NULL == config->gpu)
 	{
 		free_config(config);
 		return -1;
@@ -319,8 +251,6 @@ int apply_cli_options(const cli_options_t* options, config_t* config)
 		config->gpu_calculation = options->gpu_calculation;
 	if(options->has_debug)
 		config->debug = options->debug;
-	if(NULL != options->lang && !replace_string(&(config->lang), options->lang))
-		return -1;
 	return 1;
 }
 
@@ -364,8 +294,6 @@ void free_config(config_t* config)
 	free(config->launcher_main_window_font_path);
 	free(config->launcher_main_window_font);
 	free(config->gpu);
-	free(config->lang);
-	free_strings(config->langs);
 
 	config->version = NULL;
 	config->launcher_font_path = NULL;
@@ -373,6 +301,4 @@ void free_config(config_t* config)
 	config->launcher_main_window_font_path = NULL;
 	config->launcher_main_window_font = NULL;
 	config->gpu = NULL;
-	config->lang = NULL;
-	config->langs = NULL;
 }

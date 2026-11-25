@@ -57,7 +57,6 @@ typedef struct
 
 	int has_gpu_calculation;     /**< --gpu-calculation given. / --gpu-calculation présent. */
 	int gpu_calculation;         /**< Parsed 0/1 value. / Valeur 0/1 analysée. */
-	const char* lang;            /**< --lang value or NULL. / Valeur de --lang ou NULL. */
 	int has_debug;               /**< --debug given. / --debug présent. */
 	int debug;                   /**< Parsed 0/1 value. / Valeur 0/1 analysée. */
 } cli_options_t;
