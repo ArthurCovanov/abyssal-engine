@@ -1,0 +1,360 @@
+/**
+ * @file    engine.h
+ * @brief   DRAFT (phase B1, not built) — public contract of libabyssal_engine.
+ *
+ * @details Target location: engine/src/api/engine.h, installed as
+ *          <prefix>/include/abyssal_engine/engine.h (consumers:
+ *          #include <abyssal_engine/engine.h>). Replaces api/engine_api.h
+ *          (create/run/destroy); there is no second API.
+ *
+ *          The engine is a passive library: no window, no main loop, no
+ *          thread, no clock. The host (platform layer) calls
+ *          abyssal_engine_frame() once per displayed frame with a monotonic
+ *          time and a batch of normalized events. Rendering and presentation
+ *          happen inside that call.
+ *
+ *          Status vocabulary = AbyssalReturnCode (core/return_codes.h and the
+ *          *_exceptions.h X-macro tables, installed next to this header).
+ *
+ *          Threading: every function of an engine instance must be called
+ *          from the same thread (the one that delivers the surface events).
+ *          No function blocks, allocates in the normal frame path or locks.
+ *
+ * @note    Abyssal Engine
+ */
+
+#ifndef _INC_ABYSSAL_ENGINE_H_
+#define _INC_ABYSSAL_ENGINE_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/return_codes.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+/** Bumped on every incompatible change of this header. */
+#define ABYSSAL_ENGINE_API_VERSION 2
+
+/* ------------------------------------------------------------------ */
+/* Status                                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Engine status = the engine return code enum. RETURN_SUCCESS (0) is success;
+ * every other value is one of the X-macro exceptions (BASIC_, MANAGERS_,
+ * LAYERS_, AUDIO_, GRAPHICS_, ENGINE_EXCEPTIONS).
+ */
+typedef AbyssalReturnCode abyssal_engine_status;
+
+/** Static description of a status (abyssalReturnCodeToString). */
+const char* abyssal_engine_status_string(abyssal_engine_status status);
+
+/* ------------------------------------------------------------------ */
+/* Opaque types                                                        */
+/* ------------------------------------------------------------------ */
+
+typedef struct abyssal_engine abyssal_engine;
+
+/** Render data produced by one simulation step (opaque, POD, fixed size). */
+typedef struct abyssal_engine_render_extract abyssal_engine_render_extract;
+
+/* ------------------------------------------------------------------ */
+/* Configuration                                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Runtime settings (former config_t, same fields, docs/engine-contract.md §3).
+ * Filled by the host (PC: platform/glfw config + cli, defaults < INI < CLI).
+ * The engine copies the strings at create time and never frees them.
+ */
+typedef struct abyssal_engine_settings
+{
+	char* version;                 /**< [app] version, display only. */
+	int debug;                     /**< [app] debug: Vulkan validation + debug logs. */
+
+	char* gpu;                     /**< [graphics] gpu name, used when !has_gpu_id. */
+	int has_gpu_id;                /**< gpu_vendor_id/gpu_device_id are set. */
+	uint32_t gpu_vendor_id;        /**< [graphics] gpu_id vendor. */
+	uint32_t gpu_device_id;        /**< [graphics] gpu_id device. */
+	int gpu_instance;              /**< [graphics] gpu_instance. */
+	int gpu_calculation;           /**< [graphics] gpu_calculation (prefer GPU compute). */
+	int available_gpu_calculation; /**< Kept from config_t (not computed yet). */
+} abyssal_engine_settings;
+
+typedef struct abyssal_engine_config
+{
+	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
+	abyssal_engine_settings settings;  /**< Resolved settings. */
+	const char* resources_dir;         /**< Shaders read as <resources_dir>/shaders/<name>.spv; NULL = "res". */
+	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
+	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
+	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
+} abyssal_engine_config;
+
+/** Fill config with the defaults above (api_version set, strings NULL). */
+void abyssal_engine_config_init(abyssal_engine_config* config);
+
+/* ------------------------------------------------------------------ */
+/* Memory                                                              */
+/* ------------------------------------------------------------------ */
+
+/** One block holds every CPU-side byte of an engine instance. */
+typedef struct abyssal_engine_memory_req
+{
+	size_t size;       /**< Bytes needed; 0 when config is invalid. */
+	size_t alignment;  /**< Required alignment, never above alignof(max_align_t): malloc() is enough. */
+} abyssal_engine_memory_req;
+
+typedef struct abyssal_engine_memory
+{
+	void* base;        /**< Host-owned, aligned, alive until abyssal_engine_destroy. */
+	size_t size;       /**< >= abyssal_engine_memory_req.size. */
+} abyssal_engine_memory;
+
+/** Pure function: no allocation, no OS or Vulkan call. */
+abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
+
+/* ------------------------------------------------------------------ */
+/* Events (POD, timestamped, 32 bytes)                                 */
+/* ------------------------------------------------------------------ */
+
+typedef enum abyssal_engine_event_type
+{
+	ABYSSAL_EV_NONE = 0,
+
+	/* Surface lifecycle: frame level, never seen by the simulation */
+	ABYSSAL_EV_SURFACE_CREATED,      /**< Native window usable; vk_create_surface may be called. data.surface */
+	ABYSSAL_EV_SURFACE_DESTROYED,    /**< Native window about to go: GPU surface objects released in this call. */
+	ABYSSAL_EV_SURFACE_RESIZED,      /**< Drawable size changed (0x0 = minimized, nothing rendered). data.surface */
+
+	ABYSSAL_EV_QUIT,                 /**< Close request (window close, back button...). */
+
+	/* Input: queued, applied at the next simulation step */
+	ABYSSAL_EV_KEY_DOWN,             /**< data.key */
+	ABYSSAL_EV_KEY_UP,               /**< data.key */
+	ABYSSAL_EV_MOUSE_MOVE,           /**< data.mouse_move */
+	ABYSSAL_EV_MOUSE_BUTTON_DOWN,    /**< data.mouse_button */
+	ABYSSAL_EV_MOUSE_BUTTON_UP,      /**< data.mouse_button */
+	ABYSSAL_EV_MOUSE_WHEEL,          /**< data.wheel */
+	ABYSSAL_EV_GAMEPAD_CONNECTED,    /**< device = slot */
+	ABYSSAL_EV_GAMEPAD_DISCONNECTED, /**< device = slot */
+	ABYSSAL_EV_GAMEPAD_BUTTON_DOWN,  /**< data.gamepad_button */
+	ABYSSAL_EV_GAMEPAD_BUTTON_UP,    /**< data.gamepad_button */
+	ABYSSAL_EV_GAMEPAD_AXIS          /**< data.gamepad_axis */
+} abyssal_engine_event_type;
+
+/** Key codes are USB HID usages (page 0x07), platform neutral. A few names: */
+#define ABYSSAL_KEY_A       0x04u  /* ... ABYSSAL_KEY_A + n for letters a..z */
+#define ABYSSAL_KEY_ENTER   0x28u
+#define ABYSSAL_KEY_ESCAPE  0x29u
+#define ABYSSAL_KEY_SPACE   0x2Cu
+#define ABYSSAL_KEY_RIGHT   0x4Fu
+#define ABYSSAL_KEY_LEFT    0x50u
+#define ABYSSAL_KEY_DOWN    0x51u
+#define ABYSSAL_KEY_UP      0x52u
+
+#define ABYSSAL_MOD_SHIFT   0x1u
+#define ABYSSAL_MOD_CTRL    0x2u
+#define ABYSSAL_MOD_ALT     0x4u
+#define ABYSSAL_MOD_SUPER   0x8u
+
+#define ABYSSAL_MOUSE_LEFT   0u
+#define ABYSSAL_MOUSE_RIGHT  1u
+#define ABYSSAL_MOUSE_MIDDLE 2u
+
+/** Gamepad layout = standard (SDL/GLFW/Android) layout. */
+typedef enum
+{
+	ABYSSAL_PAD_A, ABYSSAL_PAD_B, ABYSSAL_PAD_X, ABYSSAL_PAD_Y,
+	ABYSSAL_PAD_LEFT_BUMPER, ABYSSAL_PAD_RIGHT_BUMPER,
+	ABYSSAL_PAD_BACK, ABYSSAL_PAD_START, ABYSSAL_PAD_GUIDE,
+	ABYSSAL_PAD_LEFT_THUMB, ABYSSAL_PAD_RIGHT_THUMB,
+	ABYSSAL_PAD_DPAD_UP, ABYSSAL_PAD_DPAD_RIGHT, ABYSSAL_PAD_DPAD_DOWN, ABYSSAL_PAD_DPAD_LEFT,
+	ABYSSAL_PAD_BUTTON_COUNT
+} abyssal_engine_pad_button;
+
+typedef enum
+{
+	ABYSSAL_PAD_AXIS_LEFT_X, ABYSSAL_PAD_AXIS_LEFT_Y,
+	ABYSSAL_PAD_AXIS_RIGHT_X, ABYSSAL_PAD_AXIS_RIGHT_Y,
+	ABYSSAL_PAD_AXIS_LEFT_TRIGGER, ABYSSAL_PAD_AXIS_RIGHT_TRIGGER,
+	ABYSSAL_PAD_AXIS_COUNT
+} abyssal_engine_pad_axis;
+
+typedef struct abyssal_engine_event
+{
+	uint64_t timestamp_ns;   /**< Same monotonic clock as now_ns. */
+	uint32_t type;           /**< abyssal_engine_event_type. */
+	uint32_t device;         /**< 0 for keyboard/mouse/surface; gamepad slot otherwise. */
+	union
+	{
+		struct { uint32_t width_px; uint32_t height_px; } surface;     /**< Drawable size in pixels. */
+		struct { uint32_t key; uint32_t mods; uint32_t repeat; } key;  /**< HID usage, ABYSSAL_MOD_*. */
+		struct { float x; float y; } mouse_move;                       /**< Drawable pixels, top-left origin. */
+		struct { uint32_t button; uint32_t mods; float x; float y; } mouse_button;
+		struct { float dx; float dy; } wheel;
+		struct { uint32_t button; } gamepad_button;                    /**< abyssal_engine_pad_button. */
+		struct { uint32_t axis; float value; } gamepad_axis;           /**< [-1, 1]. */
+	} data;
+} abyssal_engine_event;
+
+/* ------------------------------------------------------------------ */
+/* Host services                                                       */
+/* ------------------------------------------------------------------ */
+
+typedef enum
+{
+	ABYSSAL_LOG_DEBUG, ABYSSAL_LOG_INFO, ABYSSAL_LOG_WARNING, ABYSSAL_LOG_ERROR
+} abyssal_engine_log_level;
+
+/**
+ * Services the engine needs from the platform. Copied by value at create;
+ * every pointer must stay valid until abyssal_engine_destroy returns.
+ * Called only from engine functions, on the calling thread, a bounded
+ * number of times per frame (never per entity).
+ */
+typedef struct abyssal_engine_host
+{
+	void* user;  /**< Passed back to every callback. */
+
+	/** Frame boundary, called once per rendered frame after the GPU submit.
+	 *  NULL = no-op. Vulkan hosts leave it NULL (the renderer presents with
+	 *  vkQueuePresentKHR); a GL/EGL host would swap buffers here. */
+	void (*present)(void* user);
+
+	/** Diagnostics sink. NULL = stdout (INFO/DEBUG) / stderr (WARNING/ERROR). */
+	void (*log)(void* user, abyssal_engine_log_level level, const char* message);
+
+	/** Read a whole resource file. buffer == NULL: only *size is set.
+	 *  Called at create / surface creation only. NULL = stdio relative to the
+	 *  working directory. Needed by Android (APK assets via AAssetManager). */
+	abyssal_engine_status (*read_file)(void* user, const char* path, void* buffer, size_t capacity, size_t* size);
+
+	/* Vulkan surface bridge. All zero/NULL = headless (no Vulkan call at all). */
+	const char* const* vk_instance_extensions;  /**< Surface extensions (glfwGetRequiredInstanceExtensions / VK_KHR_android_surface). */
+	uint32_t vk_instance_extension_count;
+	/** Create the VkSurfaceKHR of the current native window.
+	 *  vk_instance is a VkInstance, *vk_surface receives a VkSurfaceKHR
+	 *  (kept as void* / uint64_t so this header does not need vulkan.h).
+	 *  The engine destroys the surface (vkDestroySurfaceKHR) when it
+	 *  processes ABYSSAL_EV_SURFACE_DESTROYED or in abyssal_engine_destroy. */
+	abyssal_engine_status (*vk_create_surface)(void* user, void* vk_instance, uint64_t* vk_surface);
+} abyssal_engine_host;
+
+/* ------------------------------------------------------------------ */
+/* Frame statistics                                                    */
+/* ------------------------------------------------------------------ */
+
+typedef struct abyssal_engine_frame_stats
+{
+	uint64_t frame_index;      /**< 0-based count of abyssal_engine_frame calls. */
+	uint64_t frame_dt_ns;      /**< now_ns - previous now_ns (0 on the first frame). */
+	uint32_t steps;            /**< Simulation steps run in this frame (0..max_steps_per_frame). */
+	uint32_t steps_dropped;    /**< Steps discarded by the catch-up clamp. */
+	float alpha;               /**< Interpolation factor used by the render, [0, 1). */
+	uint32_t events_received;  /**< event_count of this call. */
+	uint32_t events_dropped;   /**< Input events lost (pending queue full). */
+	uint8_t rendered;          /**< A frame was submitted (0: headless, no surface, minimized). */
+	uint8_t has_surface;       /**< A surface is attached after this frame. */
+	uint8_t surface_changed;   /**< Surface created/destroyed/resized or swapchain recreated
+	                                in this frame: exclude it from performance statistics. */
+	uint8_t quit_requested;    /**< EV_QUIT received or the game asked to exit: the host stops calling frame. */
+} abyssal_engine_frame_stats;
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle                                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Prepare CPU state only: no Vulkan call, no file read (shaders are read at
+ * the first ABYSSAL_EV_SURFACE_CREATED), no allocation. memory must satisfy
+ * abyssal_engine_query_memory(config). On success *out points inside memory->base.
+ * Errors: NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION (api_version,
+ * settings), ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
+ */
+abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
+                                            const abyssal_engine_config* config,
+                                            const abyssal_engine_memory* memory,
+                                            abyssal_engine** out);
+
+/**
+ * One frame: process events (surface lifecycle, quit, input queue), advance
+ * the fixed timestep (0..max_steps_per_frame steps), interpolate, render once,
+ * host->present. Zero allocation unless a surface event is processed.
+ * stats may be NULL. Errors: GRAPHICS_* (the frame is not rendered; the
+ * engine stays usable, e.g. a later SURFACE_CREATED retries),
+ * ENGINE_STATE_EXCEPTION (call after a fatal error).
+ */
+abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
+                                           uint64_t now_ns,
+                                           const abyssal_engine_event* events,
+                                           uint32_t event_count,
+                                           abyssal_engine_frame_stats* stats);
+
+/**
+ * Release every GPU object (device, surface, instance) and invalidate the
+ * engine. Call it while the native window still exists. The host frees the
+ * memory block afterwards. NULL is a no-op.
+ */
+void abyssal_engine_destroy(abyssal_engine* engine);
+
+/** File/line/code of the last failure of this instance (code RETURN_SUCCESS if none). */
+AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
+
+/* ------------------------------------------------------------------ */
+/* Advanced: drive simulation and rendering separately                  */
+/* (tests, replays, tools). abyssal_engine_frame is built on them.      */
+/* ------------------------------------------------------------------ */
+
+/** Size of one render extract (to allocate extract buffers for step/render). */
+size_t abyssal_engine_render_extract_size(const abyssal_engine* engine);
+
+/**
+ * Process events (same rules as frame), then run exactly ONE simulation step
+ * applying the input events, and write the resulting render data to
+ * extract_out (may be NULL). Deterministic: same binary + same machine + same
+ * sequence of step calls => bit-identical simulation state.
+ */
+abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
+                                          const abyssal_engine_event* events,
+                                          uint32_t event_count,
+                                          abyssal_engine_render_extract* extract_out);
+
+/**
+ * Render previous/current interpolated with alpha in [0, 1], then host->present.
+ * No-op (RETURN_SUCCESS) without a surface (headless).
+ */
+abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
+                                            const abyssal_engine_render_extract* previous,
+                                            const abyssal_engine_render_extract* current,
+                                            float alpha);
+
+/* ------------------------------------------------------------------ */
+/* Stateless utilities                                                 */
+/* ------------------------------------------------------------------ */
+
+#define ABYSSAL_ENGINE_GPU_NAME_SIZE 256
+
+typedef struct abyssal_engine_gpu
+{
+	uint32_t vendor_id;                          /**< VkPhysicalDeviceProperties::vendorID. */
+	uint32_t device_id;                          /**< VkPhysicalDeviceProperties::deviceID. */
+	char name[ABYSSAL_ENGINE_GPU_NAME_SIZE];     /**< deviceName (UTF-8). */
+} abyssal_engine_gpu;
+
+/** Enumerate the Vulkan physical devices (plain instance, no surface), in
+ *  enumeration order; *count = total even when > capacity. Unchanged from v1. */
+abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count);
+
+/** Library version string ("1.0.0"). */
+const char* abyssal_engine_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* _INC_ABYSSAL_ENGINE_H_ */
