@@ -12,7 +12,6 @@ Thumbs.db  # Windows
 
 # GTK uid builded resources files
 **/*.mo
-src/brutal_launcher/resources/*.c
 
 # Lib files
 # lib/
