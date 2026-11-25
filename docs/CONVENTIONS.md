@@ -74,7 +74,7 @@ Source trees (headers beside sources):
 ```
 engine/src/
 ├── api/              public API: engine_api.{c,h} (installed as abyssal_engine/abyssal_engine_api.h)
-├── core/             engine lifecycle (engine: vtable, context, config_t), threads_manager,
+├── core/             engine lifecycle (engine_core: vtable, context, config_t), threads_manager,
 │                     return_codes + *_exceptions.h X-macro tables
 ├── config/           config file (config) and command line (cli)
 ├── audio/            audio_engine (OpenAL)

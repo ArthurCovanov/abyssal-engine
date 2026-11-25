@@ -5,7 +5,7 @@
  * @details Exposes the helpers used by AbyssalEngine.start to populate the
  *          shared config_t inside AbyssalDatas with the precedence
  *          built-in defaults < config file (etc/config.ini) < command line.
- *          The config_t type itself lives in core/engine.h; the keys are
+ *          The config_t type itself lives in core/engine_core.h; the keys are
  *          documented in docs/engine-contract.md. The engine never writes
  *          the config file.
  *
@@ -14,7 +14,7 @@
  *          ligne de commande). Utilisée par AbyssalEngine.start pour remplir
  *          config_t dans AbyssalDatas avec la priorité
  *          défauts < fichier (etc/config.ini) < ligne de commande.
- *          Le type config_t est déclaré dans core/engine.h ; les clés
+ *          Le type config_t est déclaré dans core/engine_core.h ; les clés
  *          sont décrites dans docs/engine-contract.md. Le moteur n'écrit
  *          jamais le fichier de configuration.
  *
@@ -24,7 +24,7 @@
 #ifndef _INC_CONFIG_H_
 #define _INC_CONFIG_H_
 
-#include "core/engine.h"
+#include "core/engine_core.h"
 #include "config/cli.h"
 
 /** Default config file, relative to the game directory. / Fichier par défaut, relatif au répertoire du jeu. */

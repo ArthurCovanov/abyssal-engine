@@ -1,5 +1,5 @@
 /**
- * @file    engine.c
+ * @file    engine_core.c
  * @brief   AbyssalEngine lifecycle orchestration and creation factory.
  *
  * @details Implements preInitialize (audio/window/graphics early setup +
@@ -38,7 +38,7 @@
 
 #include <inih/ini.h>
 
-#include "core/engine.h"
+#include "core/engine_core.h"
 #include "config/config.h"
 
 /* ------------------------------------------------------------------ */

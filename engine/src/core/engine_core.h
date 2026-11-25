@@ -1,5 +1,5 @@
 /**
- * @file    engine.h
+ * @file    engine_core.h
  * @brief   Core AbyssalEngine vtable, AbyssalDatas context and shared config.
  *
  * @details Central orchestration header. Each subsystem is a struct of
@@ -19,8 +19,8 @@
  * @note    Abyssal Engine
  */
 
-#ifndef _INC_ABYSSAL_ENGINE_H_
-#define _INC_ABYSSAL_ENGINE_H_
+#ifndef _INC_ABYSSAL_ENGINE_CORE_H_
+#define _INC_ABYSSAL_ENGINE_CORE_H_
 
 #include "core/return_codes.h"
 
@@ -163,4 +163,4 @@ int abyssalListGpus(FILE* out);
 }
 #endif
 
-#endif /* _INC_ABYSSAL_ENGINE_H_ */
+#endif /* _INC_ABYSSAL_ENGINE_CORE_H_ */

@@ -3,14 +3,14 @@ ENGINE_ODIR	= obj/abyssal_engine
 MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
 LAYERS_OBJS	  = $(ENGINE_ODIR)/window_layer.o
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/gpu_selection.o
-CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine.o
+CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o
 ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/engine.o: $(SDIR)/core/engine.c
+$(ENGINE_ODIR)/engine_core.o: $(SDIR)/core/engine_core.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 

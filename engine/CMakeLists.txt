@@ -84,7 +84,7 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 # ---------------------------------------------------------------------------
 set(ABYSSAL_ENGINE_SOURCES
 	src/core/return_codes.c
-	src/core/engine.c
+	src/core/engine_core.c
 	src/api/engine_api.c
 	src/core/threads_manager.c
 	src/resources/resources_manager.c

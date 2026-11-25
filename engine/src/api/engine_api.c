@@ -33,11 +33,11 @@
 #endif
 
 #include "api/engine_api.h"
-#include "core/engine.h"
+#include "core/engine_core.h"
 #include "config/config.h"
 #include "config/cli.h"
 
-/* Defined in core/engine.c / Définies dans core/engine.c */
+/* Defined in core/engine_core.c / Définies dans core/engine_core.c */
 VkApplicationInfo initVkApplicationInfo();
 VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo);
 
