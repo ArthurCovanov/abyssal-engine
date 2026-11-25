@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
 _Static_assert(sizeof(VkSurfaceKHR) <= sizeof(uint64_t), "VkSurfaceKHR must fit in uint64_t");
@@ -43,7 +44,7 @@ _Static_assert(sizeof(VkSurfaceKHR) <= sizeof(uint64_t), "VkSurfaceKHR must fit 
  *
  * @return	true if every requested layer is present; false otherwise.
  */
-bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
+static bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 {
 	uint32_t layerCount;
 	vkEnumerateInstanceLayerProperties(&layerCount, NULL);
@@ -87,7 +88,7 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 4 if layers missing; 5 if vkCreateInstance fails.
  */
-int createInstance(VulkanDatas *vulkanDatas)
+static int createInstance(VulkanDatas *vulkanDatas)
 {
 	VkInstance *instance = &(vulkanDatas->instance);
 	if(vkCreateInstance(&(vulkanDatas->instanceCreateInfo), NULL, instance) != VK_SUCCESS)
@@ -108,7 +109,7 @@ int createInstance(VulkanDatas *vulkanDatas)
  *
  * @return	Owned NULL-terminated char** containing VK_KHR_swapchain.
  */
-char** getRequiredDeviceExtensions()
+static char** getRequiredDeviceExtensions()
 {
 	char** requiredValidationLayers = (char**)malloc(2*sizeof(char*));
 	requiredValidationLayers[0] = (char*)malloc(sizeof(VK_KHR_SWAPCHAIN_EXTENSION_NAME)*sizeof(char));
@@ -125,7 +126,7 @@ char** getRequiredDeviceExtensions()
  *
  * @param[in]	requiredValidationLayers	Array to free; NULL is a no-op.
  */
-void freeRequiredStringArray(char** requiredValidationLayers)
+static void freeRequiredStringArray(char** requiredValidationLayers)
 {
 	if(NULL == requiredValidationLayers)
 		return;
@@ -147,20 +148,35 @@ void freeRequiredStringArray(char** requiredValidationLayers)
  * @param[in,out]	stringArray	Target array.
  * @param[in]	string	NUL-terminated string to copy.
  */
-void pushInStringArray(StringArray* stringArray, const char* string)
+static void pushInStringArray(StringArray* stringArray, const char* string)
 {
+	char** grown = NULL;
+	char* copy = NULL;
+	size_t stringLength = 0;
+
 	if(NULL == stringArray || NULL == string)
 		return;
-	if(NULL == stringArray->strings && 0 == stringArray->count)
+
+	stringLength = strlen(string);
+	copy = (char*)malloc((stringLength + 1) * sizeof(char));
+	if(NULL == copy)
 	{
-		stringArray->strings = (char**)malloc(sizeof(char*));
+		fprintf(stderr, "pushInStringArray: malloc failed for string copy\n");
+		return;
 	}
+	strcpy(copy, string);
+	copy[stringLength] = '\0';
+
+	grown = (char**)realloc(stringArray->strings, (size_t)(stringArray->count + 1) * sizeof(char*));
+	if(NULL == grown)
+	{
+		fprintf(stderr, "pushInStringArray: realloc failed\n");
+		free(copy);
+		return;
+	}
+	stringArray->strings = grown;
+	stringArray->strings[stringArray->count] = copy;
 	stringArray->count++;
-	stringArray->strings = (char**)realloc(stringArray->strings, (stringArray->count)*sizeof(char*));
-	size_t stringLength = strlen(string);
-	(stringArray->strings)[stringArray->count-1] = (char*)malloc((stringLength+1)*sizeof(char));
-	strcpy((stringArray->strings)[stringArray->count-1], string);
-	(stringArray->strings)[stringArray->count-1][stringLength] = '\0';
 }
 
 /**
@@ -171,7 +187,7 @@ void pushInStringArray(StringArray* stringArray, const char* string)
  *
  * @param[in,out]	stringArray	Array to clear; count set to 0.
  */
-void freeStringArray(StringArray* stringArray)
+static void freeStringArray(StringArray* stringArray)
 {
 	if(NULL == stringArray)
 		return;
@@ -192,7 +208,7 @@ void freeStringArray(StringArray* stringArray)
  *
  * @param[in]	stringArray	Array to print.
  */
-void printStringArray(StringArray* stringArray)
+static void printStringArray(StringArray* stringArray)
 {
 	if(NULL == stringArray)
 		return;
@@ -212,7 +228,7 @@ void printStringArray(StringArray* stringArray)
  * @param[out]	stringArray	Destination array (starts empty).
  * @param[in]	callback	Returns owned NULL-terminated char**.
  */
-void initStringArray(StringArray* stringArray, char** (*callback)())
+static void initStringArray(StringArray* stringArray, char** (*callback)())
 {
 	if(NULL == stringArray || NULL == callback)
 		return;
@@ -242,7 +258,7 @@ void initStringArray(StringArray* stringArray, char** (*callback)())
  *
  * @return	Owned char** of count entries, or NULL if source empty.
  */
-char** duplicateStringsFromStringArray(const StringArray* stringArray)
+static char** duplicateStringsFromStringArray(const StringArray* stringArray)
 {
 	if(NULL == stringArray || NULL==stringArray->strings)
 		return NULL;
@@ -268,7 +284,7 @@ char** duplicateStringsFromStringArray(const StringArray* stringArray)
  * @param[in,out]	instanceCreateInfo	Create info to fill.
  * @param[in]	vulkanDatas	Source of extension list.
  */
-void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
+static void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->createInfoExtensions.strings || 0 == vulkanDatas->createInfoExtensions.count)
 		return;
@@ -290,7 +306,7 @@ void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCreateInfo
  * @param[in,out]	instanceCreateInfo	Create info to fill.
  * @param[in]	vulkanDatas	Source of layer list.
  */
-void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
+static void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
 		return;
@@ -307,7 +323,7 @@ void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *instanceCrea
  *
  * @return	Filled VkApplicationInfo (apiVersion 1.3.290).
  */
-VkApplicationInfo _initVkApplicationInfo()
+static VkApplicationInfo _initVkApplicationInfo()
 {
 	VkApplicationInfo applicationInfo = {};
 	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -328,7 +344,7 @@ VkApplicationInfo _initVkApplicationInfo()
  *
  * @return	Filled VkApplicationInfo.
  */
-VkApplicationInfo createVkApplicationInfo()
+static VkApplicationInfo createVkApplicationInfo()
 {
 	return _initVkApplicationInfo();
 }
@@ -343,7 +359,7 @@ VkApplicationInfo createVkApplicationInfo()
  *
  * @return	VkInstanceCreateInfo with extensions/layers left empty.
  */
-VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
+static VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
 {
 	VkInstanceCreateInfo instanceCreateInfo = {};
 	instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -367,7 +383,7 @@ VkInstanceCreateInfo _initVkInstanceCreateInfo(const VkApplicationInfo *applicat
  *
  * @return	Fully populated VkInstanceCreateInfo.
  */
-VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
+static VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	VkInstanceCreateInfo vkInstanceCreateInfo = _initVkInstanceCreateInfo(&(vulkanDatas->applicationInfo));
 	initVkInstanceCreateInfoExtensions(&vkInstanceCreateInfo, vulkanDatas);
@@ -383,7 +399,7 @@ VkInstanceCreateInfo createVkInstanceCreateInfo(VulkanDatas *vulkanDatas)
  *
  * @return	VkDebugReportCallbackCreateInfoEXT using debugCallback.
  */
-VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
+static VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
 {
 	VkDebugReportCallbackCreateInfoEXT debugReportCallbackCreateInfo = {};
 	debugReportCallbackCreateInfo.sType = VK_STRUCTURE_TYPE_DEBUG_REPORT_CALLBACK_CREATE_INFO_EXT;
@@ -402,7 +418,7 @@ VkDebugReportCallbackCreateInfoEXT initVkDebugReportCallbackCreateInfoEXT()
  *
  * @return	Filled debug-report create-info.
  */
-VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoEXT()
+static VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoEXT()
 {
 	return initVkDebugReportCallbackCreateInfoEXT();
 }
@@ -471,7 +487,7 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
  * @param[in]	callback	Callback handle to destroy.
  * @param[in]	pAllocator	Optional allocator (may be NULL).
  */
-void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator)
+static void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator)
 {
 	PFN_vkDestroyDebugReportCallbackEXT func = (PFN_vkDestroyDebugReportCallbackEXT) vkGetInstanceProcAddr(instance, "vkDestroyDebugReportCallbackEXT");
 	if(func != NULL)
@@ -490,7 +506,7 @@ void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT
  *
  * @return	0 on success or when validation off; 6 on CreateDebugReportCallbackEXT failure.
  */
-int setupDebugCallback(VulkanDatas* vulkanDatas)
+static int setupDebugCallback(VulkanDatas* vulkanDatas)
 {
 	if(!vulkanDatas->enableValidationLayers)
 		return 0;
@@ -520,7 +536,7 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
  *
  * @return	true if both families look valid.
  */
-bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
+static bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
 {
 	return queueFamilyIndices.graphicsFamily != (uint32_t)-1 && queueFamilyIndices.presentationFamily != (uint32_t)-1;
 }
@@ -535,7 +551,7 @@ bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
  * @param[out]	queueFamilyPropertiesCount	Receives count.
  * @param[out]	queueFamilyProperties	Receives owned array (caller frees).
  */
-void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, uint32_t* queueFamilyPropertiesCount, VkQueueFamilyProperties** queueFamilyProperties)
+static void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, uint32_t* queueFamilyPropertiesCount, VkQueueFamilyProperties** queueFamilyProperties)
 {
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, NULL);
 
@@ -554,7 +570,7 @@ void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, ui
  *
  * @return	QueueFamilyIndices (-1,-1) if incomplete.
  */
-QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
+static QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	QueueFamilyIndices indices = {-1, -1};
 	uint32_t queueFamilyPropertiesCount;
@@ -597,7 +613,7 @@ QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice dev
  *
  * @return	VkResult from vkEnumerateDeviceExtensionProperties.
  */
-VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice device, uint32_t* extensionPropertiesCount, VkExtensionProperties** extensionProperties)
+static VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice device, uint32_t* extensionPropertiesCount, VkExtensionProperties** extensionProperties)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkEnumerateDeviceExtensionProperties(device, NULL, extensionPropertiesCount, NULL);
@@ -622,7 +638,7 @@ VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice device, ui
  *
  * @return	true if all required extensions are present.
  */
-bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
+static bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
 	uint32_t deviceExtensionPropertiesCount;
 	VkExtensionProperties* devicExtensionProperties;
@@ -682,7 +698,7 @@ typedef struct
  *
  * @return	VkResult from vkGetPhysicalDeviceSurfaceFormatsKHR.
  */
-VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* surfaceFormatsCount, VkSurfaceFormatKHR** surfaceFormats)
+static VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* surfaceFormatsCount, VkSurfaceFormatKHR** surfaceFormats)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, surfaceFormatsCount, NULL);
@@ -709,7 +725,7 @@ VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevice devi
  *
  * @return	VkResult from vkGetPhysicalDeviceSurfacePresentModesKHR.
  */
-VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* presentModesCount, VkPresentModeKHR** presentModes)
+static VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice device, VkSurfaceKHR surface, uint32_t* presentModesCount, VkPresentModeKHR** presentModes)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, presentModesCount, NULL);
@@ -736,7 +752,7 @@ VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysicalDevice
  *
  * @return	SwapChainSupportDetails; caller must destroySwapChainSupportDetails.
  */
-SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
+static SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	SwapChainSupportDetails swapChainSupportDetails;
 
@@ -766,7 +782,7 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Vul
  *
  * @param[in,out]	swapChainSupportDetails	Details to free (NULL-safe).
  */
-void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails)
+static void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails)
 {
 	if(NULL == swapChainSupportDetails)
 			return;
@@ -787,7 +803,7 @@ void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDet
  *
  * @return	true if the device can run the engine path.
  */
-bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
+static bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices indices = findRequiredQueueFamilyIndicesFromDevice(device, vulkanDatas);
 
@@ -829,7 +845,7 @@ bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 8/9 enumerate failure; 10 if none suitable.
  */
-int pickPhysicalDevice(VulkanDatas *vulkanDatas)
+static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
 	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
@@ -919,7 +935,7 @@ int pickPhysicalDevice(VulkanDatas *vulkanDatas)
  *
  * @return	Filled VkDeviceQueueCreateInfo.
  */
-VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, uint32_t queueCount, float* queuePrioritiesArray)
+static VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, uint32_t queueCount, float* queuePrioritiesArray)
 {
 	VkDeviceQueueCreateInfo deviceQueueCreateInfo = {};
 	deviceQueueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -941,7 +957,7 @@ VkDeviceQueueCreateInfo initVkDeviceQueueCreateInfo(uint32_t queueFamilyIndex, u
  *
  * @return	Zeroed create-info with sType set.
  */
-VkDeviceCreateInfo initVkDeviceCreateInfo()
+static VkDeviceCreateInfo initVkDeviceCreateInfo()
 {
 	VkDeviceCreateInfo deviceCreateInfo = {0};
 	deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -966,7 +982,7 @@ VkDeviceCreateInfo initVkDeviceCreateInfo()
  * @param[in,out]	deviceCreateInfo	Create info to update.
  * @param[in]	vulkanDatas	Source extension list.
  */
-void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
+static void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->deviceExtensions.strings || 0 == vulkanDatas->deviceExtensions.count)
 		return;
@@ -984,7 +1000,7 @@ void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCreateInf
  * @param[in,out]	deviceCreateInfo	Create info to update.
  * @param[in]	vulkanDatas	Source layer list.
  */
-void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
+static void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
 		return;
@@ -1007,7 +1023,7 @@ void initVkDeviceCreateInfoEnabledLayers(VkDeviceCreateInfo *deviceCreateInfo, V
  *
  * @return	Possibly reallocated array pointer.
  */
-uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t newValue)
+static uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t newValue)
 {
 	uint32_t* result = NULL;
 	if(NULL == array || NULL == *array || 0 == *currentArraySize)
@@ -1046,7 +1062,7 @@ uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t new
  *
  * @return	DeviceQueueCreateInfoArray with owned deviceQueueCreateInfos.
  */
-DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
+static DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
 
@@ -1056,12 +1072,12 @@ DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas 
 	queueFamilyIndexSet = pushBackSet(&queueFamilyIndexSet, &(requiredDeviceQueueCreateInfoArray.count), queueFamilyIndices.graphicsFamily);
 	queueFamilyIndexSet = pushBackSet(&queueFamilyIndexSet, &(requiredDeviceQueueCreateInfoArray.count), queueFamilyIndices.presentationFamily);
 
-	float queuePriority []= { 1.0f };
+	vulkanDatas->queuePriority = 1.0f;
 	requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos = (VkDeviceQueueCreateInfo*)malloc(requiredDeviceQueueCreateInfoArray.count*sizeof(VkDeviceQueueCreateInfo));
 	uint32_t i=0;
 	for(i=0; i < requiredDeviceQueueCreateInfoArray.count; i++)
 	{
-		requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos[i] = initVkDeviceQueueCreateInfo(queueFamilyIndexSet[i], 1, queuePriority);
+		requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos[i] = initVkDeviceQueueCreateInfo(queueFamilyIndexSet[i], 1, &vulkanDatas->queuePriority);
 	}
 	free(queueFamilyIndexSet);
 
@@ -1078,7 +1094,7 @@ DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas 
  * @param[in,out]	deviceCreateInfo	Create info to update.
  * @param[in]	vulkanDatas	Source queue create-info array.
  */
-void initVkDeviceCreateInfoQueueCreateInfos(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
+static void initVkDeviceCreateInfoQueueCreateInfos(VkDeviceCreateInfo *deviceCreateInfo, VulkanDatas *vulkanDatas)
 {
 	if(NULL == vulkanDatas || NULL == vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos || 0 == vulkanDatas->deviceQueueCreateInfoArray.count)
 		return;
@@ -1097,7 +1113,7 @@ void initVkDeviceCreateInfoQueueCreateInfos(VkDeviceCreateInfo *deviceCreateInfo
  *
  * @return	Filled VkDeviceCreateInfo.
  */
-VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
+static VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	VkDeviceCreateInfo deviceCreateInfo = initVkDeviceCreateInfo();
 
@@ -1118,7 +1134,7 @@ VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
  *
  * @param[in,out]	vulkanDatas	Uses pickedPhysicalDevice; fills queue data.
  */
-void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
+static void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->queueFamilyIndices = findRequiredQueueFamilyIndicesFromDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
 	vulkanDatas->deviceQueueCreateInfoArray = createRequiredDeviceQueueCreateInfoArray(vulkanDatas);
@@ -1132,7 +1148,7 @@ void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
  *
  * @param[in,out]	vulkanDatas	Owner of the array.
  */
-void destroyDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
+static void destroyDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	if(NULL != vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos)
 		free(vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos);
@@ -1146,7 +1162,7 @@ void destroyDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
  *
  * @param[in,out]	vulkanDatas	Receives deviceCreateInfo.
  */
-void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
+static void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->deviceCreateInfo = createVkDeviceCreateInfo(vulkanDatas);
 }
@@ -1161,7 +1177,7 @@ void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 11 if vkCreateDevice fails.
  */
-int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
+static int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
 {
 	if(vkCreateDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], &(vulkanDatas->deviceCreateInfo), NULL, &(vulkanDatas->logicalDevice)) != VK_SUCCESS)
 	{
@@ -1190,7 +1206,7 @@ int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
  *
  * @return	Chosen VkSurfaceFormatKHR.
  */
-VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats, uint32_t availableFormatsCount)
+static VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats, uint32_t availableFormatsCount)
 {
 	VkSurfaceFormatKHR result = {};
 	if(availableFormatsCount == 1 && availableFormats[0].format == VK_FORMAT_UNDEFINED)
@@ -1223,7 +1239,7 @@ VkSurfaceFormatKHR chooseSwapSurfaceFormat(VkSurfaceFormatKHR* availableFormats,
  *
  * @return	Chosen VkPresentModeKHR.
  */
-VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, uint32_t availablePresentModessCount)
+static VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, uint32_t availablePresentModessCount)
 {
 	VkPresentModeKHR bestMode = VK_PRESENT_MODE_FIFO_KHR;
 
@@ -1255,7 +1271,7 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
  *
  * @return	VkExtent2D to use for the swapchain.
  */
-VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities, uint32_t widthPx, uint32_t heightPx)
+static VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities, uint32_t widthPx, uint32_t heightPx)
 {
 	if(capabilities->currentExtent.width != ((uint32_t)~0))
 	{
@@ -1294,7 +1310,7 @@ VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities, uint32
  *
  * @return	VkResult from vkGetSwapchainImagesKHR.
  */
-VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchainKHR swapchain, uint32_t* swapchainImageCount, VkImage** swapchainImage)
+static VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchainKHR swapchain, uint32_t* swapchainImageCount, VkImage** swapchainImage)
 {
 	VkResult result; //<- Will contains results of Vulkan functions
 	result = vkGetSwapchainImagesKHR(device, swapchain, swapchainImageCount, NULL);
@@ -1323,7 +1339,7 @@ VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchainKHR sw
  *
  * @return	Swapchain create-info (sharing mode left unset).
  */
-VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
+static VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
 	VkSwapchainCreateInfoKHR swapchainCreateInfo = {};
 	swapchainCreateInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -1357,7 +1373,7 @@ VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surface, VkSu
  *
  * @return	Filled VkSwapchainCreateInfoKHR.
  */
-VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
+static VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
 	SwapChainSupportDetails swapChainSupportDetails = initSwapChainSupportDetails(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
 
@@ -1375,18 +1391,23 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 	VkSwapchainCreateInfoKHR swapchainCreateInfo = initVkSwapchainCreateInfoKHR(vulkanDatas->surface, surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
 
 	QueueFamilyIndices indices = vulkanDatas->queueFamilyIndices;
-	uint32_t queueFamilyIndices[] = { (uint32_t) indices.graphicsFamily, (uint32_t) indices.presentationFamily };
+	vulkanDatas->concurrentQueueFamilyIndices[0] = indices.graphicsFamily;
+	vulkanDatas->concurrentQueueFamilyIndices[1] = indices.presentationFamily;
 
 	if(indices.graphicsFamily != indices.presentationFamily)
 	{
 		swapchainCreateInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
 		swapchainCreateInfo.queueFamilyIndexCount = 2;
-		swapchainCreateInfo.pQueueFamilyIndices = queueFamilyIndices;
+		swapchainCreateInfo.pQueueFamilyIndices = vulkanDatas->concurrentQueueFamilyIndices;
 	}
 	else
 	{
 		swapchainCreateInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		swapchainCreateInfo.queueFamilyIndexCount = 0;
+		swapchainCreateInfo.pQueueFamilyIndices = NULL;
 	}
+
+	swapchainCreateInfo.oldSwapchain = vulkanDatas->swapChain;
 
 	destroySwapChainSupportDetails(&swapChainSupportDetails);
 	vulkanDatas->swapChainImageFormat = surfaceFormat.format;
@@ -1402,7 +1423,7 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
  *
  * @param[in,out]	vulkanDatas	Receives swapchainCreateInfo.
  */
-void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
+static void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);
 }
@@ -1417,7 +1438,7 @@ void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 12 create failure; 13 image enumerate failure.
  */
-int createSwapChain(VulkanDatas *vulkanDatas)
+static int createSwapChain(VulkanDatas *vulkanDatas)
 {
 	VkResult result = vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain));
 	if(result != VK_SUCCESS)
@@ -1475,7 +1496,7 @@ int createSwapChain(VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 14 if any vkCreateImageView fails.
  */
-int createImageViews(VulkanDatas *vulkanDatas)
+static int createImageViews(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainImageViews = (VkImageView*)malloc((vulkanDatas->swapChainImagesCount)*sizeof(VkImageView));
 
@@ -1521,7 +1542,7 @@ int createImageViews(VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 15 on vkCreateRenderPass failure.
  */
-int createRenderPass(VulkanDatas *vulkanDatas)
+static int createRenderPass(VulkanDatas *vulkanDatas)
 {
 	VkAttachmentDescription colorAttachment = { };
 	colorAttachment.format = vulkanDatas->swapChainImageFormat;
@@ -1582,7 +1603,7 @@ int createRenderPass(VulkanDatas *vulkanDatas)
  *
  * @return	Owned uint32_t* buffer, or NULL on failure.
  */
-uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
+static uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
 {
 	FILE* file = fopen(filename, "rb");
 	if (!file)
@@ -1622,7 +1643,7 @@ uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
  *
  * @return	Shader module handle (may be undefined on failure; //TOCHANGE).
  */
-VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
+static VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
 {
 	VkShaderModuleCreateInfo createInfo = { };
 	createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -1652,7 +1673,7 @@ VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t 
  *
  * @return	0 on success; 17 layout failure; 18 pipeline failure.
  */
-int createGraphicsPipeline(VulkanDatas *vulkanDatas)
+static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
 	size_t vertShaderFileSize = 0;
 	size_t fragShaderFileSize = 0;
@@ -1665,8 +1686,6 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	uint32_t* fragShaderCode = readSPIRVFile(fragShaderPath, &fragShaderFileSize);
 	if(NULL == vertShaderCode || NULL == fragShaderCode)
 	{
-		// Missing shader: fail instead of creating a module from NULL
-		// Shader manquant : échec au lieu de créer un module depuis NULL
 		free(vertShaderCode);
 		free(fragShaderCode);
 		return 16;
@@ -1702,23 +1721,12 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-	VkViewport viewport = { };
-	viewport.x = 0.0f;
-	viewport.y = 0.0f;
-	viewport.width = (float) vulkanDatas->swapChainExtent.width;
-	viewport.height = (float) vulkanDatas->swapChainExtent.height;
-	viewport.minDepth = 0.0f;
-	viewport.maxDepth = 1.0f;
-
-	VkRect2D scissor = { 0 };
-	scissor.extent = vulkanDatas->swapChainExtent;
-
 	VkPipelineViewportStateCreateInfo viewportState = { };
 	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
 	viewportState.viewportCount = 1;
-	viewportState.pViewports = &viewport;
+	viewportState.pViewports = NULL;
 	viewportState.scissorCount = 1;
-	viewportState.pScissors = &scissor;
+	viewportState.pScissors = NULL;
 
 	VkPipelineRasterizationStateCreateInfo rasterizer = { };
 	rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
@@ -1750,16 +1758,16 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	colorBlending.blendConstants[2] = 0.0f;
 	colorBlending.blendConstants[3] = 0.0f;
 
-	VkPipelineLayoutCreateInfo pipelineLayoutInfo = { };
-	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	pipelineLayoutInfo.setLayoutCount = 0;
-	pipelineLayoutInfo.pushConstantRangeCount = 0;
+	VkDynamicState dynamicStates[] = {
+		VK_DYNAMIC_STATE_VIEWPORT,
+		VK_DYNAMIC_STATE_SCISSOR
+	};
+	VkPipelineDynamicStateCreateInfo dynamicState = { };
+	dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+	dynamicState.dynamicStateCount = 2;
+	dynamicState.pDynamicStates = dynamicStates;
 
-	if(vkCreatePipelineLayout(vulkanDatas->logicalDevice, &pipelineLayoutInfo, NULL, &(vulkanDatas->pipelineLayout)) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to create pipeline layout!\n");
-		return 17;
-	}
+	/* pipelineLayout is device-level and already created. */
 
 	VkGraphicsPipelineCreateInfo pipelineInfo = { };
 	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1771,6 +1779,7 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	pipelineInfo.pRasterizationState = &rasterizer;
 	pipelineInfo.pMultisampleState = &multisampling;
 	pipelineInfo.pColorBlendState = &colorBlending;
+	pipelineInfo.pDynamicState = &dynamicState;
 	pipelineInfo.layout = vulkanDatas->pipelineLayout;
 	pipelineInfo.renderPass = vulkanDatas->renderPass;
 	pipelineInfo.subpass = 0;
@@ -1779,9 +1788,10 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	if(vkCreateGraphicsPipelines(vulkanDatas->logicalDevice, VK_NULL_HANDLE, 1, &pipelineInfo, NULL, &(vulkanDatas->graphicsPipeline)) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create graphics pipeline!\n");
+		vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
+		vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
 		return 18;
 	}
-
 
 	vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
 	vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
@@ -1803,7 +1813,7 @@ int createGraphicsPipeline(VulkanDatas *vulkanDatas)
  *
  * @return	0 on success; 19 if any vkCreateFramebuffer fails.
  */
-int createFramebuffers(VulkanDatas *vulkanDatas)
+static int createFramebuffers(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapChainFramebuffers=(VkFramebuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkFramebuffer));
 	vulkanDatas->swapChainFramebuffersCount = vulkanDatas->swapChainImageViewsCount;
@@ -1836,21 +1846,15 @@ int createFramebuffers(VulkanDatas *vulkanDatas)
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Create a command pool for the graphics queue family.
- *
- * @par Français
- *		Crée un pool de commandes pour la famille de file graphique.
- *
- * @param[in,out]	vulkanDatas	Receives commandPool.
- *
- * @return	0 on success; 20 on failure.
+ * @brief	Create a resettable command pool for the graphics queue family.
  */
-int createCommandPool(VulkanDatas *vulkanDatas)
+static int createCommandPool(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
 
 	VkCommandPoolCreateInfo poolInfo = {};
 	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+	poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily;
 
 	if(vkCreateCommandPool(vulkanDatas->logicalDevice, &poolInfo, NULL, &(vulkanDatas->commandPool)) != VK_SUCCESS)
@@ -1862,153 +1866,438 @@ int createCommandPool(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Allocate and record primary command buffers (clear, bind, draw 3).
- *
- * @par Français
- *		Alloue et enregistre des command buffers primaires (clear, bind, draw 3).
- *
- * @param[in,out]	vulkanDatas	Receives commandBuffers array.
- *
- * @return	0 on success; 21 allocate failure; 22 record failure.
+ * @brief	Allocate one primary command buffer per swapchain image (no recording).
  */
-int createCommandBuffers(VulkanDatas *vulkanDatas)
+static int allocateCommandBuffers(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->commandBuffers=(VkCommandBuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkCommandBuffer));
-	vulkanDatas->commandBuffersCount = vulkanDatas->swapChainImageViewsCount;
+	vulkanDatas->commandBuffers = (VkCommandBuffer*)malloc((vulkanDatas->swapChainImagesCount) * sizeof(VkCommandBuffer));
+	if(NULL == vulkanDatas->commandBuffers)
+	{
+		fprintf(stderr, "failed to allocate command buffer array!\n");
+		return 21;
+	}
+	vulkanDatas->commandBuffersCount = vulkanDatas->swapChainImagesCount;
 
 	VkCommandBufferAllocateInfo allocInfo = {};
 	allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
 	allocInfo.commandPool = vulkanDatas->commandPool;
 	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	allocInfo.commandBufferCount = (uint32_t) vulkanDatas->commandBuffersCount;
+	allocInfo.commandBufferCount = (uint32_t)vulkanDatas->commandBuffersCount;
 
 	if(vkAllocateCommandBuffers(vulkanDatas->logicalDevice, &allocInfo, vulkanDatas->commandBuffers) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to allocate command buffers!\n");
+		free(vulkanDatas->commandBuffers);
+		vulkanDatas->commandBuffers = NULL;
+		vulkanDatas->commandBuffersCount = 0;
 		return 21;
 	}
+	return 0;
+}
 
-	size_t i = 0;
-	for(i = 0; i < vulkanDatas->commandBuffersCount; i++)
+/**
+ * @brief	Record one frame into the command buffer for imageIndex.
+ */
+static int recordCommandBuffer(VulkanDatas *vulkanDatas,
+                               uint32_t imageIndex,
+                               const abyssal_engine_render_extract* previous,
+                               const abyssal_engine_render_extract* current,
+                               float alpha)
+{
+	VkCommandBuffer cmd = vulkanDatas->commandBuffers[imageIndex];
+	VkCommandBufferBeginInfo beginInfo = {};
+	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+	if(vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
 	{
-		VkCommandBufferBeginInfo beginInfo = {};
-		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+		fprintf(stderr, "failed to begin command buffer!\n");
+		return 22;
+	}
 
-		vkBeginCommandBuffer(vulkanDatas->commandBuffers[i], &beginInfo);
+	VkClearValue clearColor = { 0 };
+	if(NULL != current)
+	{
+		clearColor.color.float32[0] = current->clear_color[0];
+		clearColor.color.float32[1] = current->clear_color[1];
+		clearColor.color.float32[2] = current->clear_color[2];
+		clearColor.color.float32[3] = current->clear_color[3];
+	}
+	else
+	{
+		clearColor.color.float32[3] = 1.0f;
+	}
 
-		VkRenderPassBeginInfo renderPassInfo = { 0 };
-		renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-		renderPassInfo.renderPass = vulkanDatas->renderPass;
-		renderPassInfo.framebuffer = vulkanDatas->swapChainFramebuffers[i];
-		renderPassInfo.renderArea.extent = vulkanDatas->swapChainExtent;
+	VkRenderPassBeginInfo renderPassInfo = { 0 };
+	renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+	renderPassInfo.renderPass = vulkanDatas->renderPass;
+	renderPassInfo.framebuffer = vulkanDatas->swapChainFramebuffers[imageIndex];
+	renderPassInfo.renderArea.offset.x = 0;
+	renderPassInfo.renderArea.offset.y = 0;
+	renderPassInfo.renderArea.extent = vulkanDatas->swapChainExtent;
+	renderPassInfo.clearValueCount = 1;
+	renderPassInfo.pClearValues = &clearColor;
 
-		VkClearValue clearColor =  { 0 };
-		clearColor.color.float32[3] = 1.0f; // Alpha
-		renderPassInfo.clearValueCount = 1;
-		renderPassInfo.pClearValues = &clearColor;
+	vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkanDatas->graphicsPipeline);
 
-		vkCmdBeginRenderPass(vulkanDatas->commandBuffers[i], &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+	VkViewport viewport = {};
+	viewport.x = 0.0f;
+	viewport.y = 0.0f;
+	viewport.width = (float)vulkanDatas->swapChainExtent.width;
+	viewport.height = (float)vulkanDatas->swapChainExtent.height;
+	viewport.minDepth = 0.0f;
+	viewport.maxDepth = 1.0f;
+	vkCmdSetViewport(cmd, 0, 1, &viewport);
 
-		vkCmdBindPipeline(vulkanDatas->commandBuffers[i], VK_PIPELINE_BIND_POINT_GRAPHICS, vulkanDatas->graphicsPipeline);
+	VkRect2D scissor = { 0 };
+	scissor.offset.x = 0;
+	scissor.offset.y = 0;
+	scissor.extent = vulkanDatas->swapChainExtent;
+	vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-		vkCmdDraw(vulkanDatas->commandBuffers[i], 3, 1, 0, 0);
+	RendererPushConstants push = { 0 };
+	push.angle = render_extract_angle_radians(previous, current, alpha);
+	push.aspect = (vulkanDatas->swapChainExtent.height > 0)
+		? ((float)vulkanDatas->swapChainExtent.width / (float)vulkanDatas->swapChainExtent.height)
+		: 1.0f;
+	vkCmdPushConstants(cmd, vulkanDatas->pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
+	                   0, sizeof(push), &push);
 
-		vkCmdEndRenderPass(vulkanDatas->commandBuffers[i]);
+	vkCmdDraw(cmd, 3, 1, 0, 0);
+	vkCmdEndRenderPass(cmd);
 
-		if(vkEndCommandBuffer(vulkanDatas->commandBuffers[i]) != VK_SUCCESS)
+	if(vkEndCommandBuffer(cmd) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to record command buffer!\n");
+		return 22;
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sync objects (EN / FR)                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create frames-in-flight acquire semaphores and fences (device level).
+ */
+static int createDeviceSyncObjects(VulkanDatas *vulkanDatas)
+{
+	VkSemaphoreCreateInfo semaphoreInfo = { };
+	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+	VkFenceCreateInfo fenceInfo = { };
+	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+	uint32_t i = 0;
+	for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
+	{
+		if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &vulkanDatas->imageAvailableSemaphores[i]) != VK_SUCCESS
+		|| vkCreateFence(vulkanDatas->logicalDevice, &fenceInfo, NULL, &vulkanDatas->inFlightFences[i]) != VK_SUCCESS)
 		{
-			fprintf(stderr, "failed to record command buffer!\n");
-			return 22;
+			fprintf(stderr, "failed to create frames-in-flight sync objects!\n");
+			return 23;
+		}
+	}
+	vulkanDatas->currentFrame = 0;
+	return 0;
+}
+
+/**
+ * @brief	Create one render-finished semaphore per swapchain image (+ imagesInFlight table).
+ */
+static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
+{
+	uint32_t i = 0;
+	VkSemaphoreCreateInfo semaphoreInfo = { };
+	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+	vulkanDatas->renderFinishedSemaphores = (VkSemaphore*)calloc(vulkanDatas->swapChainImagesCount, sizeof(VkSemaphore));
+	vulkanDatas->imagesInFlight = (VkFence*)calloc(vulkanDatas->swapChainImagesCount, sizeof(VkFence));
+	if(NULL == vulkanDatas->renderFinishedSemaphores || NULL == vulkanDatas->imagesInFlight)
+	{
+		fprintf(stderr, "failed to allocate swapchain sync arrays!\n");
+		free(vulkanDatas->renderFinishedSemaphores);
+		free(vulkanDatas->imagesInFlight);
+		vulkanDatas->renderFinishedSemaphores = NULL;
+		vulkanDatas->imagesInFlight = NULL;
+		return 23;
+	}
+	vulkanDatas->renderFinishedSemaphoresCount = vulkanDatas->swapChainImagesCount;
+
+	for(i = 0; i < vulkanDatas->swapChainImagesCount; i++)
+	{
+		if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &vulkanDatas->renderFinishedSemaphores[i]) != VK_SUCCESS)
+		{
+			fprintf(stderr, "failed to create render finished semaphore!\n");
+			return 23;
 		}
 	}
 	return 0;
 }
 
 /* ------------------------------------------------------------------ */
-/* Semaphores and draw (EN / FR)                                      */
+/* Pipeline helpers that need push constants / dynamic viewport       */
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Create image-available and render-finished semaphores.
- *
- * @par Français
- *		Crée les sémaphores image-available et render-finished.
- *
- * @param[in,out]	vulkanDatas	Receives both semaphore handles.
- *
- * @return	0 on success; 23 on failure.
+ * @brief	Destroy render pass + graphics pipeline (keeps pipeline layout).
  */
-int createSemaphores(VulkanDatas *vulkanDatas)
+static void destroyRenderPassAndPipeline(VulkanDatas *vulkanDatas)
 {
-	VkSemaphoreCreateInfo semaphoreInfo = { };
-	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-
-	if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &(vulkanDatas->imageAvailableSemaphore)) != VK_SUCCESS
-	|| vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL, &(vulkanDatas->renderFinishedSemaphore)) != VK_SUCCESS)
+	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
+		return;
+	if(VK_NULL_HANDLE != vulkanDatas->graphicsPipeline)
 	{
-		fprintf(stderr, "failed to create semaphores!\n");
-		return 23;
+		vkDestroyPipeline(vulkanDatas->logicalDevice, vulkanDatas->graphicsPipeline, NULL);
+		vulkanDatas->graphicsPipeline = VK_NULL_HANDLE;
 	}
+	if(VK_NULL_HANDLE != vulkanDatas->renderPass)
+	{
+		vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
+		vulkanDatas->renderPass = VK_NULL_HANDLE;
+	}
+	vulkanDatas->renderPassFormat = VK_FORMAT_UNDEFINED;
+}
+
+/**
+ * @brief	Create pipeline layout with vertex push-constant range (device level, once).
+ */
+static int createPipelineLayout(VulkanDatas *vulkanDatas)
+{
+	VkPushConstantRange pushRange = {};
+	pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	pushRange.offset = 0;
+	pushRange.size = sizeof(RendererPushConstants);
+
+	VkPipelineLayoutCreateInfo pipelineLayoutInfo = { };
+	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+	pipelineLayoutInfo.setLayoutCount = 0;
+	pipelineLayoutInfo.pushConstantRangeCount = 1;
+	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+
+	if(vkCreatePipelineLayout(vulkanDatas->logicalDevice, &pipelineLayoutInfo, NULL, &(vulkanDatas->pipelineLayout)) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to create pipeline layout!\n");
+		return 17;
+	}
+	return 0;
+}
+
+/* createRenderPass stays above; createGraphicsPipeline is replaced below via earlier patch if needed */
+
+/**
+ * @brief	Destroy swapchain-level objects only (surface optional, device kept).
+ * @param destroy_swapchain_handle 0 when the handle is consumed as oldSwapchain of a new create.
+ */
+static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swapchain_handle)
+{
+	size_t i = 0;
+	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
+		return;
+
+	if(NULL != vulkanDatas->commandBuffers && 0 < vulkanDatas->commandBuffersCount && VK_NULL_HANDLE != vulkanDatas->commandPool)
+		vkFreeCommandBuffers(vulkanDatas->logicalDevice, vulkanDatas->commandPool,
+		                     vulkanDatas->commandBuffersCount, vulkanDatas->commandBuffers);
+	free(vulkanDatas->commandBuffers);
+	vulkanDatas->commandBuffers = NULL;
+	vulkanDatas->commandBuffersCount = 0;
+
+	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
+		vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
+	free(vulkanDatas->swapChainFramebuffers);
+	vulkanDatas->swapChainFramebuffers = NULL;
+	vulkanDatas->swapChainFramebuffersCount = 0;
+
+	for(i = 0; i < vulkanDatas->renderFinishedSemaphoresCount; i++)
+	{
+		if(VK_NULL_HANDLE != vulkanDatas->renderFinishedSemaphores[i])
+			vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphores[i], NULL);
+	}
+	free(vulkanDatas->renderFinishedSemaphores);
+	vulkanDatas->renderFinishedSemaphores = NULL;
+	vulkanDatas->renderFinishedSemaphoresCount = 0;
+	free(vulkanDatas->imagesInFlight);
+	vulkanDatas->imagesInFlight = NULL;
+
+	for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
+		vkDestroyImageView(vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i], NULL);
+	free(vulkanDatas->swapChainImageViews);
+	vulkanDatas->swapChainImageViews = NULL;
+	vulkanDatas->swapChainImageViewsCount = 0;
+
+	free(vulkanDatas->swapChainImages);
+	vulkanDatas->swapChainImages = NULL;
+	vulkanDatas->swapChainImagesCount = 0;
+
+	if(destroy_swapchain_handle && VK_NULL_HANDLE != vulkanDatas->swapChain)
+	{
+		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, NULL);
+		vulkanDatas->swapChain = VK_NULL_HANDLE;
+	}
+}
+
+/**
+ * @brief	Destroy surface only (instance-level object).
+ */
+static void destroySurfaceObject(VulkanDatas *vulkanDatas)
+{
+	if(VK_NULL_HANDLE != vulkanDatas->surface && VK_NULL_HANDLE != vulkanDatas->instance)
+		vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
+	vulkanDatas->surface = VK_NULL_HANDLE;
+}
+
+/**
+ * @brief	Destroy device-level objects (after swapchain/surface are gone).
+ */
+static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
+{
+	uint32_t i = 0;
+	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
+	{
+		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+
+		destroySwapchainLevelObjects(vulkanDatas, 1);
+		destroyRenderPassAndPipeline(vulkanDatas);
+
+		if(VK_NULL_HANDLE != vulkanDatas->pipelineLayout)
+		{
+			vkDestroyPipelineLayout(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayout, NULL);
+			vulkanDatas->pipelineLayout = VK_NULL_HANDLE;
+		}
+
+		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
+		{
+			if(VK_NULL_HANDLE != vulkanDatas->imageAvailableSemaphores[i])
+			{
+				vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphores[i], NULL);
+				vulkanDatas->imageAvailableSemaphores[i] = VK_NULL_HANDLE;
+			}
+			if(VK_NULL_HANDLE != vulkanDatas->inFlightFences[i])
+			{
+				vkDestroyFence(vulkanDatas->logicalDevice, vulkanDatas->inFlightFences[i], NULL);
+				vulkanDatas->inFlightFences[i] = VK_NULL_HANDLE;
+			}
+		}
+
+		if(VK_NULL_HANDLE != vulkanDatas->commandPool)
+		{
+			vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
+			vulkanDatas->commandPool = VK_NULL_HANDLE;
+		}
+
+		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
+		vulkanDatas->logicalDevice = VK_NULL_HANDLE;
+	}
+
+	destroyDeviceQueueCreateInfoArray(vulkanDatas);
+	vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos = NULL;
+	vulkanDatas->deviceQueueCreateInfoArray.count = 0;
+	free(vulkanDatas->physicalDevices);
+	vulkanDatas->physicalDevices = NULL;
+	vulkanDatas->physicalDevicesCount = 0;
+	vulkanDatas->graphicsQueue = VK_NULL_HANDLE;
+	vulkanDatas->presentationQueue = VK_NULL_HANDLE;
+	vulkanDatas->currentFrame = 0;
+}
+
+/**
+ * @brief	Ensure render pass + graphics pipeline match the current swapchain format.
+ */
+static int ensureRenderPassAndPipeline(VulkanDatas *vulkanDatas)
+{
+	int code = 0;
+	if(VK_NULL_HANDLE != vulkanDatas->renderPass
+	   && VK_NULL_HANDLE != vulkanDatas->graphicsPipeline
+	   && vulkanDatas->renderPassFormat == vulkanDatas->swapChainImageFormat)
+		return 0;
+
+	destroyRenderPassAndPipeline(vulkanDatas);
+	if(0 != (code = createRenderPass(vulkanDatas)))
+		return code;
+	vulkanDatas->renderPassFormat = vulkanDatas->swapChainImageFormat;
+	if(0 != (code = createGraphicsPipeline(vulkanDatas)))
+		return code;
 	return 0;
 }
 
 /**
- * @brief	Acquire swapchain image, submit draw, present, then wait idle.
- *
- * @par Français
- *		Acquiert une image, soumet le draw, présente, puis attend idle.
- *
- * @param[in,out]	vulkanDatas	Uses queues, swapchain, command buffers, semaphores.
- *
- * @return	0 on success; 24 if vkQueueSubmit fails.
+ * @brief	Build swapchain + views + framebuffers + cmd buffers + image sync.
+ * @details Uses oldSwapchain when present; destroys the old handle after success.
  */
-int drawFrame(VulkanDatas *vulkanDatas)
+static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 {
-	uint32_t imageIndex;
-	vkAcquireNextImageKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, UINT64_MAX, vulkanDatas->imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+	int code = 0;
+	VkSwapchainKHR oldSwapchain = vulkanDatas->swapChain;
 
-	VkSubmitInfo submitInfo = { };
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	/* Tear down dependents of the old swapchain but keep the handle for oldSwapchain. */
+	if(VK_NULL_HANDLE != oldSwapchain)
+		destroySwapchainLevelObjects(vulkanDatas, 0);
+	vulkanDatas->swapChain = oldSwapchain;
 
-	VkSemaphore waitSemaphores[] = { vulkanDatas->imageAvailableSemaphore };
-	VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-	submitInfo.waitSemaphoreCount = 1;
-	submitInfo.pWaitSemaphores = waitSemaphores;
-	submitInfo.pWaitDstStageMask = waitStages;
-
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &vulkanDatas->commandBuffers[imageIndex];
-
-	VkSemaphore signalSemaphores[] = { vulkanDatas->renderFinishedSemaphore };
-	submitInfo.signalSemaphoreCount = 1;
-	submitInfo.pSignalSemaphores = signalSemaphores;
-
-	if(vkQueueSubmit(vulkanDatas->graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS)
+	initSwapchainCreateInfo(vulkanDatas);
+	if(0 != (code = createSwapChain(vulkanDatas)))
 	{
-		fprintf(stderr, "failed to submit draw command buffer!\n");
-		return 24;
+		/* createSwapChain replaced swapChain; if it failed the old one may still be set via create info only */
+		return code;
 	}
 
-	VkPresentInfoKHR presentInfo = { };
-	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+	/* After successful create, destroy the retired old swapchain handle. */
+	if(VK_NULL_HANDLE != oldSwapchain && oldSwapchain != vulkanDatas->swapChain)
+		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, oldSwapchain, NULL);
 
-	presentInfo.waitSemaphoreCount = 1;
-	presentInfo.pWaitSemaphores = signalSemaphores;
-
-	VkSwapchainKHR swapChains[] = { vulkanDatas->swapChain };
-	presentInfo.swapchainCount = 1;
-	presentInfo.pSwapchains = swapChains;
-
-	presentInfo.pImageIndices = &imageIndex;
-
-	vkQueuePresentKHR(vulkanDatas->presentationQueue, &presentInfo);
-
-	vkQueueWaitIdle(vulkanDatas->presentationQueue);
-
+	if(0 != (code = createImageViews(vulkanDatas)))
+		return code;
+	if(0 != (code = ensureRenderPassAndPipeline(vulkanDatas)))
+		return code;
+	if(0 != (code = createFramebuffers(vulkanDatas)))
+		return code;
+	if(0 != (code = allocateCommandBuffers(vulkanDatas)))
+		return code;
+	if(0 != (code = createSwapchainSyncObjects(vulkanDatas)))
+		return code;
 	return 0;
 }
 
+/**
+ * @brief	Create device-level objects once (physical pick through sync + layout).
+ */
+static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
+{
+	int code = 0;
+	if(0 != (code = pickPhysicalDevice(vulkanDatas)))
+		return code;
+	initDeviceQueueCreateInfoArray(vulkanDatas);
+	initDeviceCreateInfo(vulkanDatas);
+	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas)))
+		return code;
+	if(0 != (code = createCommandPool(vulkanDatas)))
+		return code;
+	if(0 != (code = createDeviceSyncObjects(vulkanDatas)))
+		return code;
+	if(0 != (code = createPipelineLayout(vulkanDatas)))
+		return code;
+	return 0;
+}
+
+/**
+ * @brief	Verify the existing present family can present to the current surface.
+ */
+static int verifyPresentSupport(VulkanDatas *vulkanDatas)
+{
+	VkBool32 presentSupport = VK_FALSE;
+	VkPhysicalDevice phys = vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice];
+	vkGetPhysicalDeviceSurfaceSupportKHR(phys, vulkanDatas->queueFamilyIndices.presentationFamily,
+	                                     vulkanDatas->surface, &presentSupport);
+	if(VK_TRUE != presentSupport)
+	{
+		fprintf(stderr, "surface does not support presentation on the selected queue family!\n");
+		return 1;
+	}
+	return 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* renderer.h entry points (EN / FR)                                  */
@@ -2016,9 +2305,6 @@ int drawFrame(VulkanDatas *vulkanDatas)
 
 /**
  * @brief	Free extension/layer StringArrays inside VulkanDatas.
- *
- * @par Français
- *		Libère les StringArray d'extensions/couches dans VulkanDatas.
  */
 static void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 {
@@ -2045,6 +2331,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
 	r->vk.shadersDir = desc->shaders_dir;
+	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 
 int renderer_is_initialized(const renderer* r)
@@ -2081,64 +2368,6 @@ AbyssalReturnInfo renderer_init(renderer* r)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-/**
- * @brief	Destroy every device-level object (B2: device included) and the surface.
- *
- * @par Français
- *		Détruit les objets du périphérique (B2 : device compris) et la surface.
- */
-static void destroyDeviceObjects(VulkanDatas *vulkanDatas)
-{
-	size_t i = 0;
-	// The last frame may still be in flight / La dernière image peut être en cours
-	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
-	{
-		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
-		vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphore, NULL);
-		vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphore, NULL);
-		vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
-		for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
-			vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
-		vkDestroyPipeline(vulkanDatas->logicalDevice, vulkanDatas->graphicsPipeline, NULL);
-		vkDestroyPipelineLayout(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayout, NULL);
-		vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
-		for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
-			vkDestroyImageView(vulkanDatas->logicalDevice, (vulkanDatas->swapChainImageViews)[i], NULL);
-		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, NULL);
-		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
-	}
-	free(vulkanDatas->commandBuffers);
-	free(vulkanDatas->swapChainFramebuffers);
-	free(vulkanDatas->swapChainImageViews);
-	free(vulkanDatas->swapChainImages);
-	destroyDeviceQueueCreateInfoArray(vulkanDatas);
-	free(vulkanDatas->physicalDevices);
-	if(VK_NULL_HANDLE != vulkanDatas->surface)
-		vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
-
-	vulkanDatas->renderFinishedSemaphore = VK_NULL_HANDLE;
-	vulkanDatas->imageAvailableSemaphore = VK_NULL_HANDLE;
-	vulkanDatas->commandPool = VK_NULL_HANDLE;
-	vulkanDatas->commandBuffers = NULL;
-	vulkanDatas->commandBuffersCount = 0;
-	vulkanDatas->swapChainFramebuffers = NULL;
-	vulkanDatas->swapChainFramebuffersCount = 0;
-	vulkanDatas->graphicsPipeline = VK_NULL_HANDLE;
-	vulkanDatas->pipelineLayout = VK_NULL_HANDLE;
-	vulkanDatas->renderPass = VK_NULL_HANDLE;
-	vulkanDatas->swapChainImageViews = NULL;
-	vulkanDatas->swapChainImageViewsCount = 0;
-	vulkanDatas->swapChain = VK_NULL_HANDLE;
-	vulkanDatas->swapChainImages = NULL;
-	vulkanDatas->swapChainImagesCount = 0;
-	vulkanDatas->logicalDevice = VK_NULL_HANDLE;
-	vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos = NULL;
-	vulkanDatas->deviceQueueCreateInfoArray.count = 0;
-	vulkanDatas->physicalDevices = NULL;
-	vulkanDatas->physicalDevicesCount = 0;
-	vulkanDatas->surface = VK_NULL_HANDLE;
-}
-
 AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint32_t height_px)
 {
 	VulkanDatas* vulkanDatas = &(r->vk);
@@ -2154,6 +2383,7 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 
 	vulkanDatas->drawableExtent.width = width_px;
 	vulkanDatas->drawableExtent.height = height_px;
+
 	uint64_t surface = 0;
 	abyssal_engine_status status = host->vk_create_surface(host->user, (void*)vulkanDatas->instance, &surface);
 	if(RETURN_SUCCESS != status)
@@ -2163,46 +2393,83 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 	}
 	vulkanDatas->surface = (VkSurfaceKHR)surface;
 
-	// Each step returns 0 on success; stop at the first failure
-	// Chaque étape renvoie 0 en cas de succès ; arrêt au premier échec
-	if(0 != (code = pickPhysicalDevice(vulkanDatas))) goto failure;
-	initDeviceQueueCreateInfoArray(vulkanDatas);
-	initDeviceCreateInfo(vulkanDatas);
-	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas))) goto failure;
-	initSwapchainCreateInfo(vulkanDatas);
-	if(0 != (code = createSwapChain(vulkanDatas))) goto failure;
-	if(0 != (code = createImageViews(vulkanDatas))) goto failure;
-	if(0 != (code = createRenderPass(vulkanDatas))) goto failure;
-	if(0 != (code = createGraphicsPipeline(vulkanDatas))) goto failure;
-	if(0 != (code = createFramebuffers(vulkanDatas))) goto failure;
-	if(0 != (code = createCommandPool(vulkanDatas))) goto failure;
-	if(0 != (code = createCommandBuffers(vulkanDatas))) goto failure;
-	if(0 != (code = createSemaphores(vulkanDatas))) goto failure;
-	r->deviceReady = 1;
+	if(!r->deviceReady)
+	{
+		if(0 != (code = createDeviceLevelObjects(vulkanDatas)))
+			goto failure;
+		r->deviceReady = 1;
+	}
+	else
+	{
+		if(0 != verifyPresentSupport(vulkanDatas))
+		{
+			destroySurfaceObject(vulkanDatas);
+			return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+		}
+	}
+
+	if(0 != (code = createSwapchainLevelObjects(vulkanDatas)))
+		goto failure;
+
 	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
 failure:
 	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
-	destroyDeviceObjects(vulkanDatas);
+	if(r->deviceReady)
+	{
+		/* Keep the device; drop only surface/swapchain leftovers. */
+		if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
+			vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+		destroySwapchainLevelObjects(vulkanDatas, 1);
+		destroySurfaceObject(vulkanDatas);
+		r->swapchainReady = 0;
+	}
+	else
+	{
+		destroyDeviceLevelObjects(vulkanDatas);
+		destroySurfaceObject(vulkanDatas);
+		r->deviceReady = 0;
+		r->swapchainReady = 0;
+	}
 	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
 AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px)
 {
-	// B2: the fullscreen swapchain is not recreated yet (B4)
 	r->vk.drawableExtent.width = width_px;
 	r->vk.drawableExtent.height = height_px;
+
+	/* Minimized: keep resources, render path skips until non-zero size. */
+	if(0 == width_px || 0 == height_px)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+
+	if(!r->swapchainReady || !r->deviceReady || VK_NULL_HANDLE == r->vk.surface)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+
+	vkDeviceWaitIdle(r->vk.logicalDevice);
+	if(0 != createSwapchainLevelObjects(&(r->vk)))
+	{
+		r->swapchainReady = 0;
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
+	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_destroy_resources(renderer* r)
 {
-	if(!r->swapchainReady && !r->deviceReady && VK_NULL_HANDLE == r->vk.surface)
+	if(!r->swapchainReady && VK_NULL_HANDLE == r->vk.surface
+	   && NULL == r->vk.swapChainImages && NULL == r->vk.commandBuffers)
 		return;
-	destroyDeviceObjects(&(r->vk));
+
+	if(r->deviceReady && VK_NULL_HANDLE != r->vk.logicalDevice)
+		vkDeviceWaitIdle(r->vk.logicalDevice);
+
+	destroySwapchainLevelObjects(&(r->vk), 1);
+	destroySurfaceObject(&(r->vk));
 	r->swapchainReady = 0;
-	r->deviceReady = 0;
+	/* deviceReady stays: device kept across SURFACE_DESTROYED. */
 }
 
 AbyssalReturnInfo renderer_render(renderer* r,
@@ -2211,14 +2478,121 @@ AbyssalReturnInfo renderer_render(renderer* r,
                                   float alpha,
                                   renderer_frame_result* result)
 {
-	(void)previous; (void)current; (void)alpha;
+	VulkanDatas* vk = &(r->vk);
+	uint32_t imageIndex = 0;
+	VkResult acquireResult;
+	VkResult presentResult;
+	VkResult submitResult;
+	uint32_t frame = 0;
+	int needRecreateAfterPresent = 0;
+
 	result->rendered = 0;
 	result->swapchain_recreated = 0;
-	if(!r->swapchainReady || 0 == r->vk.drawableExtent.width || 0 == r->vk.drawableExtent.height)
+
+	if(!r->swapchainReady || 0 == vk->drawableExtent.width || 0 == vk->drawableExtent.height)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
-	if(0 != drawFrame(&(r->vk)))
+
+	frame = vk->currentFrame;
+	vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[frame], VK_TRUE, UINT64_MAX);
+
+	acquireResult = vkAcquireNextImageKHR(vk->logicalDevice, vk->swapChain, UINT64_MAX,
+	                                      vk->imageAvailableSemaphores[frame], VK_NULL_HANDLE, &imageIndex);
+
+	if(VK_ERROR_OUT_OF_DATE_KHR == acquireResult)
+	{
+		vkDeviceWaitIdle(vk->logicalDevice);
+		if(0 != createSwapchainLevelObjects(vk))
+			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+		result->swapchain_recreated = 1;
+		result->rendered = 0;
+		r->swapchainReady = 1;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(VK_ERROR_SURFACE_LOST_KHR == acquireResult)
+		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	if(VK_ERROR_DEVICE_LOST == acquireResult)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+	if(VK_SUCCESS != acquireResult && VK_SUBOPTIMAL_KHR != acquireResult)
+	{
+		fprintf(stderr, "vkAcquireNextImageKHR failed (%d)\n", (int)acquireResult);
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+	if(VK_SUBOPTIMAL_KHR == acquireResult)
+		needRecreateAfterPresent = 1;
+
+	/* Successful acquire: safe to reset this frame's fence. */
+	vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
+
+	if(NULL != vk->imagesInFlight && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex])
+		vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
+	if(NULL != vk->imagesInFlight)
+		vk->imagesInFlight[imageIndex] = vk->inFlightFences[frame];
+
+	vkResetCommandBuffer(vk->commandBuffers[imageIndex], 0);
+	if(0 != recordCommandBuffer(vk, imageIndex, previous, current, alpha))
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+
+	{
+		VkSubmitInfo submitInfo = { };
+		VkSemaphore waitSemaphores[] = { vk->imageAvailableSemaphores[frame] };
+		VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+		VkSemaphore signalSemaphores[] = { vk->renderFinishedSemaphores[imageIndex] };
+
+		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		submitInfo.waitSemaphoreCount = 1;
+		submitInfo.pWaitSemaphores = waitSemaphores;
+		submitInfo.pWaitDstStageMask = waitStages;
+		submitInfo.commandBufferCount = 1;
+		submitInfo.pCommandBuffers = &vk->commandBuffers[imageIndex];
+		submitInfo.signalSemaphoreCount = 1;
+		submitInfo.pSignalSemaphores = signalSemaphores;
+
+		submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
+		if(VK_ERROR_DEVICE_LOST == submitResult)
+			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+		if(VK_SUCCESS != submitResult)
+		{
+			fprintf(stderr, "failed to submit draw command buffer!\n");
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+		}
+
+		{
+			VkPresentInfoKHR presentInfo = { };
+			VkSwapchainKHR swapChains[] = { vk->swapChain };
+
+			presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+			presentInfo.waitSemaphoreCount = 1;
+			presentInfo.pWaitSemaphores = signalSemaphores;
+			presentInfo.swapchainCount = 1;
+			presentInfo.pSwapchains = swapChains;
+			presentInfo.pImageIndices = &imageIndex;
+
+			presentResult = vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
+		}
+	}
+
 	result->rendered = 1;
+	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
+
+	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || needRecreateAfterPresent)
+	{
+		vkDeviceWaitIdle(vk->logicalDevice);
+		if(0 != createSwapchainLevelObjects(vk))
+			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+		result->swapchain_recreated = 1;
+		r->swapchainReady = 1;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(VK_ERROR_SURFACE_LOST_KHR == presentResult)
+		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	if(VK_ERROR_DEVICE_LOST == presentResult)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+	if(VK_SUCCESS != presentResult)
+	{
+		fprintf(stderr, "vkQueuePresentKHR failed (%d)\n", (int)presentResult);
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
@@ -2226,6 +2600,11 @@ void renderer_shutdown(renderer* r)
 {
 	VulkanDatas* vulkanDatas = &(r->vk);
 	renderer_destroy_resources(r);
+	if(r->deviceReady)
+	{
+		destroyDeviceLevelObjects(vulkanDatas);
+		r->deviceReady = 0;
+	}
 	if(!r->instanceReady)
 		return;
 	printf("Clean AbyssalGraphicEngine\n");
