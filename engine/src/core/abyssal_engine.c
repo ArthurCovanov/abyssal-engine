@@ -36,7 +36,7 @@
 #endif
 //#include <dirent.h>
 
-#include <inih-r58/ini.h>
+#include <inih/ini.h>
 
 #include "abyssal_engine/abyssal_engine.h"
 #include "config.h"
