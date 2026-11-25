@@ -2223,6 +2223,9 @@ static int ensureRenderPassAndPipeline(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/** createSwapchainLevelObjects result: zero drawable extent, nothing built (not an error). */
+#define SWAPCHAIN_DEFERRED (-1)
+
 /**
  * @brief	Build swapchain + views + framebuffers + cmd buffers + image sync.
  * @details Uses oldSwapchain when present; destroys the old handle after success.
@@ -2238,6 +2241,15 @@ static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 	vulkanDatas->swapChain = oldSwapchain;
 
 	initSwapchainCreateInfo(vulkanDatas);
+	if(0 == vulkanDatas->swapchainCreateInfo.imageExtent.width || 0 == vulkanDatas->swapchainCreateInfo.imageExtent.height)
+	{
+		// Minimized (zero extent): a swapchain cannot exist; defer until a non-zero resize
+		// Minimisé (étendue nulle) : swapchain impossible, différée jusqu'à un redimensionnement
+		if(VK_NULL_HANDLE != oldSwapchain)
+			vkDestroySwapchainKHR(vulkanDatas->logicalDevice, oldSwapchain, NULL);
+		vulkanDatas->swapChain = VK_NULL_HANDLE;
+		return SWAPCHAIN_DEFERRED;
+	}
 	if(0 != (code = createSwapChain(vulkanDatas)))
 	{
 		/* createSwapChain replaced swapChain; if it failed the old one may still be set via create info only */
@@ -2408,7 +2420,13 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 		}
 	}
 
-	if(0 != (code = createSwapchainLevelObjects(vulkanDatas)))
+	code = createSwapchainLevelObjects(vulkanDatas);
+	if(SWAPCHAIN_DEFERRED == code)
+	{
+		r->swapchainReady = 0; // surface kept, swapchain built by the next non-zero resize
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(0 != code)
 		goto failure;
 
 	r->swapchainReady = 1;
@@ -2444,12 +2462,21 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	if(0 == width_px || 0 == height_px)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
-	if(!r->swapchainReady || !r->deviceReady || VK_NULL_HANDLE == r->vk.surface)
+	// No surface/device yet: the size is used at the next create_resources.
+	// A surface whose swapchain failed earlier is rebuilt here (recovery).
+	if(!r->deviceReady || VK_NULL_HANDLE == r->vk.surface)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
 	vkDeviceWaitIdle(r->vk.logicalDevice);
-	if(0 != createSwapchainLevelObjects(&(r->vk)))
+	int code = createSwapchainLevelObjects(&(r->vk));
+	if(SWAPCHAIN_DEFERRED == code)
 	{
+		r->swapchainReady = 0;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(0 != code)
+	{
+		destroySwapchainLevelObjects(&(r->vk), 1);
 		r->swapchainReady = 0;
 		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 	}
@@ -2501,8 +2528,20 @@ AbyssalReturnInfo renderer_render(renderer* r,
 	if(VK_ERROR_OUT_OF_DATE_KHR == acquireResult)
 	{
 		vkDeviceWaitIdle(vk->logicalDevice);
-		if(0 != createSwapchainLevelObjects(vk))
+		int code = createSwapchainLevelObjects(vk);
+		if(SWAPCHAIN_DEFERRED == code)
+		{
+			result->swapchain_recreated = 1;
+			r->swapchainReady = 0;
+			return CREATE_RETURN_INFO(RETURN_SUCCESS);
+		}
+		if(0 != code)
+		{
+			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
+			destroySwapchainLevelObjects(vk, 1);
+			r->swapchainReady = 0;
 			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+		}
 		result->swapchain_recreated = 1;
 		result->rendered = 0;
 		r->swapchainReady = 1;
@@ -2577,8 +2616,20 @@ AbyssalReturnInfo renderer_render(renderer* r,
 	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || needRecreateAfterPresent)
 	{
 		vkDeviceWaitIdle(vk->logicalDevice);
-		if(0 != createSwapchainLevelObjects(vk))
+		int code = createSwapchainLevelObjects(vk);
+		if(SWAPCHAIN_DEFERRED == code)
+		{
+			result->swapchain_recreated = 1;
+			r->swapchainReady = 0;
+			return CREATE_RETURN_INFO(RETURN_SUCCESS);
+		}
+		if(0 != code)
+		{
+			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
+			destroySwapchainLevelObjects(vk, 1);
+			r->swapchainReady = 0;
 			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+		}
 		result->swapchain_recreated = 1;
 		r->swapchainReady = 1;
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);

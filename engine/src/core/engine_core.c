@@ -220,7 +220,9 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 			engine->drawable_width = event->data.surface.width_px;
 			engine->drawable_height = event->data.surface.height_px;
 			stats->surface_changed = 1;
-			if(renderer_has_surface(engine->renderer))
+			// The renderer ignores it without device/surface and rebuilds a failed swapchain
+			// Ignoré sans device/surface ; reconstruit une swapchain en échec
+			if(renderer_is_initialized(engine->renderer))
 			{
 				AbyssalReturnInfo info = renderer_resize(engine->renderer, engine->drawable_width, engine->drawable_height);
 				if(RETURN_SUCCESS != info.code)
