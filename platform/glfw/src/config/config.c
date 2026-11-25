@@ -255,11 +255,20 @@ int apply_cli_options(const cli_options_t* options, config_t* config)
 int load_settings(config_t* config, const char* filename, const cli_options_t* options)
 {
 	if(0 > reset_config(config))
+	{
+		free_config(config);
 		return -1;
+	}
 	if(0 > init_config((NULL != filename) ? filename : CONFIG_DEFAULT_PATH, config))
+	{
+		free_config(config);
 		return -1;
+	}
 	if(0 > apply_cli_options(options, config))
+	{
+		free_config(config);
 		return -1;
+	}
 	return 1;
 }
 
