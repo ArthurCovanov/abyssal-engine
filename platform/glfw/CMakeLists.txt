@@ -4,7 +4,6 @@
 #   demo/main.c                         entry point of the generic demo (bin/main in the
 #                                       Makefile build); uses only the public engine API
 #   src/window/window_layer.{c,h}       GLFW window layer (window + Vulkan surface)
-#   src/configuration/configuration_layer.c  configuration layer stub (not built)
 #
 # TRANSITIONAL: window_layer.c is still compiled INTO the abyssal_engine library
 # (see ../../engine/CMakeLists.txt) because the engine calls it; phase B turns this

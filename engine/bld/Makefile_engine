@@ -2,7 +2,7 @@ ENGINE_ODIR	= obj/abyssal_engine
 
 MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
 LAYERS_OBJS	  = $(ENGINE_ODIR)/window_layer.o
-ENGINES_OBJS  = $(ENGINE_ODIR)/abyssal_audio_engine.o $(ENGINE_ODIR)/abyssal_graphic_engine.o $(ENGINE_ODIR)/gpu_selection.o #$(ENGINE_ODIR)/brutal_engine.o
+ENGINES_OBJS  = $(ENGINE_ODIR)/abyssal_audio_engine.o $(ENGINE_ODIR)/abyssal_graphic_engine.o $(ENGINE_ODIR)/gpu_selection.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/abyssal_engine.o
 ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
 
@@ -37,10 +37,6 @@ $(ENGINE_ODIR)/abyssal_graphic_engine.o: $(SDIR)/rendering/vulkan/abyssal_graphi
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
-
-$(ENGINE_ODIR)/brutal_engine.o: $(SDIR)/rendering/brutal_engine.c
-	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGPPFLAGS)
 
 engine: $(ENGINE_OBJS)
 

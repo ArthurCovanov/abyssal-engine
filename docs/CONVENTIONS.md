@@ -78,20 +78,18 @@ engine/src/
 │                     return_codes + *_exceptions.h X-macro tables
 ├── config/           config file (config) and command line (cli)
 ├── audio/            abyssal_audio_engine (OpenAL)
-├── rendering/        brutal_engine.c (alternate backend placeholder, not built)
+├── rendering/
 │   ├── vulkan/       abyssal_graphic_engine (Vulkan renderer)
 │   ├── gpu/          gpu_selection (pure GPU id parsing/selection)
 │   └── shaders/      GLSL sources (compiled to res/shaders/*.spv)
-├── resources/        resources_manager, resources_loader, png loader
-└── sandbox/          arena_tool.c + main.h (experimental, not built)
+└── resources/        resources_manager, resources_loader, png loader
 platform/glfw/
 ├── src/window/       window_layer.{c,h}: GLFW window + Vulkan surface
-├── src/configuration/ configuration_layer.c (stub, not built)
 └── demo/main.c       generic demo entry point (public API only)
 platform/android/src/
 ├── bridge/           main.cpp (GameActivity android_main, GLES path, not built)
 ├── rendering/        renderer, shader, model (GLES path, not built)
-│   └── vulkan/       vulkan_renderer.c (built: JNI + Vulkan), .cpp (old stub), .h
+│   └── vulkan/       vulkan_renderer.{c,h} (built: JNI + Vulkan)
 ├── assets/           texture_asset
 └── util/             android_out (log stream), utility
 launcher/src/
