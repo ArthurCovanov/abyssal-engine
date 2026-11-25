@@ -42,3 +42,10 @@ obj/
 # CMake build trees
 /build/
 build-*/
+
+# platform/glfw build outputs
+platform/glfw/obj/
+platform/glfw/bin/
+platform/glfw/lib/
+platform/glfw/res/shaders/
+platform/glfw/tst/out/

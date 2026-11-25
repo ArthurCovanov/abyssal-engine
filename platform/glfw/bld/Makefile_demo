@@ -1,0 +1,15 @@
+DEMO_ODIR = obj/demo
+
+$(DEMO_ODIR)/main.o: demo/main.c
+	mkdir -p $(DEMO_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+# Link order: static local libs then pkg-config --libs vulkan after them
+$(TDIR)/main.exe: $(DEMO_ODIR)/main.o $(LIB_STATIC) $(ENGINE_LIB)
+	mkdir -p $(TDIR)
+	$(GPP) -o $@ $(DEMO_ODIR)/main.o $(LIB_STATIC) $(ENGINE_LIB) \
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+
+clean_demo:
+	rm -rf $(DEMO_ODIR)
+	rm -f $(TDIR)/main.exe
