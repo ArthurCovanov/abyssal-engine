@@ -111,6 +111,10 @@ clean: clean_tests clean_platform clean_demo
 	rm -f $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
 	rm -rf res/shaders
 
+smoke:
+	@export PATH=/c/msys64/ucrt64/bin:$PATH \
+	&& bash tst/smoke_pc.sh bin/main.exe
+
 install: lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/abyssal_platform_glfw
@@ -124,4 +128,4 @@ uninstall:
 	rm -rf $(DESTDIR)$(PREFIX)/$(INCDIR)/abyssal_platform_glfw
 	rm -f $(DESTDIR)$(PREFIX)/$(PKGDIR)/$(PC_FILE)
 
-.PHONY: all build rebuild clean lib demo resources install uninstall unit_tests
+.PHONY: all build rebuild clean lib demo resources install uninstall unit_tests smoke

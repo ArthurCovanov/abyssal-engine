@@ -80,3 +80,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_glfw_input.c")
 	target_compile_options(abyssal_platform_glfw_input_tests PRIVATE -Wall -fmessage-length=0)
 	add_test(NAME abyssal_platform_glfw_input_tests COMMAND abyssal_platform_glfw_input_tests)
 endif()
+
+# Opt-in smoke test
+option(ABYSSAL_PLATFORM_GLFW_SMOKE "Enable opt-in smoke ctest" OFF)
+if(ABYSSAL_PLATFORM_GLFW_SMOKE)
+	add_test(NAME abyssal_platform_glfw_smoke
+		COMMAND ${CMAKE_CURRENT_BINARY_DIR}/bin/main.exe --windowed --max-frames 120 --stats
+		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
