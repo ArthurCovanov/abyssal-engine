@@ -1,6 +1,7 @@
 # Abyssal Engine repository — top-level CMake entry point.
 #
 #   engine/            core engine library (abyssal_engine), no GLFW link
+#   platform/glfw/     PC runtime (demo executable; GLFW window layer, transitional)
 #   launcher/          independent GTK4 launcher (nested git repository, optional)
 #   platform/android/  Android runtime, built by Gradle/NDK (not part of this build)
 #
@@ -17,6 +18,7 @@ option(ABYSSAL_BUILD_LAUNCHER "Build the launcher (launcher/) when present" ON)
 enable_testing()
 
 add_subdirectory(engine)
+add_subdirectory(platform/glfw)
 
 if(ABYSSAL_BUILD_LAUNCHER AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/launcher/CMakeLists.txt")
 	add_subdirectory(launcher)

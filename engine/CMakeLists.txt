@@ -2,13 +2,16 @@
 #
 # Targets:
 #   abyssal_engine        static library (same sources and per-file flags as bld/Makefile_engine)
-#   abyssal_engine_demo   generic demo executable (bin/main.exe in the Makefile build)
 #   abyssal_engine_shaders  res/shaders/*.spv, generated in the build tree
 #   abyssal_engine_unit_tests, abyssal_engine_api_tests  (ctest)
+# The demo executable (bin/main) is defined by ../platform/glfw/CMakeLists.txt.
 #
-# GLFW: the library compiles against the GLFW headers but does NOT link GLFW.
-# The executable that hosts the engine links it (today the demo; the
-# platform/glfw module in the next phase).
+# GLFW: the library compiles against the GLFW headers but does NOT link GLFW;
+# the host executable links it.
+#
+# TRANSITIONAL (phase A): the GLFW window layer (../platform/glfw/src/window_layer.c
+# and its header) is still compiled into this library because the engine calls it.
+# Phase B extracts it and inverts the dependency (platform -> engine only).
 #
 # Works standalone (cmake -S engine) or through add_subdirectory().
 
@@ -35,10 +38,10 @@ set(ABYSSAL_LOCAL_PREFIX "${_abyssal_default_prefix}" CACHE PATH
 # Dependencies
 # ---------------------------------------------------------------------------
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(ABYSSAL_GLFW   REQUIRED IMPORTED_TARGET glfw3)
-pkg_check_modules(ABYSSAL_VULKAN REQUIRED IMPORTED_TARGET vulkan)
-pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET openal vorbisfile vorbis ogg)
-pkg_check_modules(ABYSSAL_IMAGE  REQUIRED IMPORTED_TARGET cairo freetype2 libpng zlib)
+pkg_check_modules(ABYSSAL_GLFW   REQUIRED IMPORTED_TARGET GLOBAL glfw3)
+pkg_check_modules(ABYSSAL_VULKAN REQUIRED IMPORTED_TARGET GLOBAL vulkan)
+pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET GLOBAL openal vorbisfile vorbis ogg)
+pkg_check_modules(ABYSSAL_IMAGE  REQUIRED IMPORTED_TARGET GLOBAL cairo freetype2 libpng zlib)
 
 # Locally installed static libraries (no usable .pc on Windows: build_win.sh
 # also bypasses pkg-config for them).
@@ -69,6 +72,8 @@ set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARI
 
 # Vendored headers (enc/GLFW, enc/vulkan, ...) kept at the repository root for now
 set(ABYSSAL_ENGINE_ENC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../enc")
+# GLFW platform layer (transitional, see header comment)
+set(ABYSSAL_PLATFORM_GLFW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../platform/glfw")
 
 # ---------------------------------------------------------------------------
 # Common compile flags (mirror CFLAGS_COMMON / CFLAGS_DEBUG / CFLAGS_RELEASE)
@@ -84,17 +89,20 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/abyssal_engine.c
 	src/core/abyssal_engine_api.c
 	src/core/threads_manager.c
-	src/resources/resources_manager.c
-	src/window/window_layer.c
-	src/audio/abyssal_audio_engine.c
+	src/core/resources_manager.c
+	src/core/abyssal_audio_engine.c
+	src/core/config.c
+	src/core/cli.c
 	src/rendering/abyssal_graphic_engine.c
 	src/rendering/gpu_selection.c
-	src/config/config.c
-	src/config/cli.c)
+	# TRANSITIONAL: GLFW window layer, moves out of the library in phase B
+	"${ABYSSAL_PLATFORM_GLFW_DIR}/src/window_layer.c")
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
 target_compile_options(abyssal_engine PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
-target_include_directories(abyssal_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(abyssal_engine PUBLIC
+	"${CMAKE_CURRENT_SOURCE_DIR}/include"
+	"${ABYSSAL_PLATFORM_GLFW_DIR}/include")   # TRANSITIONAL: abyssal_engine/window_layer.h
 # GLFW: compile-time headers only, no link dependency
 target_include_directories(abyssal_engine PRIVATE ${ABYSSAL_GLFW_INCLUDE_DIRS})
 target_link_libraries(abyssal_engine PUBLIC
@@ -106,29 +114,14 @@ set_source_files_properties(
 	src/core/abyssal_engine.c
 	src/core/abyssal_engine_api.c
 	src/rendering/abyssal_graphic_engine.c
-	src/config/config.c
+	src/core/config.c
 	PROPERTIES INCLUDE_DIRECTORIES "${ABYSSAL_ENGINE_ENC_DIR}")
-set_source_files_properties(src/window/window_layer.c
+set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window_layer.c"
 	PROPERTIES COMPILE_DEFINITIONS NEED_G_DEFINITION)
 set_source_files_properties(src/rendering/abyssal_graphic_engine.c
 	PROPERTIES COMPILE_DEFINITIONS NEED_L_DEFINITION)
 set_source_files_properties(src/core/abyssal_engine_api.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
-
-# ---------------------------------------------------------------------------
-# Demo executable (bin/main.exe): the host links GLFW, not the library
-# ---------------------------------------------------------------------------
-add_executable(abyssal_engine_demo src/main.c)
-set_target_properties(abyssal_engine_demo PROPERTIES
-	OUTPUT_NAME main
-	LINKER_LANGUAGE CXX
-	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
-target_compile_options(abyssal_engine_demo PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
-target_include_directories(abyssal_engine_demo PRIVATE "${ABYSSAL_ENGINE_ENC_DIR}")
-target_link_libraries(abyssal_engine_demo PRIVATE abyssal_engine PkgConfig::ABYSSAL_GLFW)
-if(WIN32)
-	target_link_libraries(abyssal_engine_demo PRIVATE gdi32)
-endif()
 
 # ---------------------------------------------------------------------------
 # Shaders (bld/Makefile_shaders), generated into <build>/engine/res/shaders
@@ -140,8 +133,8 @@ if(ABYSSAL_GLSLANG)
 		set(_spv "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/${shader}.spv")
 		add_custom_command(OUTPUT "${_spv}"
 			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/res/shaders"
-			COMMAND "${ABYSSAL_GLSLANG}" -V "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/${shader}" -o "${_spv}"
-			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders/${shader}"
+			COMMAND "${ABYSSAL_GLSLANG}" -V "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/shaders/${shader}" -o "${_spv}"
+			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/shaders/${shader}"
 			VERBATIM)
 		list(APPEND _spv_outputs "${_spv}")
 	endforeach()
@@ -160,12 +153,13 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	# config / CLI / GPU selection, no GPU or window
 	add_executable(abyssal_engine_unit_tests
 		tst/010_test_config_cli.c
-		src/config/config.c
-		src/config/cli.c
+		src/core/config.c
+		src/core/cli.c
 		src/rendering/gpu_selection.c)
 	target_compile_options(abyssal_engine_unit_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 	target_include_directories(abyssal_engine_unit_tests PRIVATE
-		"${CMAKE_CURRENT_SOURCE_DIR}/include" ${ABYSSAL_GLFW_INCLUDE_DIRS})
+		"${CMAKE_CURRENT_SOURCE_DIR}/include" "${ABYSSAL_PLATFORM_GLFW_DIR}/include"
+		${ABYSSAL_GLFW_INCLUDE_DIRS})
 	target_link_libraries(abyssal_engine_unit_tests PRIVATE
 		abyssal::vulkan_utils abyssal::c_utils abyssal::sqlite abyssal::inih PkgConfig::ABYSSAL_VULKAN)
 	# The test writes its scratch INI files under tst/out (relative to the module dir)
