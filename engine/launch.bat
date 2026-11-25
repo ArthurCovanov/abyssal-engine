@@ -1,5 +1,5 @@
 @echo off
-set PATH=%PATH%;%~dp0\lib\dll
-bin\main.exe
-:: start "" "bin\main.exe"
-::exit
+REM PC demo lives under platform/glfw (engine no longer builds bin/main).
+set "ROOT=%~dp0"
+set "PATH=%PATH%;%ROOT%..\platform\glfw\lib\dll;%ROOT%lib\dll"
+"%ROOT%..\platform\glfw\bin\main.exe" %*

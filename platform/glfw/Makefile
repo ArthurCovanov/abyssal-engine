@@ -87,8 +87,9 @@ includedir=\$${prefix}/$(INCDIR)\n\
 Name: $(LIB_TARGET)\n\
 Description: Abyssal Engine PC runtime (GLFW window, surface, loop, INI/CLI)\n\
 Version: $(VERSION)\n\
+Requires: abyssal_engine\n\
 Requires.private: glfw3 vulkan\n\
-Cflags: -I\$${prefix}/include -I\$${prefix}/include/abyssal_platform_glfw -I\$${prefix}/include/abyssal_engine\n\
+Cflags: -I\$${prefix}/include -I\$${prefix}/include/abyssal_platform_glfw\n\
 Libs: -L\$${libdir} -l$(LIB_TARGET)\n" > $@
 
 lib: $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
