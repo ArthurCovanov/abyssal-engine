@@ -7,16 +7,18 @@
  *          and memory-block errors of abyssal_engine_create, a headless
  *          frame lifecycle (frame index, quit, surface events without a
  *          surface, input events, render no-op, present never called),
- *          destroy semantics, status strings and the argument checks of
- *          abyssal_engine_list_gpus (its success path needs Vulkan and is
- *          not called here).
+ *          destroy semantics, shader blob validation (create and query_memory,
+ *          copy into the block, no-shader rule with a surface bridge), status
+ *          strings and the argument checks of abyssal_engine_list_gpus (its
+ *          success path needs Vulkan and is not called here).
  *
  * @par Français
  *          Tests unitaires headless de l'API publique (api/engine.h) : seulement
  *          libabyssal_engine.a et ses dépendances, sans GLFW, sans fenêtre ni GPU.
  *          Couvre config_init, query_memory, les erreurs d'arguments et de bloc
  *          mémoire de abyssal_engine_create, le cycle de frame headless, la fin
- *          de vie (destroy) et les chaînes de statut.
+ *          de vie (destroy), la validation des blobs de shader et les chaînes de
+ *          statut.
  *
  * @note    Abyssal Engine
  */
@@ -325,6 +327,148 @@ static void test_status_strings(void)
 	printf("  ok status strings, version, event size (version %s)\n", abyssal_engine_version());
 }
 
+/* Fake SPIR-V: magic, version, generator, bound, schema. Never given to Vulkan here. */
+static const uint32_t k_spv[8] = { 0x07230203u, 0x00010000u, 0, 8, 0, 0, 0, 0 };
+
+static int surface_calls = 0;
+
+/** Stand-in vk_create_surface: must never be called by these tests. */
+static abyssal_engine_status fake_create_surface(void* user, void* vk_instance, uint64_t* vk_surface)
+{
+	(void)user;
+	(void)vk_instance;
+	(void)vk_surface;
+	surface_calls++;
+	return RETURN_SUCCESS;
+}
+
+static abyssal_engine_shader_blob shader_blob(const uint32_t* code, size_t size_bytes)
+{
+	abyssal_engine_shader_blob blob;
+	blob.code = code;
+	blob.size_bytes = size_bytes;
+	return blob;
+}
+
+/** Default config with both shader stages set. */
+static void config_with_shaders(abyssal_engine_config* config, abyssal_engine_shader_blob vertex,
+                                abyssal_engine_shader_blob fragment)
+{
+	abyssal_engine_config_init(config);
+	config->shaders.vertex = vertex;
+	config->shaders.fragment = fragment;
+}
+
+/** Block size large enough for every config used in test_shader_blobs. */
+static size_t shader_block_size(void)
+{
+	abyssal_engine_config config;
+	config_with_shaders(&config, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
+	return abyssal_engine_query_memory(&config).size;
+}
+
+/** An invalid shader set: query_memory size 0 and create GRAPHICS_SHADER_EXCEPTION. */
+static void expect_shaders_rejected(const char* what, abyssal_engine_shader_blob vertex,
+                                    abyssal_engine_shader_blob fragment)
+{
+	char msg[160];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	config_with_shaders(&config, vertex, fragment);
+
+	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
+	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc shader rejection block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = (abyssal_engine*)1;
+	snprintf(msg, sizeof(msg), "create GRAPHICS_SHADER_EXCEPTION for %s", what);
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	snprintf(msg, sizeof(msg), "out NULL after %s", what);
+	CHECK(NULL == engine, msg);
+	free(block);
+}
+
+static void test_shader_blobs(void)
+{
+	/* a) query_memory grows by the two blobs; alignment unchanged */
+	abyssal_engine_config none;
+	abyssal_engine_config_init(&none);
+	abyssal_engine_memory_req req_none = abyssal_engine_query_memory(&none);
+	abyssal_engine_config valid;
+	config_with_shaders(&valid, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
+	abyssal_engine_memory_req req_valid = abyssal_engine_query_memory(&valid);
+	CHECK(req_valid.size >= req_none.size + 2 * sizeof(k_spv), "query_memory with shaders grows by the two blobs");
+	CHECK(req_valid.alignment == req_none.alignment, "query_memory alignment unchanged by shaders");
+
+	/* b) create copies the words: overwrite the source, the engine still runs */
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	uint32_t spv[8];
+	memcpy(spv, k_spv, sizeof(spv));
+	config_with_shaders(&valid, shader_blob(spv, sizeof(spv)), shader_blob(spv, sizeof(spv)));
+	req_valid = abyssal_engine_query_memory(&valid);
+	void* block = malloc(req_valid.size);
+	CHECK(NULL != block, "malloc valid shader block");
+	abyssal_engine_memory memory = { block, req_valid.size };
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &valid, &memory, &engine) && NULL != engine,
+	      "create with valid shader set");
+	memset(spv, 0xEE, sizeof(spv)); /* the engine must have its own copy */
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after source overwritten");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "second frame after source overwritten");
+	destroy_headless(engine, block);
+
+	/* c) invalid blobs, one case each */
+	uint32_t bad_magic[8];
+	memcpy(bad_magic, k_spv, sizeof(bad_magic));
+	bad_magic[0] = 0x12345678u;
+	abyssal_engine_shader_blob good = shader_blob(k_spv, sizeof(k_spv));
+	abyssal_engine_shader_blob none_blob = shader_blob(NULL, 0);
+	expect_shaders_rejected("vertex code NULL with size 32", shader_blob(NULL, 32), good);
+	expect_shaders_rejected("vertex size 30 (not a multiple of 4)", shader_blob(k_spv, 30), good);
+	expect_shaders_rejected("vertex size 16 (< 20)", shader_blob(k_spv, 16), good);
+	expect_shaders_rejected("vertex wrong magic", shader_blob(bad_magic, sizeof(bad_magic)), good);
+	expect_shaders_rejected("fragment size 30 (not a multiple of 4)", good, shader_blob(k_spv, 30));
+	expect_shaders_rejected("only vertex given", good, none_blob);
+	expect_shaders_rejected("only fragment given", none_blob, good);
+
+	/* d) no shaders + vk_create_surface: refused; with a valid set: accepted, surface never called */
+	abyssal_engine_host surface_host;
+	memset(&surface_host, 0, sizeof(surface_host));
+	surface_host.vk_create_surface = fake_create_surface;
+	abyssal_engine_config no_shaders;
+	abyssal_engine_config_init(&no_shaders);
+	size_t size = shader_block_size();
+	block = malloc(size);
+	CHECK(NULL != block, "malloc surface block");
+	memory.base = block;
+	memory.size = size;
+	engine = (abyssal_engine*)1;
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&surface_host, &no_shaders, &memory, &engine),
+	      "no shaders with vk_create_surface -> GRAPHICS_SHADER_EXCEPTION");
+	CHECK(NULL == engine, "out NULL after no-shader surface refusal");
+	config_with_shaders(&valid, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
+	engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&surface_host, &valid, &memory, &engine) && NULL != engine,
+	      "valid shaders with vk_create_surface -> success");
+	CHECK(0 == surface_calls, "vk_create_surface not called by create");
+	destroy_headless(engine, block);
+
+	/* e) status string for the new code is distinct */
+	const char* shader_str = abyssal_engine_status_string(GRAPHICS_SHADER_EXCEPTION);
+	CHECK(NULL != shader_str && '\0' != shader_str[0], "GRAPHICS_SHADER_EXCEPTION string non-empty");
+	CHECK(NULL != shader_str && 0 != strcmp(shader_str, abyssal_engine_status_string(INVALID_PARAMETER_EXCEPTION)),
+	      "GRAPHICS_SHADER_EXCEPTION string differs from INVALID_PARAMETER_EXCEPTION");
+
+	printf("  ok shader blobs (query_memory %zu -> %zu, validation, copy, no-shader rule)\n",
+	       req_none.size, req_valid.size);
+}
+
 static void test_list_gpus_arguments(void)
 {
 	size_t count = 0;
@@ -345,6 +489,7 @@ int main(void)
 	test_present_never_called_headless();
 	test_destroy();
 	test_status_strings();
+	test_shader_blobs();
 	test_list_gpus_arguments();
 	if(0 != failures)
 	{

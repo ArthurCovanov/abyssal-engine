@@ -8,6 +8,7 @@
  *          frame, 60 Hz cadence, long gap clamp, clock going backwards), quit
  *          requests (ESCAPE, EV_QUIT), surface events without a surface,
  *          rendered/has_surface flags, and input delivered in a 0-step frame.
+ *          Also: a headless create with no shaders (config_init default) works.
  *
  *          Timeline note: the default step is 16 666 667 ns; 61 frames at
  *          k * step (k = 0..60) span 60 steps, i.e. one second at 60 Hz. The
@@ -284,9 +285,36 @@ static void test_input_deferred_to_next_step(void)
 	printf("  ok input in 0-step frame applies at the next step\n");
 }
 
+/** Headless create with the default config (no shaders) must succeed and run frames. */
+static void test_headless_without_shaders(void)
+{
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	abyssal_engine_memory_req req;
+	abyssal_engine_memory memory;
+	abyssal_engine* engine = NULL;
+	abyssal_engine_frame_stats st;
+	void* block = NULL;
+	headless_host(&host);
+	abyssal_engine_config_init(&config);
+	CHECK(NULL == config.shaders.vertex.code && NULL == config.shaders.fragment.code, "default config has no shaders");
+	req = abyssal_engine_query_memory(&config);
+	block = malloc(req.size);
+	CHECK(NULL != block, "malloc no-shader block");
+	memory.base = block;
+	memory.size = req.size;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	      "headless create without shaders");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, &st), "headless frame without shaders");
+	CHECK(0 == g_presents, "no present without shaders (headless)");
+	destroy_headless(engine, block);
+	printf("  ok headless create without shaders\n");
+}
+
 int main(void)
 {
 	printf("Abyssal Engine headless tests\n");
+	test_headless_without_shaders();
 	test_first_frame_no_steps();
 	test_sixty_hz_cadence();
 	test_long_gap_clamp();
