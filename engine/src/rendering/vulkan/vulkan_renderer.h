@@ -1,20 +1,16 @@
 /**
  * @file    vulkan_renderer.h
- * @brief   Public API for the Abyssal graphic (Vulkan) engine subsystem.
+ * @brief   Vulkan backend state (struct renderer) behind rendering/renderer.h.
  *
- * @details Declares the graphic-engine vtable (@c AbyssalGraphicEngine), its
- *          companion state (@c AbyssalGraphicDatas / @c VulkanDatas), and the
- *          helper types used while building the Vulkan instance, device,
- *          swapchain and pipeline. The creation entry point is
- *          @c abyssalGraphicEngineCreation.
+ * @details Declares @c VulkanDatas (instance, device, swapchain, pipeline
+ *          objects) and the helper types used while building them, and
+ *          defines @c struct renderer. Only vulkan_renderer.c and the engine
+ *          memory layout (through renderer_state_size) depend on it. No
+ *          platform (window toolkit / Android) type.
  *
  * @par Français
- *          API publique du sous-système graphique Abyssal (Vulkan).
- *          Déclare la vtable du moteur graphique (@c AbyssalGraphicEngine),
- *          l'état associé (@c AbyssalGraphicDatas / @c VulkanDatas) et les
- *          types auxiliaires pour l'instance, le périphérique, la swapchain
- *          et le pipeline Vulkan. Point d'entrée :
- *          @c abyssalGraphicEngineCreation.
+ *          État du backend Vulkan (struct renderer) derrière
+ *          rendering/renderer.h. Aucun type de plateforme.
  *
  * @note    Abyssal Engine
  */
@@ -36,6 +32,7 @@
 #include "vulkan_utils.h"
 
 #include "rendering/gpu/gpu_selection.h"
+#include "rendering/renderer.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -107,10 +104,12 @@ typedef struct
 	VkPhysicalDevice *physicalDevices; /**< Enumerated physical devices / Périphériques physiques. */
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
+	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	const char* shadersDir; /**< Directory of the .spv shaders (NULL = "res/shaders"), not owned / Répertoire des shaders .spv (NULL = "res/shaders"), non détenu. */
 	
     /*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
-	VkSurfaceKHR surface; /**< Window surface (KHR) / Surface de fenêtre (KHR). */
+	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
+	VkExtent2D drawableExtent; /**< Drawable size of the last surface event (swap extent fallback) / Taille du drawable. */
 
 	QueueFamilyIndices queueFamilyIndices; /**< Selected queue families / Familles de files choisies. */
 	DeviceQueueCreateInfoArray deviceQueueCreateInfoArray; /**< Queue create infos for device / Infos files pour le device. */
@@ -144,80 +143,24 @@ typedef struct
 } VulkanDatas;
 
 
-#ifdef __cplusplus
-extern "C"
+/**
+ * @brief   Vulkan backend state behind rendering/renderer.h.
+ *
+ * @details Lives in the engine memory block (renderer_state_size). desc is
+ *          the copy of renderer_desc given at setup; the flags track which
+ *          object groups exist so every lifecycle entry point is idempotent.
+ *
+ * @par Français
+ *          État du backend Vulkan derrière rendering/renderer.h, situé dans
+ *          le bloc mémoire du moteur.
+ */
+struct renderer
 {
-#endif
-
-#ifdef NEED_L_DEFINITION
-	#include "window/window_layer.h"
-
-	#ifdef NDEBUG
-	const bool enableValidationLayers = false; /**< Disable validation in release / Désactive la validation en release. */
-	#else
-	const bool enableValidationLayers = true; /**< Enable Vulkan validation layers in debug / Active les couches en debug. */
-	#endif
-
-#else
-	typedef struct AbyssalWindowDatas AbyssalWindowDatas; /**< Opaque window datas when NEED_L_DEFINITION is off / Opaque si NEED_L_DEFINITION off. */
-#endif
-typedef struct AbyssalGraphicDatas AbyssalGraphicDatas; /**< Forward decl of graphic datas / Déclaration anticipée. */
-
-/**
- * @brief   Lifecycle callback type for the graphic engine vtable.
- *
- * @par Français
- *          Type de callback de cycle de vie pour la vtable graphique.
- *
- * @param[in,out] datas  Graphic subsystem state.
- * @return  AbyssalReturnInfo with status code and location.
- */
-typedef AbyssalReturnInfo (*GraphicEngineFunction)(AbyssalGraphicDatas* datas);
-
-/**
- * @brief   Graphic engine vtable (preinitialize, initialize, run, shutdown, clean).
- *
- * @par Français
- *          Vtable du moteur graphique (preinitialize, initialize, run,
- *          shutdown, clean).
- */
-typedef struct AbyssalGraphicEngine
-{
-	//GraphicEngineFunction initialize;
-	GraphicEngineFunction preinitialize; /**< Early Vulkan setup (instance, debug) / Init Vulkan précoce. */
-	GraphicEngineFunction initialize; /**< Device through semaphores setup / Device jusqu'aux sémaphores. */
-	GraphicEngineFunction run; /**< Per-frame draw path / Chemin de dessin par frame. */
-	GraphicEngineFunction shutdown; /**< Soft stop before clean / Arrêt soft avant clean. */
-	//GraphicEngineFunction clean;
-	AbyssalReturnInfo (*clean)(AbyssalGraphicDatas* datas); /**< Destroy Vulkan objects / Détruit les objets Vulkan. */
-} AbyssalGraphicEngine;
-
-/**
- * @brief   Graphic subsystem state: vtable plus VulkanDatas.
- *
- * @par Français
- *          État du sous-système graphique : vtable plus VulkanDatas.
- */
-typedef struct AbyssalGraphicDatas
-{
-	AbyssalGraphicEngine graphicEngine; /**< Bound function table / Table de fonctions liées. */
-
-	VulkanDatas vulkanDatas; /**< Vulkan handles and create-infos / Handles et create-infos Vulkan. */
-} AbyssalGraphicDatas;
-
-/**
- * @brief   Build the graphic engine vtable and store it into @p datas.
- *
- * @par Français
- *          Construit la vtable du moteur graphique et la stocke dans @p datas.
- *
- * @param[in,out] datas  Graphic datas to wire (vtable assigned to datas->graphicEngine).
- * @return  Copy of the filled AbyssalGraphicEngine vtable.
- */
-AbyssalGraphicEngine abyssalGraphicEngineCreation(AbyssalGraphicDatas *datas);
-
-#ifdef __cplusplus
-}
-#endif
+	VulkanDatas vk;          /**< Existing Vulkan state / État Vulkan existant. */
+	renderer_desc desc;      /**< Outside inputs / Entrées extérieures. */
+	uint8_t instanceReady;   /**< VkInstance (+ debug report) alive. */
+	uint8_t deviceReady;     /**< Physical/logical device, pool, sync objects alive. */
+	uint8_t swapchainReady;  /**< Surface + swapchain-level objects alive. */
+};
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */

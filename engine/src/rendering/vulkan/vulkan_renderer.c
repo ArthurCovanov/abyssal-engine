@@ -24,13 +24,9 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
-#include "window/window_layer.h"
 
-/*const int WIDTH = 800;
-const int HEIGHT = 600;*/
-/* Default swap extent fallback width/height (EN) / Largeur/hauteur de repli (FR). */
-static const int WIDTH = 1920;
-static const int HEIGHT = 1080;
+/* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
+_Static_assert(sizeof(VkSurfaceKHR) <= sizeof(uint64_t), "VkSurfaceKHR must fit in uint64_t");
 
 
 /* ------------------------------------------------------------------ */
@@ -93,12 +89,6 @@ bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
  */
 int createInstance(VulkanDatas *vulkanDatas)
 {
-	if(enableValidationLayers && !checkValidationLayerSupport(vulkanDatas))
-	{
-		fprintf(stderr, "validation layers requested, but not available!\n");
-		return 4;
-	}
-
 	VkInstance *instance = &(vulkanDatas->instance);
 	if(vkCreateInstance(&(vulkanDatas->instanceCreateInfo), NULL, instance) != VK_SUCCESS)
 	{
@@ -106,70 +96,6 @@ int createInstance(VulkanDatas *vulkanDatas)
 		return 5;
 	}
 	return 0;
-}
-
-/**
- * @brief	Allocate NULL-terminated list of required instance extensions.
- *
- * @par Français
- *		Alloue la liste terminée par NULL des extensions d'instance requises.
- *
- * @note    sizeof(VK_EXT_DEBUG_REPORT_EXTENSION_NAME) is the right size for the
- *          copy: sizeof on a string literal already counts the NUL terminator.
- *
- * @return	Owned char** (GLFW extensions plus debug report if validation on); free with freeRequiredStringArray.
- */
-char** getRequiredCreateInfoExtensions()
-{
-	char** requiredCreateInfoExtensions = NULL;
-
-	unsigned int glfwExtensionCount = 0;
-	const char** glfwExtensions;
-	glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
-
-	if(enableValidationLayers)
-		requiredCreateInfoExtensions = (char**)malloc((glfwExtensionCount+2)*sizeof(char*));
-	else
-		requiredCreateInfoExtensions = (char**)malloc((glfwExtensionCount+1)*sizeof(char*));
-
-	uint32_t i = 0;
-	for(i = 0; i < glfwExtensionCount; i++)
-	{
-		size_t stringSize = strlen(glfwExtensions[i]);
-		requiredCreateInfoExtensions[i] = (char*)malloc((stringSize+1)*sizeof(char));
-		strcpy(requiredCreateInfoExtensions[i], glfwExtensions[i]);
-		requiredCreateInfoExtensions[i][stringSize] = '\0';
-	}
-	if(enableValidationLayers)
-	{
-		requiredCreateInfoExtensions[i] = (char*)malloc(sizeof(VK_EXT_DEBUG_REPORT_EXTENSION_NAME)*sizeof(char));
-		strcpy(requiredCreateInfoExtensions[i], VK_EXT_DEBUG_REPORT_EXTENSION_NAME);
-		i++;
-	}
-	requiredCreateInfoExtensions[i] = NULL;
-
-	return requiredCreateInfoExtensions;
-}
-
-/**
- * @brief	Allocate the Khronos validation layer name list when enabled.
- *
- * @par Français
- *		Alloue la liste du nom de couche Khronos si la validation est active.
- *
- * @return	Owned NULL-terminated char** or NULL when validation is disabled.
- */
-char** getRequiredValidationLayers()
-{
-	if(enableValidationLayers)
-	{
-		char** requiredValidationLayers = (char**)malloc(2*sizeof(char*));
-		requiredValidationLayers[0] = (char*)malloc(sizeof("VK_LAYER_KHRONOS_validation")*sizeof(char));
-		strcpy(requiredValidationLayers[0], "VK_LAYER_KHRONOS_validation");
-		requiredValidationLayers[1] = NULL;
-		return requiredValidationLayers;
-	}
-	return NULL;
 }
 
 /**
@@ -484,19 +410,46 @@ VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoEXT()
 /**
  * @brief	Populate extension/layer lists and instance-related create infos.
  *
+ * @details Instance extensions = the surface extensions given by the host
+ *		(abyssal_engine_host.vk_instance_extensions, as required by the
+ *		window system of the platform) + VK_EXT_debug_report when
+ *		validation is on. Validation is requested by settings.debug; a missing
+ *		Khronos layer is a warning (validation disabled), not a failure.
+ *
  * @par Français
- *		Remplit listes d'extensions/couches et create-infos liés à l'instance.
+ *		Extensions d'instance = extensions de surface fournies par l'hôte (+
+ *		debug report si validation). La validation suit settings.debug ; une
+ *		couche absente donne un avertissement, pas un échec.
  *
  * @param[in,out]	vulkanDatas	Vulkan state to initialize.
+ * @param[in]	host	Host table (extension names), may be NULL (no extension).
+ * @param[in]	debug	settings.debug.
  */
-void _initVulkanDatas(VulkanDatas *vulkanDatas)
+static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug)
 {
-	initStringArray(&(vulkanDatas->createInfoExtensions), &getRequiredCreateInfoExtensions);
-	initStringArray(&(vulkanDatas->validationLayers), &getRequiredValidationLayers);
+	uint32_t i = 0;
+	if(NULL != host && NULL != host->vk_instance_extensions)
+	{
+		for(i = 0; i < host->vk_instance_extension_count; i++)
+			pushInStringArray(&(vulkanDatas->createInfoExtensions), host->vk_instance_extensions[i]);
+	}
+	vulkanDatas->enableValidationLayers = false;
+	if(debug)
+	{
+		pushInStringArray(&(vulkanDatas->validationLayers), "VK_LAYER_KHRONOS_validation");
+		if(checkValidationLayerSupport(vulkanDatas))
+		{
+			vulkanDatas->enableValidationLayers = true;
+			pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_DEBUG_REPORT_EXTENSION_NAME);
+		}
+		else
+		{
+			fprintf(stderr, "Warning: debug=1 but VK_LAYER_KHRONOS_validation is not installed: validation disabled.\n");
+			freeStringArray(&(vulkanDatas->validationLayers));
+			vulkanDatas->validationLayers.strings = NULL;
+		}
+	}
 	initStringArray(&(vulkanDatas->deviceExtensions), &getRequiredDeviceExtensions);
-	/*printStringArray(&(vulkanDatas->createInfoExtensions));
-	printStringArray(&(vulkanDatas->validationLayers));
-	printStringArray(&(vulkanDatas->deviceExtensions));*/
 	vulkanDatas->applicationInfo = createVkApplicationInfo();
 	vulkanDatas->instanceCreateInfo = createVkInstanceCreateInfo(vulkanDatas);
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
@@ -539,7 +492,7 @@ void DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT
  */
 int setupDebugCallback(VulkanDatas* vulkanDatas)
 {
-	if(!enableValidationLayers)
+	if(!vulkanDatas->enableValidationLayers)
 		return 0;
 	vulkanDatas->debugReportCallback = (VkDebugReportCallbackEXT*)malloc(sizeof(VkDebugReportCallbackEXT));
 
@@ -551,15 +504,7 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
 	return 0;
 }
 
-/*int createSurface(VulkanDatas* vulkanDatas, GlfwDatas* glfwDatas)
-{
-	if(glfwCreateWindowSurface(vulkanDatas->instance, glfwDatas->window, NULL, &(vulkanDatas->surface)) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to create window surface!\n");
-		return 7;
-	}
-	return 0;
-}*/
+/* The VkSurfaceKHR is created by the host callback (abyssal_engine_host.vk_create_surface). */
 
 /* ------------------------------------------------------------------ */
 /* Physical device pick & queue families (EN / FR)                    */
@@ -571,15 +516,13 @@ int setupDebugCallback(VulkanDatas* vulkanDatas)
  * @par Français
  *		Indique si les indices des familles graphique et présentation sont fixés.
  *
- * @warning Compares uint32_t indices with >= 0 (always true for unsigned).
- *
- * @param[in]	queueFamilyIndices	Indices to test (uses >= 0).
+ * @param[in]	queueFamilyIndices	Indices to test ((uint32_t)-1 = unset).
  *
  * @return	true if both families look valid.
  */
 bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
 {
-	return queueFamilyIndices.graphicsFamily >= 0 && queueFamilyIndices.presentationFamily >= 0;
+	return queueFamilyIndices.graphicsFamily != (uint32_t)-1 && queueFamilyIndices.presentationFamily != (uint32_t)-1;
 }
 
 /**
@@ -799,30 +742,12 @@ SwapChainSupportDetails initSwapChainSupportDetails(VkPhysicalDevice device, Vul
 
 	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, vulkanDatas->surface, &swapChainSupportDetails.capabilities);
 
-	/*uint32_t formatCount;
-	vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, NULL);
-
-	if(formatCount != 0)
-	{
-		swapChainSupportDetails.formats.resize(formatCount);
-		vkGetPhysicalDeviceSurfaceFormatsKHR(device, *(glfwDatas->surface), &formatCount, swapChainSupportDetails.formats.data());
-	}*/
-
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.surfaceFormatsCount), &(swapChainSupportDetails.surfaceFormats)))
 	{
 		fprintf(stderr, "failed to enumerate physical device surface formats!");
 		return swapChainSupportDetails; //TO CHANGE
 	}
 
-
-	/*uint32_t presentModeCount;
-	vkGetPhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &presentModeCount, NULL);
-
-	if(presentModeCount != 0)
-	{
-		swapChainSupportDetails.presentModes.resize(presentModeCount);
-		vkGetPhysicalDeviceSurfacePresentModesKHR(device, *(glfwDatas->surface), &presentModeCount, swapChainSupportDetails.presentModes.data());
-	}*/
 
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.presentModesCount), &(swapChainSupportDetails.presentModes)))
 	{
@@ -1317,16 +1242,18 @@ VkPresentModeKHR chooseSwapPresentMode(VkPresentModeKHR* availablePresentModes, 
 }
 
 /**
- * @brief	Pick swapchain extent from surface caps or WIDTH/HEIGHT clamped.
+ * @brief	Pick swapchain extent from surface caps or the drawable size clamped.
  *
  * @par Français
- *		Choisit l'étendue swapchain depuis les caps ou WIDTH/HEIGHT bornés.
+ *		Choisit l'étendue swapchain depuis les caps ou la taille du drawable bornée.
  *
  * @param[in]	capabilities	Surface capabilities.
+ * @param[in]	widthPx	Drawable width (last surface event).
+ * @param[in]	heightPx	Drawable height (last surface event).
  *
  * @return	VkExtent2D to use for the swapchain.
  */
-VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
+VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities, uint32_t widthPx, uint32_t heightPx)
 {
 	if(capabilities->currentExtent.width != ((uint32_t)~0))
 	{
@@ -1334,7 +1261,7 @@ VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR* capabilities)
 	}
 	else
 	{
-		VkExtent2D actualExtent = { WIDTH, HEIGHT };
+		VkExtent2D actualExtent = { widthPx, heightPx };
 
 		actualExtent.width = (capabilities->minImageExtent.width > actualExtent.width) ? 
 			capabilities->minImageExtent.width : 
@@ -1434,7 +1361,7 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
 
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupportDetails.surfaceFormats, swapChainSupportDetails.surfaceFormatsCount);
 	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupportDetails.presentModes, swapChainSupportDetails.presentModesCount);
-	VkExtent2D extent = chooseSwapExtent(&(swapChainSupportDetails.capabilities));
+	VkExtent2D extent = chooseSwapExtent(&(swapChainSupportDetails.capabilities), vulkanDatas->drawableExtent.width, vulkanDatas->drawableExtent.height);
 
 	uint32_t imageCount = swapChainSupportDetails.capabilities.minImageCount + 1;
 	if(swapChainSupportDetails.capabilities.maxImageCount > 0 && imageCount > swapChainSupportDetails.capabilities.maxImageCount)
@@ -1475,7 +1402,7 @@ VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas
  */
 void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);//*(glfwDatas->surface), surfaceFormat, presentMode, extent, imageCount, swapChainSupportDetails.capabilities.currentTransform);
+	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);
 }
 
 /**
@@ -2082,64 +2009,157 @@ int drawFrame(VulkanDatas *vulkanDatas)
 
 
 /* ------------------------------------------------------------------ */
-/* Lifecycle hooks & cleanup (EN / FR)                                */
+/* renderer.h entry points (EN / FR)                                  */
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Reset string lists, init Vulkan datas, create instance and debug callback.
+ * @brief	Free extension/layer StringArrays inside VulkanDatas.
  *
  * @par Français
- *		Réinitialise les listes, init Vulkan, crée instance et callback de debug.
- *
- * @warning createInstance/setupDebugCallback return codes are discarded.
- *
- * @param[in,out]	datas	Graphic datas / vulkanDatas.
- *
- * @return	CREATE_RETURN_INFO(RETURN_SUCCESS) (createInstance errors currently ignored).
+ *		Libère les StringArray d'extensions/couches dans VulkanDatas.
  */
-AbyssalReturnInfo abyssalGraphicEnginePreInitialize(AbyssalGraphicDatas* datas)
+static void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 {
-	//AbyssalReturnInfo returnInfo;
+	if(NULL == vulkanDatas)
+		return;
+	freeStringArray(&(vulkanDatas->createInfoExtensions));
+	freeStringArray(&(vulkanDatas->validationLayers));
+	freeStringArray(&(vulkanDatas->deviceExtensions));
+	vulkanDatas->createInfoExtensions.strings = NULL;
+	vulkanDatas->validationLayers.strings = NULL;
+	vulkanDatas->deviceExtensions.strings = NULL;
+}
 
+size_t renderer_state_size(void)
+{
+	return sizeof(struct renderer);
+}
+
+void renderer_setup(renderer* r, const renderer_desc* desc)
+{
+	memset(r, 0, sizeof(*r));
+	r->desc = *desc;
+	r->vk.queueFamilyIndices.graphicsFamily = (uint32_t)-1;
+	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
+	r->vk.gpuSelection = desc->gpu_selection;
+	r->vk.shadersDir = desc->shaders_dir;
+}
+
+int renderer_is_initialized(const renderer* r)
+{
+	return r->instanceReady;
+}
+
+int renderer_has_surface(const renderer* r)
+{
+	return r->swapchainReady;
+}
+
+AbyssalReturnInfo renderer_init(renderer* r)
+{
+	if(r->instanceReady)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	printf("Initialize AbyssalGraphicEngine\n");
-	//GLFWwindow* window = initGlfwWindow();
-
-	//VulkanDatas vulkanDatas = { 0 };
-	datas->vulkanDatas.queueFamilyIndices.graphicsFamily = -1;
-	datas->vulkanDatas.queueFamilyIndices.presentationFamily = -1;
-	datas->vulkanDatas.createInfoExtensions.count = 0;
-	datas->vulkanDatas.createInfoExtensions.strings = NULL;
-	datas->vulkanDatas.validationLayers.count = 0;
-	datas->vulkanDatas.validationLayers.strings = NULL;
-	datas->vulkanDatas.deviceExtensions.count = 0;
-	datas->vulkanDatas.deviceExtensions.strings = NULL;
-	datas->vulkanDatas.debugReportCallback = NULL;
-
-	_initVulkanDatas(&(datas->vulkanDatas));
-
-	createInstance(&(datas->vulkanDatas));
-	setupDebugCallback(&(datas->vulkanDatas));
-	//createSurface(&(datas->vulkanDatas), &(windowDatas->glfwDatas));
-
+	_initVulkanDatas(&(r->vk), r->desc.host, r->desc.debug);
+	if(0 != createInstance(&(r->vk)))
+	{
+		destroyVulkanDatas(&(r->vk));
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
+	if(0 != setupDebugCallback(&(r->vk)))
+	{
+		free(r->vk.debugReportCallback);
+		r->vk.debugReportCallback = NULL;
+		vkDestroyInstance(r->vk.instance, NULL);
+		r->vk.instance = VK_NULL_HANDLE;
+		destroyVulkanDatas(&(r->vk));
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
+	r->instanceReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**
- * @brief	Pick device through createSemaphores (full remaining Vulkan setup).
+ * @brief	Destroy every device-level object (B2: device included) and the surface.
  *
  * @par Français
- *		Choisit le device jusqu'à createSemaphores (reste de l'init Vulkan).
- *
- * @warning Individual create* return codes are not checked.
- *
- * @param[in,out]	datas	Graphic datas / vulkanDatas.
- *
- * @return	CREATE_RETURN_INFO(RETURN_SUCCESS) (step errors currently ignored).
+ *		Détruit les objets du périphérique (B2 : device compris) et la surface.
  */
-AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
+static void destroyDeviceObjects(VulkanDatas *vulkanDatas)
 {
-	VulkanDatas* vulkanDatas = &(datas->vulkanDatas);
-	int code;
+	size_t i = 0;
+	// The last frame may still be in flight / La dernière image peut être en cours
+	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
+	{
+		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+		vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphore, NULL);
+		vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphore, NULL);
+		vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
+		for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
+			vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
+		vkDestroyPipeline(vulkanDatas->logicalDevice, vulkanDatas->graphicsPipeline, NULL);
+		vkDestroyPipelineLayout(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayout, NULL);
+		vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
+		for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
+			vkDestroyImageView(vulkanDatas->logicalDevice, (vulkanDatas->swapChainImageViews)[i], NULL);
+		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, NULL);
+		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
+	}
+	free(vulkanDatas->commandBuffers);
+	free(vulkanDatas->swapChainFramebuffers);
+	free(vulkanDatas->swapChainImageViews);
+	free(vulkanDatas->swapChainImages);
+	destroyDeviceQueueCreateInfoArray(vulkanDatas);
+	free(vulkanDatas->physicalDevices);
+	if(VK_NULL_HANDLE != vulkanDatas->surface)
+		vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
+
+	vulkanDatas->renderFinishedSemaphore = VK_NULL_HANDLE;
+	vulkanDatas->imageAvailableSemaphore = VK_NULL_HANDLE;
+	vulkanDatas->commandPool = VK_NULL_HANDLE;
+	vulkanDatas->commandBuffers = NULL;
+	vulkanDatas->commandBuffersCount = 0;
+	vulkanDatas->swapChainFramebuffers = NULL;
+	vulkanDatas->swapChainFramebuffersCount = 0;
+	vulkanDatas->graphicsPipeline = VK_NULL_HANDLE;
+	vulkanDatas->pipelineLayout = VK_NULL_HANDLE;
+	vulkanDatas->renderPass = VK_NULL_HANDLE;
+	vulkanDatas->swapChainImageViews = NULL;
+	vulkanDatas->swapChainImageViewsCount = 0;
+	vulkanDatas->swapChain = VK_NULL_HANDLE;
+	vulkanDatas->swapChainImages = NULL;
+	vulkanDatas->swapChainImagesCount = 0;
+	vulkanDatas->logicalDevice = VK_NULL_HANDLE;
+	vulkanDatas->deviceQueueCreateInfoArray.deviceQueueCreateInfos = NULL;
+	vulkanDatas->deviceQueueCreateInfoArray.count = 0;
+	vulkanDatas->physicalDevices = NULL;
+	vulkanDatas->physicalDevicesCount = 0;
+	vulkanDatas->surface = VK_NULL_HANDLE;
+}
+
+AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint32_t height_px)
+{
+	VulkanDatas* vulkanDatas = &(r->vk);
+	const abyssal_engine_host* host = r->desc.host;
+	int code = 0;
+
+	if(!r->instanceReady)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(r->swapchainReady)
+		renderer_destroy_resources(r);
+	if(NULL == host || NULL == host->vk_create_surface)
+		return CREATE_RETURN_INFO(INVALID_PARAMETER_EXCEPTION);
+
+	vulkanDatas->drawableExtent.width = width_px;
+	vulkanDatas->drawableExtent.height = height_px;
+	uint64_t surface = 0;
+	abyssal_engine_status status = host->vk_create_surface(host->user, (void*)vulkanDatas->instance, &surface);
+	if(RETURN_SUCCESS != status)
+	{
+		fprintf(stderr, "failed to create window surface! (%s)\n", abyssalReturnCodeToString(status));
+		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	}
+	vulkanDatas->surface = (VkSurfaceKHR)surface;
 
 	// Each step returns 0 on success; stop at the first failure
 	// Chaque étape renvoie 0 en cas de succès ; arrêt au premier échec
@@ -2156,175 +2176,113 @@ AbyssalReturnInfo abyssalGraphicEngineInitialize(AbyssalGraphicDatas* datas)
 	if(0 != (code = createCommandPool(vulkanDatas))) goto failure;
 	if(0 != (code = createCommandBuffers(vulkanDatas))) goto failure;
 	if(0 != (code = createSemaphores(vulkanDatas))) goto failure;
-
+	r->deviceReady = 1;
+	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
 failure:
 	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
+	destroyDeviceObjects(vulkanDatas);
 	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
 }
 
-/**
- * @brief	Run one frame via drawFrame.
- *
- * @par Français
- *		Exécute une frame via drawFrame.
- *
- * @note Function name has a double "e" (Enginee).
- *
- * @param[in,out]	datas	Graphic datas.
- *
- * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
- */
-AbyssalReturnInfo abyssalGraphicEngineeRun(AbyssalGraphicDatas* datas)
+AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px)
 {
-	//AbyssalReturnInfo returnInfo;
-
-	//printf("Run AbyssalGraphicEngine\n");
-	drawFrame(&(datas->vulkanDatas));
-	//vkDeviceWaitIdle(device);
-
+	// B2: the fullscreen swapchain is not recreated yet (B4)
+	r->vk.drawableExtent.width = width_px;
+	r->vk.drawableExtent.height = height_px;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-/**
- * @brief	Soft shutdown hook (currently logs only).
- *
- * @par Français
- *		Hook d'arrêt soft (journalise seulement pour l'instant).
- *
- * @param[in,out]	datas	Graphic datas (unused beyond signature).
- *
- * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
- */
-AbyssalReturnInfo abyssalGraphicEngineShutdown(AbyssalGraphicDatas* datas)
+void renderer_destroy_resources(renderer* r)
 {
-	//AbyssalReturnInfo returnInfo;
-
-	printf("Shutdown AbyssalGraphicEngine\n");
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief	Free extension/layer StringArrays inside VulkanDatas.
- *
- * @par Français
- *		Libère les StringArray d'extensions/couches dans VulkanDatas.
- *
- * @param[in,out]	vulkanDatas	State whose string lists are freed.
- */
-void destroyVulkanDatas(VulkanDatas *vulkanDatas)
-{
-	if(NULL == vulkanDatas)
+	if(!r->swapchainReady && !r->deviceReady && VK_NULL_HANDLE == r->vk.surface)
 		return;
-	/*if(NULL != vulkanDatas->debugReportCallbackCreateInfo)
-		free(vulkanDatas->debugReportCallbackCreateInfo);
-	if(NULL != vulkanDatas->instanceCreateInfo)
-		free(vulkanDatas->instanceCreateInfo);*/
-	freeStringArray(&(vulkanDatas->createInfoExtensions));
-	freeStringArray(&(vulkanDatas->validationLayers));
-	freeStringArray(&(vulkanDatas->deviceExtensions));
+	destroyDeviceObjects(&(r->vk));
+	r->swapchainReady = 0;
+	r->deviceReady = 0;
 }
 
-/**
- * @brief	Destroy Vulkan objects in reverse init order then destroyVulkanDatas.
- *
- * @par Français
- *		Détruit les objets Vulkan en ordre inverse d'init puis destroyVulkanDatas.
- *
- * @param[in,out]	vulkanDatas	Fully initialized Vulkan state to tear down.
- */
-void cleanup(VulkanDatas *vulkanDatas)
+AbyssalReturnInfo renderer_render(renderer* r,
+                                  const abyssal_engine_render_extract* previous,
+                                  const abyssal_engine_render_extract* current,
+                                  float alpha,
+                                  renderer_frame_result* result)
 {
-	size_t i = 0;
-	// The last frame may still be in flight / La dernière image peut être en cours
-	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
-		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
-	vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphore, NULL);
-	vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphore, NULL);
+	(void)previous; (void)current; (void)alpha;
+	result->rendered = 0;
+	result->swapchain_recreated = 0;
+	if(!r->swapchainReady || 0 == r->vk.drawableExtent.width || 0 == r->vk.drawableExtent.height)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	if(0 != drawFrame(&(r->vk)))
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	result->rendered = 1;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
 
-	if(NULL != vulkanDatas->commandBuffers)
-		free(vulkanDatas->commandBuffers);
-
-	vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
-
-	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
-		vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
-	if(NULL != vulkanDatas->swapChainFramebuffers)
-		free(vulkanDatas->swapChainFramebuffers);
-
-	vkDestroyPipeline(vulkanDatas->logicalDevice, vulkanDatas->graphicsPipeline, NULL);
-	vkDestroyPipelineLayout(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayout, NULL);
-	vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
-
-	for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
-		vkDestroyImageView(vulkanDatas->logicalDevice, (vulkanDatas->swapChainImageViews)[i], NULL);
-	if(NULL != vulkanDatas->swapChainImageViews)
-		free(vulkanDatas->swapChainImageViews);
-
-	vkDestroySwapchainKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, NULL);
-	if(NULL != vulkanDatas->swapChainImages)
-		free(vulkanDatas->swapChainImages);
-	vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
-	destroyDeviceQueueCreateInfoArray(vulkanDatas);
-	if(NULL != vulkanDatas->physicalDevices)
-		free(vulkanDatas->physicalDevices);
-	vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
-
+void renderer_shutdown(renderer* r)
+{
+	VulkanDatas* vulkanDatas = &(r->vk);
+	renderer_destroy_resources(r);
+	if(!r->instanceReady)
+		return;
+	printf("Clean AbyssalGraphicEngine\n");
 	if(NULL != vulkanDatas->debugReportCallback)
 	{
 		DestroyDebugReportCallbackEXT(vulkanDatas->instance, *(vulkanDatas->debugReportCallback), NULL);
 		free(vulkanDatas->debugReportCallback);
+		vulkanDatas->debugReportCallback = NULL;
 	}
 	vkDestroyInstance(vulkanDatas->instance, NULL);
-
+	vulkanDatas->instance = VK_NULL_HANDLE;
 	destroyVulkanDatas(vulkanDatas);
-	//destroyGlfwDatas(glfwDatas);
+	r->instanceReady = 0;
 }
 
-/**
- * @brief	Public clean hook: print and call cleanup on vulkanDatas.
- *
- * @par Français
- *		Hook clean public : affiche et appelle cleanup sur vulkanDatas.
- *
- * @param[in,out]	datas	Graphic datas to clean.
- *
- * @return	CREATE_RETURN_INFO(RETURN_SUCCESS).
- */
-AbyssalReturnInfo abyssalGraphicEngineClean(AbyssalGraphicDatas* datas)
+AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
 {
-	//AbyssalReturnInfo returnInfo;
+	*count = 0;
+	VkApplicationInfo applicationInfo = createVkApplicationInfo();
+	VkInstanceCreateInfo instanceCreateInfo = _initVkInstanceCreateInfo(&applicationInfo);
+	VkInstance instance = VK_NULL_HANDLE;
+	VkResult result = vkCreateInstance(&instanceCreateInfo, NULL, &instance);
+	if(VK_SUCCESS != result)
+	{
+		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
 
-	printf("Clean AbyssalGraphicEngine\n");
-	cleanup(&(datas->vulkanDatas));
+	uint32_t total = 0;
+	VkPhysicalDevice* devices = NULL;
+	result = vkEnumeratePhysicalDevices(instance, &total, NULL);
+	if(VK_SUCCESS == result && 0 < total)
+	{
+		devices = (VkPhysicalDevice*)malloc(total * sizeof(VkPhysicalDevice));
+		if(NULL == devices)
+			result = VK_ERROR_OUT_OF_HOST_MEMORY;
+		else
+			result = vkEnumeratePhysicalDevices(instance, &total, devices);
+	}
+	if(VK_SUCCESS != result && VK_INCOMPLETE != result)
+	{
+		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
+		free(devices);
+		vkDestroyInstance(instance, NULL);
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
 
+	uint32_t i = 0;
+	for(i = 0; i < total && i < capacity; i++)
+	{
+		VkPhysicalDeviceProperties properties;
+		vkGetPhysicalDeviceProperties(devices[i], &properties);
+		gpus[i].vendor_id = properties.vendorID;
+		gpus[i].device_id = properties.deviceID;
+		snprintf(gpus[i].name, sizeof(gpus[i].name), "%s", properties.deviceName);
+	}
+	*count = total;
+
+	free(devices);
+	vkDestroyInstance(instance, NULL);
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-	//return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
-}
-
-/**
- * @brief	Wire lifecycle function pointers into the graphic engine vtable.
- *
- * @par Français
- *		Relie les pointeurs de cycle de vie dans la vtable du moteur graphique.
- *
- * @param[in,out]	datas	Receives datas->graphicEngine assignment.
- *
- * @return	Copy of the filled AbyssalGraphicEngine.
- */
-AbyssalGraphicEngine abyssalGraphicEngineCreation(AbyssalGraphicDatas *datas)
-{
-	AbyssalGraphicEngine graphicEngine;
-
-	graphicEngine.preinitialize = abyssalGraphicEnginePreInitialize;
-	graphicEngine.initialize = abyssalGraphicEngineInitialize;
-	graphicEngine.run = abyssalGraphicEngineeRun;
-	graphicEngine.shutdown = abyssalGraphicEngineShutdown;
-	graphicEngine.clean = abyssalGraphicEngineClean;
-
-	datas->graphicEngine = graphicEngine;
-
-	return graphicEngine;
 }

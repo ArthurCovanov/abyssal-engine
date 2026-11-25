@@ -1,152 +1,39 @@
 /**
- * @file    engine_api.c
- * @brief   Public library API of the engine (abyssal_engine_api.h).
+ * @file    engine.c
+ * @brief   Public entry points of libabyssal_engine (api/engine.h).
  *
- * @details Wraps the internal lifecycle (abyssalEngineCreation,
- *          preInitialize, start) behind an opaque handle, adds GPU
- *          enumeration into caller buffers and abyssal_engine_main(), the
- *          whole behaviour of the main.exe executable (command line,
- *          working directory, run).
+ * @details Thin layer: argument and state checks, then forwards to the
+ *          private core (core/engine_core.c) and renderer. No allocation,
+ *          no platform call.
  *
  * @par Français
- *          API publique du moteur : encapsule le cycle de vie interne
- *          derrière un handle opaque, énumère les GPU dans un tableau de
- *          l'appelant et fournit abyssal_engine_main() (comportement complet
- *          de main.exe).
+ *          Points d'entrée publics : contrôles d'arguments et d'état, puis
+ *          délégation au cœur privé. Aucune allocation ni appel plateforme.
  *
  * @note    Abyssal Engine
  */
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <direct.h>
-#include <fcntl.h>
-#include <io.h>
-#define chdir _chdir
-#else
-#include <unistd.h>
-#include <errno.h>
-#endif
-
-#include "api/engine_api.h"
+#include "api/engine.h"
 #include "core/engine_core.h"
-#include "config/config.h"
-#include "config/cli.h"
-
-/* Defined in core/engine_core.c / Définies dans core/engine_core.c */
-VkApplicationInfo initVkApplicationInfo();
-VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo);
 
 #ifndef ABYSSAL_ENGINE_VERSION
 #define ABYSSAL_ENGINE_VERSION "1.0.0"
 #endif
 
-/** Opaque handle content. / Contenu du handle opaque. */
-struct AbyssalEngineHandle
-{
-	AbyssalDatas datas; /**< Whole engine context. / Contexte complet du moteur. */
-	char* shadersDir;   /**< Owned "<resources_dir>/shaders". / Répertoire des shaders (détenu). */
-	int ran;            /**< run() already called. / run() déjà appelé. */
-};
+_Static_assert(sizeof(abyssal_engine_event) == 32, "abyssal_engine_event must stay 32 bytes");
 
-/* ------------------------------------------------------------------ */
-/* Helpers / Aides                                                     */
-/* ------------------------------------------------------------------ */
-
-/**
- * @brief   Directory of the running executable, without trailing separator.
- *
- * @par Français
- *          Répertoire de l'exécutable courant, sans séparateur final.
- *
- * @return  malloc'd path (caller frees) or NULL.
- */
-static char* executable_directory(void)
+/** A live engine handle (created, not destroyed). */
+static int is_live(const abyssal_engine* engine)
 {
-#ifdef _WIN32
-	char path[MAX_PATH];
-	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
-	if(0 == length || MAX_PATH == length)
-		return NULL;
-#else
-	char path[4096];
-	ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
-	if(0 >= length)
-		return NULL;
-	path[length] = '\0';
-#endif
-	char* slash = strrchr(path, '/');
-#ifdef _WIN32
-	char* backslash = strrchr(path, '\\');
-	if(NULL == slash || (NULL != backslash && backslash > slash))
-		slash = backslash;
-#endif
-	if(NULL == slash)
-		return NULL;
-	*slash = '\0';
-	return strdup(path);
+	return NULL != engine && ENGINE_MAGIC == engine->magic && ENGINE_STATE_DESTROYED != engine->state;
 }
 
-/**
- * @brief   chdir to the parent of the executable directory (<game>/).
- *
- * @par Français
- *          Se place dans le parent du répertoire de l'exécutable (<game>/).
- *
- * @return  0 on success, -1 otherwise (message on stderr).
- */
-static int chdir_to_game_root(void)
+const char* abyssal_engine_status_string(abyssal_engine_status status)
 {
-	char* dir = executable_directory();
-	if(NULL == dir)
-	{
-		fprintf(stderr, "Unable to get EXEC PATH.\n");
-		return -1;
-	}
-	fprintf(stdout, "EXEC PATH : %s\n", dir);
-	char* slash = strrchr(dir, '/');
-#ifdef _WIN32
-	char* backslash = strrchr(dir, '\\');
-	if(NULL == slash || (NULL != backslash && backslash > slash))
-		slash = backslash;
-#endif
-	if(NULL != slash)
-		*slash = '\0';
-	int rc = chdir(dir);
-	if(0 != rc)
-		fprintf(stderr, "Unable to change current directory to '%s'.\n", dir);
-	else
-		fprintf(stdout, "Current directory : %s\n", dir);
-	free(dir);
-	return (0 == rc) ? 0 : -1;
-}
-
-/**
- * @brief   Join dir and leaf with '/' into a new string.
- *
- * @return  malloc'd string or NULL.
- */
-static char* join_path(const char* dir, const char* leaf)
-{
-	size_t length = strlen(dir) + 1 + strlen(leaf) + 1;
-	char* result = (char*)malloc(length);
-	if(NULL != result)
-		snprintf(result, length, "%s/%s", dir, leaf);
-	return result;
-}
-
-/* ------------------------------------------------------------------ */
-/* Public API / API publique                                           */
-/* ------------------------------------------------------------------ */
-
-void abyssal_engine_options_init(AbyssalEngineOptions* options)
-{
-	if(NULL != options)
-		memset(options, 0, sizeof(*options));
+	return abyssalReturnCodeToString(status);
 }
 
 const char* abyssal_engine_version(void)
@@ -154,271 +41,116 @@ const char* abyssal_engine_version(void)
 	return ABYSSAL_ENGINE_VERSION;
 }
 
-int abyssal_engine_create(const AbyssalEngineOptions* options, AbyssalEngineHandle** out)
+void abyssal_engine_config_init(abyssal_engine_config* config)
 {
-	AbyssalEngineOptions defaults;
-	if(NULL == out)
-	{
-		fprintf(stderr, "abyssal_engine: create: out is NULL\n");
-		return ABYSSAL_ENGINE_USAGE;
-	}
-	*out = NULL;
-	if(NULL == options)
-	{
-		abyssal_engine_options_init(&defaults);
-		options = &defaults;
-	}
-
-	AbyssalEngineHandle* engine = (AbyssalEngineHandle*)calloc(1, sizeof(AbyssalEngineHandle));
-	if(NULL == engine)
-	{
-		fprintf(stderr, "abyssal_engine: out of memory\n");
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-	AbyssalDatas* datas = &(engine->datas);
-
-	// Command-line overrides (strings point into the caller's argv)
-	// Surcharges de ligne de commande (chaînes dans l'argv de l'appelant)
-	if(0 < options->argc && NULL != options->argv)
-	{
-		if(0 != cli_parse(options->argc, options->argv, &(datas->main_datas.cli), stderr))
-		{
-			free(engine);
-			return ABYSSAL_ENGINE_USAGE;
-		}
-		if(datas->main_datas.cli.help || datas->main_datas.cli.list_gpus)
-		{
-			fprintf(stderr, "abyssal_engine: --help/--list-gpus are not accepted by abyssal_engine_create\n");
-			free(engine);
-			return ABYSSAL_ENGINE_USAGE;
-		}
-	}
-
-	// Config path: --config > options.config_path > default (after chdir)
-	// Chemin de config : --config > options.config_path > défaut (après chdir)
-	const char* config = (NULL != datas->main_datas.cli.config_path) ? datas->main_datas.cli.config_path : options->config_path;
-	if(NULL != config && '\0' != config[0])
-	{
-		datas->main_datas.config_ini = cli_absolute_path(config);
-		if(NULL == datas->main_datas.config_ini)
-		{
-			fprintf(stderr, "abyssal_engine: unable to resolve config path '%s'\n", config);
-			free(engine);
-			return ABYSSAL_ENGINE_FAILURE;
-		}
-	}
-
-	if(NULL != options->base_dir && '\0' != options->base_dir[0])
-	{
-		if(0 != chdir(options->base_dir))
-		{
-			fprintf(stderr, "abyssal_engine: unable to change directory to '%s'\n", options->base_dir);
-			free(datas->main_datas.config_ini);
-			free(engine);
-			return ABYSSAL_ENGINE_FAILURE;
-		}
-	}
-
-	// Resources: relative to base_dir (we are there now)
-	// Ressources : relatives à base_dir (répertoire courant désormais)
-	const char* resources = (NULL != options->resources_dir && '\0' != options->resources_dir[0]) ? options->resources_dir : "res";
-	char* resourcesAbs = cli_absolute_path(resources);
-	engine->shadersDir = (NULL != resourcesAbs) ? join_path(resourcesAbs, "shaders") : NULL;
-	free(resourcesAbs);
-	if(NULL == engine->shadersDir)
-	{
-		fprintf(stderr, "abyssal_engine: unable to resolve resources directory '%s'\n", resources);
-		free(datas->main_datas.config_ini);
-		free(engine);
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-
-	abyssalEngineCreation(datas);
-	datas->windowDatas.maxFrames = options->max_frames;
-
-	AbyssalReturnInfo returnInfo = datas->engine.preInitialize(datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-		free(datas->main_datas.config_ini);
-		free(engine->shadersDir);
-		free(engine);
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-	// Shaders directory read by createGraphicsPipeline during run()
-	// Répertoire des shaders lu par createGraphicsPipeline pendant run()
-	datas->graphicDatas.vulkanDatas.shadersDir = engine->shadersDir;
-
-	*out = engine;
-	return ABYSSAL_ENGINE_OK;
-}
-
-int abyssal_engine_run(AbyssalEngineHandle* engine)
-{
-	if(NULL == engine)
-	{
-		fprintf(stderr, "abyssal_engine: run: engine is NULL\n");
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-	if(engine->ran)
-	{
-		fprintf(stderr, "abyssal_engine: run may only be called once per handle\n");
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-	engine->ran = 1;
-
-	AbyssalReturnInfo returnInfo = engine->datas.engine.start(&(engine->datas), 0, NULL);
-	return (RETURN_SUCCESS == returnInfo.code) ? ABYSSAL_ENGINE_OK : ABYSSAL_ENGINE_FAILURE;
-}
-
-void abyssal_engine_destroy(AbyssalEngineHandle* engine)
-{
-	if(NULL == engine)
+	if(NULL == config)
 		return;
-	free(engine->datas.main_datas.config_ini);
-	free(engine->shadersDir);
-	free(engine);
+	memset(config, 0, sizeof(*config));
+	config->api_version = ABYSSAL_ENGINE_API_VERSION;
 }
 
-int abyssal_engine_list_gpus(AbyssalEngineGpu* gpus, size_t capacity, size_t* count)
+abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config)
+{
+	abyssal_engine_memory_req req = { 0, 0 };
+	engine_memory_layout layout;
+	if(0 == engine_memory_layout_compute(config, &layout))
+	{
+		req.size = layout.total;
+		req.alignment = layout.alignment;
+	}
+	return req;
+}
+
+abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
+                                            const abyssal_engine_config* config,
+                                            const abyssal_engine_memory* memory,
+                                            abyssal_engine** out)
+{
+	engine_memory_layout layout;
+	if(NULL != out)
+		*out = NULL;
+	if(NULL == host || NULL == config || NULL == memory || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	if(0 != engine_memory_layout_compute(config, &layout))
+		return INVALID_PARAMETER_EXCEPTION;
+	if(0 != host->vk_instance_extension_count && NULL == host->vk_instance_extensions)
+		return INVALID_PARAMETER_EXCEPTION;
+	if(NULL == memory->base || memory->size < layout.total
+		|| 0 != ((uintptr_t)memory->base % layout.alignment))
+		return ENGINE_MEMORY_EXCEPTION;
+
+	*out = engine_core_create(host, config, memory->base, &layout);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
+                                           uint64_t now_ns,
+                                           const abyssal_engine_event* events,
+                                           uint32_t event_count,
+                                           abyssal_engine_frame_stats* stats)
+{
+	abyssal_engine_frame_stats local;
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	if(NULL == stats)
+		stats = &local;
+	memset(stats, 0, sizeof(*stats));
+	return engine_core_frame(engine, now_ns, events, event_count, stats);
+}
+
+void abyssal_engine_destroy(abyssal_engine* engine)
+{
+	if(!is_live(engine))
+		return;
+	engine_core_destroy(engine);
+}
+
+AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine)
+{
+	if(NULL == engine || ENGINE_MAGIC != engine->magic)
+		return CREATE_RETURN_INFO(NULL == engine ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION);
+	return engine->last_error;
+}
+
+size_t abyssal_engine_render_extract_size(const abyssal_engine* engine)
+{
+	(void)engine;
+	return 0; // B3
+}
+
+abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
+                                          const abyssal_engine_event* events,
+                                          uint32_t event_count,
+                                          abyssal_engine_render_extract* extract_out)
+{
+	(void)events; (void)event_count; (void)extract_out;
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return ENGINE_STATE_EXCEPTION; // simulation arrives in B3
+}
+
+abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
+                                            const abyssal_engine_render_extract* previous,
+                                            const abyssal_engine_render_extract* current,
+                                            float alpha)
+{
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return engine_core_render(engine, previous, current, alpha, NULL);
+}
+
+uint64_t abyssal_engine_state_hash(const abyssal_engine* engine)
+{
+	(void)engine;
+	return 0; // B3
+}
+
+abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
 {
 	if(NULL == count || (NULL == gpus && 0 < capacity))
-	{
-		fprintf(stderr, "abyssal_engine: list_gpus: invalid arguments\n");
-		return ABYSSAL_ENGINE_USAGE;
-	}
-	*count = 0;
-
-	VkApplicationInfo applicationInfo = initVkApplicationInfo();
-	VkInstanceCreateInfo instanceCreateInfo = initVkInstanceCreateInfo(&applicationInfo);
-	VkInstance instance = VK_NULL_HANDLE;
-	VkResult result = vkCreateInstance(&instanceCreateInfo, NULL, &instance);
-	if(VK_SUCCESS != result)
-	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-
-	uint32_t total = 0;
-	VkPhysicalDevice* devices = NULL;
-	result = vkEnumeratePhysicalDevices(instance, &total, NULL);
-	if(VK_SUCCESS == result && 0 < total)
-	{
-		devices = (VkPhysicalDevice*)malloc(total * sizeof(VkPhysicalDevice));
-		if(NULL == devices)
-			result = VK_ERROR_OUT_OF_HOST_MEMORY;
-		else
-			result = vkEnumeratePhysicalDevices(instance, &total, devices);
-	}
-	if(VK_SUCCESS != result && VK_INCOMPLETE != result)
-	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		free(devices);
-		vkDestroyInstance(instance, NULL);
-		return ABYSSAL_ENGINE_FAILURE;
-	}
-
-	for(uint32_t i = 0; i < total && i < capacity; i++)
-	{
-		VkPhysicalDeviceProperties properties;
-		vkGetPhysicalDeviceProperties(devices[i], &properties);
-		gpus[i].vendor_id = properties.vendorID;
-		gpus[i].device_id = properties.deviceID;
-		snprintf(gpus[i].name, sizeof(gpus[i].name), "%s", properties.deviceName);
-	}
-	*count = total;
-
-	free(devices);
-	vkDestroyInstance(instance, NULL);
-	return ABYSSAL_ENGINE_OK;
-}
-
-int abyssal_engine_print_gpus(FILE* out)
-{
-	return (EXIT_SUCCESS == abyssalListGpus(out)) ? ABYSSAL_ENGINE_OK : ABYSSAL_ENGINE_FAILURE;
-}
-
-int abyssal_engine_main(int argc, char** argv)
-{
-	cli_options_t options;
-	if(0 != cli_parse(argc, argv, &options, stderr))
-	{
-		cli_print_usage(stderr, argv[0]);
-		return CLI_EXIT_USAGE;
-	}
-	if(options.help)
-	{
-		cli_print_usage(stdout, argv[0]);
-		return EXIT_SUCCESS;
-	}
-	if(options.list_gpus)
-	{
-#ifdef _WIN32
-		_setmode(_fileno(stdout), _O_BINARY); // "\n" line endings as documented / fins de ligne "\n" comme documenté
-#endif
-		return abyssal_engine_print_gpus(stdout);
-	}
-
-	// A relative --config is resolved by create() before any chdir, so do
-	// the chdir to <game>/ here only after making it absolute.
-	// Un --config relatif doit être résolu avant le chdir vers <game>/.
-	char* configPath = NULL;
-	if(NULL != options.config_path)
-	{
-		configPath = cli_absolute_path(options.config_path);
-		if(NULL == configPath)
-		{
-			fprintf(stderr, "Error, unable to resolve config path '%s'.\n", options.config_path);
-			return EXIT_FAILURE;
-		}
-	}
-	if(0 != chdir_to_game_root())
-	{
-		fprintf(stderr, "Error, unable to define exec directory.\n");
-		free(configPath);
-		return EXIT_FAILURE;
-	}
-
-	AbyssalEngineOptions engineOptions;
-	abyssal_engine_options_init(&engineOptions);
-	engineOptions.argc = argc;
-	engineOptions.argv = argv;
-	engineOptions.config_path = configPath; // only used when argv has no --config (it has, if configPath != NULL)
-
-	// argv's --config (possibly relative) would win in create(): replace it
-	// by the already-resolved absolute path.
-	// Le --config d'argv (peut-être relatif) l'emporterait : on passe le chemin absolu.
-	AbyssalEngineHandle* engine = NULL;
-	int status;
-	if(NULL != configPath)
-	{
-		// Rebuild argv without --config / Reconstruit argv sans --config
-		char** filtered = (char**)calloc((size_t)argc + 1, sizeof(char*));
-		if(NULL == filtered)
-		{
-			free(configPath);
-			return EXIT_FAILURE;
-		}
-		int n = 0;
-		for(int i = 0; i < argc; i++)
-		{
-			if(0 < i && 0 == strcmp(argv[i], "--config")) { i++; continue; }
-			if(0 < i && 0 == strncmp(argv[i], "--config=", 9)) continue;
-			filtered[n++] = argv[i];
-		}
-		engineOptions.argc = n;
-		engineOptions.argv = filtered;
-		status = abyssal_engine_create(&engineOptions, &engine);
-		free(filtered);
-	}
-	else
-		status = abyssal_engine_create(&engineOptions, &engine);
-
-	free(configPath);
-	if(ABYSSAL_ENGINE_OK != status)
-		return status;
-
-	status = abyssal_engine_run(engine);
-	abyssal_engine_destroy(engine);
-	return status;
+		return NULL_POINTER_EXCEPTION;
+	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
+	return info.code;
 }

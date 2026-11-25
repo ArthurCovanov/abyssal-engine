@@ -24,13 +24,8 @@
  *
  * @param[in] code  Code to describe.
  * @return  Description string (static; do not free), or "Unknown error code".
- *
- * @warning Symbol is abyssalErrorCodeToString here; header declares
- *          abyssalReturnCodeToString. Comments-only; not renamed.
- * @warning After EXCEPTION cases, `#undef RETURN` is used instead of
- *          `#undef EXCEPTION` (pre-existing).
  */
-char* abyssalErrorCodeToString(const AbyssalReturnCode code)
+const char* abyssalReturnCodeToString(const AbyssalReturnCode code)
 {
 	switch(code)
 	{
@@ -43,7 +38,8 @@ char* abyssalErrorCodeToString(const AbyssalReturnCode code)
 			LAYERS_EXCEPTIONS
 			AUDIO_EXCEPTIONS
 			GRAPHICS_EXCEPTIONS
-		#undef RETURN
+			ENGINE_EXCEPTIONS
+		#undef EXCEPTION
 		default: return "Unknown error code";
 	}
 }
@@ -59,7 +55,7 @@ char* abyssalErrorCodeToString(const AbyssalReturnCode code)
  * @param[in] line  Source line (__LINE__).
  * @return  Filled structure by value.
  */
-AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, char* file, int line)
+AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, const char* file, int line)
 {
-	return (AbyssalReturnInfo){code, abyssalErrorCodeToString((const AbyssalReturnCode)code), file, line};
+	return (AbyssalReturnInfo){code, abyssalReturnCodeToString(code), file, line};
 }

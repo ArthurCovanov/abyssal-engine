@@ -1,20 +1,17 @@
 /**
  * @file    engine_core.h
- * @brief   Core AbyssalEngine vtable, AbyssalDatas context and shared config.
+ * @brief   INTERNAL: private struct abyssal_engine and frame orchestration.
  *
- * @details Central orchestration header. Each subsystem is a struct of
- *          function pointers created by a *Creation() factory and paired with
- *          a *Datas state struct. AbyssalEngine wires managers, window layer,
- *          audio and graphic engines and exposes the lifecycle:
- *          preInitialize -> start -> initialize -> run -> shutdown -> clean.
- *          AbyssalDatas is the global context passed everywhere.
+ * @details Never installed. api/engine.c checks the public arguments and
+ *          forwards here. The engine lives entirely in the host-provided
+ *          memory block (memory layout below); no platform type and no
+ *          Vulkan type appear here: the renderer is reached only through
+ *          rendering/renderer.h.
  *
  * @par Français
- *          En-tête central : vtable AbyssalEngine, contexte AbyssalDatas et
- *          configuration partagée. Chaque sous-système est un struct de
- *          pointeurs de fonctions créé par *Creation() avec un *Datas frère.
- *          Le cycle de vie est preInitialize -> start -> initialize -> run
- *          -> shutdown -> clean.
+ *          Interne : struct abyssal_engine privée et orchestration de la
+ *          frame. Le moteur vit entièrement dans le bloc mémoire fourni par
+ *          l'hôte ; aucun type plateforme ni Vulkan ici.
  *
  * @note    Abyssal Engine
  */
@@ -22,140 +19,83 @@
 #ifndef _INC_ABYSSAL_ENGINE_CORE_H_
 #define _INC_ABYSSAL_ENGINE_CORE_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include "api/engine.h"
 #include "core/return_codes.h"
+#include "rendering/renderer.h"
 
-#include "resources/resources_manager.h"
-#include "core/threads_manager.h"
-
-#include "window/window_layer.h"
-
-#include "audio/audio_engine.h"
-#include "rendering/vulkan/vulkan_renderer.h"
-
-#include "config/cli.h"
-
-#ifdef __cplusplus
-extern "C"
+/** Lifecycle state of an engine instance. / État de cycle de vie. */
+typedef enum
 {
-#endif
+	ENGINE_STATE_READY,       /**< Created (CPU state); GPU objects only while a surface exists. */
+	ENGINE_STATE_DESTROYED    /**< abyssal_engine_destroy was called. */
+} engine_state;
 
-/**
- * @brief   Runtime settings: defaults < etc/config.ini < command line.
- *
- * @par Français
- *          Réglages runtime : défauts < etc/config.ini < ligne de commande.
- *
- * @see     docs/engine-contract.md
- */
-typedef struct
+/** Magic value of a live instance (catches use of a stale/foreign block). */
+#define ENGINE_MAGIC 0x4142594Eu /* "ABYN" */
+
+struct abyssal_engine
 {
-	char* version; /**< App version string. / Chaîne de version. */
-	int debug;     /**< Debug flag. / Indicateur de debug. */
+	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
+	engine_state state;
+	abyssal_engine_host host;                 /**< Copy of the host table. */
+	abyssal_engine_config config;             /**< Copy; strings point into the block. */
+	AbyssalReturnInfo last_error;
 
-	char* gpu;                      /**< Selected GPU name (used when no gpu_id). / Nom du GPU (utilisé sans gpu_id). */
-	int has_gpu_id;                 /**< gpu_vendor_id/gpu_device_id are set. / gpu_vendor_id/gpu_device_id renseignés. */
-	uint32_t gpu_vendor_id;         /**< Selected GPU vendor id. / Identifiant fabricant du GPU. */
-	uint32_t gpu_device_id;         /**< Selected GPU device id. / Identifiant périphérique du GPU. */
-	int gpu_instance;               /**< Rank among GPUs sharing the id. / Rang parmi les GPU de même id. */
-	int gpu_calculation;            /**< Prefer GPU compute when set. / Préférer le calcul GPU. */
-	int available_gpu_calculation;  /**< Whether GPU compute is available. / Calcul GPU disponible. */
-} config_t;
+	renderer* renderer;                       /**< In the block; untouched until the first surface. */
+	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
+	uint8_t quit_requested;
+	uint64_t frame_index;
+};
 
-/**
- * @brief   Process-level options and paths owned by main().
- *
- * @par Français
- *          Options et chemins de processus détenus par main().
- */
-typedef struct
+/* ------------------------------------------------------------------ */
+/* Memory layout: one block, carved once at create                     */
+/* ------------------------------------------------------------------ */
+
+typedef struct engine_memory_layout
 {
-	char* config_ini;   /**< Config file path (malloc'd, NULL = default). / Chemin du fichier de config (NULL = défaut). */
-	cli_options_t cli;  /**< Parsed command line. / Ligne de commande analysée. */
-} main_datas_t;
+	size_t engine_offset;     /**< struct abyssal_engine. */
+	size_t renderer_offset;   /**< struct renderer (renderer_state_size()). */
+	size_t strings_offset;    /**< Copies of settings strings + shaders dir. */
+	size_t strings_size;
+	size_t total;
+	size_t alignment;
+} engine_memory_layout;
 
-typedef struct AbyssalDatas AbyssalDatas;
+/** Used by abyssal_engine_query_memory and abyssal_engine_create (same numbers).
+ *  @return 0, or -1 when config is invalid (layout zeroed). */
+int engine_memory_layout_compute(const abyssal_engine_config* config, engine_memory_layout* layout);
 
-/** Lifecycle step taking the global AbyssalDatas context. / Étape de cycle de vie sur AbyssalDatas. */
-typedef AbyssalReturnInfo (*EngineFunction)(AbyssalDatas* datas);
-
-/**
- * @brief   Engine facade: subsystem vtables + lifecycle function pointers.
- *
- * @par Français
- *          Façade moteur : vtables des sous-systèmes + pointeurs de cycle de vie.
- */
-typedef struct AbyssalEngine
-{
-	AbyssalResourcesManager resourcesManager; /**< Resource loading manager. / Gestionnaire de ressources. */
-	AbyssalThreadsManager threadsManager;     /**< Thread pool manager. / Gestionnaire de threads. */
-
-	AbyssalWindowLayer windowLayer; /**< GLFW window / surface layer. / Couche fenêtre GLFW / surface. */
-
-	AbyssalAudioEngine audioEngine;     /**< OpenAL audio subsystem. / Sous-système audio OpenAL. */
-	AbyssalGraphicEngine graphicEngine; /**< Vulkan graphics subsystem. / Sous-système graphique Vulkan. */
-
-	EngineFunction preInitialize; /**< Early init before start. / Init précoce avant start. */
-	AbyssalReturnInfo (*start)(AbyssalDatas* datas, int argc, char** argv); /**< Settings, then initialize/run/shutdown/clean. / Réglages puis initialize/run/shutdown/clean. */
-	EngineFunction initialize; /**< Full subsystem initialize. / Initialisation complète. */
-	EngineFunction run;        /**< Main runtime loop orchestration. / Orchestration de la boucle runtime. */
-	EngineFunction shutdown;   /**< Orderly subsystem shutdown. / Arrêt ordonné des sous-systèmes. */
-	EngineFunction clean;      /**< Free subsystem resources. / Libération des ressources. */
-} AbyssalEngine;
+/** Carve the block, copy host/config/strings, set up the renderer (no Vulkan). */
+abyssal_engine* engine_core_create(const abyssal_engine_host* host, const abyssal_engine_config* config,
+                                   void* base, const engine_memory_layout* layout);
 
 /**
- * @brief   Global engine context passed to every subsystem call.
- *
- * @par Français
- *          Contexte global du moteur passé à chaque appel de sous-système.
+ * Frame-level events: SURFACE_* -> renderer lifecycle (sets stats->surface_changed),
+ * QUIT -> quit flag, input -> ignored until B3. Bounded: O(event_count).
  */
-typedef struct AbyssalDatas
-{
-	AbyssalResourcesDatas resourcesDatas; /**< Resources manager state. / État gestionnaire ressources. */
-	AbyssalThreadsDatas threadsDatas;     /**< Threads manager state. / État gestionnaire threads. */
+abyssal_engine_status engine_process_events(abyssal_engine* engine,
+                                            const abyssal_engine_event* events,
+                                            uint32_t event_count,
+                                            abyssal_engine_frame_stats* stats);
 
-	AbyssalWindowDatas windowDatas; /**< Window layer state. / État couche fenêtre. */
+abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
+                                        const abyssal_engine_event* events, uint32_t event_count,
+                                        abyssal_engine_frame_stats* stats);
 
-	AbyssalAudioDatas audioDatas;     /**< Audio engine state. / État moteur audio. */
-	AbyssalGraphicDatas graphicDatas; /**< Graphic engine state. / État moteur graphique. */
+abyssal_engine_status engine_core_render(abyssal_engine* engine,
+                                         const abyssal_engine_render_extract* previous,
+                                         const abyssal_engine_render_extract* current,
+                                         float alpha, abyssal_engine_frame_stats* stats);
 
-	AbyssalEngine engine; /**< Owned copy of the engine vtable. / Copie détenue de la vtable moteur. */
+void engine_core_destroy(abyssal_engine* engine);
 
-	config_t config;         /**< Loaded INI configuration. / Configuration INI chargée. */
-	main_datas_t main_datas; /**< Command line and config path. / Ligne de commande et chemin de config. */
-} AbyssalDatas;
+/** Record a failure as the instance last error and return its code. */
+abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info);
 
-/**
- * @brief   Build subsystem vtables, wire lifecycle pointers, store on datas.
- *
- * @par Français
- *          Construit les vtables, relie le cycle de vie et stocke dans datas.
- *
- * @param[in,out] datas  Global context; receives engine and nested datas.
- * @return  AbyssalEngine value (also stored in datas->engine).
- */
-AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas);
-
-/**
- * @brief   Print the physical GPUs, one per line (--list-gpus).
- *
- * @details Creates a plain VkInstance (no surface extension), enumerates the
- *          physical devices, prints `<index>\t<vendor>\t<device>\t<name>`
- *          lines (hexadecimal ids, see docs/engine-contract.md) and destroys
- *          the instance. Diagnostics go to stderr.
- *
- * @par Français
- *          Affiche les GPU physiques, un par ligne (--list-gpus). Crée une
- *          VkInstance simple (sans extension de surface), énumère les
- *          périphériques, écrit les lignes `<index>\t<fabricant>\t<id>\t<nom>`
- *          puis détruit l'instance. Les diagnostics vont sur stderr.
- *
- * @param[in] out  Destination stream (stdout).
- * @return  EXIT_SUCCESS on success, EXIT_FAILURE if Vulkan fails.
- */
-int abyssalListGpus(FILE* out);
-
-#ifdef __cplusplus
-}
-#endif
+/** printf-style diagnostics through host.log (stdout/stderr when NULL). No allocation. */
+void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...);
 
 #endif /* _INC_ABYSSAL_ENGINE_CORE_H_ */

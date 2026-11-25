@@ -3,8 +3,9 @@
  * @brief   AbyssalReturnCode enum, AbyssalReturnInfo and CREATE_RETURN_INFO.
  *
  * @details Aggregates BASIC_RETURNS / BASIC_EXCEPTIONS with X-macro lists from
- *          managers, layers, audio and graphics exception headers into a single
- *          AbyssalReturnCode enum. Helpers build and print AbyssalReturnInfo
+ *          managers, layers, audio, graphics and engine exception headers into a
+ *          single AbyssalReturnCode enum (new rows are only appended at the end,
+ *          ENGINE_EXCEPTIONS last). Helpers build and print AbyssalReturnInfo
  *          {code, message, file, line}.
  *
  * @par Français
@@ -24,6 +25,7 @@
 #include "core/layers_exceptions.h"
 #include "core/audio_exceptions.h"
 #include "core/graphic_exceptions.h"
+#include "core/engine_exceptions.h"
 
 /** Basic success/error numeric returns. / Retours numériques de base. */
 #define BASIC_RETURNS \
@@ -55,6 +57,7 @@ typedef enum
 		LAYERS_EXCEPTIONS
 		AUDIO_EXCEPTIONS
 		GRAPHICS_EXCEPTIONS
+		ENGINE_EXCEPTIONS
 	#undef EXCEPTION
 } AbyssalReturnCode;
 
@@ -67,8 +70,8 @@ typedef enum
 typedef struct
 {
 	AbyssalReturnCode code; /**< Numeric / enum status. / Statut numérique / enum. */
-	char* message;          /**< Human-readable description. / Description lisible. */
-	char* file;             /**< Source file (__FILE__). / Fichier source. */
+	const char* message;    /**< Human-readable description. / Description lisible. */
+	const char* file;       /**< Source file (__FILE__). / Fichier source. */
 	int line;               /**< Source line (__LINE__). / Ligne source. */
 } AbyssalReturnInfo;
 
@@ -79,10 +82,8 @@ typedef struct
  *          Associe un code de retour à sa description anglaise.
  *
  * @param[in] code  Code to describe.
- * @return  Static description string (do not free).
- *
- * @warning Header declares abyssalReturnCodeToString; .c defines
- *          abyssalErrorCodeToString — name mismatch left untouched.
+ * @return  Static description string (do not free), "Unknown error code"
+ *          for a value outside the enum.
  */
 const char* abyssalReturnCodeToString(const AbyssalReturnCode code);
 
@@ -97,7 +98,7 @@ const char* abyssalReturnCodeToString(const AbyssalReturnCode code);
  * @param[in] line  Source line number.
  * @return  Filled AbyssalReturnInfo by value.
  */
-AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, char* file, int line);
+AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, const char* file, int line);
 
 /** Capture code with current __FILE__/__LINE__. / Capture code avec __FILE__/__LINE__. */
 #define CREATE_RETURN_INFO(code) \

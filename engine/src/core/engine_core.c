@@ -1,427 +1,273 @@
 /**
  * @file    engine_core.c
- * @brief   AbyssalEngine lifecycle orchestration and creation factory.
+ * @brief   Private engine: memory block layout, surface lifecycle, frame.
  *
- * @details Implements preInitialize (audio/window/graphics early setup +
- *          default config path), start (settings: defaults < config file <
- *          command line, GPU selection, then initialize/run/shutdown/clean),
- *          the remaining lifecycle steps that fan out to each subsystem
- *          vtable, and the --list-gpus enumeration (abyssalListGpus).
+ * @details abyssal_engine_create carves the host block (engine struct,
+ *          renderer state, strings) without allocating and without any
+ *          Vulkan call. GPU objects are created when the platform reports
+ *          ABYSSAL_EV_SURFACE_CREATED and released on SURFACE_DESTROYED or in
+ *          destroy. abyssal_engine_frame = process events -> render once.
  *
  * @par Français
- *          Orchestration du cycle de vie AbyssalEngine et usine de création.
- *          preInitialize prépare audio/fenêtre/graphiques et le chemin de
- *          config par défaut ; start charge les réglages (défauts < fichier
- *          < ligne de commande), la sélection du GPU, puis
- *          initialize/run/shutdown/clean. abyssalListGpus implémente
- *          --list-gpus.
+ *          Moteur privé : découpage du bloc mémoire, cycle de vie de la
+ *          surface, frame. Aucune allocation ni appel Vulkan à la création ;
+ *          les objets GPU suivent les événements de surface.
  *
  * @note    Abyssal Engine
  */
 
+#include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-
-#ifdef _WIN32
-#include <windows.h>
-#elif defined(__linux__)
-//#include <fontconfig/fontconfig.h>  // Nécessaire pour charger une police localement
-//#include <dirent.h>
-
-#include <string.h>
-#include <unistd.h>
-#include <errno.h>
-#include <limits.h> // Pour PATH_MAX pour l'utilisation dans readlink, mais pas pour définir des buffers
-#endif
-//#include <dirent.h>
-
-#include <inih/ini.h>
 
 #include "core/engine_core.h"
-#include "config/config.h"
+
+/** Default resources directory. / Répertoire de ressources par défaut. */
+#define ENGINE_DEFAULT_RESOURCES_DIR "res"
+#define ENGINE_SHADERS_LEAF          "/shaders"
 
 /* ------------------------------------------------------------------ */
-/* Vulkan application / instance helpers (EN / FR)                    */
+/* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-/**
- * @brief   Build a default VkApplicationInfo for Abyssal.
- *
- * @par Français
- *          Construit un VkApplicationInfo par défaut pour Abyssal.
- *
- * @return  Filled VkApplicationInfo by value.
- */
-VkApplicationInfo initVkApplicationInfo()
+static size_t align_up(size_t value, size_t alignment)
 {
-	VkApplicationInfo applicationInfo;
-	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-	applicationInfo.pNext = NULL;
-	applicationInfo.pApplicationName = "Abyssal_Application";
-	applicationInfo.applicationVersion = 1;
-	applicationInfo.pEngineName = "Abyssal_Engine";
-	applicationInfo.engineVersion = VULKAN_UTILS_MAKE_VERSION(1, 0, 0);
-	//applicationInfo.apiVersion = VK_MAKE_VERSION(1, 0, 61); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
-	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 3, 290); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
-	return applicationInfo;
+	return (value + alignment - 1) & ~(alignment - 1);
 }
 
-/**
- * @brief   Build a minimal VkInstanceCreateInfo around applicationInfo.
- *
- * @par Français
- *          Construit un VkInstanceCreateInfo minimal autour de applicationInfo.
- *
- * @param[in] applicationInfo  Pointer to the application info (must outlive use).
- * @return  Filled VkInstanceCreateInfo by value.
- */
-VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo)
+static size_t string_bytes(const char* s)
 {
-	VkInstanceCreateInfo instanceCreateInfo;
-	instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-	instanceCreateInfo.pNext = NULL;
-	instanceCreateInfo.flags = 0;
-	instanceCreateInfo.pApplicationInfo = applicationInfo;
-	instanceCreateInfo.enabledExtensionCount = 0;
-	instanceCreateInfo.ppEnabledExtensionNames = NULL;
-	instanceCreateInfo.enabledLayerCount = 0;
-	instanceCreateInfo.ppEnabledLayerNames = NULL;
-	return instanceCreateInfo;
+	return (NULL != s) ? strlen(s) + 1 : 0;
 }
 
-/**
- * @brief   Print the physical GPUs, one per line (--list-gpus).
- *
- * @par Français
- *          Affiche les GPU physiques, un par ligne (--list-gpus).
- *
- * @param[in] out  Destination stream (stdout).
- * @return  EXIT_SUCCESS on success, EXIT_FAILURE on Vulkan errors.
- *
- * @note    The temporary VkInstance is always destroyed before returning.
- */
-int abyssalListGpus(FILE* out)
+static const char* resources_dir_of(const abyssal_engine_config* config)
 {
-	VkApplicationInfo applicationInfo = initVkApplicationInfo();
-	VkInstanceCreateInfo instanceCreateInfo = initVkInstanceCreateInfo(&applicationInfo);
-	VkInstance instance = VK_NULL_HANDLE;
+	return (NULL != config->resources_dir && '\0' != config->resources_dir[0]) ? config->resources_dir : ENGINE_DEFAULT_RESOURCES_DIR;
+}
 
-	VkResult result = vkCreateInstance(&instanceCreateInfo, NULL, &instance);
-	if(VK_SUCCESS != result)
-	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		return EXIT_FAILURE;
-	}
+/** Copy s at *cursor (if not NULL), advance the cursor. */
+static char* copy_string(char** cursor, const char* s)
+{
+	if(NULL == s)
+		return NULL;
+	size_t n = strlen(s) + 1;
+	char* out = *cursor;
+	memcpy(out, s, n);
+	*cursor += n;
+	return out;
+}
 
-	uint32_t count = 0;
-	result = vkEnumeratePhysicalDevices(instance, &count, NULL);
-	if(VK_SUCCESS != result)
+void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...)
+{
+	char message[512];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(message, sizeof(message), format, args);
+	va_end(args);
+	if(NULL != engine && NULL != engine->host.log)
 	{
-		fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-		vkDestroyInstance(instance, NULL);
-		return EXIT_FAILURE;
+		engine->host.log(engine->host.user, level, message);
+		return;
 	}
-
-	VkPhysicalDevice* physicalDevices = NULL;
-	if(0 < count)
-	{
-		physicalDevices = (VkPhysicalDevice*)malloc(count * sizeof(VkPhysicalDevice));
-		if(NULL == physicalDevices)
-		{
-			fprintf(stderr, "Out of memory while listing GPUs.\n");
-			vkDestroyInstance(instance, NULL);
-			return EXIT_FAILURE;
-		}
-		result = vkEnumeratePhysicalDevices(instance, &count, physicalDevices);
-		if(VK_SUCCESS != result && VK_INCOMPLETE != result)
-		{
-			fprintf(stderr, "VULKAN ERROR(%i): %s\n", result, vkuGetResultSignification(result));
-			free(physicalDevices);
-			vkDestroyInstance(instance, NULL);
-			return EXIT_FAILURE;
-		}
-	}
-
-	for(uint32_t i = 0; i < count; i++)
-	{
-		VkPhysicalDeviceProperties properties;
-		vkGetPhysicalDeviceProperties(physicalDevices[i], &properties);
-		fprintf(out, "%u\t%04x\t%04x\t%s\n", i, properties.vendorID, properties.deviceID, properties.deviceName);
-	}
+	FILE* out = (ABYSSAL_LOG_WARNING <= level) ? stderr : stdout;
+	fprintf(out, "%s\n", message);
 	fflush(out);
+}
 
-	free(physicalDevices);
-	vkDestroyInstance(instance, NULL);
-	return EXIT_SUCCESS;
+abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info)
+{
+	engine->last_error = info;
+	engine_log(engine, ABYSSAL_LOG_ERROR, "Error(%i) in %s:%i : %s", info.code, info.file, info.line, info.message);
+	return info.code;
 }
 
 /* ------------------------------------------------------------------ */
-/* Engine lifecycle (EN / FR)                                         */
+/* Memory layout                                                       */
 /* ------------------------------------------------------------------ */
 
-/**
- * @brief   Early-init audio, window (GLFW), graphics; default config path.
- *
- * @par Français
- *          Init précoce audio, fenêtre (GLFW), graphiques ; chemin de config
- *          par défaut.
- *
- * @param[in,out] datas  Global engine context.
- * @return  AbyssalReturnInfo from the first failing step, or RETURN_SUCCESS.
- *
- * @warning Copies `datas->engine` by value (`AbyssalEngine engine =
- *          datas->engine;`); subsequent calls use the local copy of function
- *          pointers, not datas->engine directly.
- * @note    windowLayer.preInitialize must run before graphicEngine.preinitialize
- *          because glfwInit() is required before glfwGetRequiredInstanceExtensions().
- */
-AbyssalReturnInfo abyssalEnginePreInitialize(AbyssalDatas* datas)
+int engine_memory_layout_compute(const abyssal_engine_config* config, engine_memory_layout* layout)
 {
-	AbyssalReturnInfo returnInfo;
+	memset(layout, 0, sizeof(*layout));
+	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version)
+		return -1;
 
-	printf("PreInitialize AbyssalEngine\n");
-	AbyssalEngine engine=datas->engine;
+	const size_t alignment = _Alignof(max_align_t);
+	size_t offset = 0;
 
-	returnInfo = engine.audioEngine.initialize(NULL);
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+	layout->alignment = alignment;
+	layout->engine_offset = offset;
+	offset = align_up(offset + sizeof(struct abyssal_engine), alignment);
+	layout->renderer_offset = offset;
+	offset = align_up(offset + renderer_state_size(), alignment);
 
-	returnInfo = engine.windowLayer.preInitialize(&(datas->windowDatas)); // MUST GO BEFORE engine.graphicEngine.preinitialize BECAUSE glfwInit() MUST BE CALLED before calling glfwGetRequiredInstanceExtensions()
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
+	layout->strings_offset = offset;
+	layout->strings_size = string_bytes(config->settings.version)
+		+ string_bytes(config->settings.gpu)
+		+ strlen(resources_dir_of(config)) + 1                         /* resources_dir */
+		+ strlen(resources_dir_of(config)) + sizeof(ENGINE_SHADERS_LEAF); /* <resources_dir>/shaders */
+	offset = align_up(offset + layout->strings_size, alignment);
 
-	returnInfo = engine.graphicEngine.preinitialize(&(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	if(NULL == datas->main_datas.config_ini)
-	{
-		datas->main_datas.config_ini = strdup(CONFIG_DEFAULT_PATH);
-		if(NULL == datas->main_datas.config_ini)
-			return CREATE_RETURN_INFO(RETURN_ERROR);
-	}
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	layout->total = offset;
+	return 0;
 }
 
-/**
- * @brief   Load settings, select the GPU, then init/run/shutdown/clean.
- *
- * @par Français
- *          Charge les réglages, choisit le GPU, puis
- *          init/run/shutdown/clean.
- *
- * @param[in,out] datas  Global engine context (config path, parsed CLI).
- * @param[in]     argc   Unused (the command line is parsed by main into
- *                       datas->main_datas.cli); kept for the vtable.
- * @param[in]     argv   Unused, see argc.
- * @return  RETURN_ERROR if the settings cannot be loaded; otherwise
- *          RETURN_SUCCESS even after printed subsystem failures.
- *
- * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
- * @warning shutdown and clean are only called when run() succeeds; on run
- *          failure, resources may not be torn down here.
- */
-AbyssalReturnInfo abyssalEngineStart(AbyssalDatas* datas, int argc, char** argv)
+/* ------------------------------------------------------------------ */
+/* Lifecycle                                                           */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine* engine_core_create(const abyssal_engine_host* host, const abyssal_engine_config* config,
+                                   void* base, const engine_memory_layout* layout)
 {
-	AbyssalReturnInfo returnInfo;
+	unsigned char* block = (unsigned char*)base;
+	memset(block, 0, layout->total);
 
-	printf("Start AbyssalEngine\n");
-	AbyssalEngine engine=datas->engine;
+	abyssal_engine* engine = (abyssal_engine*)(block + layout->engine_offset);
+	engine->magic = ENGINE_MAGIC;
+	engine->state = ENGINE_STATE_READY;
+	engine->host = *host;
+	engine->config = *config;
+	engine->last_error = CREATE_RETURN_INFO(RETURN_SUCCESS);
 
-	// Settings: defaults < config file < command line
-	// Réglages : défauts < fichier de config < ligne de commande
-	if(0 > load_settings(&(datas->config), datas->main_datas.config_ini, &(datas->main_datas.cli)))
-	{
-		fprintf(stderr, "Unable to load the settings.\n");
-		return CREATE_RETURN_INFO(RETURN_ERROR);
-	}
+	// Strings: the engine never keeps a pointer into host memory
+	// Chaînes : le moteur ne garde aucun pointeur vers la mémoire de l'hôte
+	char* cursor = (char*)(block + layout->strings_offset);
+	engine->config.settings.version = copy_string(&cursor, config->settings.version);
+	engine->config.settings.gpu = copy_string(&cursor, config->settings.gpu);
+	engine->config.resources_dir = copy_string(&cursor, resources_dir_of(config));
+	char* shaders_dir = cursor;
+	cursor += sprintf(shaders_dir, "%s%s", engine->config.resources_dir, ENGINE_SHADERS_LEAF) + 1;
 
-	// GPU request consumed by pickPhysicalDevice
-	// Demande de GPU utilisée par pickPhysicalDevice
-	GpuSelection* gpuSelection = &(datas->graphicDatas.vulkanDatas.gpuSelection);
-	gpuSelection->hasId = datas->config.has_gpu_id;
-	gpuSelection->vendorID = datas->config.gpu_vendor_id;
-	gpuSelection->deviceID = datas->config.gpu_device_id;
-	gpuSelection->instance = (uint32_t)datas->config.gpu_instance;
-	gpuSelection->name = datas->config.gpu;
+	renderer_desc desc;
+	memset(&desc, 0, sizeof(desc));
+	desc.host = &(engine->host);
+	desc.debug = engine->config.settings.debug;
+	desc.shaders_dir = shaders_dir;
+	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
+	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
+	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;
+	desc.gpu_selection.instance = (uint32_t)engine->config.settings.gpu_instance;
+	desc.gpu_selection.name = engine->config.settings.gpu;
 
-	returnInfo = engine.initialize(datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		// Do not render with a half-initialised device
-		// Pas de rendu avec un périphérique à moitié initialisé
-		PRINT_EXCEPTION(returnInfo);
-		gpuSelection->name = NULL;
-		free_config(&(datas->config));
-		return returnInfo;
-	}
-	returnInfo = engine.run(datas);
-	if(RETURN_SUCCESS != returnInfo.code)
-	{
-		PRINT_EXCEPTION(returnInfo);
-	}
-	else
-	{
-		returnInfo = engine.shutdown(datas);
-		if(RETURN_SUCCESS != returnInfo.code)
-		{
-			PRINT_EXCEPTION(returnInfo);
-		}
-
-		returnInfo = engine.clean(datas);
-		if(RETURN_SUCCESS != returnInfo.code)
-		{
-			PRINT_EXCEPTION(returnInfo);
-		}
-	}
-
-	gpuSelection->name = NULL;
-	free_config(&(datas->config));
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief   Create GLFW window, Vulkan surface, then initialize graphics.
- *
- * @par Français
- *          Crée la fenêtre GLFW, la surface Vulkan, puis initialise le
- *          graphique.
- *
- * @param[in,out] datas  Global engine context.
- * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
- *
- * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
- */
-AbyssalReturnInfo abyssalEngineInitialize(AbyssalDatas* datas)
-{
-	AbyssalReturnInfo returnInfo;
-
-	printf("Initialize AbyssalEngine\n");
-	AbyssalEngine engine=datas->engine;
-
-	returnInfo = engine.windowLayer.initialize(&(datas->windowDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	returnInfo = engine.windowLayer.createSurface(&(datas->windowDatas), &(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	returnInfo = engine.graphicEngine.initialize(&(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief   Run audio, graphics once, then the window event/render loop.
- *
- * @par Français
- *          Lance audio, un passage graphique, puis la boucle événements/
- *          rendu de la fenêtre.
- *
- * @param[in,out] datas  Global engine context.
- * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
- *
- * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
- */
-AbyssalReturnInfo abyssalEngineRun(AbyssalDatas* datas)
-{
-	AbyssalReturnInfo returnInfo;
-
-	//printf("Run AbyssalEngine\n");
-	AbyssalEngine engine=datas->engine;
-
-	returnInfo = engine.audioEngine.run(&(datas->audioDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	returnInfo = engine.graphicEngine.run(&(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	returnInfo = engine.windowLayer.run(&(datas->windowDatas), &(datas->engine.graphicEngine), &(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief   Shut down the engine (currently a no-op success stub).
- *
- * @par Français
- *          Arrête le moteur (stub de succès pour l'instant).
- *
- * @param[in,out] datas  Global engine context (unused).
- * @return  RETURN_SUCCESS wrapped in AbyssalReturnInfo.
- *
- * @todo    Delegate shutdown to subsystems when they gain real teardown.
- */
-AbyssalReturnInfo abyssalEngineShutdown(AbyssalDatas* datas)
-{
-	printf("Shutdown AbyssalEngine\n");
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief   Clean audio, window, then graphic subsystem resources.
- *
- * @par Français
- *          Nettoie les ressources audio, fenêtre, puis graphiques.
- *
- * @param[in,out] datas  Global engine context.
- * @return  First failing AbyssalReturnInfo, or RETURN_SUCCESS.
- *
- * @warning Copies engine by value (`AbyssalEngine engine=datas->engine;`).
- */
-AbyssalReturnInfo abyssalEngineClean(AbyssalDatas* datas)
-{
-	AbyssalReturnInfo returnInfo;
-
-	printf("Clean AbyssalEngine\n");
-	AbyssalEngine engine=datas->engine;
-
-	returnInfo = engine.audioEngine.clean(&(datas->audioDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	// Vulkan objects (surface included) before the GLFW window / glfwTerminate
-	// Objets Vulkan (surface comprise) avant la fenêtre GLFW / glfwTerminate
-	returnInfo = engine.graphicEngine.clean(&(datas->graphicDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	returnInfo = engine.windowLayer.clean(&(datas->windowDatas));
-	if(RETURN_SUCCESS != returnInfo.code) return returnInfo;
-
-	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-}
-
-/**
- * @brief   Create all subsystem managers/engines and wire lifecycle pointers.
- *
- * @par Français
- *          Crée tous les gestionnaires/moteurs et relie les pointeurs de
- *          cycle de vie.
- *
- * @param[in,out] datas  Global context; nested *Datas are filled by factories.
- * @return  Fully wired AbyssalEngine (also assigned to datas->engine).
- */
-AbyssalEngine abyssalEngineCreation(AbyssalDatas *datas)
-{
-	AbyssalEngine engine;
-
-	engine.resourcesManager = abyssalResourcesManagerCreation(&(datas->resourcesDatas));
-	engine.threadsManager   = abyssalThreadsManagerCreation(&(datas->threadsDatas));
-
-	engine.windowLayer      = abyssalWindowLayerCreation(&(datas->windowDatas));
-
-	engine.audioEngine      = abyssalAudioEngineCreation(&(datas->audioDatas));
-	engine.graphicEngine    = abyssalGraphicEngineCreation(&(datas->graphicDatas));
-
-	engine.preInitialize = abyssalEnginePreInitialize;
-	engine.start = abyssalEngineStart;
-	engine.initialize = abyssalEngineInitialize;
-	engine.run = abyssalEngineRun;
-	engine.shutdown = abyssalEngineShutdown;
-	engine.clean = abyssalEngineClean;
-
-	datas->engine = engine;
-
+	engine->renderer = (renderer*)(block + layout->renderer_offset);
+	renderer_setup(engine->renderer, &desc);
 	return engine;
+}
+
+/** SURFACE_CREATED: instance on the first surface, then surface + GPU resources. */
+static abyssal_engine_status on_surface_created(abyssal_engine* engine, uint32_t width, uint32_t height)
+{
+	AbyssalReturnInfo info;
+	if(NULL == engine->host.vk_create_surface)
+	{
+		// Headless host: there is nothing to render to
+		// Hôte headless : rien sur quoi dessiner
+		return engine_fail(engine, CREATE_RETURN_INFO(INVALID_PARAMETER_EXCEPTION));
+	}
+	if(!renderer_is_initialized(engine->renderer))
+	{
+		info = renderer_init(engine->renderer);
+		if(RETURN_SUCCESS != info.code)
+			return engine_fail(engine, info);
+	}
+	info = renderer_create_resources(engine->renderer, width, height);
+	if(RETURN_SUCCESS != info.code)
+		return engine_fail(engine, info);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_process_events(abyssal_engine* engine,
+                                            const abyssal_engine_event* events,
+                                            uint32_t event_count,
+                                            abyssal_engine_frame_stats* stats)
+{
+	abyssal_engine_status first_error = RETURN_SUCCESS;
+	abyssal_engine_status status;
+	uint32_t i = 0;
+
+	for(i = 0; i < event_count; i++)
+	{
+		const abyssal_engine_event* event = &(events[i]);
+		status = RETURN_SUCCESS;
+		switch(event->type)
+		{
+		case ABYSSAL_EV_SURFACE_CREATED:
+			engine->drawable_width = event->data.surface.width_px;
+			engine->drawable_height = event->data.surface.height_px;
+			stats->surface_changed = 1;
+			status = on_surface_created(engine, engine->drawable_width, engine->drawable_height);
+			break;
+		case ABYSSAL_EV_SURFACE_RESIZED:
+			engine->drawable_width = event->data.surface.width_px;
+			engine->drawable_height = event->data.surface.height_px;
+			stats->surface_changed = 1;
+			if(renderer_has_surface(engine->renderer))
+			{
+				AbyssalReturnInfo info = renderer_resize(engine->renderer, engine->drawable_width, engine->drawable_height);
+				if(RETURN_SUCCESS != info.code)
+					status = engine_fail(engine, info);
+			}
+			break;
+		case ABYSSAL_EV_SURFACE_DESTROYED:
+			stats->surface_changed = 1;
+			renderer_destroy_resources(engine->renderer);
+			break;
+		case ABYSSAL_EV_QUIT:
+			engine->quit_requested = 1;
+			break;
+		default:
+			// Input events: simulation arrives in B3 / entrées : simulation en B3
+			break;
+		}
+		if(RETURN_SUCCESS == first_error && RETURN_SUCCESS != status)
+			first_error = status;
+	}
+	return first_error;
+}
+
+abyssal_engine_status engine_core_render(abyssal_engine* engine,
+                                         const abyssal_engine_render_extract* previous,
+                                         const abyssal_engine_render_extract* current,
+                                         float alpha, abyssal_engine_frame_stats* stats)
+{
+	renderer_frame_result result = { 0, 0 };
+	if(!renderer_has_surface(engine->renderer) || 0 == engine->drawable_width || 0 == engine->drawable_height)
+		return RETURN_SUCCESS; // headless / minimized: no-op
+	AbyssalReturnInfo info = renderer_render(engine->renderer, previous, current, alpha, &result);
+	if(RETURN_SUCCESS != info.code)
+		return engine_fail(engine, info);
+	if(NULL != stats)
+	{
+		stats->rendered = result.rendered;
+		if(result.swapchain_recreated)
+			stats->surface_changed = 1;
+	}
+	if(result.rendered && NULL != engine->host.present)
+		engine->host.present(engine->host.user);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
+                                        const abyssal_engine_event* events, uint32_t event_count,
+                                        abyssal_engine_frame_stats* stats)
+{
+	(void)now_ns; // fixed timestep in B3
+	stats->frame_index = engine->frame_index++;
+	stats->events_received = event_count;
+
+	abyssal_engine_status status = engine_process_events(engine, events, event_count, stats);
+	abyssal_engine_status render_status = engine_core_render(engine, NULL, NULL, 0.0f, stats);
+	if(RETURN_SUCCESS == status)
+		status = render_status;
+
+	stats->has_surface = (uint8_t)renderer_has_surface(engine->renderer);
+	stats->quit_requested = engine->quit_requested;
+	return status;
+}
+
+void engine_core_destroy(abyssal_engine* engine)
+{
+	renderer_shutdown(engine->renderer);
+	engine->state = ENGINE_STATE_DESTROYED;
+	engine->magic = 0;
 }
