@@ -2439,6 +2439,90 @@ void renderer_destroy_resources(renderer* r)
 	/* deviceReady stays: device kept across SURFACE_DESTROYED. */
 }
 
+/**
+ * @brief	Recreate one frame's image-available binary semaphore.
+ *
+ * Used after a successful acquire that is not consumed by a queue submit
+ * (OUT_OF_DATE bail, record failure, submit failure). Binary semaphores must
+ * not be left signalled, and some drivers leave the handle in an undefined
+ * wait state after OUT_OF_DATE.
+ *
+ * @return	0 on success, non-zero on failure.
+ */
+static int recreateImageAvailableSemaphore(VulkanDatas *vulkanDatas, uint32_t frame)
+{
+	VkSemaphoreCreateInfo semaphoreInfo = { };
+	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+	if(VK_NULL_HANDLE != vulkanDatas->imageAvailableSemaphores[frame])
+	{
+		vkDestroySemaphore(vulkanDatas->logicalDevice,
+		                   vulkanDatas->imageAvailableSemaphores[frame], NULL);
+		vulkanDatas->imageAvailableSemaphores[frame] = VK_NULL_HANDLE;
+	}
+	if(vkCreateSemaphore(vulkanDatas->logicalDevice, &semaphoreInfo, NULL,
+	                     &vulkanDatas->imageAvailableSemaphores[frame]) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to recreate image available semaphore!\n");
+		return 1;
+	}
+	return 0;
+}
+
+/**
+ * @brief	Recreate one in-flight fence already signalled (failure recovery).
+ *
+ * Call only when the previous fence handle is unsignalled and not pending on
+ * the queue (reset without a successful submit). Updates imagesInFlight slots
+ * that still point at the destroyed handle.
+ *
+ * @return	0 on success, non-zero on failure.
+ */
+static int recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t frame)
+{
+	VkFence oldFence = vulkanDatas->inFlightFences[frame];
+	VkFenceCreateInfo fenceInfo = { };
+	uint32_t i = 0;
+
+	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+	if(VK_NULL_HANDLE != oldFence)
+	{
+		vkDestroyFence(vulkanDatas->logicalDevice, oldFence, NULL);
+		vulkanDatas->inFlightFences[frame] = VK_NULL_HANDLE;
+	}
+	if(vkCreateFence(vulkanDatas->logicalDevice, &fenceInfo, NULL,
+	                 &vulkanDatas->inFlightFences[frame]) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to recreate in-flight fence!\n");
+		return 1;
+	}
+	/* Keep image ownership table consistent after handle reuse. */
+	if(NULL != vulkanDatas->imagesInFlight && VK_NULL_HANDLE != oldFence)
+	{
+		for(i = 0; i < vulkanDatas->swapChainImagesCount; i++)
+		{
+			if(vulkanDatas->imagesInFlight[i] == oldFence)
+				vulkanDatas->imagesInFlight[i] = vulkanDatas->inFlightFences[frame];
+		}
+	}
+	return 0;
+}
+
+/**
+ * @brief	Map vkWaitForFences result to a renderer return code.
+ */
+static AbyssalReturnInfo mapFenceWaitResult(VkResult waitResult, const char *what)
+{
+	if(VK_SUCCESS == waitResult)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	if(VK_ERROR_DEVICE_LOST == waitResult)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+	fprintf(stderr, "vkWaitForFences(%s) failed (%d)\n", what, (int)waitResult);
+	return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+}
+
 AbyssalReturnInfo renderer_render(renderer* r,
                                   const abyssal_engine_render_extract* previous,
                                   const abyssal_engine_render_extract* current,
@@ -2450,8 +2534,10 @@ AbyssalReturnInfo renderer_render(renderer* r,
 	VkResult acquireResult;
 	VkResult presentResult;
 	VkResult submitResult;
+	VkResult waitResult;
 	uint32_t frame = 0;
 	int needRecreateAfterPresent = 0;
+	AbyssalReturnInfo waitInfo;
 
 	result->rendered = 0;
 	result->swapchain_recreated = 0;
@@ -2460,14 +2546,37 @@ AbyssalReturnInfo renderer_render(renderer* r,
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
 	frame = vk->currentFrame;
-	vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[frame], VK_TRUE, UINT64_MAX);
+
+	/*
+	 * Frame-loop order (imageCount may be <= ABYSSAL_MAX_FRAMES_IN_FLIGHT):
+	 *  1) wait this slot's fence (created signalled; becomes signalled after its submit)
+	 *  2) acquire
+	 *  3) wait imagesInFlight[image] if it is another frame's fence
+	 *  4) claim the image with this frame fence
+	 *  5) record
+	 *  6) reset the fence only immediately before vkQueueSubmit
+	 * Resetting before the image wait deadlocks when the same fence owns the
+	 * image (common with 2 images and 2 frames in flight).
+	 */
+	waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[frame],
+	                             VK_TRUE, UINT64_MAX);
+	waitInfo = mapFenceWaitResult(waitResult, "inFlight");
+	if(RETURN_SUCCESS != waitInfo.code)
+		return waitInfo;
 
 	acquireResult = vkAcquireNextImageKHR(vk->logicalDevice, vk->swapChain, UINT64_MAX,
 	                                      vk->imageAvailableSemaphores[frame], VK_NULL_HANDLE, &imageIndex);
 
 	if(VK_ERROR_OUT_OF_DATE_KHR == acquireResult)
 	{
+		/*
+		 * Acquire failed: fence stays signalled. Recreate the frame acquire
+		 * semaphore so a driver-side signalled/pending binary handle cannot
+		 * poison the next successful acquire on this slot.
+		 */
 		vkDeviceWaitIdle(vk->logicalDevice);
+		if(0 != recreateImageAvailableSemaphore(vk, frame))
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 		int code = createSwapchainLevelObjects(vk);
 		if(SWAPCHAIN_DEFERRED == code)
 		{
@@ -2499,17 +2608,32 @@ AbyssalReturnInfo renderer_render(renderer* r,
 	if(VK_SUBOPTIMAL_KHR == acquireResult)
 		needRecreateAfterPresent = 1;
 
-	/* Successful acquire: safe to reset this frame's fence. */
-	vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
-
-	if(NULL != vk->imagesInFlight && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex])
-		vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
+	/* Image may still be owned by another in-flight frame's submit. */
+	if(NULL != vk->imagesInFlight
+	   && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex]
+	   && vk->imagesInFlight[imageIndex] != vk->inFlightFences[frame])
+	{
+		waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex],
+		                             VK_TRUE, UINT64_MAX);
+		waitInfo = mapFenceWaitResult(waitResult, "imagesInFlight");
+		if(RETURN_SUCCESS != waitInfo.code)
+		{
+			/* Acquire already signalled this slot's semaphore; drop it. */
+			(void)recreateImageAvailableSemaphore(vk, frame);
+			return waitInfo;
+		}
+	}
 	if(NULL != vk->imagesInFlight)
 		vk->imagesInFlight[imageIndex] = vk->inFlightFences[frame];
 
 	vkResetCommandBuffer(vk->commandBuffers[imageIndex], 0);
 	if(0 != recordCommandBuffer(vk, imageIndex, previous, current, alpha))
+	{
+		/* Acquire succeeded but no submit will consume the semaphore. */
+		if(0 != recreateImageAvailableSemaphore(vk, frame))
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
 
 	{
 		VkSubmitInfo submitInfo = { };
@@ -2526,11 +2650,22 @@ AbyssalReturnInfo renderer_render(renderer* r,
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = signalSemaphores;
 
+		/* Reset only immediately before submit; on failure restore signalled. */
+		vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
 		submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
-		if(VK_ERROR_DEVICE_LOST == submitResult)
-			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 		if(VK_SUCCESS != submitResult)
 		{
+			/*
+			 * Fence was reset but never queued: leave it signalled again so the
+			 * next frame cannot hang on vkWaitForFences. Acquire semaphore was
+			 * not waited — recreate it.
+			 */
+			if(0 != recreateInFlightFenceSignaled(vk, frame))
+				return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+			if(0 != recreateImageAvailableSemaphore(vk, frame))
+				return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+			if(VK_ERROR_DEVICE_LOST == submitResult)
+				return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 			fprintf(stderr, "failed to submit draw command buffer!\n");
 			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 		}
