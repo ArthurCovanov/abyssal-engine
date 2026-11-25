@@ -179,6 +179,16 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)
+n# Frame-path allocation check
+find_program(ABYSSAL_BASH bash)
+if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_frame_alloc.sh")
+  add_test(NAME abyssal_engine_frame_alloc_check
+    COMMAND "${ABYSSAL_BASH}"
+    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_frame_alloc.sh"
+    COMMAND "$<TARGET_FILE:abyssal_engine>")
+else()
+  message(STATUS "bash or check_frame_alloc.sh not found: abyssal_engine_frame_alloc_check test skipped")
+endif()
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
 		add_test(NAME abyssal_engine_glfw_free

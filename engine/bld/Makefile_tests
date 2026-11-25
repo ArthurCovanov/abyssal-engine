@@ -64,7 +64,7 @@ $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
-unit_tests: $(UNIT_TEST) $(API_TEST) check_glfw_free
+unit_tests: $(UNIT_TEST) $(API_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(API_TEST)
 
@@ -88,3 +88,6 @@ clean_tests:
 clean_all_tests:
 	rm -rf $(TST_ODIR)
 	mkdir -p $(TST_ODIR)
+
+check_frame_alloc:
+	./tst/check_frame_alloc.sh .
