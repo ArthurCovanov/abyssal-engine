@@ -6,12 +6,8 @@
 #   abyssal_engine_unit_tests, abyssal_engine_api_tests  (ctest)
 # The demo executable (bin/main) is defined by ../platform/glfw/CMakeLists.txt.
 #
-# GLFW: the library compiles against the GLFW headers but does NOT link GLFW;
-# the host executable links it.
-#
-# TRANSITIONAL (phase A): the GLFW window layer (../platform/glfw/src/window/window_layer.c
-# and its header) is still compiled into this library because the engine calls it.
-# Phase B extracts it and inverts the dependency (platform -> engine only).
+# The library is platform independent: no GLFW header, flag or link. The PC
+# runtime (window, loop, INI/CLI, bin/main) is ../platform/glfw (abyssal_platform_glfw).
 #
 # Works standalone (cmake -S engine) or through add_subdirectory().
 
@@ -38,7 +34,6 @@ set(ABYSSAL_LOCAL_PREFIX "${_abyssal_default_prefix}" CACHE PATH
 # Dependencies
 # ---------------------------------------------------------------------------
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(ABYSSAL_GLFW   REQUIRED IMPORTED_TARGET GLOBAL glfw3)
 pkg_check_modules(ABYSSAL_VULKAN REQUIRED IMPORTED_TARGET GLOBAL vulkan)
 pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET GLOBAL openal vorbisfile vorbis ogg)
 pkg_check_modules(ABYSSAL_IMAGE  REQUIRED IMPORTED_TARGET GLOBAL cairo freetype2 libpng zlib)
@@ -70,9 +65,6 @@ abyssal_import_local_lib(inih         inih)
 # vulkan_utils needs c_utils and the C++ runtime (it contains C++ code)
 set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARIES abyssal::c_utils stdc++)
 
-# GLFW platform layer (transitional, see header comment)
-set(ABYSSAL_PLATFORM_GLFW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../platform/glfw")
-
 # ---------------------------------------------------------------------------
 # Common compile flags (mirror CFLAGS_COMMON / CFLAGS_DEBUG / CFLAGS_RELEASE)
 # ---------------------------------------------------------------------------
@@ -85,34 +77,24 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 set(ABYSSAL_ENGINE_SOURCES
 	src/core/return_codes.c
 	src/core/engine_core.c
-	src/api/engine_api.c
+	src/api/engine.c
 	src/core/threads_manager.c
 	src/resources/resources_manager.c
 	src/audio/audio_engine.c
-	src/config/config.c
-	src/config/cli.c
 	src/rendering/vulkan/vulkan_renderer.c
-	src/rendering/gpu/gpu_selection.c
-	# TRANSITIONAL: GLFW window layer, moves out of the library in phase B
-	"${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c")
+	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
 target_compile_options(abyssal_engine PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 target_include_directories(abyssal_engine PUBLIC
-	"${CMAKE_CURRENT_SOURCE_DIR}/src"   # headers live next to their sources
-	"${ABYSSAL_PLATFORM_GLFW_DIR}/src")   # TRANSITIONAL: window/window_layer.h
-# GLFW: compile-time headers only, no link dependency
-target_include_directories(abyssal_engine PRIVATE ${ABYSSAL_GLFW_INCLUDE_DIRS})
+	"${CMAKE_CURRENT_SOURCE_DIR}/src"       # headers live next to their sources
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/api")  # public header reachable as "engine.h" (installed layout)
 target_link_libraries(abyssal_engine PUBLIC
 	abyssal::vulkan_utils abyssal::c_utils abyssal::sqlite abyssal::inih
 	PkgConfig::ABYSSAL_VULKAN PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
 
 # Per-file flags copied from bld/Makefile_engine and Makefile (-D...)
-set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c"
-	PROPERTIES COMPILE_DEFINITIONS NEED_G_DEFINITION)
-set_source_files_properties(src/rendering/vulkan/vulkan_renderer.c
-	PROPERTIES COMPILE_DEFINITIONS NEED_L_DEFINITION)
-set_source_files_properties(src/api/engine_api.c
+set_source_files_properties(src/api/engine.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
 # ---------------------------------------------------------------------------
@@ -141,30 +123,5 @@ endif()
 # ---------------------------------------------------------------------------
 if(ABYSSAL_ENGINE_BUILD_TESTS)
 	enable_testing()
-
-	# config / CLI / GPU selection, no GPU or window
-	add_executable(abyssal_engine_unit_tests
-		tst/010_test_config_cli.c
-		src/config/config.c
-		src/config/cli.c
-		src/rendering/gpu/gpu_selection.c)
-	target_compile_options(abyssal_engine_unit_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
-	target_include_directories(abyssal_engine_unit_tests PRIVATE
-		"${CMAKE_CURRENT_SOURCE_DIR}/src" "${ABYSSAL_PLATFORM_GLFW_DIR}/src"
-		${ABYSSAL_GLFW_INCLUDE_DIRS})
-	target_link_libraries(abyssal_engine_unit_tests PRIVATE
-		abyssal::vulkan_utils abyssal::c_utils abyssal::sqlite abyssal::inih PkgConfig::ABYSSAL_VULKAN)
-	# The test writes its scratch INI files under tst/out (relative to the module dir)
-	add_test(NAME abyssal_engine_unit_tests COMMAND abyssal_engine_unit_tests
-		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-	# public API, links the static library, no window opened
-	add_executable(abyssal_engine_api_tests tst/011_test_api.c)
-	set_target_properties(abyssal_engine_api_tests PROPERTIES LINKER_LANGUAGE CXX)
-	target_compile_options(abyssal_engine_api_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
-	target_link_libraries(abyssal_engine_api_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_GLFW)
-	if(WIN32)
-		target_link_libraries(abyssal_engine_api_tests PRIVATE gdi32)
-	endif()
-	add_test(NAME abyssal_engine_api_tests COMMAND abyssal_engine_api_tests)
+	# Test targets: see the phase B test wiring (headless API, gpu selection)
 endif()

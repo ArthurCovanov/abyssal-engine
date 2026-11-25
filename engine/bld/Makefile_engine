@@ -1,10 +1,10 @@
 ENGINE_ODIR	= obj/abyssal_engine
 
 MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
-LAYERS_OBJS	  = $(ENGINE_ODIR)/window_layer.o
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/gpu_selection.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(LAYERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS)
+API_OBJS      = $(ENGINE_ODIR)/engine.o
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -22,21 +22,21 @@ $(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/window_layer.o: $(PLATFORM_GLFW_DIR)/src/window/window_layer.c
-	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
-
 $(ENGINE_ODIR)/audio_engine.o: $(SDIR)/audio/audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_renderer.o: $(SDIR)/rendering/vulkan/vulkan_renderer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine.o: $(SDIR)/api/engine.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 engine: $(ENGINE_OBJS)
 
