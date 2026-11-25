@@ -9,13 +9,17 @@ files; code-level renaming is left for later phases.
 ```
 AbyssalEngine/                    workspace root (NOT a git repo)
 ├── apps/<NN>_<Name>/             games (one git repo each)
+│   ├── src/shaders/              tracked GLSL (*.vert, *.frag)
+│   ├── res/shaders/              generated *.spv (gitignored; glslangValidator)
+│   └── bld/Makefile_shaders      app shader compile rules
 ├── abyssal-engine/               this repo
-│   ├── engine/                   core engine library (no platform code)
+│   ├── engine/                   core engine library (no platform code, no shaders)
 │   │   ├── src/                  sources + headers side by side (include root), see section 3
 │   │   ├── tst/  res/  etc/  lib/  bld/
 │   │   ├── Makefile  build_win.sh  CMakeLists.txt
 │   ├── platform/
-│   │   ├── glfw/                 PC runtime: src/ (platform layer), demo/ (demo entry point), CMakeLists.txt
+│   │   ├── glfw/                 PC runtime: src/ (platform layer), demo/ (demo entry + GLSL),
+│   │   │                         res/shaders/*.spv (generated), CMakeLists.txt
 │   │   └── android/              Android runtime: src/ (C/C++), java/ (Kotlin glue), CMakeLists.txt + Gradle project
 │   ├── launcher/                 GTK4 launcher, independent of the engine
 │   ├── docs/                     contract between modules (engine-contract.md), this file
@@ -32,10 +36,13 @@ from MSYS2 through pkg-config; catch2, inih and sqlite live in the workspace
 third_party directory, prefix `C:/msys64/usr/local`, or `make third-party` at the
 workspace root). No repository vendors a copy of them (no `enc/`, `e_libs/`).
 Android uses the NDK headers (Vulkan) and Gradle prefab packages.
+**glslangValidator** (MSYS2 package `mingw-w64-ucrt-x86_64-glslang`) is required
+to compile app and platform-demo GLSL to SPIR-V.
 
 Dependency rules: `engine` depends on no platform; `platform/*` depend on
 `engine`; `launcher` depends on neither and talks to the engine only through
-`docs/engine-contract.md` (config file + command line).
+`docs/engine-contract.md` (config file + command line). Shader **code** belongs
+to the app (or platform demo); the engine only consumes SPIR-V blobs at create.
 
 ## 2. Git repositories
 
@@ -51,20 +58,24 @@ Every C module uses the same short names:
 | Dir        | Content |
 |------------|---------|
 | `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
-| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011, 012; platform/glfw 010, 020), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
-| `bld/`     | Makefile fragments `Makefile_<section>` |
-| `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`) |
+| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–016; platform/glfw 010, 020), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
+| `bld/`     | Makefile fragments `Makefile_<section>` (apps may have `Makefile_shaders`; the engine no longer has one) |
+| `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`). App/demo `res/shaders/*.spv` are **generated**, not tracked |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
 | `docs/`    | documentation |
 
 No separate `include/` directory. A **public** header (the one installed for
-consumers) lives in `src/api/` next to its `.c`. Install rules:
+consumers) lives in `src/api/` next to its `.c`. Install rules (engine installs
+**no data**; there is no `share/abyssal_engine`):
 
 * `engine/src/api/engine.h` -> `<prefix>/include/abyssal_engine/engine.h`, plus
   `core/return_codes.h` and `core/*_exceptions.h` under
   `<prefix>/include/abyssal_engine/core/`
 * `platform/glfw/src/api/platform_glfw.h` ->
   `<prefix>/include/abyssal_platform_glfw/platform_glfw.h`
+* libraries under `<prefix>/lib/`, pkg-config under `<prefix>/lib/pkgconfig/`
+* install **deletes** a stale `<prefix>/share/abyssal_engine` tree if one remains
+  from older engine versions that shipped default `.spv` files
 * `launcher/src/api/launcher_api.h` ->
   `<prefix>/include/abyssal_launcher/abyssal_launcher_api.h` (launcher unchanged)
 
@@ -75,6 +86,18 @@ platform code includes `"engine.h"` with include dirs `engine/src` +
 `Cflags: -I${prefix}/include -I${prefix}/include/abyssal_engine`).
 
 Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
+
+### Where shaders live
+
+| Owner | Tracked GLSL | Generated SPIR-V | Build |
+|---|---|---|---|
+| Game app (`apps/<NN>_…`) | `src/shaders/*.vert`, `*.frag` | `res/shaders/*.spv` (gitignored) | app `bld/Makefile_shaders` / glslangValidator |
+| Platform demo | `platform/glfw/demo/shaders/*` | `platform/glfw/res/shaders/*.spv` (gitignored) | platform Makefile `shaders` target / CMake `abyssal_glfw_demo_shaders` |
+| Engine | **none** (removed) | **none** | engine does not compile or install shaders |
+
+Rationale: one source of truth (GLSL); no stale committed `.spv` in the engine.
+The host loads SPIR-V (PC: `abyssal_platform_glfw_load_shaders`; Android:
+`AAssetManager`) and passes blobs in `abyssal_engine_config.shaders`.
 
 Source trees (headers beside sources):
 
@@ -89,24 +112,27 @@ engine/src/
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
-│   ├── vulkan/       vulkan_renderer
-│   ├── gpu/          gpu_selection (pure GPU id parsing/selection)
-│   └── shaders/      GLSL sources (compiled to res/shaders/*.spv)
-└── resources/        resources_manager, resources_loader, png loader
+│   ├── vulkan/       vulkan_renderer (pipeline from app SPIR-V)
+│   └── gpu/          gpu_selection (pure GPU id parsing/selection)
+└── resources/        resources_manager, resources_loader, png loader (not used for shaders)
 platform/glfw/
 ├── src/
 │   ├── api/          platform_glfw.{c,h}
 │   ├── window/       glfw_window, glfw_surface
 │   ├── input/        glfw_input
 │   ├── config/       config + cli (INI/CLI -> abyssal_engine_settings)
+│   ├── resources/    file_loader (read_file, load_shaders)
 │   └── runtime/      glfw_main (abyssal_platform_glfw_main)
-├── demo/main.c       generic demo entry point
+├── demo/
+│   ├── main.c        generic demo entry point
+│   └── shaders/      GLSL owned by the demo
+├── res/shaders/      generated *.spv (gitignored)
 └── tst/              010_test_config_cli, 020_test_glfw_input, ...
 platform/android/src/
 ├── bridge/           main.cpp (GameActivity android_main, GLES path, not built)
 ├── rendering/        renderer, shader, model (GLES path, not built)
 │   └── vulkan/       vulkan_renderer.{c,h} (built: JNI + Vulkan)
-├── assets/           texture_asset
+├── assets/           texture_asset (Android later: SPIR-V from APK via AAssetManager)
 └── util/             android_out (log stream), utility
 launcher/src/
 ├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
@@ -119,7 +145,8 @@ launcher/src/
 ```
 
 `simulation/`, `memory/`, `events/` hold the phase B code (simulation state and render
-extracts, memory arena, pending input queue).
+extracts, memory arena, pending input queue). The former `engine/src/rendering/shaders/`
+tree and `engine/bld/Makefile_shaders` were removed with API v3.
 
 ## 4. File naming
 
@@ -139,6 +166,7 @@ extracts, memory arena, pending input queue).
 - One responsibility per file; error codes stay in `return_codes.h` and the
   `*_exceptions.h` X-macro tables.
 - Generated files never go into the source tree with CMake (build tree only).
+  Generated `*.spv` stay under `res/shaders/` (gitignored), never committed.
 
 ## 5. Build files
 
@@ -148,8 +176,9 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 - Makefile: `MODE=debug|release`, dirs `SDIR IDIR ODIR TDIR LDIR`, targets
   `all build rebuild clean install uninstall`, tests via `unit_tests` / `check`.
 - CMake: one independent target per artefact, prefixed with the module name
-  (`abyssal_engine`, `abyssal_glfw_demo`, `abyssal_launcher*`); default build
-  type Debug; tests registered with `add_test` (run `ctest`).
+  (`abyssal_engine`, `abyssal_glfw_demo`, `abyssal_glfw_demo_shaders`,
+  `abyssal_launcher*`); default build type Debug; tests registered with
+  `add_test` (run `ctest`).
 - `abyssal_engine` never includes or links GLFW (checked by
   `tst/check_glfw_free.sh`); `platform/glfw` does.
 - Locally installed libraries are found under `ABYSSAL_LOCAL_PREFIX`

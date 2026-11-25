@@ -12,7 +12,7 @@ document can start, configure and query the engine. The optional library form
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
 > *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_main`. En
 > bibliothèque (section 8) : API frame (`query_memory` / `create` / `frame` /
-> `destroy`).
+> `destroy`), API version 3 (shaders fournis par l'app).
 
 ## 1. Runtime layout
 
@@ -24,6 +24,7 @@ document can start, configure and query the engine. The optional library form
     etc/launcher.ini        optional, launcher-only settings (not read by the engine)
     res/...                 game resources (shaders, audio, ...); launcher
                             resources live under res/launcher/
+    res/shaders/*.spv       app-owned compiled SPIR-V (generated at build time)
 ```
 
 With `bin/main.exe` (and `abyssal_platform_glfw_main()`), at start-up the PC
@@ -31,10 +32,12 @@ runtime changes its working directory to the parent of the directory holding
 the executable (`<game>/`). Every relative resource path is resolved from there.
 
 When the engine is used as a library, the host chooses the working directory
-and the resources directory (`resources_dir`, default `res`); see section 8.
-The engine does not ship game resources: the shaders it needs are provided by
-the caller (the generic default set is installed under
-`<prefix>/share/abyssal_engine/res/shaders` for tools and demos).
+and loads the application's SPIR-V into `abyssal_engine_config.shaders` (see
+section 8). The engine does **not** ship game resources and does **no file IO**:
+it installs headers and libraries only (no `share/abyssal_engine` data tree).
+The platform demo owns its own GLSL under `platform/glfw/demo/shaders/` and
+compiles them to `platform/glfw/res/shaders/*.spv`. Separate game apps keep
+tracked GLSL under `src/shaders/` and generate `res/shaders/*.spv` the same way.
 
 ## 2. Precedence
 
@@ -101,9 +104,10 @@ file as a whole: `--gpu-id` discards the file's `gpu_id`; `--gpu` (without
 `--gpu-instance` only replaces the instance.
 
 Exit codes: `0` success, `1` runtime failure (e.g. Vulkan unavailable for
-`--list-gpus`, or Vulkan/window initialisation failure when running the demo:
-a message is printed on stderr), `2` command-line error (unknown option, missing
-or invalid value; a message and the usage are printed on stderr).
+`--list-gpus`, missing shader file for the PC main, or Vulkan/window
+initialisation failure when running the demo: a message is printed on stderr),
+`2` command-line error (unknown option, missing or invalid value; a message and
+the usage are printed on stderr).
 
 > **Change**: `bin/main.exe` used to return `0` after printing an initialisation
 > error; it now returns `1`.
@@ -192,26 +196,105 @@ with the same hexadecimal formatting as `--list-gpus`.
 
 Games and hosts link `libabyssal_engine` (`<abyssal_engine/engine.h>`) instead of
 relying only on `bin/main.exe`. The library is **passive**: no window, no main
-loop, no clock. The host supplies settings, memory and one `abyssal_engine_frame`
-call per displayed frame.
+loop, no clock, **no file IO**. The host supplies settings, **SPIR-V blobs**,
+memory and one `abyssal_engine_frame` call per displayed frame.
+
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **3**. Bumped from 2 when
+`resources_dir` and `host.read_file` were removed and `config.shaders` was added
+(app supplies SPIR-V; engine owns the pipeline). `abyssal_engine_config.api_version`
+must match.
+
+### 8.1 Config and host fields (API v3)
+
+`abyssal_engine_config` (after `abyssal_engine_config_init`):
+
+| Field | Role |
+|---|---|
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (3). |
+| `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
+| `shaders` | `abyssal_engine_shaders { vertex, fragment }` of `abyssal_engine_shader_blob { const uint32_t* code; size_t size_bytes; }`. |
+| `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
+| `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
+| `max_pending_events` | Input queue capacity; 0 = 256. |
+
+`resources_dir` is **removed** (API v2 field). Paths to `.spv` files are a host /
+platform concern, not an engine config field.
+
+`abyssal_engine_host` callbacks: `user`, `present`, `log`, `vk_instance_extensions` /
+`vk_instance_extension_count`, `vk_create_surface`. There is **no** `read_file`
+(removed in API v3). File loading lives in the platform
+(`abyssal_platform_glfw_read_file` / `load_shaders`) or, on Android, in the
+Android platform via `AAssetManager` → the same blobs.
+
+### 8.2 Shader blobs at create
+
+Validation at `abyssal_engine_create` (and reflected in `query_memory` size = 0
+when invalid):
+
+* each blob: `code != NULL`, `size_bytes >= 20`, `size_bytes % 4 == 0`,
+  first word == SPIR-V magic `0x07230203` (`ABYSSAL_SPIRV_MAGIC`);
+* both stages valid, or both empty; empty allowed **only** for a headless host
+  (`vk_create_surface == NULL`);
+* only one stage, or empty shaders with a surface host →
+  `GRAPHICS_SHADER_EXCEPTION`.
+
+On success, create **copies** the SPIR-V words into the engine memory block
+(`query_memory` accounts for them). The host may free its buffers immediately
+after create (`abyssal_platform_glfw_free_shaders` on PC).
+
+The GPU pipeline (`VkShaderModule`, layout, render pass, pipeline) is built from
+those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. A module the driver
+rejects fails that frame with `GRAPHICS_SHADER_EXCEPTION` (engine stays usable;
+a later surface create can retry).
+
+`GRAPHICS_SHADER_EXCEPTION` is a new status code appended at the end of
+`ENGINE_EXCEPTIONS` in `core/engine_exceptions.h` ("Shader code missing or not
+valid SPIR-V"). Existing numeric codes are unchanged.
+
+### 8.3 v0 shader interface contract
+
+The engine builds **one** fixed pipeline shape (not a material system). Apps must
+match this contract; the canonical text is the `v0 SHADER INTERFACE CONTRACT`
+comment in `engine/src/api/engine.h`. Summary:
+
+* entry point `"main"` in both stages;
+* no vertex buffer / attributes: vertex shader uses `gl_VertexIndex`; engine
+  draws 3 vertices, 1 instance, `TRIANGLE_LIST`, once per rendered frame
+  (one triangle);
+* push constants, vertex stage only, offset 0, 8 bytes:
+  `layout(push_constant) uniform Push { float angle; float aspect; };`
+  (`angle` = interpolated sim angle in radians, `aspect` = swapchain width/height);
+* no descriptor set, texture, or UBO;
+* one colour attachment (location 0), no depth/stencil, no blending, 1 sample;
+* rasterizer: fill, cull back, front face **clockwise**;
+* dynamic viewport and scissor = whole swapchain extent.
+
+### 8.4 Typical PC sequence
 
 Typical PC sequence with `libabyssal_platform_glfw`:
 
 1. **Settings**: `abyssal_platform_glfw_load_settings` (defaults < INI < CLI) fills
    `abyssal_engine_settings`; then `abyssal_engine_config_init` and copy settings
-   into `abyssal_engine_config` (`resources_dir`, timestep knobs, ...).
-2. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
+   into `abyssal_engine_config` (timestep knobs, ...).
+2. **Shaders**: `abyssal_platform_glfw_load_shaders(vert_path, frag_path, &config.shaders)`
+   (paths relative to `<game>/`, e.g. `res/shaders/triangle.vert.spv`).
+3. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
    host allocates one block → `abyssal_engine_memory { base, size }`.
-3. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
-   only; no Vulkan call, no allocation. Host callbacks (`present`, `log`,
-   `read_file`, `vk_create_surface`, instance extensions) are copied by value.
-4. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
+4. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
+   only; no Vulkan call, no allocation, no file IO; copies settings strings and
+   shader words. Host callbacks (`present`, `log`, `vk_create_surface`, instance
+   extensions) are copied by value. Then `abyssal_platform_glfw_free_shaders`.
+5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
    `abyssal_engine_frame(engine, now_ns, events, count, &stats)`. The engine
    processes surface lifecycle (`ABYSSAL_EV_SURFACE_*`), quit, input; advances
-   the fixed timestep; renders and presents inside the call (Vulkan hosts leave
-   `host.present` NULL).
-5. **Teardown**: `abyssal_engine_destroy(engine)` while the native window still
+   the fixed timestep; builds the pipeline on first `SURFACE_CREATED`; renders
+   and presents inside the call (Vulkan hosts leave `host.present` NULL).
+6. **Teardown**: `abyssal_engine_destroy(engine)` while the native window still
    exists, then `abyssal_platform_glfw_shutdown`, then free the host memory block.
+
+Or, for a self-contained executable: pass
+`abyssal_platform_glfw_app { title, vertex_shader_path, fragment_shader_path }`
+to `abyssal_platform_glfw_main(argc, argv, &app)`.
 
 GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 `abyssal_platform_glfw_print_gpus` (PC `--list-gpus` formatting, section 5).
