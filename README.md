@@ -18,10 +18,11 @@ contract in [docs/engine-contract.md](docs/engine-contract.md).
 ## Repository layout
 
 ```
-engine/            core engine: include/, src/{core,rendering}/, tst/, res/, etc/, lib/, bld/,
-                   Makefile, build_win.sh, CMakeLists.txt  (build commands below run here)
-platform/glfw/     PC runtime: demo entry point src/main.c, GLFW window layer (still built
-                   into the engine library until the GLFW extraction of phase B)
+engine/            core engine: src/ (headers next to sources: abyssal_engine/ public API,
+                   core/, config/, audio/, rendering/, resources/), tst/, res/, etc/, lib/,
+                   bld/, Makefile, build_win.sh, CMakeLists.txt  (build commands below run here)
+platform/glfw/     PC runtime: demo entry point demo/main.c, GLFW window layer src/window/
+                   (still built into the engine library until the GLFW extraction of phase B)
 platform/android/  Android runtime (nested git repository, Gradle + NDK)
 launcher/          GTK4 launcher (nested git repository)
 docs/              engine-contract.md, CONVENTIONS.md
@@ -34,7 +35,7 @@ See [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 ## Library: `libabyssal_engine`
 
 Games link the engine as a library. The public API is a single header,
-`engine/include/abyssal_engine/abyssal_engine_api.h`, and uses an opaque handle: the
+`engine/src/abyssal_engine/abyssal_engine_api.h`, and uses an opaque handle: the
 engine internals stay private.
 
 Produced by `./build_win.sh lib` in `engine/` (also part of the default build):

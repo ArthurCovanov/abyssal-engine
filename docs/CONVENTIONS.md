@@ -11,12 +11,11 @@ AbyssalEngine/                    workspace root (NOT a git repo)
 ├── apps/<NN>_<Name>/             games (one git repo each)
 ├── abyssal-engine/               this repo
 │   ├── engine/                   core engine library (no platform code once phase B is done)
-│   │   ├── include/              headers (public: abyssal_engine/abyssal_engine_api.h)
-│   │   ├── src/<area>/           core/, rendering/ today; simulation/, memory/, events/ when they have code
+│   │   ├── src/                  sources + headers side by side (include root), see section 3
 │   │   ├── tst/  res/  etc/  lib/  bld/
 │   │   ├── Makefile  build_win.sh  CMakeLists.txt
 │   ├── platform/
-│   │   ├── glfw/                 PC runtime: include/, src/, CMakeLists.txt
+│   │   ├── glfw/                 PC runtime: src/ (platform layer), demo/ (demo entry point), CMakeLists.txt
 │   │   └── android/              Android runtime: src/ (C/C++), java/ (Kotlin glue), CMakeLists.txt + Gradle project
 │   ├── launcher/                 GTK4 launcher, independent of the engine
 │   ├── docs/                     contract between modules (engine-contract.md), this file
@@ -37,7 +36,7 @@ Android uses the NDK headers (Vulkan) and Gradle prefab packages.
 Dependency rules: `engine` depends on no platform; `platform/*` depend on
 `engine`; `launcher` depends on neither and talks to the engine only through
 `docs/engine-contract.md` (config file + command line). Phase A exception:
-`platform/glfw/src/window_layer.c` is still compiled into `libabyssal_engine`
+`platform/glfw/src/window/window_layer.c` is still compiled into `libabyssal_engine`
 (marked TRANSITIONAL in the build files); phase B removes it.
 
 ## 2. Git repositories
@@ -53,16 +52,58 @@ Every C module uses the same short names:
 
 | Dir        | Content |
 |------------|---------|
-| `include/` | headers, included as `"<module>/<file>.h"` relative to `include/` |
-| `src/`     | sources, one sub-folder per responsibility; `src/main.c` only for an executable entry point |
+| `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
 | `tst/`     | tests (`NNN_test_<subject>.c`), scratch output in `tst/out/` (ignored) |
 | `bld/`     | Makefile fragments `Makefile_<section>` |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`) |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
 | `docs/`    | documentation |
 
-Exception: `libs/c_utils` and `libs/vulkan_utils` still use `inc/` (frozen in
-phase A); `include/` is the target name.
+No separate `include/` directory. A **public** header (the one installed for
+consumers) lives in `src/<install namespace>/` next to its `.c`, so the include
+line is the same in-tree and installed: `src/abyssal_engine/abyssal_engine_api.h`
+-> `<prefix>/include/abyssal_engine/abyssal_engine_api.h`,
+`launcher/src/abyssal_launcher/abyssal_launcher_api.h` ->
+`<prefix>/include/abyssal_launcher/abyssal_launcher_api.h`. `make install`
+copies only these public headers.
+
+Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
+
+Source trees (headers beside sources):
+
+```
+engine/src/
+├── abyssal_engine/   public API: abyssal_engine_api.{c,h} (installed header)
+├── core/             engine lifecycle (abyssal_engine), threads_manager,
+│                     return_codes + *_exceptions.h X-macro tables
+├── config/           config file (config) and command line (cli)
+├── audio/            abyssal_audio_engine (OpenAL)
+├── rendering/        brutal_engine.c (alternate backend placeholder, not built)
+│   ├── vulkan/       abyssal_graphic_engine (Vulkan renderer)
+│   ├── gpu/          gpu_selection (pure GPU id parsing/selection)
+│   └── shaders/      GLSL sources (compiled to res/shaders/*.spv)
+├── resources/        resources_manager, resources_loader, png loader
+└── sandbox/          arena_tool.c + main.h (experimental, not built)
+platform/glfw/
+├── src/window/       window_layer.{c,h}: GLFW window + Vulkan surface
+├── src/configuration/ configuration_layer.c (stub, not built)
+└── demo/main.c       generic demo entry point (public API only)
+platform/android/src/
+├── bridge/           main.cpp (GameActivity android_main, GLES path, not built)
+├── rendering/        renderer, shader, model (GLES path, not built)
+│   └── vulkan/       vulkan_renderer.c (built: JNI + Vulkan), .cpp (old stub), .h
+├── assets/           texture_asset
+└── util/             android_out (log stream), utility
+launcher/src/
+├── abyssal_launcher/ public API: abyssal_launcher_api.{c,h} (installed header)
+├── core/             engine_spawn, gpu_list, ini_file, launcher_state, paths, theme
+├── ui/               GTK windows + abyssal_launcher.h umbrella header
+├── resources/  locales/   GResource XML/UI/CSS, .po translations
+└── main.c            launcher executable entry point
+```
+
+`simulation/`, `memory/`, `events/` are added to `engine/src/` when they get code
+(phase B), not before.
 
 ## 4. File naming
 
