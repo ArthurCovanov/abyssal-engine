@@ -2,7 +2,8 @@
 
 Describes the code as implemented in this repository (phase B, B1–B5). Every
 file, function, target and number cited here was checked against the sources
-or measured. Android and the launcher are not part of this tree (§10).
+or measured. Android (nested repository `platform/android`, §4.1) and the launcher
+are separate repositories (§10).
 
 ## 1. Layers and host boundary
 
@@ -228,6 +229,35 @@ Invariants:
   before the native window is destroyed: `abyssal_engine_destroy` runs before platform shutdown.
 - A failed create leaves the engine usable; a later `SURFACE_CREATED` retries.
 
+### 4.1 Android host (`platform/android`, nested repository)
+
+The Android runtime is C (NDK) in `platform/android/src`: `android_bridge.c` (`android_main`,
+lifecycle, frame loop), `android_surface.c` (Vulkan surface), `android_input.c` (input mapping),
+`android_assets.c` (SPIR-V from APK assets). Kotlin is a thin `GameActivity` subclass that only
+loads `libabyssal_android.so`: no JNI method, no rendering in Kotlin. The engine sources are
+compiled unmodified by `platform/android/CMakeLists.txt` with the NDK (without `audio/`,
+`core/threads_manager.c` and `resources/`, which the frame path does not use).
+
+**Vulkan, not EGL.** The mission text mentions GameActivity *and EGL*; the backend is Vulkan, and
+the renderer presents with `vkQueuePresentKHR` inside `abyssal_engine_frame`, so an EGL context
+would not be connected to anything. The Android host passes
+`vk_instance_extensions = {VK_KHR_surface, VK_KHR_android_surface}`,
+`vk_create_surface` = `vkCreateAndroidSurfaceKHR` on the current `ANativeWindow`,
+`present = NULL`, and `log` -> logcat. Shaders: SPIR-V compiled at build time from the app's GLSL
+(NDK `glslc`), read with `AAssetManager`, passed in `abyssal_engine_config.shaders`.
+
+| Android (native_app_glue) | Android host sends / does |
+|---|---|
+| `android_main` start | `abyssal_engine_create` (CPU only) |
+| `APP_CMD_INIT_WINDOW` | `SURFACE_CREATED(w,h)` from `ANativeWindow_getWidth/Height` |
+| `APP_CMD_TERM_WINDOW` | `SURFACE_DESTROYED`, delivered by an immediate `abyssal_engine_frame` inside the command handler: the engine destroys the swapchain and `VkSurfaceKHR` before the `ANativeWindow` goes away |
+| `APP_CMD_WINDOW_RESIZED` / `CONTENT_RECT_CHANGED` / `CONFIG_CHANGED`, and a per-iteration size check | `SURFACE_RESIZED(w,h)` when the size changed |
+| `APP_CMD_PAUSE` / `APP_CMD_RESUME` | frames stop / restart; the engine is kept (DEVICE kept, as in the table above) |
+| Back key | `QUIT` -> `stats.quit_requested` -> `GameActivity_finish`; `abyssal_engine_destroy` when `android_main` returns |
+
+The `android_main` thread owns the loop (`ALooper_pollOnce`, input, `clock_gettime(CLOCK_MONOTONIC)`,
+one `abyssal_engine_frame` per iteration) and is the only thread calling the engine.
+
 ## 5. Memory model
 
 | Phase | Allocation | Notes |
@@ -365,28 +395,13 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 
 ## 10. Not in this tree, known limits
 
-- Android (`platform/android`): the runtime exists in the nested repo `platform/android`, driving
-  the same engine.h API. The Android platform reads SPIR-V from APK assets with `AAssetManager`
-  and passes the same `abyssal_engine_shaders` blobs — no engine change needed. See the
-  Android platform subsection for the surface lifecycle and Vulkan/EGL details.
-
-- Android platform
-
-**Vulkan, not EGL**: the engine backend is Vulkan and presents itself with `vkQueuePresentKHR`
-inside `abyssal_engine_frame`. There is no EGL context; the host gives
-`vk_instance_extensions = {VK_KHR_surface, VK_KHR_android_surface}` and
-`vk_create_surface = vkCreateAndroidSurfaceKHR` on the `ANativeWindow`. An EGL context would
-not be connected to anything.
-
-**Surface lifecycle mapping**:
-
-| Android command | Engine event |
-|---|---|
-| `APP_CMD_INIT_WINDOW` | `ABYSSAL_EV_SURFACE_CREATED` (pixel size from `ANativeWindow_getWidth/Height`) |
-| `APP_CMD_TERM_WINDOW` | `ABYSSAL_EV_SURFACE_DESTROYED` (delivered immediately via `abyssal_engine_frame` so the engine releases VkSurfaceKHR/swapchain while the ANativeWindow still exists) |
-| `APP_CMD_WINDOW_RESIZED` / `CONTENT_RECT_CHANGED` / `CONFIG_CHANGED` | `ABYSSAL_EV_SURFACE_RESIZED` (if size differs from last sent) |
-| Back key | `ABYSSAL_EV_QUIT` -> `stats.quit_requested` -> `GameActivity_finish` |
-
+- Android (`platform/android`): separate nested repository (ignored here); its runtime drives the
+  same `engine.h` API with no engine change (§4.1, `platform/android/README.md`).
+- No swapchain pre-rotation: the renderer passes `currentTransform` as `preTransform` and sizes
+  the swapchain from `currentExtent`, but rotates neither the extent nor the clip space. On
+  Android, after a rotation to landscape, the image keeps the panel's native (portrait) size and
+  is stretched to the window (seen on the emulator). Fixing it needs a renderer change plus a
+  shader-contract change (rotation applied after the aspect correction).
 - Launcher: independent repository. It talks to the engine only through `docs/engine-contract.md`.
 - Shader interface is a **v0 limitation**, not a material system: one triangle, `gl_VertexIndex`,
   push constants `{float angle; float aspect;}` (vertex stage), one colour attachment, dynamic
