@@ -9,20 +9,23 @@ or measured. Android and the launcher are not part of this tree (§10).
 ```
  +------------------------------------------------------------------+
  | APP   platform/glfw/demo/main.c or a game                       |
- |       abyssal_platform_glfw_main()  — or, explicitly:           |
- |       glfw init, fill_host, abyssal_engine_create, run, destroy |
+ |       owns GLSL sources + compiled SPIR-V paths                 |
+ |       abyssal_platform_glfw_main(app)  — or, explicitly:        |
+ |       glfw init, load_shaders, fill_host, create, run, destroy  |
  +----------------------------+-------------------------------------+
                               |
  +----------------------------v-------------------------------------+
  | PLATFORM  platform/glfw   (libabyssal_platform_glfw)             |
  |   GLFW window · GLFW callbacks -> abyssal_engine_event ring      |
  |   monotonic now_ns · INI + CLI · run loop · Vulkan surface bridge|
+ |   file / shader loading helpers (engine does no file IO)         |
  +------+------------------------------------------------^---------+
         | abyssal_engine_frame(now_ns, events[], n)       |
         | (one call per displayed frame)                  | engine_host callbacks
         v                                                 | (called BY the engine)
  +------+-------------------------------------------------+---------+
  | ENGINE  engine/   (libabyssal_engine)  no GLFW, no NDK, no clock |
+ |         no file IO, no OS access beyond what host callbacks do   |
  |                                                                  |
  |  api/         engine.c            public entry points, checks    |
  |  core/        engine_core.c       private struct, frame steps    |
@@ -33,11 +36,20 @@ or measured. Android and the launcher are not part of this tree (§10).
  |  memory/      arena.c             carves the host memory block   |
  |  rendering/   renderer.h          internal renderer boundary     |
  |               vulkan/vulkan_renderer.c   the only backend        |
+ |               (pipeline from app SPIR-V blobs copied at create)  |
  +----------------------------------+-------------------------------+
                                     | Vulkan calls (this file only)
                                     v
                 VkInstance · VkDevice · VkSurfaceKHR · VkSwapchainKHR
 ```
+
+### Who owns what
+
+| Layer | Owns |
+|---|---|
+| **App** (demo or game) | Shader **code**: tracked GLSL under `src/shaders/` (or `demo/shaders/` for the platform demo), build-time compile to `res/shaders/*.spv` (generated, gitignored), choice of vertex/fragment paths passed to the platform. |
+| **Platform** (`platform/glfw`) | Window, Vulkan surface bridge (`vk_create_surface`), event loop, monotonic clock, INI + CLI (`docs/engine-contract.md`), and **file/shader loading helpers** (`abyssal_platform_glfw_read_file` / `load_shaders`). No gameplay, no pipeline construction. |
+| **Engine** (`engine/`) | Simulation, render extract, fixed timestep, and the **graphics pipeline** built from the app’s SPIR-V: `VkShaderModule`, pipeline layout (push constants), render pass, pipeline object; rebuilt when surface/swapchain recreation requires it. No file IO, no GLSL compiler, no direct OS access. |
 
 The platform fills `abyssal_engine_host` once (`abyssal_platform_glfw_fill_host`);
 the engine copies it at `abyssal_engine_create`:
@@ -48,11 +60,15 @@ abyssal_engine_host (api/engine.h)
   present                  NULL for Vulkan: the renderer presents inside the frame.
                            Hook for a GL/EGL backend, called once per rendered frame.
   log                      NULL = stdout (INFO/DEBUG) / stderr (WARNING/ERROR)
-  read_file                declared, NOT called in v0 (shaders are read with fopen)
   vk_instance_extensions   + vk_instance_extension_count (GLFW: glfwGetRequiredInstanceExtensions)
   vk_create_surface        called by the engine on each SURFACE_CREATED
                            (GLFW: glfwCreateWindowSurface). NULL/0 everywhere = headless.
 ```
+
+There is no `host.read_file`: the engine never opens files. The host loads SPIR-V
+(PC: `abyssal_platform_glfw_load_shaders`; Android later: `AAssetManager`) and
+passes `abyssal_engine_config.shaders` blobs; create **copies** the words into the
+engine memory block so the host may free its buffers immediately after create.
 
 Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 (enforced, §8). `platform/*` depends on `engine`, never the reverse.
@@ -61,24 +77,25 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 
 | Module (directory) | Main files | Responsibility |
 |---|---|---|
-| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument and state checks, then delegation: `abyssal_engine_query_memory`, `_create`, `_frame`, `_destroy`, `_step`, `_render`, `_state_hash`, `_list_gpus`, `_version`, `_config_init`, `_status_string`, `_last_error`, `_render_extract_size`. |
-| core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; memory carving (`engine_memory_carve`); event processing (`engine_process_events`); steps and frame (`engine_core_step`, `engine_core_render`, `engine_core_frame`); `engine_core_destroy`; `engine_fail`, `engine_log`. |
+| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument and state checks, then delegation: `abyssal_engine_query_memory`, `_create`, `_frame`, `_destroy`, `_step`, `_render`, `_state_hash`, `_list_gpus`, `_version`, `_config_init`, `_status_string`, `_last_error`, `_render_extract_size`. API version 3: `config.shaders` (SPIR-V blobs). |
+| core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; memory carving (`engine_memory_carve`, including shader word copies); event processing (`engine_process_events`); steps and frame (`engine_core_step`, `engine_core_render`, `engine_core_frame`); `engine_core_destroy`; `engine_fail`, `engine_log`. |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
-| core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. |
+| core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is appended at the end of `ENGINE_EXCEPTIONS`. |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
 | simulation | `simulation/sim_state.{h,c}` | `engine_sim_state` (POD), `sim_step` (applies input events, advances the demo rotation), `sim_state_hash` (FNV-1a). |
 | simulation | `simulation/render_extract.{h,c}` | `abyssal_engine_render_extract` (POD), `engine_build_render_extract`, `render_extract_angle_radians` (interpolation). |
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/used`). Never calls `malloc`. |
 | rendering | `rendering/renderer.h` | Internal boundary: `renderer_*` functions, `renderer_desc`, `renderer_frame_result`. Receives extracts and sizes only: never `SimState`, never a window type. |
-| rendering | `rendering/vulkan/vulkan_renderer.{h,c}` | Vulkan backend: instance, debug report, device, surface, swapchain, render pass and pipeline, command recording, synchronisation. |
+| rendering | `rendering/vulkan/vulkan_renderer.{h,c}` | Vulkan backend: instance, debug report, device, surface, swapchain, render pass and pipeline **from the copied SPIR-V**, command recording, synchronisation. |
 | rendering | `rendering/gpu/gpu_selection.{h,c}` | Pure GPU id/name parsing and selection (`gpuSelection*`). |
-| rendering | `rendering/shaders/*.vert`, `*.frag` | GLSL sources, compiled to `res/shaders/triangle.vert.spv` and `base.frag.spv`. |
-| not in the frame | `audio/audio_engine.{h,c}`, `resources/*`, `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame` in v0 (no audio, no resource loading, no engine thread). |
-| platform api | `platform/glfw/src/api/platform_glfw.{h,c}` | Public PC runtime API: config, `init`/`shutdown`, `fill_host`, `poll_events`, `push_event`, `now_ns`, `get_drawable_size`, `run` (the loop), `load_settings`/`free_settings`, `print_gpus`, `main`. |
+| not in the frame | `audio/audio_engine.{h,c}`, `resources/*`, `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame` in v0 (no audio, no resource manager path, no engine thread). Shader loading is **not** an engine resource path. |
+| platform api | `platform/glfw/src/api/platform_glfw.{h,c}` | Public PC runtime API: config, `init`/`shutdown`, `fill_host`, `poll_events`, `push_event`, `now_ns`, `get_drawable_size`, `run` (the loop), `load_settings`/`free_settings`, `read_file`/`free_file`, `load_shaders`/`free_shaders`, `print_gpus`, `main(app)`. |
+| platform resources | `src/resources/file_loader.c` | Whole-file read (aligned for SPIR-V) and vertex+fragment SPIR-V load into `abyssal_engine_shaders`. |
 | platform window | `src/window/glfw_window.{h,c}`, `glfw_surface.{h,c}` | Window creation and destruction; WSI bridge (`glfw_surface_instance_extensions`, `glfw_surface_create`). |
 | platform input | `src/input/glfw_input.{h,c}` | GLFW callbacks and gamepad diffing into a fixed event ring; GLFW key -> HID table; sticky QUIT (`quit_pending`). |
 | platform config | `src/config/config.{h,c}`, `cli.{h,c}` | Defaults < INI < CLI -> `abyssal_engine_settings`; usage text; `CLI_EXIT_USAGE` = 2. |
-| platform runtime | `src/runtime/glfw_main.c` | `abyssal_platform_glfw_main`: CLI, `--help`, `--list-gpus`, chdir, settings, window, engine create, loop, teardown. |
+| platform runtime | `src/runtime/glfw_main.c` | `abyssal_platform_glfw_main(argc, argv, app)`: CLI, `--help`, `--list-gpus`, chdir, settings, load app shaders, window, engine create, loop, teardown. |
+| platform demo | `demo/main.c`, `demo/shaders/*` | Entry that fills `abyssal_platform_glfw_app` (title + SPIR-V paths). Owns GLSL under `demo/shaders/`; build compiles to `platform/glfw/res/shaders/*.spv`. |
 
 ## 3. Frame walkthrough
 
@@ -96,6 +113,8 @@ abyssal_engine_frame  (api/engine.c)
                                  no vk_create_surface -> INVALID_PARAMETER (headless)
                                  renderer_init if not yet done (instance)
                                  renderer_create_resources(w,h)
+                                   (pipeline from SPIR-V copied at create;
+                                    driver reject -> GRAPHICS_SHADER_EXCEPTION)
           SURFACE_RESIZED(w,h)   store size; surface_changed = 1
                                  if renderer initialized: renderer_resize(w,h)
           SURFACE_DESTROYED      surface_changed = 1; renderer_destroy_resources
@@ -180,8 +199,9 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
 - DEVICE — first `renderer_create_resources`: physical device pick, `VkDevice` and queues,
   command pool (`RESET_COMMAND_BUFFER`), 2 frames in flight (acquire semaphore and fence,
   fence created signaled), pipeline layout with push constants. Kept until `renderer_shutdown`.
-- RENDER PASS + PIPELINE — built with the first swapchain; not destroyed with the swapchain;
-  rebuilt only when the swapchain format changes; destroyed with the device.
+- RENDER PASS + PIPELINE — built with the first swapchain from the SPIR-V words copied at
+  create; not destroyed with the swapchain; rebuilt only when the swapchain format changes;
+  destroyed with the device. A module the driver rejects maps to `GRAPHICS_SHADER_EXCEPTION`.
 - SURFACE — `VkSurfaceKHR` from `host.vk_create_surface` on every `renderer_create_resources`;
   destroyed by `renderer_destroy_resources`.
 - SWAPCHAIN — swapchain (old one passed as `oldSwapchain`), image views, framebuffers,
@@ -189,7 +209,7 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
 
 | Situation | Platform sends | Engine does | Observable |
 |---|---|---|---|
-| First start | `SURFACE_CREATED(w,h)` (queued by `abyssal_platform_glfw_init`) | `renderer_init` once; `renderer_create_resources`: surface, DEVICE, render pass/pipeline, SWAPCHAIN | `surface_changed = 1`; `has_surface = 1` |
+| First start | `SURFACE_CREATED(w,h)` (queued by `abyssal_platform_glfw_init`) | `renderer_init` once; `renderer_create_resources`: surface, DEVICE, render pass/pipeline from app SPIR-V, SWAPCHAIN | `surface_changed = 1`; `has_surface = 1` |
 | Created at 0x0 | `SURFACE_CREATED(0,0)` | surface and DEVICE built; swapchain **deferred** (`SWAPCHAIN_DEFERRED`), not built | `has_surface = 0`; no render until a non-zero resize |
 | Resize | `SURFACE_RESIZED(w,h)` | size stored; if the renderer is initialized, `renderer_resize`: `vkDeviceWaitIdle`, SWAPCHAIN rebuilt (only when device and surface exist). Viewport and scissor are dynamic: no pipeline rebuild | `surface_changed = 1` |
 | Minimize | `SURFACE_RESIZED(0,0)` | size stored, all GPU objects kept, no render (`engine_core_render` returns early) | `surface_changed = 1`, `rendered = 0`, frame excluded from perf |
@@ -212,34 +232,36 @@ Invariants:
 
 | Phase | Allocation | Notes |
 |---|---|---|
-| `abyssal_engine_query_memory(config)` | none | measure pass only (same carving code, base = NULL) |
-| `abyssal_engine_create(host, config, memory, out)` | none; no Vulkan; no file read | carves the host block; `renderer_setup` only zeroes the state |
+| `abyssal_engine_query_memory(config)` | none | measure pass only (same carving code, base = NULL); size includes settings strings **and** SPIR-V word copies |
+| `abyssal_engine_create(host, config, memory, out)` | none; no Vulkan; no file IO | carves the host block; **copies** shader blobs into the block; validates SPIR-V (non-NULL, size ≥ 20, multiple of 4, magic `0x07230203`; both stages or none; none only if headless); `renderer_setup` only zeroes the state |
 | `abyssal_engine_frame` normal path | none | recording and submit reuse the command pool and sync objects |
-| surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | 24 `malloc`/`calloc`/`realloc` sites, all on init/create/resize/destroy/recreate paths; `renderer_render`'s record/submit/present path has none. Kept as-is in v0. |
+| surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_render`'s record/submit/present path has none. Kept as-is in v0. |
 
-Measured: `engine/tst/011_test_api.c` prints `ok query_memory (size 9568, alignment 16)`
-for the default config (`abyssal_engine_config_init`, no strings). The 9 568 bytes
-include the renderer state (`renderer_state_size()`). The size grows with the settings
-strings (the test checks it).
+`query_memory` returns 0 size when the config is invalid (NULL, bad `api_version`,
+`max_pending_events`, or invalid shader blob). The host frees its shader buffers
+right after a successful create (the engine kept copies).
 
 Block layout, carved in this order (`engine_memory_carve`; each piece zeroed):
 
 ```
 [ struct abyssal_engine ]     magic, state, host copy, config copy, last_error,
                               timing, pending-queue header, pointers to the sim and extracts,
-                              drawable size, quit flag, shaders_dir
+                              drawable size, quit flag, pointers into copied shader words
 [ struct renderer ]           VulkanDatas + desc (size = renderer_state_size())
 [ engine_sim_state ]          tick, input state, angle, speed, colour index, flags
 [ render extract A ]          abyssal_engine_render_extract (previous)
 [ render extract B ]          abyssal_engine_render_extract (current)
 [ pending events ]            max_pending_events x 32-byte abyssal_engine_event
-[ strings ]                   settings.version, settings.gpu, resources_dir,
-                              shaders_dir = "<resources_dir>/shaders"
+[ strings ]                   settings.version, settings.gpu (copied)
+[ shader words ]              vertex SPIR-V words, then fragment SPIR-V words
 ```
 
 - Alignment: `_Alignof(max_align_t)` (16 on this build), so `malloc` is enough.
 - `query_memory` and `create` run the same carving code: sizes and offsets cannot diverge.
 - `create` checks `memory->size` and the base alignment. The host frees the block after `abyssal_engine_destroy`.
+
+There is no `resources_dir` and no engine-owned shader path string: shaders are
+in-memory blobs only (API v3).
 
 ## 6. Headless and determinism
 
@@ -260,14 +282,16 @@ Replay and determinism:
   `engine_process_events` and `engine_core_step` as a frame, without timing or render).
   Same binary, same machine and same event log give the same state hash. Cross-platform
   bit-identity is not required (mission §8).
-- No determinism test file exists in the tree yet (the B3 draft name `014_test_determinism.c`
-  is not present). The headless lifecycle and argument errors are covered by `tst/011_test_api.c`.
+- Headless lifecycle, determinism and frame-path allocation are covered by
+  `tst/011`–`016` (see §9).
 
 Headless mode:
 - A host without `vk_create_surface` is headless: `SURFACE_CREATED` is rejected with
   `INVALID_PARAMETER_EXCEPTION` (the engine stays usable), `present` is NULL, frames only
   simulate (`rendered = 0`), and `abyssal_engine_render` is a no-op. No Vulkan function is
-  called, not even at destroy.
+  called, not even at destroy. Empty `config.shaders` (both blobs zero) is allowed only
+  for a headless host; a windowed host must supply both stages or create fails with
+  `GRAPHICS_SHADER_EXCEPTION`.
 
 ## 7. Threading
 
@@ -306,7 +330,11 @@ flags; the engine never sees them.
 Engine (`make -C engine unit_tests`, or CMake + `ctest`):
 - `abyssal_engine_unit_tests` = `tst/012_test_gpu_selection.c` (plain C, GPU id parsing and selection).
 - `abyssal_engine_api_tests` = `tst/011_test_api.c` (plain C, links `libabyssal_engine` only, headless).
-- `abyssal_engine_glfw_free` = the gate of §8.
+- Further plain C tests: `tst/013_test_core.c`, `014_test_determinism.c`, `015_test_headless.c`,
+  `016_test_frame_alloc.c`.
+- Static frame-path allocation gate: `tst/check_frame_alloc.sh` (`make check_frame_alloc`,
+  CTest `abyssal_engine_frame_alloc_check`).
+- `abyssal_engine_glfw_free` = the gate of §8 (`tst/check_glfw_free.sh`).
 - Catch2 suites `tst/000_test_main.cpp`, `001`, `003`–`005`: built by `make -C engine test`
   (Makefile only, not ported to CMake). `006_test_openal.cpp` is not in the Makefile.
 
@@ -315,9 +343,12 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
 - `abyssal_platform_glfw_input_tests` = `tst/020_test_glfw_input.c`.
 
 PC smoke (needs a display and a GPU):
-- Build the demo first: `make -C platform/glfw demo` produces `bin/main.exe`. Then
+- Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
+  `res/shaders/*.spv` with **glslangValidator**, then `bin/main.exe`). Then
   `make -C platform/glfw smoke` runs `tst/smoke_pc.sh bin/main.exe`; logs go to `tst/out/smoke`.
   Opt-in CTest `abyssal_platform_glfw_smoke`: `ABYSSAL_PLATFORM_GLFW_SMOKE=ON`.
+- Smoke S1–S7 run against the **platform demo** only; engine/platform tests never depend on
+  a separate game app.
 
 | Scenario | Arguments (after `bin/main.exe`) | Pass criteria (from `smoke_pc.sh`) |
 |---|---|---|
@@ -335,20 +366,27 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 ## 10. Not in this tree, known limits
 
 - Android (`platform/android`): not present in this repository; the same engine API is meant to
-  sit on an NDK bridge.
+  sit on an NDK bridge. The Android platform will read the same SPIR-V from APK assets with
+  `AAssetManager` and pass the same `abyssal_engine_shaders` blobs — no engine change needed.
+  That replaces any earlier plan of an engine-side `host.read_file` (removed in API v3).
 - Launcher: independent repository. It talks to the engine only through `docs/engine-contract.md`.
-- `host.read_file`: declared, unused in v0. Shaders are read with `fopen` from `<resources_dir>/shaders`.
+- Shader interface is a **v0 limitation**, not a material system: one triangle, `gl_VertexIndex`,
+  push constants `{float angle; float aspect;}` (vertex stage), one colour attachment, dynamic
+  viewport/scissor, cull back / front face clockwise. Canonical text: the
+  `v0 SHADER INTERFACE CONTRACT` comment in `engine/src/api/engine.h`.
 - `stats.has_surface` is the renderer's swapchain-ready flag, not "a surface exists": after
   `SURFACE_CREATED(0,0)` it is 0 although the surface exists.
 - `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains on the rare paths: resize, destroy,
   OUT_OF_DATE / SUBOPTIMAL recreation, and shutdown.
 - Only input events reach the simulation. Surface and quit events stay at frame level.
+- The engine installs **no data** (no `share/abyssal_engine`); install removes a stale tree if present.
 
 ## 11. Files by responsibility
 
 - Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/*_exceptions.h`, `events/event_queue.{h,c}`, `simulation/{sim_state,render_extract}.{h,c}`, `memory/arena.{h,c}`.
-- Rendering: `rendering/renderer.h`, `rendering/vulkan/vulkan_renderer.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`, `rendering/shaders/*`.
+- Rendering: `rendering/renderer.h`, `rendering/vulkan/vulkan_renderer.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
-- Engine tests: `tst/011_test_api.c`, `tst/012_test_gpu_selection.c`, `tst/00[0-6]_*.cpp` (Catch2), `tst/al*.c`; gate `tst/check_glfw_free.sh`.
-- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `demo/main.c`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/smoke_pc.sh`.
+- Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`,
+  Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
+- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/smoke_pc.sh`.

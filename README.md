@@ -3,28 +3,34 @@
 Vulkan/OpenAL game engine written in C. The engine is built as a passive
 library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 `platform/glfw` (`libabyssal_platform_glfw` + demo `bin/main.exe`): window,
-surface, INI/CLI, main loop. The engine itself has no window toolkit dependency.
-The GTK launcher is a separate project (`launcher/`, its own git repository)
-that only talks to the engine through the contract in
+surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
+window toolkit dependency and does **no file IO**. The application owns the
+shader code (SPIR-V blobs in `abyssal_engine_config.shaders`); the engine owns
+the graphics pipeline built from them (API version 3). The GTK launcher is a
+separate project (`launcher/`, its own git repository) that only talks to the
+engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
 
 > **Français** : moteur de jeu en C (Vulkan/OpenAL), livré sous forme de
 > bibliothèque passive `libabyssal_engine` (API publique `engine.h`, boucle frame
-> par frame). L'hôte PC est `platform/glfw` (démo `bin/main.exe`). Le lanceur
-> GTK est un projet séparé ; le contrat est
+> par frame). L'hôte PC est `platform/glfw` (démo `bin/main.exe`). Les shaders
+> appartiennent à l'app ; le moteur construit le pipeline. Le lanceur GTK est un
+> projet séparé ; le contrat est
 > [docs/engine-contract.md](docs/engine-contract.md).
 
 ## Repository layout
 
 ```
 engine/            core library: src/ (api/engine.{c,h}, core/, audio/,
-                   rendering/{vulkan,gpu,shaders}/, resources/), tst/, res/, etc/,
+                   rendering/{vulkan,gpu}/, resources/), tst/, etc/,
                    lib/, bld/, Makefile, build_win.sh, CMakeLists.txt
+                   (no engine shaders; no share data install)
 platform/glfw/     PC runtime: libabyssal_platform_glfw + demo/main.c
-                   (window, surface, input, config/cli, glfw_main)
+                   (window, surface, input, config/cli, file_loader, glfw_main)
+                   demo/shaders/ (GLSL) -> res/shaders/*.spv (generated)
 platform/android/  Android runtime (nested git repository, Gradle + NDK)
 launcher/          GTK4 launcher (nested git repository)
-docs/              engine-contract.md, CONVENTIONS.md
+docs/              architecture.md, engine-contract.md, CONVENTIONS.md
 Makefile, CMakeLists.txt  top-level dispatchers (engine, platform/glfw, launcher)
 ```
 
@@ -70,6 +76,13 @@ int main(void)
 	abyssal_platform_glfw_load_settings(NULL, 0, NULL, &settings); /* defaults < INI < CLI */
 	abyssal_engine_config_init(&config);
 	config.settings = settings;
+	/* App-owned SPIR-V (compiled next to the game under res/shaders/) */
+	st = abyssal_platform_glfw_load_shaders(
+		"res/shaders/triangle.vert.spv",
+		"res/shaders/base.frag.spv",
+		&config.shaders);
+	if (st != RETURN_SUCCESS)
+		return 1;
 
 	req = abyssal_engine_query_memory(&config);
 	memory.base = malloc(req.size);
@@ -77,6 +90,7 @@ int main(void)
 
 	/* host.vk_* filled by the platform layer for a real window */
 	st = abyssal_engine_create(&host, &config, &memory, &engine);
+	abyssal_platform_glfw_free_shaders(&config.shaders); /* engine kept a copy */
 	if (st == RETURN_SUCCESS) {
 		/* platform init omitted: see platform_glfw.h */
 		abyssal_platform_glfw_run(platform, engine, &run, NULL);
@@ -88,12 +102,19 @@ int main(void)
 }
 ```
 
-Core calls: `abyssal_engine_query_memory` (pure) → host-allocated block →
-`abyssal_engine_create` (no Vulkan call, no allocation) → loop
-`poll_events` + `abyssal_engine_frame(now_ns, events)` (render + present inside;
-GPU objects follow `ABYSSAL_EV_SURFACE_*`) → `abyssal_engine_destroy` before
+Core calls: load SPIR-V → `abyssal_engine_query_memory` (pure; size includes
+shader copies) → host-allocated block → `abyssal_engine_create` (no Vulkan call,
+no allocation, no file IO; **copies** shader words into the block; validates
+SPIR-V magic/size) → free host shader buffers → loop `poll_events` +
+`abyssal_engine_frame(now_ns, events)` (pipeline built from the copies at the
+first `ABYSSAL_EV_SURFACE_CREATED`; render + present inside; a module the driver
+rejects → `GRAPHICS_SHADER_EXCEPTION`) → `abyssal_engine_destroy` before
 platform shutdown. GPU list: `abyssal_engine_list_gpus` /
 `abyssal_platform_glfw_print_gpus`.
+
+The v0 shader interface (one triangle, `gl_VertexIndex`, push constants
+`{angle, aspect}`, …) is documented in `engine.h` and summarised in
+[docs/engine-contract.md](docs/engine-contract.md) §8.3.
 
 Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or
 `-lstdc++`): `Libs.private` needs the C++ runtime for the static library. At run
@@ -103,9 +124,12 @@ time, `libabyssal_engine.dll` must be found next to the game executable (or in
 ## Usage: PC demo `platform/glfw/bin/main.exe`
 
 `bin/main.exe` is built by `platform/glfw`. Its entry point is
-`abyssal_platform_glfw_main()`: fullscreen GLFW window on the primary monitor,
-Vulkan triangle until closed. From `engine/`, `./launch.sh` / `launch.bat`
-forward to that demo.
+`abyssal_platform_glfw_main(argc, argv, &app)` with
+`abyssal_platform_glfw_app { title, vertex_shader_path, fragment_shader_path }`:
+fullscreen GLFW window on the primary monitor, Vulkan triangle until closed.
+The demo owns GLSL under `platform/glfw/demo/shaders/`; the build compiles them
+to `platform/glfw/res/shaders/*.spv` (**glslangValidator** required). From
+`engine/`, `./launch.sh` / `launch.bat` forward to that demo.
 
 ```
 bin/main.exe [--config <path>] [--gpu-id=VVVV:DDDD] [--gpu-instance=N] [--gpu=<name>]
@@ -117,6 +141,7 @@ bin/main.exe [--config <path>] [--gpu-id=VVVV:DDDD] [--gpu-instance=N] [--gpu=<n
 * Precedence: built-in defaults < config file (`etc/config.ini`) < command line.
 * A missing config file is not an error (defaults are used); unknown keys are ignored.
 * `--list-gpus` prints `<index>\t<vendor>\t<device>\t<name>` lines and exits.
+* Missing shader files → process exit code 1.
 
 ```
 (cd platform/glfw && ./build_win.sh && PATH=/c/msys64/ucrt64/bin:$PATH bin/main.exe)
@@ -131,7 +156,7 @@ See [docs/engine-contract.md](docs/engine-contract.md) for every key and option.
 <game>/bin/main.exe        engine demo or game executable (+ DLLs)
 <game>/etc/config.ini      engine configuration
 <game>/etc/launcher.ini    optional, launcher-only settings
-<game>/res/...             resources (launcher resources under res/launcher/)
+<game>/res/...             resources (shaders under res/shaders/, launcher under res/launcher/)
 ```
 
 With `bin/main.exe`, the PC runtime changes its working directory to `<game>/`
@@ -155,6 +180,10 @@ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucr
   mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-vulkan-validation-layers
 
+`mingw-w64-ucrt-x86_64-glslang` provides **glslangValidator**, required to build
+the platform demo shaders (and any game app shaders). Without it, the demo
+`shaders` / `abyssal_glfw_demo_shaders` target fails.
+
 The workspace `third_party/` libraries (inih, sqlite, catch2 for `./build_win.sh test`)
 must be installed in `C:/msys64/usr/local`: `make third-party` from the workspace root
 (or `make install` in each `third_party/<lib>`). No dependency is vendored in this repository.
@@ -164,7 +193,7 @@ must be installed in `C:/msys64/usr/local`: `make third-party` from the workspac
 ```
 (cd engine && ./build_win.sh)                 # libabyssal_engine only
 (cd engine && ./build_win.sh unit_tests)      # gpu selection + API tests + GLFW-free check
-(cd platform/glfw && ./build_win.sh)          # libabyssal_platform_glfw + bin/main.exe
+(cd platform/glfw && ./build_win.sh)          # shaders + libabyssal_platform_glfw + bin/main.exe
 (cd platform/glfw && ./build_win.sh unit_tests)
 ```
 
@@ -184,11 +213,14 @@ Engine `install` copies to `C:/msys64/usr/local`:
 * `include/abyssal_engine/engine.h` and `include/abyssal_engine/core/{return_codes.h,*_exceptions.h}`;
 * removes obsolete `include/abyssal_engine/abyssal_engine_api.h` if present;
 * `abyssal_engine.pc` to `pkgconfig/`;
-* default shaders `res/shaders/*.spv` to `share/abyssal_engine/res/shaders/`.
+* **no** shader or other data under `share/` — install **removes** a stale
+  `share/abyssal_engine` tree left by older versions that shipped default `.spv`.
 
 ## Packaging
 
 ldd platform/glfw/bin/main.exe | grep -i '/ucrt64/' | awk '{print $3}' | sort -u | xargs -I{} cp -v {} platform/glfw/bin/
 
 For a game that links the library, copy `lib/libabyssal_engine.dll` next to the
-game executable and apply the same procedure to that executable.
+game executable and apply the same procedure to that executable. Ship the game's
+own `res/shaders/*.spv` next to the executable layout (the engine does not
+install default shaders).
