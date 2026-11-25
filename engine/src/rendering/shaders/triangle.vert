@@ -8,10 +8,13 @@ layout(push_constant) uniform PushConstants {
 
 layout(location = 0) out vec3 fragColor;
 
+// Vertices recentred on the triangle centroid so rotation (about the origin)
+// spins the triangle about its own centre. Original points were
+// (0,-0.5), (0.5,0.5), (-0.5,0.5) with centroid (0, +1/6); subtract that.
 vec2 positions[3] = vec2[](
-    vec2(0.0, -0.5),
-    vec2(0.5, 0.5),
-    vec2(-0.5, 0.5)
+    vec2( 0.0, -2.0/3.0),  // was (0, -0.5)  - (0, 1/6)
+    vec2( 0.5,  1.0/3.0),  // was (0.5, 0.5) - (0, 1/6)
+    vec2(-0.5,  1.0/3.0)   // was (-0.5, 0.5)- (0, 1/6)
 );
 
 vec3 colors[3] = vec3[](
