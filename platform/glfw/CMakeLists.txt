@@ -21,7 +21,6 @@ set_target_properties(abyssal_glfw_demo PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 target_compile_options(abyssal_glfw_demo PRIVATE -Wall -fmessage-length=0
 	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
-target_include_directories(abyssal_glfw_demo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../enc")
 target_link_libraries(abyssal_glfw_demo PRIVATE abyssal_engine PkgConfig::ABYSSAL_GLFW)
 if(WIN32)
 	target_link_libraries(abyssal_glfw_demo PRIVATE gdi32)

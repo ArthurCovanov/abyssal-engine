@@ -4,6 +4,3 @@
 *.cpp  text eol=lf
 *.hpp  text eol=lf
 *.sh   text eol=lf
-# Third-party / generated: never touch
-enc/** -text
-src/e_libs/** -text

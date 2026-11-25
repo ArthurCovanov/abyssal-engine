@@ -46,7 +46,6 @@ AR  = $(CAR) $(ARFLAGS)
 
 
 SDIR	= src
-EDIR	= ../enc
 IDIR	= include
 LDIR	= lib
 ODIR	= obj
@@ -95,20 +94,20 @@ ODIRS_OBJS	= $(OBJS) $(LIB_STATIC)
 TARGET		= $(TDIR)/main
 
 $(ODIR)/config.o: $(SDIR)/core/config.c
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ODIR)/cli.o: $(SDIR)/core/cli.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ODIR)/main.o: $(PLATFORM_GLFW_DIR)/src/main.c
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
 
 $(ENGINE_ODIR)/abyssal_engine_api.o: $(SDIR)/core/abyssal_engine_api.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(LIB_STATIC): $(LIB_OBJS)
 	mkdir -p $(LDIR)

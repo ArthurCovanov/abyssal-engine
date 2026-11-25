@@ -70,8 +70,6 @@ abyssal_import_local_lib(inih         inih)
 # vulkan_utils needs c_utils and the C++ runtime (it contains C++ code)
 set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARIES abyssal::c_utils stdc++)
 
-# Vendored headers (enc/GLFW, enc/vulkan, ...) kept at the repository root for now
-set(ABYSSAL_ENGINE_ENC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../enc")
 # GLFW platform layer (transitional, see header comment)
 set(ABYSSAL_PLATFORM_GLFW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../platform/glfw")
 
@@ -109,13 +107,7 @@ target_link_libraries(abyssal_engine PUBLIC
 	abyssal::vulkan_utils abyssal::c_utils abyssal::sqlite abyssal::inih
 	PkgConfig::ABYSSAL_VULKAN PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
 
-# Per-file flags copied from bld/Makefile_engine and Makefile (-I enc, -D...)
-set_source_files_properties(
-	src/core/abyssal_engine.c
-	src/core/abyssal_engine_api.c
-	src/rendering/abyssal_graphic_engine.c
-	src/core/config.c
-	PROPERTIES INCLUDE_DIRECTORIES "${ABYSSAL_ENGINE_ENC_DIR}")
+# Per-file flags copied from bld/Makefile_engine and Makefile (-D...)
 set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window_layer.c"
 	PROPERTIES COMPILE_DEFINITIONS NEED_G_DEFINITION)
 set_source_files_properties(src/rendering/abyssal_graphic_engine.c

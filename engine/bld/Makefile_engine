@@ -12,7 +12,7 @@ $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 
 $(ENGINE_ODIR)/abyssal_engine.o: $(SDIR)/core/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/resources_manager.o: $(SDIR)/core/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
@@ -32,7 +32,7 @@ $(ENGINE_ODIR)/abyssal_audio_engine.o: $(SDIR)/core/abyssal_audio_engine.c
 
 $(ENGINE_ODIR)/abyssal_graphic_engine.o: $(SDIR)/rendering/abyssal_graphic_engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
+	$(GCC) -DNEED_L_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)
