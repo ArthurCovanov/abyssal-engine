@@ -32,3 +32,10 @@ tst/out/
 assets/audio/music/*
 assets/shaders/*
 .worktrees/
+
+# Nested independent git repositories (see docs/CONVENTIONS.md)
+/launcher/
+/platform/android/
+
+# Object directories
+obj/
