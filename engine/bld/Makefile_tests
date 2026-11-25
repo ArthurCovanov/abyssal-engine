@@ -64,9 +64,47 @@ $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
-unit_tests: $(UNIT_TEST) $(API_TEST) check_glfw_free
+# --- B3 replay / headless / zero-allocation tests (014-016) ---------------
+DET_TEST	= $(TST_TDIR)/determinism_tests
+HEADLESS_TEST	= $(TST_TDIR)/headless_tests
+FRAME_ALLOC_TEST	= $(TST_TDIR)/frame_alloc_tests
+B3_TESTS	= $(DET_TEST) $(HEADLESS_TEST) $(FRAME_ALLOC_TEST)
+# Allocation counters for 016: every malloc/calloc/realloc/free of the link goes through __wrap_*
+B3_WRAP_LDFLAGS	= -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
+
+$(UNIT_ODIR)/014_test_determinism.o: $(TST_SDIR)/014_test_determinism.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+
+$(UNIT_ODIR)/015_test_headless.o: $(TST_SDIR)/015_test_headless.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+
+$(UNIT_ODIR)/016_test_frame_alloc.o: $(TST_SDIR)/016_test_frame_alloc.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+
+$(DET_TEST): $(UNIT_ODIR)/014_test_determinism.o $(LDIR)/libabyssal_engine.a
+	mkdir -p $(TST_TDIR)
+	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
+
+$(HEADLESS_TEST): $(UNIT_ODIR)/015_test_headless.o $(LDIR)/libabyssal_engine.a
+	mkdir -p $(TST_TDIR)
+	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
+
+$(FRAME_ALLOC_TEST): $(UNIT_ODIR)/016_test_frame_alloc.o $(LDIR)/libabyssal_engine.a
+	mkdir -p $(TST_TDIR)
+	$(GPP) -o $@ $(B3_WRAP_LDFLAGS) $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
+
+# --- end B3 block ---------------------------------------------------------
+
+unit_tests: $(UNIT_TEST) $(API_TEST) $(B3_TESTS) check_glfw_free
 	$(UNIT_TEST)
 	$(API_TEST)
+	# B3 replay / headless / frame allocation (014-016)
+	$(DET_TEST)
+	$(HEADLESS_TEST)
+	$(FRAME_ALLOC_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -84,6 +122,7 @@ clean_tests:
 	rm -f tst/*.exe
 	rm -rf $(UNIT_ODIR) tst/out
 	rm -f $(UNIT_TEST) $(API_TEST)
+	rm -f $(B3_TESTS)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
