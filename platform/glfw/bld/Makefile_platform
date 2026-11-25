@@ -1,0 +1,42 @@
+PLATFORM_ODIR = obj/abyssal_platform_glfw
+
+PLATFORM_OBJS = \
+	$(PLATFORM_ODIR)/platform_glfw.o \
+	$(PLATFORM_ODIR)/glfw_window.o \
+	$(PLATFORM_ODIR)/glfw_surface.o \
+	$(PLATFORM_ODIR)/glfw_main.o \
+	$(PLATFORM_ODIR)/glfw_input.o \
+	$(PLATFORM_ODIR)/config.o \
+	$(PLATFORM_ODIR)/cli.o
+
+$(PLATFORM_ODIR)/platform_glfw.o: $(SDIR)/api/platform_glfw.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/glfw_window.o: $(SDIR)/window/glfw_window.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/glfw_surface.o: $(SDIR)/window/glfw_surface.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/glfw_main.o: $(SDIR)/runtime/glfw_main.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/glfw_input.o: $(SDIR)/input/glfw_input.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/config.o: $(SDIR)/config/config.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+$(PLATFORM_ODIR)/cli.o: $(SDIR)/config/cli.c
+	mkdir -p $(PLATFORM_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+clean_platform:
+	rm -rf $(PLATFORM_ODIR)
+	mkdir -p $(PLATFORM_ODIR)

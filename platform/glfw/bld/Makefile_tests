@@ -1,0 +1,33 @@
+# Test wiring only: sources may be absent (parallel work). Build when present.
+TESTS_ODIR = obj/tests
+
+unit_tests: config_tests input_tests
+
+config_tests:
+	@if [ -f tst/010_test_config_cli.c ]; then \
+		mkdir -p $(TESTS_ODIR) tst/out; \
+		$(GCC) -o $(TESTS_ODIR)/010_test_config_cli.o -c tst/010_test_config_cli.c $(INCLUDES) $(PKGCCFLAGS); \
+		$(GCC) -o $(TESTS_ODIR)/config.o -c $(SDIR)/config/config.c $(INCLUDES) $(PKGCCFLAGS); \
+		$(GCC) -o $(TESTS_ODIR)/cli.o -c $(SDIR)/config/cli.c $(INCLUDES) $(PKGCCFLAGS); \
+		$(GPP) -o $(TDIR)/010_test_config_cli.exe $(TESTS_ODIR)/010_test_config_cli.o $(TESTS_ODIR)/config.o $(TESTS_ODIR)/cli.o \
+			$(ENGINE_LIB) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`; \
+		echo "built $(TDIR)/010_test_config_cli.exe"; \
+	else \
+		echo "skip config_tests (tst/010_test_config_cli.c absent)"; \
+	fi
+
+input_tests:
+	@if [ -f tst/020_test_glfw_input.c ]; then \
+		mkdir -p $(TESTS_ODIR); \
+		$(GCC) -o $(TESTS_ODIR)/020_test_glfw_input.o -c tst/020_test_glfw_input.c $(INCLUDES) $(PKGCCFLAGS); \
+		$(GCC) -o $(TESTS_ODIR)/glfw_input.o -c $(SDIR)/input/glfw_input.c $(INCLUDES) $(PKGCCFLAGS); \
+		$(GPP) -o $(TDIR)/020_test_glfw_input.exe $(TESTS_ODIR)/020_test_glfw_input.o $(TESTS_ODIR)/glfw_input.o \
+			$(ENGINE_LIB) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`; \
+		echo "built $(TDIR)/020_test_glfw_input.exe"; \
+	else \
+		echo "skip input_tests (tst/020_test_glfw_input.c absent)"; \
+	fi
+
+clean_tests:
+	rm -rf $(TESTS_ODIR)
+	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe

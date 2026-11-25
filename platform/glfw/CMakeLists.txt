@@ -1,20 +1,48 @@
 # platform/glfw/CMakeLists.txt — PC runtime (GLFW + Vulkan surface).
 #
-# Phase A content:
-#   demo/main.c                         entry point of the generic demo (bin/main in the
-#                                       Makefile build); uses only the public engine API
-#   src/window/window_layer.{c,h}       GLFW window layer (window + Vulkan surface)
+# Targets:
+#   abyssal_platform_glfw              static library (window, input, config, main helpers)
+#   abyssal_glfw_demo                  demo executable (OUTPUT_NAME main)
+#   abyssal_platform_glfw_config_tests / abyssal_platform_glfw_input_tests (if sources exist)
 #
-# TRANSITIONAL: window_layer.c is still compiled INTO the abyssal_engine library
-# (see ../../engine/CMakeLists.txt) because the engine calls it; phase B turns this
-# directory into the abyssal_platform_glfw library that depends on the engine.
-# This directory therefore needs the abyssal_engine target (add it after engine/).
+# Depends on abyssal_engine (add_subdirectory(engine) first).
 
 if(NOT TARGET abyssal_engine)
 	message(FATAL_ERROR "platform/glfw needs the abyssal_engine target: add_subdirectory(engine) first")
 endif()
 
-# Demo executable (bin/main): the platform host links GLFW, the engine library does not.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ABYSSAL_GLFW REQUIRED IMPORTED_TARGET GLOBAL glfw3)
+
+set(ABYSSAL_PLATFORM_GLFW_SOURCES
+	src/api/platform_glfw.c
+	src/window/glfw_window.c
+	src/window/glfw_surface.c
+	src/runtime/glfw_main.c
+	src/input/glfw_input.c
+	src/config/config.c
+	src/config/cli.c)
+
+add_library(abyssal_platform_glfw STATIC ${ABYSSAL_PLATFORM_GLFW_SOURCES})
+target_compile_options(abyssal_platform_glfw PRIVATE -Wall -fmessage-length=0
+	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
+target_include_directories(abyssal_platform_glfw
+	PUBLIC
+		"${CMAKE_CURRENT_SOURCE_DIR}/src"
+		"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
+	PRIVATE
+		"${CMAKE_SOURCE_DIR}/engine/src"
+		"${CMAKE_SOURCE_DIR}/engine/src/api")
+# When built standalone from engine tree via parent, engine includes already PUBLIC.
+target_include_directories(abyssal_platform_glfw PRIVATE
+	"$<TARGET_PROPERTY:abyssal_engine,INTERFACE_INCLUDE_DIRECTORIES>")
+target_link_libraries(abyssal_platform_glfw
+	PUBLIC abyssal_engine PkgConfig::ABYSSAL_GLFW abyssal::inih)
+if(WIN32)
+	target_link_libraries(abyssal_platform_glfw PUBLIC gdi32)
+endif()
+
+# Demo executable (bin/main)
 add_executable(abyssal_glfw_demo demo/main.c)
 set_target_properties(abyssal_glfw_demo PROPERTIES
 	OUTPUT_NAME main
@@ -22,7 +50,38 @@ set_target_properties(abyssal_glfw_demo PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 target_compile_options(abyssal_glfw_demo PRIVATE -Wall -fmessage-length=0
 	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
-target_link_libraries(abyssal_glfw_demo PRIVATE abyssal_engine PkgConfig::ABYSSAL_GLFW)
+target_link_libraries(abyssal_glfw_demo PRIVATE abyssal_platform_glfw)
 if(WIN32)
 	target_link_libraries(abyssal_glfw_demo PRIVATE gdi32)
+endif()
+
+# Tests (sources land in parallel; configure succeeds if absent)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/010_test_config_cli.c")
+	add_executable(abyssal_platform_glfw_config_tests
+		tst/010_test_config_cli.c
+		src/config/config.c
+		src/config/cli.c)
+	target_include_directories(abyssal_platform_glfw_config_tests PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/src"
+		"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+	target_link_libraries(abyssal_platform_glfw_config_tests PRIVATE abyssal_engine abyssal::inih)
+	target_compile_options(abyssal_platform_glfw_config_tests PRIVATE -Wall -fmessage-length=0)
+	add_test(NAME abyssal_platform_glfw_config_tests
+		COMMAND abyssal_platform_glfw_config_tests
+		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_glfw_input.c")
+	add_executable(abyssal_platform_glfw_input_tests
+		tst/020_test_glfw_input.c
+		src/input/glfw_input.c)
+	target_include_directories(abyssal_platform_glfw_input_tests PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}/src"
+		"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+	target_link_libraries(abyssal_platform_glfw_input_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_GLFW)
+	if(WIN32)
+		target_link_libraries(abyssal_platform_glfw_input_tests PRIVATE gdi32)
+	endif()
+	target_compile_options(abyssal_platform_glfw_input_tests PRIVATE -Wall -fmessage-length=0)
+	add_test(NAME abyssal_platform_glfw_input_tests COMMAND abyssal_platform_glfw_input_tests)
 endif()

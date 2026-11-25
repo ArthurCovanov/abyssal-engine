@@ -1,100 +1,81 @@
 /**
- * @file    window_layer.h
- * @brief   GLFW window layer vtable, GlfwDatas and AbyssalWindowDatas.
+ * @file    glfw_window.h
+ * @brief   PRIVATE (platform/glfw): GLFW window create/destroy and state log.
  *
- * @details Owns the application window (no client API — Vulkan surface) and
- *          exposes preInitialize (glfwInit), initialize (create/center window),
- *          createSurface, the poll/render run loop, shutdown and clean.
- *          AbyssalGraphicEngine is a forward type unless NEED_G_DEFINITION.
+ * @details Owns the application window (no client API — Vulkan surface).
+ *          Fullscreen uses the primary monitor video mode with AUTO_ICONIFY
+ *          disabled and focus hints (historical behaviour). Windowed mode
+ *          supports optional resizable windows for resize tests.
  *
  * @par Français
- *          Couche fenêtre GLFW : vtable, GlfwDatas et AbyssalWindowDatas.
- *          Fenêtre sans API client (surface Vulkan) : preInitialize
- *          (glfwInit), initialize (création/centrage), createSurface, boucle
- *          run, shutdown et clean.
+ *          Privé : création/destruction de la fenêtre GLFW et journal d'état.
+ *          Plein écran (mode vidéo du moniteur, AUTO_ICONIFY off) ou fenêtré
+ *          (optionnellement redimensionnable).
  *
  * @note    Abyssal Engine
  */
 
-#ifndef _INC_WINDOW_LAYER_H_
-#define _INC_WINDOW_LAYER_H_
+#ifndef _INC_GLFW_WINDOW_H_
+#define _INC_GLFW_WINDOW_H_
 
-#include <vulkan/vulkan.h>
+#include <stdint.h>
+
 #include <GLFW/glfw3.h>
-
-#include "core/return_codes.h"
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-#ifdef NEED_G_DEFINITION
-	#include "rendering/vulkan/vulkan_renderer.h"
-#else
-	typedef struct AbyssalGraphicEngine AbyssalGraphicEngine;
-	typedef struct AbyssalGraphicDatas AbyssalGraphicDatas;
-#endif
-typedef struct AbyssalWindowDatas AbyssalWindowDatas;
-
-/** Lifecycle callback on window datas. / Callback de cycle de vie fenêtre. */
-typedef AbyssalReturnInfo (*WindowLayerFunction)(AbyssalWindowDatas* datas);
-
 /**
- * @brief   Window layer function-pointer table.
+ * @brief   Window creation parameters (from abyssal_platform_glfw_config).
  *
  * @par Français
- *          Table de pointeurs de fonctions de la couche fenêtre.
+ *          Paramètres de création de fenêtre.
  */
-typedef struct AbyssalWindowLayer
+typedef struct glfw_window_params
 {
-	WindowLayerFunction preInitialize; /**< glfwInit before graphics. / glfwInit avant le graphique. */
-	WindowLayerFunction initialize;    /**< Create and place the window. / Crée et place la fenêtre. */
-	//WindowLayerFunction run;
-	AbyssalReturnInfo (*createSurface)(AbyssalWindowDatas* windowDatas, AbyssalGraphicDatas* datas); /**< VkSurfaceKHR via GLFW. / Surface Vulkan via GLFW. */
-	AbyssalReturnInfo (*run)(AbyssalWindowDatas* datas, AbyssalGraphicEngine *graphicEngine, AbyssalGraphicDatas* graphicDatas); /**< Poll + render loop. / Boucle poll + rendu. */
-	WindowLayerFunction shutdown; /**< Orderly stop (stub). / Arrêt ordonné (stub). */
-	WindowLayerFunction clean;    /**< Destroy window / terminate GLFW. / Détruit la fenêtre / termine GLFW. */
-} AbyssalWindowLayer;
+	const char* title;      /**< Window title; NULL = "Abyssal". */
+	int fullscreen;         /**< 1 = primary monitor video mode. */
+	uint32_t width;         /**< Windowed width; 0 = 1280. */
+	uint32_t height;        /**< Windowed height; 0 = 720. */
+	int resizable;          /**< Windowed only. */
+} glfw_window_params;
 
 /**
- * @brief   GLFW-specific window handle storage.
+ * @brief   Log GLFW window focus/visibility/size (diagnostics).
  *
  * @par Français
- *          Stockage du handle de fenêtre GLFW.
+ *          Journalise focus/visibilité/taille de la fenêtre GLFW.
+ *
+ * @param[in] tag     Short label (e.g. "create", "frame1").
+ * @param[in] window  GLFW window (may be NULL).
  */
-typedef struct
-{
-	GLFWwindow* window; /**< Main application window. / Fenêtre principale. */
-} GlfwDatas;
+void logGlfwWindowState(const char* tag, GLFWwindow* window);
 
 /**
- * @brief   Window layer state held in AbyssalDatas.
+ * @brief   Create a GLFW window (NO_API) from params. glfwInit must already succeed.
  *
  * @par Français
- *          État de la couche fenêtre dans AbyssalDatas.
+ *          Crée une fenêtre GLFW (NO_API). glfwInit doit déjà avoir réussi.
+ *
+ * @param[in] params  Creation parameters (must not be NULL).
+ * @return  New GLFWwindow*, or NULL on failure.
  */
-typedef struct AbyssalWindowDatas
-{
-	AbyssalWindowLayer windowLayer; /**< Owned vtable copy. / Copie de vtable. */
-
-	GlfwDatas glfwDatas; /**< GLFW window handle. / Handle fenêtre GLFW. */
-	unsigned long maxFrames; /**< Stop the loop after this many frames (0 = until the window is closed). / Arrêt après ce nombre d'images (0 = jusqu'à fermeture). */
-} AbyssalWindowDatas;
+GLFWwindow* glfw_window_create(const glfw_window_params* params);
 
 /**
- * @brief   Wire window-layer function pointers and store on datas.
+ * @brief   Destroy a GLFW window (does not call glfwTerminate).
  *
  * @par Français
- *          Branche les pointeurs de la couche fenêtre et stocke dans datas.
+ *          Détruit une fenêtre GLFW (sans glfwTerminate).
  *
- * @param[in,out] datas  Window datas to initialize.
- * @return  Configured AbyssalWindowLayer by value.
+ * @param[in] window  Window to destroy (NULL = no-op).
  */
-AbyssalWindowLayer abyssalWindowLayerCreation(AbyssalWindowDatas* datas);
+void glfw_window_destroy(GLFWwindow* window);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* _INC_WINDOW_LAYER_H_ */
+#endif /* _INC_GLFW_WINDOW_H_ */
