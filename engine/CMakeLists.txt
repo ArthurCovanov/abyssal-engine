@@ -84,14 +84,14 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 # ---------------------------------------------------------------------------
 set(ABYSSAL_ENGINE_SOURCES
 	src/core/return_codes.c
-	src/core/abyssal_engine.c
-	src/abyssal_engine/abyssal_engine_api.c
+	src/core/engine.c
+	src/api/engine_api.c
 	src/core/threads_manager.c
 	src/resources/resources_manager.c
-	src/audio/abyssal_audio_engine.c
+	src/audio/audio_engine.c
 	src/config/config.c
 	src/config/cli.c
-	src/rendering/vulkan/abyssal_graphic_engine.c
+	src/rendering/vulkan/vulkan_renderer.c
 	src/rendering/gpu/gpu_selection.c
 	# TRANSITIONAL: GLFW window layer, moves out of the library in phase B
 	"${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c")
@@ -110,9 +110,9 @@ target_link_libraries(abyssal_engine PUBLIC
 # Per-file flags copied from bld/Makefile_engine and Makefile (-D...)
 set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c"
 	PROPERTIES COMPILE_DEFINITIONS NEED_G_DEFINITION)
-set_source_files_properties(src/rendering/vulkan/abyssal_graphic_engine.c
+set_source_files_properties(src/rendering/vulkan/vulkan_renderer.c
 	PROPERTIES COMPILE_DEFINITIONS NEED_L_DEFINITION)
-set_source_files_properties(src/abyssal_engine/abyssal_engine_api.c
+set_source_files_properties(src/api/engine_api.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
 # ---------------------------------------------------------------------------

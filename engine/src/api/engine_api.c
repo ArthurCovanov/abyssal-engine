@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_engine_api.c
+ * @file    engine_api.c
  * @brief   Public library API of the engine (abyssal_engine_api.h).
  *
  * @details Wraps the internal lifecycle (abyssalEngineCreation,
@@ -32,12 +32,12 @@
 #include <errno.h>
 #endif
 
-#include "abyssal_engine/abyssal_engine_api.h"
-#include "core/abyssal_engine.h"
+#include "api/engine_api.h"
+#include "core/engine.h"
 #include "config/config.h"
 #include "config/cli.h"
 
-/* Defined in abyssal_engine.c / Définies dans abyssal_engine.c */
+/* Defined in core/engine.c / Définies dans core/engine.c */
 VkApplicationInfo initVkApplicationInfo();
 VkInstanceCreateInfo initVkInstanceCreateInfo(const VkApplicationInfo *applicationInfo);
 

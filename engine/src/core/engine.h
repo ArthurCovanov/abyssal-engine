@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_engine.h
+ * @file    engine.h
  * @brief   Core AbyssalEngine vtable, AbyssalDatas context and shared config.
  *
  * @details Central orchestration header. Each subsystem is a struct of
@@ -29,8 +29,8 @@
 
 #include "window/window_layer.h"
 
-#include "audio/abyssal_audio_engine.h"
-#include "rendering/vulkan/abyssal_graphic_engine.h"
+#include "audio/audio_engine.h"
+#include "rendering/vulkan/vulkan_renderer.h"
 
 #include "config/cli.h"
 

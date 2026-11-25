@@ -18,7 +18,7 @@ contract in [docs/engine-contract.md](docs/engine-contract.md).
 ## Repository layout
 
 ```
-engine/            core engine: src/ (headers next to sources: abyssal_engine/ public API,
+engine/            core engine: src/ (headers next to sources: api/ public API,
                    core/, config/, audio/, rendering/, resources/), tst/, res/, etc/, lib/,
                    bld/, Makefile, build_win.sh, CMakeLists.txt  (build commands below run here)
 platform/glfw/     PC runtime: demo entry point demo/main.c, GLFW window layer src/window/
@@ -35,7 +35,8 @@ See [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 ## Library: `libabyssal_engine`
 
 Games link the engine as a library. The public API is a single header,
-`engine/src/abyssal_engine/abyssal_engine_api.h`, and uses an opaque handle: the
+`engine/src/api/engine_api.h` (installed as
+`<prefix>/include/abyssal_engine/abyssal_engine_api.h`), and uses an opaque handle: the
 engine internals stay private.
 
 Produced by `./build_win.sh lib` in `engine/` (also part of the default build):
@@ -189,7 +190,8 @@ to `make`. The `.pc` file therefore uses `prefix=/usr/local`.
 `install` copies to `C:/msys64/usr/local`:
 
 * `lib/libabyssal_engine.a`, `libabyssal_engine.dll`, `libabyssal_engine.dll.a` to `lib/`;
-* only the public header `abyssal_engine_api.h` to `include/abyssal_engine/`;
+* only the public header `src/api/engine_api.h`, as `include/abyssal_engine/abyssal_engine_api.h`
+  (installed name unchanged);
 * `abyssal_engine.pc` to `pkgconfig/`;
 * the generic default shaders `res/shaders/*.spv` to `share/abyssal_engine/res/shaders/`.
 

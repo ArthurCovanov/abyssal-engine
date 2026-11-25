@@ -30,7 +30,7 @@ extern "C"
 #endif
 
 #ifdef NEED_G_DEFINITION
-	#include "rendering/vulkan/abyssal_graphic_engine.h"
+	#include "rendering/vulkan/vulkan_renderer.h"
 #else
 	typedef struct AbyssalGraphicEngine AbyssalGraphicEngine;
 	typedef struct AbyssalGraphicDatas AbyssalGraphicDatas;

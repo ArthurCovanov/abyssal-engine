@@ -60,11 +60,11 @@ Every C module uses the same short names:
 | `docs/`    | documentation |
 
 No separate `include/` directory. A **public** header (the one installed for
-consumers) lives in `src/<install namespace>/` next to its `.c`, so the include
-line is the same in-tree and installed: `src/abyssal_engine/abyssal_engine_api.h`
--> `<prefix>/include/abyssal_engine/abyssal_engine_api.h`,
-`launcher/src/abyssal_launcher/abyssal_launcher_api.h` ->
-`<prefix>/include/abyssal_launcher/abyssal_launcher_api.h`. `make install`
+consumers) lives in `src/api/` next to its `.c`. The install rule gives it its
+frozen public name under the library namespace, so consumers never change:
+`engine/src/api/engine_api.h` -> `<prefix>/include/abyssal_engine/abyssal_engine_api.h`,
+`launcher/src/api/launcher_api.h` -> `<prefix>/include/abyssal_launcher/abyssal_launcher_api.h`.
+In-tree code includes `"api/engine_api.h"` / `"api/launcher_api.h"`. `make install`
 copies only these public headers.
 
 Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
@@ -73,13 +73,13 @@ Source trees (headers beside sources):
 
 ```
 engine/src/
-├── abyssal_engine/   public API: abyssal_engine_api.{c,h} (installed header)
-├── core/             engine lifecycle (abyssal_engine), threads_manager,
+├── api/              public API: engine_api.{c,h} (installed as abyssal_engine/abyssal_engine_api.h)
+├── core/             engine lifecycle (engine: vtable, context, config_t), threads_manager,
 │                     return_codes + *_exceptions.h X-macro tables
 ├── config/           config file (config) and command line (cli)
-├── audio/            abyssal_audio_engine (OpenAL)
+├── audio/            audio_engine (OpenAL)
 ├── rendering/
-│   ├── vulkan/       abyssal_graphic_engine (Vulkan renderer)
+│   ├── vulkan/       vulkan_renderer (Vulkan graphic engine)
 │   ├── gpu/          gpu_selection (pure GPU id parsing/selection)
 │   └── shaders/      GLSL sources (compiled to res/shaders/*.spv)
 └── resources/        resources_manager, resources_loader, png loader
@@ -105,8 +105,17 @@ launcher/src/
 
 ## 4. File naming
 
-- `snake_case` for every C/C++ file and folder; prefix public headers with the
-  module (`abyssal_engine_*`, `abyssal_launcher_*`).
+- `snake_case` for every C/C++ file and folder.
+- No `abyssal_` (or other project/brand) prefix in **file or folder names**: the
+  repository already says which project it is. The name states the
+  responsibility, so a file title is clear on its own: `audio_engine.c`,
+  `vulkan_renderer.c`, `main_window.c`, `configuration_window.c`.
+- Public API sources are `src/api/<module>_api.{c,h}` (`engine_api`,
+  `launcher_api`); only the *installed* header keeps the library-prefixed name
+  (`abyssal_engine_api.h`, `abyssal_launcher_api.h`), set by the install rule.
+- The rule covers file names only: library names (`libabyssal_engine`),
+  pkg-config names, executable names, installed include paths and code symbols
+  (functions, types, macros) keep their `abyssal_`/`Abyssal` prefix.
 - One responsibility per file; error codes stay in `return_codes.h` and the
   `*_exceptions.h` X-macro tables.
 - Generated files never go into the source tree with CMake (build tree only).

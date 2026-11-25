@@ -77,8 +77,11 @@ else
 	LIB_DYNAMIC = $(LDIR)/$(LIBNAME).dll
 	LIB_IMPLIB  = $(LDIR)/$(LIBNAME).dll.a
 endif
-LIB_OBJS    = $(ENGINE_OBJS) $(ENGINE_ODIR)/abyssal_engine_api.o $(ODIR)/config.o $(ODIR)/cli.o
-PUBLIC_HEADER = $(IDIR)/abyssal_engine/abyssal_engine_api.h
+LIB_OBJS    = $(ENGINE_OBJS) $(ENGINE_ODIR)/engine_api.o $(ODIR)/config.o $(ODIR)/cli.o
+# Public header: src/api/engine_api.h, installed under its frozen public name
+# <prefix>/include/abyssal_engine/abyssal_engine_api.h (consumers unchanged)
+PUBLIC_HEADER = $(IDIR)/api/engine_api.h
+PUBLIC_HEADER_INSTALLED = abyssal_engine_api.h
 
 PREFIX    ?= /usr/local
 PC_PREFIX ?= /usr/local
@@ -106,7 +109,7 @@ $(ODIR)/main.o: $(PLATFORM_GLFW_DIR)/demo/main.c
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
 
-$(ENGINE_ODIR)/abyssal_engine_api.o: $(SDIR)/abyssal_engine/abyssal_engine_api.c
+$(ENGINE_ODIR)/engine_api.o: $(SDIR)/api/engine_api.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
@@ -163,7 +166,7 @@ install:   lib
 ifneq ($(UNAME_S), Linux)
 	cp $(LIB_IMPLIB) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 endif
-	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)
+	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/$(PUBLIC_HEADER_INSTALLED)
 	cp $(PC_FOLD)/$(PC_FILE) $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	cp $(SHADERS_DIR)/*.spv $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
 uninstall:

@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_graphic_engine.h
+ * @file    vulkan_renderer.h
  * @brief   Public API for the Abyssal graphic (Vulkan) engine subsystem.
  *
  * @details Declares the graphic-engine vtable (@c AbyssalGraphicEngine), its
@@ -82,13 +82,13 @@ typedef struct
  *
  * @details Holds instance/device/swapchain/pipeline objects and the string
  *          lists (extensions, layers) needed to build them. Populated along
- *          the vulkan-tutorial-style init path in abyssal_graphic_engine.c.
+ *          the vulkan-tutorial-style init path in vulkan_renderer.c.
  *
  * @par Français
  *          État Vulkan complet du moteur graphique. Contient instance,
  *          périphérique, swapchain, pipeline et listes de chaînes
  *          (extensions, couches). Rempli par la séquence d'init dans
- *          abyssal_graphic_engine.c.
+ *          vulkan_renderer.c.
  */
 typedef struct
 {

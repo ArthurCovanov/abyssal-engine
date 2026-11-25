@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_graphic_engine.c
+ * @file    vulkan_renderer.c
  * @brief   Vulkan graphic engine implementation (instance through draw).
  *
  * @details Implements the Abyssal graphic subsystem as a vulkan-tutorial-style
@@ -23,7 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "rendering/vulkan/abyssal_graphic_engine.h"
+#include "rendering/vulkan/vulkan_renderer.h"
 #include "window/window_layer.h"
 
 /*const int WIDTH = 800;

@@ -15,7 +15,7 @@
  * @note    Abyssal Engine
  */
 
-#include "abyssal_engine/abyssal_engine_api.h"
+#include "api/engine_api.h"
 
 /**
  * @brief   Program entry: delegate to the engine library.

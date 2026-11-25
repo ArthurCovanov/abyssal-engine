@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_audio_engine.c
+ * @file    audio_engine.c
  * @brief   OpenAL/Vorbis helpers and audio engine lifecycle stubs.
  *
  * @details Provides load_ogg (decode OGG Vorbis into an OpenAL buffer) and
@@ -23,7 +23,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
-#include "audio/abyssal_audio_engine.h"
+#include "audio/audio_engine.h"
 
 /**
  * @brief   Decode an OGG Vorbis file into a newly generated OpenAL buffer.

@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "abyssal_engine/abyssal_engine_api.h"
+#include "api/engine_api.h"
 
 static int failures = 0;
 

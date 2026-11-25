@@ -1,5 +1,5 @@
 /**
- * @file    abyssal_engine_api.h
+ * @file    engine_api.h
  * @brief   Public API of libabyssal_engine (GLFW window + Vulkan renderer).
  *
  * @details Small, stable entry points for games that link the engine as a
