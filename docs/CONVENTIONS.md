@@ -51,7 +51,7 @@ Every C module uses the same short names:
 | Dir        | Content |
 |------------|---------|
 | `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
-| `tst/`     | tests (`NNN_test_<subject>.c`), scratch output in `tst/out/` (ignored) |
+| `tst/`     | tests (`01x_test_<subject>.c` plain C tests built by `unit_tests` and registered in `ctest`, or `00x_test_<subject>.cpp` Catch2 suite tests); scratch output in `tst/out/` (ignored) |
 | `bld/`     | Makefile fragments `Makefile_<section>` |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`) |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
