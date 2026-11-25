@@ -2286,6 +2286,38 @@ AbyssalReturnInfo renderer_init(renderer* r)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
+/**
+ * @brief	Tear down partial create_resources work after a device/swapchain step failed.
+ *
+ * @par Français
+ *			Démontage après un échec de createDeviceLevelObjects / createSwapchainLevelObjects :
+ *			même ordre et mêmes branches que l'ancien label failure (deviceReady lu à l'appel).
+ */
+static AbyssalReturnInfo renderer_fail_resources(renderer* r, int code)
+{
+	VulkanDatas* vulkanDatas = &(r->vk);
+
+	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
+	AbyssalReturnCode failure_code = (PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION;
+	if(r->deviceReady)
+	{
+		/* Keep the device; drop only surface/swapchain leftovers. */
+		if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
+			vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+		destroySwapchainLevelObjects(vulkanDatas, 1);
+		destroySurfaceObject(vulkanDatas);
+		r->swapchainReady = 0;
+	}
+	else
+	{
+		destroyDeviceLevelObjects(vulkanDatas);
+		destroySurfaceObject(vulkanDatas);
+		r->deviceReady = 0;
+		r->swapchainReady = 0;
+	}
+	return CREATE_RETURN_INFO(failure_code);
+}
+
 AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint32_t height_px)
 {
 	VulkanDatas* vulkanDatas = &(r->vk);
@@ -2314,7 +2346,7 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 	if(!r->deviceReady)
 	{
 		if(0 != (code = createDeviceLevelObjects(vulkanDatas)))
-			goto failure;
+			return renderer_fail_resources(r, code);
 		r->deviceReady = 1;
 	}
 	else
@@ -2333,31 +2365,10 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	}
 	if(0 != code)
-		goto failure;
+		return renderer_fail_resources(r, code);
 
 	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
-
-failure:
-	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
-	AbyssalReturnCode failure_code = (PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION;
-	if(r->deviceReady)
-	{
-		/* Keep the device; drop only surface/swapchain leftovers. */
-		if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
-			vkDeviceWaitIdle(vulkanDatas->logicalDevice);
-		destroySwapchainLevelObjects(vulkanDatas, 1);
-		destroySurfaceObject(vulkanDatas);
-		r->swapchainReady = 0;
-	}
-	else
-	{
-		destroyDeviceLevelObjects(vulkanDatas);
-		destroySurfaceObject(vulkanDatas);
-		r->deviceReady = 0;
-		r->swapchainReady = 0;
-	}
-	return CREATE_RETURN_INFO(failure_code);
 }
 
 AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px)
