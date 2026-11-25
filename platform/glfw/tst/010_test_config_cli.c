@@ -1,22 +1,22 @@
 /**
  * @file    010_test_config_cli.c
- * @brief   Unit tests: settings precedence, CLI parsing and GPU selection.
+ * @brief   Unit tests: settings precedence and command-line parsing.
  *
- * @details Plain C assert-based tests (no GPU, no window) for config.c,
- *          cli.c and graphic_engine/gpu_selection.c: built-in defaults <
- *          config file < command line, missing file, unknown keys/sections
- *          tolerated, invalid values, CLI errors, "VVVV:DDDD" parsing,
- *          instance rank and requested device lookup. Temporary INI files
- *          are written under tst/out/ (run from the repository root).
+ * @details Plain C assert-based tests (no GPU, no window) for config.c and
+ *          cli.c: built-in defaults < config file < command line, missing
+ *          file, unknown keys/sections tolerated, invalid values, CLI errors
+ *          and absolute path helper. Temporary INI files are written under
+ *          tst/out/ relative to the current directory (run from platform/glfw).
+ *          GPU identity parsing is tested in engine/tst/012_test_gpu_selection.c.
  *
  * @par Français
  *          Tests unitaires en C pur (assert, sans GPU ni fenêtre) pour
- *          config.c, cli.c et graphic_engine/gpu_selection.c : priorité
- *          défauts < fichier < ligne de commande, fichier absent, clés et
- *          sections inconnues tolérées, valeurs invalides, erreurs CLI,
- *          analyse "VVVV:DDDD", rang d'instance et recherche du périphérique
- *          demandé. Les INI temporaires sont écrits dans tst/out/ (lancer
- *          depuis la racine du dépôt).
+ *          config.c et cli.c : priorité défauts < fichier < ligne de commande,
+ *          fichier absent, clés et sections inconnues tolérées, valeurs
+ *          invalides, erreurs CLI et chemin absolu. Les INI temporaires sont
+ *          écrits dans tst/out/ relatif au répertoire courant (lancer depuis
+ *          platform/glfw). L'analyse GPU est testée dans
+ *          engine/tst/012_test_gpu_selection.c.
  *
  * @note    Abyssal Engine
  */
@@ -37,7 +37,6 @@
 
 #include "config/config.h"
 #include "config/cli.h"
-#include "rendering/gpu/gpu_selection.h"
 
 /** Directory for temporary files. / Répertoire des fichiers temporaires. */
 #define OUT_DIR "tst/out"
@@ -219,49 +218,6 @@ static void test_cli_parse(void)
 }
 
 /**
- * @brief   GPU identity parsing, instance rank and requested device lookup.
- *
- * @par Français
- *          Analyse d'identité GPU, rang d'instance et recherche du
- *          périphérique demandé.
- */
-static void test_gpu_selection(void)
-{
-	uint32_t vendor = 0, device = 0;
-	assert(1 == gpuSelectionParseId("10de:2DB8", &vendor, &device) && 0x10de == vendor && 0x2db8 == device);
-	assert(0 == gpuSelectionParseId("10de", &vendor, &device));
-	assert(0 == gpuSelectionParseId(":1", &vendor, &device));
-	assert(0 == gpuSelectionParseId("1:", &vendor, &device));
-	assert(0 == gpuSelectionParseId("123456789:1", &vendor, &device));
-	assert(0 == gpuSelectionParseId("10de:2db8 ", &vendor, &device));
-
-	GpuDescription devices[] = {
-		{ 0x8086, 0x7d67, "Intel" },
-		{ 0x10de, 0x2db8, "NVIDIA" },
-		{ 0x10de, 0x2db8, "NVIDIA" },
-	};
-	assert(0 == gpuSelectionInstanceOf(devices, 3, 0));
-	assert(0 == gpuSelectionInstanceOf(devices, 3, 1));
-	assert(1 == gpuSelectionInstanceOf(devices, 3, 2));
-
-	GpuSelection none = { 0, 0, 0, 0, NULL };
-	GpuSelection emptyName = { 0, 0, 0, 0, "" };
-	GpuSelection second = { 1, 0x10de, 0x2db8, 1, "ignored" };
-	GpuSelection missingInstance = { 1, 0x10de, 0x2db8, 2, NULL };
-	GpuSelection unknownId = { 1, 0x1234, 0xabcd, 0, "Intel" };
-	GpuSelection byName = { 0, 0, 0, 0, "NVIDIA" };
-	GpuSelection unknownName = { 0, 0, 0, 0, "AMD" };
-	assert(!gpuSelectionIsRequested(&none) && -1 == gpuSelectionFind(devices, 3, &none));
-	assert(!gpuSelectionIsRequested(&emptyName) && -1 == gpuSelectionFind(devices, 3, &emptyName));
-	assert(2 == gpuSelectionFind(devices, 3, &second));
-	assert(-1 == gpuSelectionFind(devices, 3, &missingInstance));
-	assert(-1 == gpuSelectionFind(devices, 3, &unknownId));  /* id given: the name is not a fallback */
-	assert(1 == gpuSelectionFind(devices, 3, &byName));
-	assert(-1 == gpuSelectionFind(devices, 3, &unknownName));
-	printf("  ok GPU id parsing, instance rank, requested device lookup\n");
-}
-
-/**
  * @brief   Run every test (abort on the first failing assert).
  *
  * @par Français
@@ -272,13 +228,12 @@ static void test_gpu_selection(void)
 int main(void)
 {
 	MAKE_DIR(OUT_DIR);
-	printf("Abyssal Engine unit tests (config / cli / gpu selection)\n");
+	printf("Abyssal Engine unit tests (config / cli)\n");
 	test_defaults_when_file_missing();
 	test_file_over_defaults();
 	test_invalid_values_tolerated();
 	test_cli_over_file();
 	test_cli_parse();
-	test_gpu_selection();
 	printf("All tests passed\n");
 	return EXIT_SUCCESS;
 }

@@ -1,72 +1,350 @@
 /**
  * @file    011_test_api.c
- * @brief   Unit tests of the public library API (no window, no GPU needed).
+ * @brief   Headless unit tests of the public engine API (api/engine.h).
  *
- * @details Covers options_init, version, list_gpus argument checks and the
- *          option errors of abyssal_engine_create that must be reported
- *          before any subsystem is initialised.
+ * @details Links only libabyssal_engine.a and its dependencies: no GLFW, no
+ *          window, no GPU. Covers config_init, query_memory, the argument
+ *          and memory-block errors of abyssal_engine_create, a headless
+ *          frame lifecycle (frame index, quit, surface events without a
+ *          surface, input events, render no-op, present never called),
+ *          destroy semantics, status strings and the argument checks of
+ *          abyssal_engine_list_gpus (its success path needs Vulkan and is
+ *          not called here).
  *
  * @par Français
- *          Tests unitaires de l'API publique (sans fenêtre ni GPU).
+ *          Tests unitaires headless de l'API publique (api/engine.h) : seulement
+ *          libabyssal_engine.a et ses dépendances, sans GLFW, sans fenêtre ni GPU.
+ *          Couvre config_init, query_memory, les erreurs d'arguments et de bloc
+ *          mémoire de abyssal_engine_create, le cycle de frame headless, la fin
+ *          de vie (destroy) et les chaînes de statut.
  *
  * @note    Abyssal Engine
  */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "api/engine_api.h"
+#include "api/engine.h"
 
 static int failures = 0;
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
 
-static void test_options_and_version(void)
+/**
+ * @brief   Create a headless engine with a malloc'd memory block.
+ *
+ * @par Français
+ *          Crée un moteur headless avec un bloc mémoire malloc.
+ *
+ * @param[in]  host       Host services (no surface bridge).
+ * @param[out] block_out  Memory block to free after destroy.
+ * @return  The engine, or NULL on failure (reported by CHECK).
+ */
+static abyssal_engine* create_headless(const abyssal_engine_host* host, void** block_out)
 {
-	AbyssalEngineOptions options;
-	memset(&options, 0xAB, sizeof(options));
-	abyssal_engine_options_init(&options);
-	CHECK(NULL == options.base_dir && NULL == options.config_path && NULL == options.resources_dir, "options pointers zeroed");
-	CHECK(0 == options.argc && NULL == options.argv && 0 == options.max_frames, "options scalars zeroed");
-	CHECK(NULL != abyssal_engine_version() && '\0' != abyssal_engine_version()[0], "version string");
-	printf("  ok options_init and version (%s)\n", abyssal_engine_version());
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc memory block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = NULL;
+	abyssal_engine_status status = abyssal_engine_create(host, &config, &memory, &engine);
+	CHECK(RETURN_SUCCESS == status && NULL != engine, "create headless engine");
+	*block_out = block;
+	return engine;
 }
 
-static void test_invalid_arguments(void)
+/** Destroy the engine then release its block (both safe with NULL). */
+static void destroy_headless(abyssal_engine* engine, void* block)
 {
-	AbyssalEngineHandle* engine = (AbyssalEngineHandle*)1;
-	AbyssalEngineOptions options;
-	char* bad[] = { "app", "--no-such-option", NULL };
-	char* help[] = { "app", "--help", NULL };
-	char* list[] = { "app", "--list-gpus", NULL };
-	char* badValue[] = { "app", "--gpu-id=zz", NULL };
+	abyssal_engine_destroy(engine);
+	free(block);
+}
 
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_create(NULL, NULL), "create with NULL out");
+static void test_config_init(void)
+{
+	abyssal_engine_config config;
+	memset(&config, 0xAB, sizeof(config));
+	abyssal_engine_config_init(&config);
+	CHECK(ABYSSAL_ENGINE_API_VERSION == config.api_version, "config_init api_version");
+	CHECK(NULL == config.settings.version && NULL == config.settings.gpu, "config_init strings NULL");
+	CHECK(NULL == config.resources_dir, "config_init resources_dir NULL");
+	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
+	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
+	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
+	CHECK(0 == config.settings.available_gpu_calculation, "config_init available_gpu_calculation zero");
+	CHECK(0 == config.sim_step_ns && 0 == config.max_steps_per_frame && 0 == config.max_pending_events, "config_init tunables zero (engine picks defaults)");
+	abyssal_engine_config_init(NULL); /* must not crash */
+	printf("  ok config_init\n");
+}
 
-	abyssal_engine_options_init(&options);
-	options.argc = 2; options.argv = bad;
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_create(&options, &engine), "unknown option refused");
-	CHECK(NULL == engine, "out cleared on failure");
+static void test_query_memory(void)
+{
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	CHECK(req.size > 0, "query_memory size > 0");
+	CHECK(req.alignment > 0 && req.alignment <= _Alignof(max_align_t), "query_memory alignment in (0, alignof(max_align_t)]");
 
-	options.argv = help;
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_create(&options, &engine), "--help refused");
-	options.argv = list;
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_create(&options, &engine), "--list-gpus refused");
-	options.argv = badValue;
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_create(&options, &engine), "invalid value refused");
+	config.api_version = 0;
+	CHECK(0 == abyssal_engine_query_memory(&config).size, "query_memory bad api_version -> size 0");
+	CHECK(0 == abyssal_engine_query_memory(NULL).size, "query_memory NULL -> size 0");
 
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_list_gpus(NULL, 0, NULL), "list_gpus NULL count");
+	abyssal_engine_config_init(&config);
+	config.settings.version = "1";
+	size_t small = abyssal_engine_query_memory(&config).size;
+	config.settings.version = "a much longer version string, copied into the memory block";
+	size_t large = abyssal_engine_query_memory(&config).size;
+	CHECK(large > small, "query_memory grows with settings strings");
+	printf("  ok query_memory (size %zu, alignment %zu)\n", req.size, req.alignment);
+}
+
+static void test_create_errors(void)
+{
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size + 2 * req.alignment);
+	CHECK(NULL != block, "malloc error-test block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = (abyssal_engine*)1;
+
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(NULL, &config, &memory, &engine), "create NULL host");
+	CHECK(NULL == engine, "out NULL after NULL host");
+	engine = (abyssal_engine*)1;
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, NULL, &memory, &engine), "create NULL config");
+	CHECK(NULL == engine, "out NULL after NULL config");
+	engine = (abyssal_engine*)1;
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, &config, NULL, &engine), "create NULL memory");
+	CHECK(NULL == engine, "out NULL after NULL memory");
+	engine = (abyssal_engine*)1;
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, NULL), "create NULL out");
+
+	config.api_version = 1;
+	engine = (abyssal_engine*)1;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, &engine), "create bad api_version");
+	CHECK(NULL == engine, "out NULL after bad api_version");
+	abyssal_engine_config_init(&config);
+
+	abyssal_engine_memory small = { block, req.size - 1 };
+	engine = (abyssal_engine*)1;
+	CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &small, &engine), "create block size-1");
+	CHECK(NULL == engine, "out NULL after small block");
+
+	abyssal_engine_memory misaligned = { (char*)block + 1, req.size };
+	engine = (abyssal_engine*)1;
+	if(req.alignment > 1)
+	{
+		CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &misaligned, &engine), "create misaligned base");
+		CHECK(NULL == engine, "out NULL after misaligned base");
+	}
+
+	abyssal_engine_memory nullBase = { NULL, req.size };
+	engine = (abyssal_engine*)1;
+	CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &nullBase, &engine), "create NULL base");
+	CHECK(NULL == engine, "out NULL after NULL base");
+
+	abyssal_engine_host withExtensions = host;
+	withExtensions.vk_instance_extension_count = 2;
+	withExtensions.vk_instance_extensions = NULL;
+	engine = (abyssal_engine*)1;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&withExtensions, &config, &memory, &engine), "create extension count without list");
+	CHECK(NULL == engine, "out NULL after extension error");
+
+	free(block);
+	printf("  ok create argument and memory-block errors\n");
+}
+
+static void test_headless_success(void)
+{
+	char version[16] = "1.0.0";
+	char gpu[16] = "Intel";
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	config.settings.version = version;
+	config.settings.gpu = gpu;
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc success block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine), "create with settings strings");
+	CHECK(NULL != engine, "engine pointer set");
+	CHECK((char*)engine >= (char*)block && (char*)engine < (char*)block + req.size, "engine lives inside the host block");
+
+	/* The engine must copy the strings: overwrite the host buffers. */
+	strcpy(version, "XXXXX");
+	strcpy(gpu, "YYYYY");
+
+	abyssal_engine_frame_stats stats;
+	memset(&stats, 0xFF, sizeof(stats));
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame 0 success");
+	CHECK(0 == stats.frame_index, "frame 0 index");
+	CHECK(0 == stats.rendered && 0 == stats.has_surface && 0 == stats.quit_requested, "frame 0 headless flags");
+	CHECK(RETURN_SUCCESS == abyssal_engine_last_error(engine).code, "no error after frame 0");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame 1 success");
+	CHECK(1 == stats.frame_index, "frame 1 index");
+	CHECK(0 == stats.rendered && 0 == stats.has_surface, "frame 1 headless flags");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, NULL, 0, NULL), "frame with NULL stats");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(engine, 4000, NULL, 1, &stats), "event_count 1 with NULL events");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_render(engine, NULL, NULL, 0.5f), "render headless no-op");
+
+	destroy_headless(engine, block);
+	printf("  ok headless frame lifecycle and settings copy\n");
+}
+
+static void test_quit_event(void)
+{
+	void* block = NULL;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine* engine = create_headless(&host, &block);
+	CHECK(NULL != engine, "engine for quit test");
+
+	abyssal_engine_event quit;
+	memset(&quit, 0, sizeof(quit));
+	quit.type = ABYSSAL_EV_QUIT;
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, &quit, 1, &stats), "frame with QUIT");
+	CHECK(1 == stats.quit_requested, "QUIT sets quit_requested");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame after QUIT");
+	CHECK(1 == stats.quit_requested, "quit_requested stays 1");
+
+	destroy_headless(engine, block);
+	printf("  ok QUIT event is latched\n");
+}
+
+static void test_surface_and_input_events(void)
+{
+	void* block = NULL;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine* engine = create_headless(&host, &block);
+	CHECK(NULL != engine, "engine for surface test");
+
+	abyssal_engine_event ev;
+	abyssal_engine_frame_stats stats;
+
+	/* SURFACE_CREATED without vk_create_surface: refused, engine still usable. */
+	memset(&ev, 0, sizeof(ev));
+	ev.type = ABYSSAL_EV_SURFACE_CREATED;
+	ev.data.surface.width_px = 1280;
+	ev.data.surface.height_px = 720;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_frame(engine, 1000, &ev, 1, &stats), "SURFACE_CREATED headless refused");
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_last_error(engine).code, "last_error after refused surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame after refused surface");
+	CHECK(0 == stats.has_surface && 0 == stats.rendered, "no surface after refused SURFACE_CREATED");
+
+	/* RESIZED / DESTROYED without a surface: nothing to do. */
+	memset(&ev, 0, sizeof(ev));
+	ev.type = ABYSSAL_EV_SURFACE_RESIZED;
+	ev.data.surface.width_px = 800;
+	ev.data.surface.height_px = 600;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, &ev, 1, &stats), "SURFACE_RESIZED without surface");
+	memset(&ev, 0, sizeof(ev));
+	ev.type = ABYSSAL_EV_SURFACE_DESTROYED;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, &ev, 1, &stats), "SURFACE_DESTROYED without surface");
+
+	/* Input event: queued, success. */
+	memset(&ev, 0, sizeof(ev));
+	ev.type = ABYSSAL_EV_KEY_DOWN;
+	ev.data.key.key = ABYSSAL_KEY_A;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 5000, &ev, 1, &stats), "KEY_DOWN accepted");
+	CHECK(1 == stats.events_received, "events_received counts the batch");
+
+	destroy_headless(engine, block);
+	printf("  ok surface events without surface, input events\n");
+}
+
+static int present_calls = 0;
+
+static void count_present(void* user)
+{
+	(void)user;
+	present_calls++;
+}
+
+static void test_present_never_called_headless(void)
+{
+	void* block = NULL;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	host.present = count_present;
+	present_calls = 0;
+	abyssal_engine* engine = create_headless(&host, &block);
+	CHECK(NULL != engine, "engine for present test");
+
+	abyssal_engine_frame_stats stats;
+	for(int i = 0; i < 3; i++)
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000 + (uint64_t)i * 1000, NULL, 0, &stats), "frame with present callback");
+	CHECK(RETURN_SUCCESS == abyssal_engine_render(engine, NULL, NULL, 0.5f), "render with present callback");
+	CHECK(0 == present_calls, "present not called without surface");
+
+	destroy_headless(engine, block);
+	printf("  ok present callback never called headless\n");
+}
+
+static void test_destroy(void)
+{
+	void* block = NULL;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine* engine = create_headless(&host, &block);
+	CHECK(NULL != engine, "engine for destroy test");
+
+	abyssal_engine_destroy(engine);
+	abyssal_engine_frame_stats stats;
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after destroy");
+	abyssal_engine_destroy(engine); /* twice: harmless */
+	abyssal_engine_destroy(NULL);   /* NULL: harmless */
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(NULL, 1000, NULL, 0, &stats), "frame NULL engine");
+	free(block);
+	printf("  ok destroy semantics\n");
+}
+
+static void test_status_strings(void)
+{
+	CHECK(0 == strcmp(abyssal_engine_status_string(RETURN_SUCCESS), "Success"), "status string success");
+	CHECK(0 == strcmp(abyssal_engine_status_string(ENGINE_MEMORY_EXCEPTION), "Engine memory block missing, too small or misaligned"), "status string engine memory");
+	CHECK(0 == strcmp(abyssal_engine_status_string((abyssal_engine_status)9999), "Unknown error code"), "status string unknown");
+	CHECK(0 == strcmp(abyssalReturnCodeToString(RETURN_SUCCESS), "Success"), "abyssalReturnCodeToString direct");
+	CHECK(NULL != abyssal_engine_version() && '\0' != abyssal_engine_version()[0], "version non-empty");
+	CHECK(sizeof(abyssal_engine_event) == 32, "event is 32 bytes");
+	printf("  ok status strings, version, event size (version %s)\n", abyssal_engine_version());
+}
+
+static void test_list_gpus_arguments(void)
+{
 	size_t count = 0;
-	CHECK(ABYSSAL_ENGINE_USAGE == abyssal_engine_list_gpus(NULL, 3, &count), "list_gpus NULL array with capacity");
-	CHECK(ABYSSAL_ENGINE_FAILURE == abyssal_engine_run(NULL), "run NULL");
-	abyssal_engine_destroy(NULL);
-	printf("  ok invalid arguments rejected before any initialisation\n");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 0, NULL), "list_gpus NULL count");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 3, &count), "list_gpus NULL array with capacity");
+	printf("  ok list_gpus argument checks\n");
 }
 
 int main(void)
 {
-	test_options_and_version();
-	test_invalid_arguments();
+	printf("Abyssal Engine API tests (headless)\n");
+	test_config_init();
+	test_query_memory();
+	test_create_errors();
+	test_headless_success();
+	test_quit_event();
+	test_surface_and_input_events();
+	test_present_never_called_headless();
+	test_destroy();
+	test_status_strings();
+	test_list_gpus_arguments();
 	if(0 != failures)
 	{
 		printf("%d failure(s)\n", failures);
