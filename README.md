@@ -25,7 +25,6 @@ platform/glfw/     PC runtime: demo entry point src/main.c, GLFW window layer (s
 platform/android/  Android runtime (nested git repository, Gradle + NDK)
 launcher/          GTK4 launcher (nested git repository)
 docs/              engine-contract.md, CONVENTIONS.md
-enc/, src/e_libs/  vendored third-party code (unchanged)
 Makefile, CMakeLists.txt  top-level dispatchers
 ```
 
@@ -159,6 +158,10 @@ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucr
   mingw-w64-ucrt-x86_64-freetype \
   mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-vulkan-validation-layers
+
+The workspace `third_party/` libraries (inih, sqlite, catch2 for `./build_win.sh test`)
+must be installed in `C:/msys64/usr/local`: `make third-party` from the workspace root
+(or `make install` in each `third_party/<lib>`). No dependency is vendored in this repository.
 
 ## Build and test
 

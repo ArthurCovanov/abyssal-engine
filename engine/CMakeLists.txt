@@ -137,7 +137,7 @@ endif()
 
 # ---------------------------------------------------------------------------
 # Tests (bld/Makefile_tests: unit_tests). The Catch2 'test' target is not
-# ported: it needs a catch2 install that is not available.
+# ported (Makefile only; needs third_party/catch2 installed).
 # ---------------------------------------------------------------------------
 if(ABYSSAL_ENGINE_BUILD_TESTS)
 	enable_testing()

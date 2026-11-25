@@ -20,13 +20,19 @@ AbyssalEngine/                    workspace root (NOT a git repo)
 │   │   └── android/              Android runtime: src/ (C/C++), java/ (Kotlin glue), CMakeLists.txt + Gradle project
 │   ├── launcher/                 GTK4 launcher, independent of the engine
 │   ├── docs/                     contract between modules (engine-contract.md), this file
-│   ├── enc/  src/e_libs/         vendored third-party code, left untouched for now
 │   ├── Makefile  CMakeLists.txt  top-level dispatchers
 ├── libs/<name>/                  reusable internal C libraries (c_utils, vulkan_utils)
-├── third_party/                  external code that we build/install
+├── third_party/                  external code that we build/install (catch2, inih-r61, sqlite)
 ├── tools/                        game creation tools; tools/archive/ = obsolete files kept for reference
 ├── Makefile  CMakeLists.txt      workspace-level entry points
 ```
+
+External dependencies: system libraries (GLFW, Vulkan, OpenAL, cairo...) come
+from MSYS2 through pkg-config; catch2, inih and sqlite live in the workspace
+`third_party/` and are consumed **installed** (`make install` in each
+third_party directory, prefix `C:/msys64/usr/local`, or `make third-party` at the
+workspace root). No repository vendors a copy of them (no `enc/`, `e_libs/`).
+Android uses the NDK headers (Vulkan) and Gradle prefab packages.
 
 Dependency rules: `engine` depends on no platform; `platform/*` depend on
 `engine`; `launcher` depends on neither and talks to the engine only through
@@ -53,7 +59,6 @@ Every C module uses the same short names:
 | `bld/`     | Makefile fragments `Makefile_<section>` |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`) |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
-| `enc/`     | vendored headers |
 | `docs/`    | documentation |
 
 Exception: `libs/c_utils` and `libs/vulkan_utils` still use `inc/` (frozen in
