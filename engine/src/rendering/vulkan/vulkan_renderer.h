@@ -115,7 +115,7 @@ typedef struct
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
-	const char* shadersDir; /**< Directory of the .spv shaders (NULL = "res/shaders"), not owned / Répertoire des shaders .spv (NULL = "res/shaders"), non détenu. */
+	const abyssal_engine_shaders* shaders; /**< App SPIR-V in the engine block, not owned / SPIR-V de l'application dans le bloc moteur, non détenu. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */

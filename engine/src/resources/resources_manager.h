@@ -60,7 +60,6 @@ typedef enum {
 	RESOURCE_TEXTURE,  /**< Texture image. / Image texture. */
 	RESOURCE_MODEL,    /**< 3D model. / Modèle 3D. */
 	RESOURCE_SOUND,    /**< Audio clip. / Clip audio. */
-	RESOURCE_SHADER,   /**< Shader program source/binary. / Shader. */
 	RESOURCE_UNKNOWN   /**< Unclassified. / Non classé. */
 } ResourceType;
 

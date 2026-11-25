@@ -1532,44 +1532,8 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 /* Graphics pipeline & shaders (EN / FR)                              */
 /* ------------------------------------------------------------------ */
 
-/**
- * @brief	Load a binary SPIR-V file into a malloc'd buffer.
- *
- * @par Français
- *		Charge un fichier SPIR-V binaire dans un tampon malloc.
- *
- * @param[in]	filename	Path to .spv file.
- * @param[out]	fileSize	Receives byte size.
- *
- * @return	Owned uint32_t* buffer, or NULL on failure.
- */
-static uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
-{
-	FILE* file = fopen(filename, "rb");
-	if (!file)
-	{
-		fprintf(stderr, "Failed to open file: %s\n", filename);
-		return NULL;
-	}
-
-	// Obtenir la taille du fichier
-	fseek(file, 0, SEEK_END);
-	*fileSize = ftell(file);
-	rewind(file);
-
-	// Lire le contenu du fichier
-	uint32_t* buffer = (uint32_t*)malloc(*fileSize);
-	if (!buffer)
-	{
-		fprintf(stderr, "Failed to allocate memory for SPIR-V file.\n");
-		fclose(file);
-		return NULL;
-	}
-	fread(buffer, 1, *fileSize, file);
-	fclose(file);
-
-	return buffer;
-}
+/** createGraphicsPipeline step code: shader code missing or rejected by the driver. */
+#define PIPELINE_SHADER_FAILURE 16
 
 /**
  * @brief	Create a VkShaderModule from SPIR-V bytes.
@@ -1581,7 +1545,7 @@ static uint32_t* readSPIRVFile(const char* filename, size_t* fileSize)
  * @param[in]	code	SPIR-V words.
  * @param[in]	fileSize	Byte size of code.
  *
- * @return	Shader module handle (may be undefined on failure; //TOCHANGE).
+ * @return	Shader module handle, VK_NULL_HANDLE on failure.
  */
 static VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
 {
@@ -1590,52 +1554,54 @@ static VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, 
 	createInfo.codeSize = fileSize;
 	createInfo.pCode = code;
 
-	VkShaderModule shaderModule;
+	VkShaderModule shaderModule = VK_NULL_HANDLE;
 	if(vkCreateShaderModule(device, &createInfo, NULL, &shaderModule) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create shader module!\n");
-		return shaderModule; //TOCHANGE
+		return VK_NULL_HANDLE;
 	}
 
 	return shaderModule;
 }
 
 /**
- * @brief	Load triangle shaders and create layout plus graphics pipeline.
+ * @brief	Build the graphics pipeline from the application SPIR-V.
+ *
+ * @details	The engine owns the pipeline (modules, fixed-function state,
+ *		layout from createPipelineLayout, render pass); the application
+ *		owns the shader code, validated and copied into the engine block at
+ *		abyssal_engine_create. Fixed state = v0 shader contract of engine.h.
+ *		No file IO, no allocation by the engine (driver objects only).
  *
  * @par Français
- *		Charge les shaders triangle et crée layout plus pipeline graphique.
+ *		Construit le pipeline graphique à partir du SPIR-V de l'application
+ *		(copié dans le bloc moteur à la création) ; le moteur possède le
+ *		pipeline, l'application le code des shaders.
  *
- * @warning Shader modules/code not checked for NULL before use.
- * @warning Missing return code 16 in the error sequence.
+ * @param[in,out]	vulkanDatas	Receives graphicsPipeline.
  *
- * @param[in,out]	vulkanDatas	Receives pipelineLayout and graphicsPipeline.
- *
- * @return	0 on success; 17 layout failure; 18 pipeline failure.
+ * @return	0 on success; PIPELINE_SHADER_FAILURE (16) shader code missing or
+ *		rejected by the driver; 18 pipeline failure.
  */
 static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
-	size_t vertShaderFileSize = 0;
-	size_t fragShaderFileSize = 0;
-	const char* shadersDir = (NULL != vulkanDatas->shadersDir && '\0' != vulkanDatas->shadersDir[0]) ? vulkanDatas->shadersDir : "res/shaders";
-	char vertShaderPath[1024];
-	char fragShaderPath[1024];
-	snprintf(vertShaderPath, sizeof(vertShaderPath), "%s/triangle.vert.spv", shadersDir);
-	snprintf(fragShaderPath, sizeof(fragShaderPath), "%s/base.frag.spv", shadersDir);
-	uint32_t* vertShaderCode = readSPIRVFile(vertShaderPath, &vertShaderFileSize);
-	uint32_t* fragShaderCode = readSPIRVFile(fragShaderPath, &fragShaderFileSize);
-	if(NULL == vertShaderCode || NULL == fragShaderCode)
+	const abyssal_engine_shaders* shaders = vulkanDatas->shaders;
+	if(NULL == shaders || NULL == shaders->vertex.code || NULL == shaders->fragment.code)
 	{
-		free(vertShaderCode);
-		free(fragShaderCode);
-		return 16;
+		fprintf(stderr, "no shader code for the graphics pipeline!\n");
+		return PIPELINE_SHADER_FAILURE;
 	}
 
-	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, vertShaderCode, vertShaderFileSize);
-	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, fragShaderCode, fragShaderFileSize);
-
-	free(vertShaderCode);
-	free(fragShaderCode);
+	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, shaders->vertex.code, shaders->vertex.size_bytes);
+	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, shaders->fragment.code, shaders->fragment.size_bytes);
+	if(VK_NULL_HANDLE == vertShaderModule || VK_NULL_HANDLE == fragShaderModule)
+	{
+		if(VK_NULL_HANDLE != vertShaderModule)
+			vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
+		if(VK_NULL_HANDLE != fragShaderModule)
+			vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
+		return PIPELINE_SHADER_FAILURE;
+	}
 
 	VkPipelineShaderStageCreateInfo vertShaderStageInfo = { };
 	vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -2282,7 +2248,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.graphicsFamily = (uint32_t)-1;
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
-	r->vk.shadersDir = desc->shaders_dir;
+	r->vk.shaders = desc->shaders;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 
@@ -2374,6 +2340,7 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 
 failure:
 	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
+	AbyssalReturnCode failure_code = (PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION;
 	if(r->deviceReady)
 	{
 		/* Keep the device; drop only surface/swapchain leftovers. */
@@ -2390,7 +2357,7 @@ failure:
 		r->deviceReady = 0;
 		r->swapchainReady = 0;
 	}
-	return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	return CREATE_RETURN_INFO(failure_code);
 }
 
 AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px)
@@ -2418,7 +2385,7 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	{
 		destroySwapchainLevelObjects(&(r->vk), 1);
 		r->swapchainReady = 0;
-		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+		return CREATE_RETURN_INFO((PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION);
 	}
 	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

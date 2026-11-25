@@ -53,7 +53,6 @@ TDIR	= bin
 all:       build
 
 
-include bld/Makefile_shaders
 include bld/Makefile_engine
 include bld/Makefile_tests
 
@@ -107,7 +106,6 @@ $(PC_FOLD)/$(PC_FILE): Makefile
 exec_prefix=\$${prefix}\n\
 libdir=\$${prefix}/$(LIBDIR)\n\
 includedir=\$${prefix}/$(INCDIR)/$(LIB_TARGET)\n\
-datadir=\$${prefix}/$(SHAREDIR)/$(LIB_TARGET)\n\
 \n\
 Name: $(LIB_TARGET)\n\
 Description: Abyssal Engine library (platform-independent frame API + Vulkan renderer)\n\
@@ -117,9 +115,9 @@ Cflags: -I\$${prefix}/include -I\$${prefix}/include/$(LIB_TARGET)\n\
 Libs: -L\$${libdir} -l$(LIB_TARGET)\n\
 Libs.private: -lvulkan_utils -lc_utils -linih -lsqlite -lstdc++\n" > $@
 
-lib: shaders $(LIB_STATIC) $(LIB_DYNAMIC) $(PC_FOLD)/$(PC_FILE)
+lib: $(LIB_STATIC) $(LIB_DYNAMIC) $(PC_FOLD)/$(PC_FILE)
 
-clean: clean_tests clean_engine clean_shaders
+clean: clean_tests clean_engine
 	rm -f $(ODIR)/*.o
 	rm -f $(LIB_STATIC) $(LIB_DYNAMIC) $(LIB_IMPLIB) $(PC_FOLD)/$(PC_FILE)
 
@@ -132,7 +130,6 @@ install:   lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core
 	mkdir -p $(DESTDIR)$(PREFIX)/$(PKGDIR)
-	mkdir -p $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
 	cp $(LIB_STATIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	cp $(LIB_DYNAMIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 ifneq ($(UNAME_S), Linux)
@@ -142,7 +139,9 @@ endif
 	cp $(CORE_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/
 	rm -f $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/abyssal_engine_api.h
 	cp $(PC_FOLD)/$(PC_FILE) $(DESTDIR)$(PREFIX)/$(PKGDIR)
-	cp $(SHADERS_DIR)/*.spv $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)/res/shaders
+	# No runtime data: shaders belong to the applications (engine.h v0 shader contract).
+	# Drop the share/ tree an older install left behind.
+	rm -rf $(DESTDIR)$(PREFIX)/$(SHAREDIR)/$(LIB_TARGET)
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).a
 	rm -f $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).dll $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).dll.a $(DESTDIR)$(PREFIX)/$(LIBDIR)/$(LIBNAME).so

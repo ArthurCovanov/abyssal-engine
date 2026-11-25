@@ -70,8 +70,14 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	size_t required = 0;
 	if(NULL != out)
 		*out = NULL;
+	int shaders_present = 0;
 	if(NULL == host || NULL == config || NULL == memory || NULL == out)
 		return NULL_POINTER_EXCEPTION;
+	// Shader set: both stages valid SPIR-V, or none at all for a headless host
+	// Jeu de shaders : deux étages SPIR-V valides, ou aucun pour un hôte headless
+	if(!engine_shaders_valid(&(config->shaders), &shaders_present)
+		|| (!shaders_present && NULL != host->vk_create_surface))
+		return GRAPHICS_SHADER_EXCEPTION;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;

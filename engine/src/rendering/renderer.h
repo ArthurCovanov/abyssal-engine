@@ -55,7 +55,7 @@ typedef struct renderer_desc
 	const abyssal_engine_host* host;  /**< vk_instance_extensions, vk_create_surface, user (copy owned by the engine). */
 	GpuSelection gpu_selection;       /**< From settings (gpu_id / gpu_instance / gpu); name points into the engine block. */
 	int debug;                        /**< settings.debug: validation layers + debug report. */
-	const char* shaders_dir;          /**< "<resources_dir>/shaders", in the engine block. */
+	const abyssal_engine_shaders* shaders; /**< Validated SPIR-V copied in the engine block (app-supplied; see engine.h v0 shader contract). */
 } renderer_desc;
 
 typedef struct renderer_frame_result

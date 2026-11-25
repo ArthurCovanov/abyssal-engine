@@ -44,8 +44,9 @@ extern "C"
 {
 #endif
 
-/** Bumped on every incompatible change of this header (1 = old create/run API). */
-#define ABYSSAL_ENGINE_API_VERSION 2
+/** Bumped on every incompatible change of this header (1 = old create/run API,
+ *  2 = frame API with resources_dir/read_file, 3 = shaders supplied by the app). */
+#define ABYSSAL_ENGINE_API_VERSION 3
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -93,17 +94,74 @@ typedef struct abyssal_engine_settings
 	int available_gpu_calculation; /**< Kept from config_t (not computed yet). */
 } abyssal_engine_settings;
 
+/* ------------------------------------------------------------------ */
+/* Shaders (supplied by the application)                               */
+/* ------------------------------------------------------------------ */
+
+/** First word of every SPIR-V module. */
+#define ABYSSAL_SPIRV_MAGIC 0x07230203u
+
+/** Smallest valid SPIR-V module: the 5-word header. */
+#define ABYSSAL_SPIRV_MIN_SIZE 20u
+
+/**
+ * One SPIR-V module in memory (already compiled: the engine has no GLSL
+ * compiler and does no file IO). The host loads the bytes (PC: file read by
+ * the PC platform helper; Android: AAssetManager) and passes them in
+ * abyssal_engine_config. abyssal_engine_create COPIES the words into the engine
+ * memory block, so the host may free its buffer as soon as create returns.
+ *
+ * Valid blob: code != NULL, size_bytes >= ABYSSAL_SPIRV_MIN_SIZE,
+ * size_bytes % 4 == 0, code[0] == ABYSSAL_SPIRV_MAGIC (host byte order).
+ */
+typedef struct abyssal_engine_shader_blob
+{
+	const uint32_t* code;  /**< SPIR-V words (4-byte aligned). */
+	size_t size_bytes;     /**< Size in bytes. */
+} abyssal_engine_shader_blob;
+
+/**
+ * Shader code of the engine graphics pipeline. The application owns the
+ * shader CODE; the engine owns the PIPELINE (VkShaderModule, layout, render
+ * pass, pipeline object, rebuilt on surface/swapchain recreation).
+ *
+ * Both blobs zero (code NULL, size 0) = no shaders: allowed only for a
+ * headless host (host.vk_create_surface == NULL). Otherwise both must be valid.
+ *
+ * v0 SHADER INTERFACE CONTRACT (the only pipeline the engine builds today; a
+ * material system will replace it, it is not generic on purpose):
+ *   - entry point "main" in both stages;
+ *   - no vertex buffer, no vertex attribute: the vertex shader produces the
+ *     positions from gl_VertexIndex; the engine draws 3 vertices, 1 instance,
+ *     topology TRIANGLE_LIST, once per rendered frame (one triangle);
+ *   - push constants, stage VERTEX only, offset 0, 8 bytes:
+ *       layout(push_constant) uniform Push { float angle; float aspect; };
+ *     angle = interpolated simulation angle in radians, aspect = swapchain
+ *     width / height (1 when the height is 0);
+ *   - no descriptor set, no texture, no uniform buffer;
+ *   - one colour attachment (location 0) in the swapchain format, cleared to
+ *     black, no depth/stencil, no blending, 1 sample;
+ *   - rasterizer: fill, back-face culling, front face CLOCKWISE (Vulkan
+ *     framebuffer space, Y down);
+ *   - dynamic viewport and scissor = whole swapchain extent.
+ */
+typedef struct abyssal_engine_shaders
+{
+	abyssal_engine_shader_blob vertex;    /**< Vertex stage (gl_VertexIndex + push constants). */
+	abyssal_engine_shader_blob fragment;  /**< Fragment stage (writes location 0). */
+} abyssal_engine_shaders;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
 	abyssal_engine_settings settings;  /**< Resolved settings. */
-	const char* resources_dir;         /**< Shaders read as <resources_dir>/shaders/<name>.spv; NULL = "res". */
+	abyssal_engine_shaders shaders;    /**< Pipeline shader code, copied at create (zero = headless only). */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
-/** Fill config with the defaults above (api_version set, strings NULL). */
+/** Fill config with the defaults above (api_version set, strings and shaders NULL). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -123,7 +181,9 @@ typedef struct abyssal_engine_memory
 	size_t size;       /**< >= abyssal_engine_memory_req.size. */
 } abyssal_engine_memory;
 
-/** Pure function: no allocation, no OS or Vulkan call. */
+/** Pure function: no allocation, no OS or Vulkan call. The size includes the
+ *  copies of the strings and of the shader blobs. size = 0 when config is
+ *  invalid (NULL, api_version, max_pending_events, invalid shader blob). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -253,11 +313,6 @@ typedef struct abyssal_engine_host
 	/** Diagnostics sink. NULL = stdout (INFO/DEBUG) / stderr (WARNING/ERROR). */
 	void (*log)(void* user, abyssal_engine_log_level level, const char* message);
 
-	/** Read a whole resource file. buffer == NULL: only *size is set.
-	 *  Called at surface creation only. NULL = stdio relative to the
-	 *  working directory. Needed by Android (APK assets via AAssetManager). */
-	abyssal_engine_status (*read_file)(void* user, const char* path, void* buffer, size_t capacity, size_t* size);
-
 	/* Vulkan surface bridge. All zero/NULL = headless (no Vulkan call at all). */
 	const char* const* vk_instance_extensions;  /**< WSI surface extensions required by the window system (e.g. VK_KHR_surface + VK_KHR_win32_surface / VK_KHR_android_surface). */
 	uint32_t vk_instance_extension_count;
@@ -296,12 +351,17 @@ typedef struct abyssal_engine_frame_stats
 /* ------------------------------------------------------------------ */
 
 /**
- * Prepare CPU state only: no Vulkan call, no file read (shaders are read at
- * the first ABYSSAL_EV_SURFACE_CREATED), no allocation. memory must satisfy
+ * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
+ * the settings strings and the shader blobs into memory, which must satisfy
  * abyssal_engine_query_memory(config). On success *out points inside memory->base.
- * Errors: NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION (api_version,
- * max_pending_events > 65536, extension count without names),
- * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
+ * The GPU pipeline is built from the copied shaders at the first
+ * ABYSSAL_EV_SURFACE_CREATED (a shader the driver rejects fails that frame
+ * with GRAPHICS_SHADER_EXCEPTION).
+ * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_EXCEPTION (invalid blob,
+ * only one stage given, or no shaders with host.vk_create_surface set),
+ * INVALID_PARAMETER_EXCEPTION (api_version, max_pending_events > 65536,
+ * extension count without names), ENGINE_MEMORY_EXCEPTION (block missing /
+ * too small / misaligned).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,

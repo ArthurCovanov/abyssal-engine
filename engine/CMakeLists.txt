@@ -2,7 +2,6 @@
 #
 # Targets:
 #   abyssal_engine        static library (same sources and per-file flags as bld/Makefile_engine)
-#   abyssal_engine_shaders  res/shaders/*.spv, generated in the build tree
 #   abyssal_engine_unit_tests, abyssal_engine_api_tests  (ctest)
 # The demo executable (bin/main) is defined by ../platform/glfw/CMakeLists.txt.
 #
@@ -102,25 +101,8 @@ target_link_libraries(abyssal_engine PUBLIC
 set_source_files_properties(src/api/engine.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
-# ---------------------------------------------------------------------------
-# Shaders (bld/Makefile_shaders), generated into <build>/engine/res/shaders
-# ---------------------------------------------------------------------------
-find_program(ABYSSAL_GLSLANG glslangValidator)
-if(ABYSSAL_GLSLANG)
-	set(_spv_outputs)
-	foreach(shader base.frag triangle.vert)
-		set(_spv "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/${shader}.spv")
-		add_custom_command(OUTPUT "${_spv}"
-			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/res/shaders"
-			COMMAND "${ABYSSAL_GLSLANG}" -V "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/shaders/${shader}" -o "${_spv}"
-			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/shaders/${shader}"
-			VERBATIM)
-		list(APPEND _spv_outputs "${_spv}")
-	endforeach()
-	add_custom_target(abyssal_engine_shaders ALL DEPENDS ${_spv_outputs})
-else()
-	message(STATUS "glslangValidator not found: abyssal_engine_shaders target disabled")
-endif()
+# No shaders here: the application supplies the SPIR-V through
+# abyssal_engine_config.shaders (engine.h v0 shader contract).
 
 # ---------------------------------------------------------------------------
 # Install (mirrors engine/Makefile install rules)
@@ -139,14 +121,10 @@ install(FILES
 	src/core/graphic_exceptions.h
 	src/core/engine_exceptions.h
 	DESTINATION include/abyssal_engine/core)
-# Drop the obsolete public header name if a previous install left it behind.
+# Drop the obsolete public header name and the old share/ shader tree if a
+# previous install left them behind.
 install(CODE "file(REMOVE \"\${CMAKE_INSTALL_PREFIX}/include/abyssal_engine/abyssal_engine_api.h\")")
-if(ABYSSAL_GLSLANG)
-	install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/"
-		DESTINATION share/abyssal_engine/res/shaders
-		OPTIONAL
-		FILES_MATCHING PATTERN "*.spv")
-endif()
+install(CODE "file(REMOVE_RECURSE \"\${CMAKE_INSTALL_PREFIX}/share/abyssal_engine\")")
 
 # ---------------------------------------------------------------------------
 # Tests (bld/Makefile_tests: unit_tests). The Catch2 'test' target is not

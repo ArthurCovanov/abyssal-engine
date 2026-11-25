@@ -1,13 +1,13 @@
 /**
  * @file    resources_loader.h
- * @brief   Type-dispatch helpers to load textures, shaders and related assets.
+ * @brief   Type-dispatch helpers to load textures and related assets.
  *
  * @details Declares per-format loaders and an inline load_resource_by_type
  *          switch over ResourceType. Implementations of the individual loaders
  *          are expected elsewhere (stub / not fully implemented yet).
  *
  * @par Français
- *          Aides de dispatch par type pour textures, shaders et assets liés.
+ *          Aides de dispatch par type pour textures et assets liés.
  *          Déclare les chargeurs et un switch inline load_resource_by_type.
  *          Les implémentations individuelles sont ailleurs (stub partiel).
  *
@@ -35,14 +35,6 @@ extern "C"
  *          Charge une texture depuis path (implémentation ailleurs).
  */
 void* load_texture(const char* path);
-
-/**
- * @brief   Load a shader asset from path (implementation elsewhere).
- *
- * @par Français
- *          Charge un shader depuis path (implémentation ailleurs).
- */
-void* load_shader(const char* path);
 
 /**
  * @brief   Load a text asset from path (implementation elsewhere).
@@ -73,7 +65,6 @@ void* load_image(const char* path);
 void* load_resource_by_type(ResourceType type, const char* path) {
 	switch (type) {
 		case RESOURCE_TEXTURE: return load_texture(path);
-		case RESOURCE_SHADER:  return load_shader(path);
 		//case RESOURCE_TEXT:    return load_text(path);
 		//case RESOURCE_IMAGE:   return load_image(path);
 		// ...

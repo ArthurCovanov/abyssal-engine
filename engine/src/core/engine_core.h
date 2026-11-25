@@ -65,7 +65,6 @@ struct abyssal_engine
 	/* Rendering */
 	renderer* renderer;                       /**< In the block; untouched until the first surface. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
-	char* shaders_dir;                        /**< "<resources_dir>/shaders" (block). */
 };
 
 /* ------------------------------------------------------------------ */
@@ -82,6 +81,14 @@ size_t engine_memory_alignment(void);
  *         not NULL and size is enough; NULL otherwise.
  */
 abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
+
+/**
+ * Check config->shaders: both blobs zero (no shaders) or both valid SPIR-V
+ * blobs (code != NULL, size >= ABYSSAL_SPIRV_MIN_SIZE, size % 4 == 0,
+ * code[0] == ABYSSAL_SPIRV_MAGIC).
+ * @return 1 when valid, 0 otherwise. *present = 1 when shaders are given.
+ */
+int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present);
 
 /** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan). */
 void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);

@@ -72,7 +72,8 @@ static void test_config_init(void)
 	abyssal_engine_config_init(&config);
 	CHECK(ABYSSAL_ENGINE_API_VERSION == config.api_version, "config_init api_version");
 	CHECK(NULL == config.settings.version && NULL == config.settings.gpu, "config_init strings NULL");
-	CHECK(NULL == config.resources_dir, "config_init resources_dir NULL");
+	CHECK(NULL == config.shaders.vertex.code && 0 == config.shaders.vertex.size_bytes
+	      && NULL == config.shaders.fragment.code && 0 == config.shaders.fragment.size_bytes, "config_init shaders empty");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");

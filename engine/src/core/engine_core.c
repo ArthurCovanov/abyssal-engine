@@ -29,9 +29,6 @@
 #include "core/engine_core.h"
 #include "memory/arena.h"
 
-/** Default resources directory. / Répertoire de ressources par défaut. */
-#define ENGINE_DEFAULT_RESOURCES_DIR "res"
-#define ENGINE_SHADERS_LEAF          "/shaders"
 /** Upper bound of config.max_pending_events (keeps the block size sane). */
 #define ENGINE_MAX_PENDING_EVENTS_LIMIT 65536u
 
@@ -39,9 +36,37 @@
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-static const char* resources_dir_of(const abyssal_engine_config* config)
+static int shader_blob_empty(const abyssal_engine_shader_blob* blob)
 {
-	return (NULL != config->resources_dir && '\0' != config->resources_dir[0]) ? config->resources_dir : ENGINE_DEFAULT_RESOURCES_DIR;
+	return NULL == blob->code && 0 == blob->size_bytes;
+}
+
+static int shader_blob_valid(const abyssal_engine_shader_blob* blob)
+{
+	return NULL != blob->code
+		&& ABYSSAL_SPIRV_MIN_SIZE <= blob->size_bytes
+		&& 0 == (blob->size_bytes % sizeof(uint32_t))
+		&& ABYSSAL_SPIRV_MAGIC == blob->code[0];
+}
+
+int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present)
+{
+	*present = 0;
+	if(shader_blob_empty(&(shaders->vertex)) && shader_blob_empty(&(shaders->fragment)))
+		return 1;
+	*present = 1;
+	return shader_blob_valid(&(shaders->vertex)) && shader_blob_valid(&(shaders->fragment));
+}
+
+/** Reserve blob->size_bytes (uint32_t aligned) and copy the words (when carving). Empty blob -> NULL. */
+static uint32_t* arena_shader(engine_arena* arena, const abyssal_engine_shader_blob* blob)
+{
+	if(NULL == blob->code || 0 == blob->size_bytes)
+		return NULL;
+	uint32_t* out = (uint32_t*)engine_arena_push(arena, blob->size_bytes, _Alignof(uint32_t));
+	if(NULL != out)
+		memcpy(out, blob->code, blob->size_bytes);
+	return out;
 }
 
 static uint32_t pending_capacity_of(const abyssal_engine_config* config)
@@ -98,9 +123,11 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 {
 	const size_t alignment = engine_memory_alignment();
 	engine_arena arena;
+	int shaders_present = 0;
 	*required = 0;
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
-		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT)
+		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
+		|| !engine_shaders_valid(&(config->shaders), &shaders_present))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
@@ -114,8 +141,10 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	abyssal_engine_event* pending = (abyssal_engine_event*)engine_arena_push(&arena, (size_t)pending_capacity_of(config) * sizeof(abyssal_engine_event), alignment);
 	char* version = arena_string(&arena, config->settings.version);
 	char* gpu = arena_string(&arena, config->settings.gpu);
-	char* resources_dir = arena_string(&arena, resources_dir_of(config));
-	char* shaders_dir = (char*)engine_arena_push(&arena, strlen(resources_dir_of(config)) + sizeof(ENGINE_SHADERS_LEAF), 1);
+	// Shader words copied once: the pipeline is rebuilt from them on every surface/swapchain recreation
+	// Mots SPIR-V copiés une fois : le pipeline est reconstruit à partir d'eux à chaque recréation
+	uint32_t* vertex_code = arena_shader(&arena, &(config->shaders.vertex));
+	uint32_t* fragment_code = arena_shader(&arena, &(config->shaders.fragment));
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -124,9 +153,8 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config = *config;
 	engine->config.settings.version = version;
 	engine->config.settings.gpu = gpu;
-	engine->config.resources_dir = resources_dir;
-	sprintf(shaders_dir, "%s%s", resources_dir, ENGINE_SHADERS_LEAF);
-	engine->shaders_dir = shaders_dir;
+	engine->config.shaders.vertex.code = vertex_code;
+	engine->config.shaders.fragment.code = fragment_code;
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -164,7 +192,7 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	memset(&desc, 0, sizeof(desc));
 	desc.host = &(engine->host);
 	desc.debug = engine->config.settings.debug;
-	desc.shaders_dir = engine->shaders_dir;
+	desc.shaders = &(engine->config.shaders);
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;
