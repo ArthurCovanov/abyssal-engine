@@ -31,14 +31,13 @@
 #define FA_STEP_NS 16666667ull
 #define FA_FRAMES  1000u
 
-static int failures = 0;
-
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /* ------------------------------------------------------------------ */
 /* Allocation interception (ld --wrap)                                 */
 /* ------------------------------------------------------------------ */
 
+/* Accepted exception X3 (docs/audit-globals-goto.md): ld --wrap interposers have the libc signature and no user pointer, so the counters must be file-scope. Test-only, never linked into the engine. */
 static volatile int g_counting = 0;
 static unsigned long g_malloc_calls = 0;
 static unsigned long g_calloc_calls = 0;
@@ -83,7 +82,7 @@ void __wrap_free(void* ptr)
 /* ------------------------------------------------------------------ */
 
 /** Sanity: an allocation made while counting must be counted. */
-static void test_counter_sanity(void)
+static void test_counter_sanity(int* failures)
 {
 	unsigned long before = g_malloc_calls;
 	void* p = NULL;
@@ -96,7 +95,7 @@ static void test_counter_sanity(void)
 }
 
 /** Headless engine: 1000 frames with input events in every frame => 0 allocations. */
-static void test_frame_path_no_allocation(void)
+static void test_frame_path_no_allocation(int* failures)
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
@@ -165,12 +164,15 @@ static void test_frame_path_no_allocation(void)
 
 int main(void)
 {
+	int failure_count = 0;
+	int* failures = &failure_count;
+
 	printf("Abyssal Engine frame allocation tests\n");
-	test_counter_sanity();
-	test_frame_path_no_allocation();
-	if(0 != failures)
+	test_counter_sanity(failures);
+	test_frame_path_no_allocation(failures);
+	if(0 != failure_count)
 	{
-		printf("%d failure(s)\n", failures);
+		printf("%d failure(s)\n", failure_count);
 		return 1;
 	}
 	printf("All frame allocation tests passed\n");

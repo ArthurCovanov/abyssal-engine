@@ -33,9 +33,7 @@
 #include "simulation/render_extract.h"
 #include "simulation/sim_state.h"
 
-static int failures = 0;
-
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 #define NEAR(a, b, eps) (((a) - (b)) < (eps) && ((b) - (a)) < (eps))
 
@@ -53,7 +51,7 @@ static engine_timing_result frame(engine_timing* timing, uint64_t now_ns)
 /* Timing (core/timing.c)                                              */
 /* ------------------------------------------------------------------ */
 
-static void test_timing_first_frame(void)
+static void test_timing_first_frame(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -64,7 +62,7 @@ static void test_timing_first_frame(void)
 	CHECK(0.0f == r.alpha, "timing first frame alpha is 0");
 }
 
-static void test_timing_one_step(void)
+static void test_timing_one_step(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -76,7 +74,7 @@ static void test_timing_one_step(void)
 	CHECK(0 == timing.accumulator_ns, "timing one step leaves no remainder");
 }
 
-static void test_timing_sub_step_accumulates(void)
+static void test_timing_sub_step_accumulates(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -91,7 +89,7 @@ static void test_timing_sub_step_accumulates(void)
 	CHECK(NEAR(r.alpha, 0.1f, 1e-6f), "timing alpha 0.1 after accumulation");
 }
 
-static void test_timing_n_steps_one_frame(void)
+static void test_timing_n_steps_one_frame(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -102,7 +100,7 @@ static void test_timing_n_steps_one_frame(void)
 	CHECK(NEAR(r.alpha, 0.5f, 1e-6f), "timing alpha 0.5 after three steps");
 }
 
-static void test_timing_clamp(void)
+static void test_timing_clamp(int* failures)
 {
 	/* 1 s at 60 Hz (16666666 ns) with max 5: 60 whole steps, 5 kept */
 	engine_timing timing;
@@ -115,7 +113,7 @@ static void test_timing_clamp(void)
 	CHECK(40 == timing.accumulator_ns, "clamp remainder is 1e9 - 60 steps");
 }
 
-static void test_timing_alpha_range(void)
+static void test_timing_alpha_range(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -131,7 +129,7 @@ static void test_timing_alpha_range(void)
 	CHECK(r.alpha < 1.0f, "alpha stays below 1 near a step boundary");
 }
 
-static void test_timing_non_monotonic(void)
+static void test_timing_non_monotonic(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -150,7 +148,7 @@ static void test_timing_non_monotonic(void)
 	CHECK(1 == r.steps && 0 == timing.accumulator_ns, "after re-base 400 + 600 gives one step");
 }
 
-static void test_timing_very_large_dt(void)
+static void test_timing_very_large_dt(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 1000, 8);
@@ -163,7 +161,7 @@ static void test_timing_very_large_dt(void)
 	CHECK(r.alpha >= 0.0f && r.alpha < 1.0f, "very large dt: alpha in [0, 1)");
 }
 
-static void test_timing_zero_defaults(void)
+static void test_timing_zero_defaults(int* failures)
 {
 	engine_timing timing;
 	engine_timing_init(&timing, 0, 0);
@@ -189,7 +187,7 @@ static abyssal_engine_event key_event(uint32_t type, uint32_t key)
 	return ev;
 }
 
-static void test_event_queue_capacity_and_fifo(void)
+static void test_event_queue_capacity_and_fifo(int* failures)
 {
 	abyssal_engine_event storage[4];
 	engine_event_queue queue;
@@ -226,7 +224,7 @@ static void test_event_queue_capacity_and_fifo(void)
 	}
 }
 
-static void test_event_queue_zero_capacity(void)
+static void test_event_queue_zero_capacity(int* failures)
 {
 	engine_event_queue queue;
 	abyssal_engine_event ev = key_event(ABYSSAL_EV_KEY_DOWN, 1u);
@@ -236,7 +234,7 @@ static void test_event_queue_zero_capacity(void)
 	CHECK(1 == queue.dropped, "queue NULL storage counts drop");
 }
 
-static void test_event_is_input(void)
+static void test_event_is_input(int* failures)
 {
 	struct { uint32_t type; int expected; const char* name; } cases[] = {
 		{ ABYSSAL_EV_NONE, 0, "NONE" },
@@ -281,11 +279,10 @@ static const size_t arena_sizes[]  = { 7, 16, 3, 100, 1, 40 };
 static const size_t arena_aligns[] = { 1, 16, 8, 16, 1, 8 };
 #define ARENA_PUSHES (sizeof(arena_sizes) / sizeof(arena_sizes[0]))
 
-/* Block aligned on 16 bytes (union with a long double), the largest alignment pushed here */
-static union { unsigned char bytes[1024]; long double align; } arena_block;
-
-static void test_arena_measure_matches_carve(void)
+static void test_arena_measure_matches_carve(int* failures)
 {
+	/* Block aligned on 16 bytes (union with a long double), the largest alignment pushed here */
+	union { unsigned char bytes[1024]; long double align; } arena_block;
 	engine_arena measure;
 	engine_arena carve;
 	size_t i = 0;
@@ -313,8 +310,10 @@ static void test_arena_measure_matches_carve(void)
 	CHECK(measure.offset == carve.offset, "measure and carve offsets identical");
 }
 
-static void test_arena_alignment_and_zeroing(void)
+static void test_arena_alignment_and_zeroing(int* failures)
 {
+	/* Block aligned on 16 bytes (union with a long double), the largest alignment pushed here */
+	union { unsigned char bytes[1024]; long double align; } arena_block;
 	engine_arena arena;
 	size_t i = 0;
 	memset(arena_block.bytes, 0xAA, sizeof(arena_block.bytes));
@@ -339,7 +338,7 @@ static void test_arena_alignment_and_zeroing(void)
 	CHECK(0 == arena.overflow, "arena no overflow in large block");
 }
 
-static void test_arena_overflow(void)
+static void test_arena_overflow(int* failures)
 {
 	engine_arena arena;
 	unsigned char small[64];
@@ -358,7 +357,7 @@ static void test_arena_overflow(void)
 /* Simulation step (simulation/sim_state.c)                            */
 /* ------------------------------------------------------------------ */
 
-static void test_sim_init(void)
+static void test_sim_init(int* failures)
 {
 	engine_sim_state sim;
 	sim_state_init(&sim, 16666666u);
@@ -369,7 +368,7 @@ static void test_sim_init(void)
 	CHECK(0 == sim.color_index, "sim init colour index 0");
 }
 
-static void test_sim_key_right_speed(void)
+static void test_sim_key_right_speed(int* failures)
 {
 	engine_sim_state sim;
 	abyssal_engine_event ev;
@@ -394,7 +393,7 @@ static void test_sim_key_right_speed(void)
 	CHECK(base + delta == sim.speed_q32_per_step, "KEY_RIGHT up does not change speed");
 }
 
-static void test_sim_space_pause(void)
+static void test_sim_space_pause(int* failures)
 {
 	engine_sim_state sim;
 	abyssal_engine_event ev;
@@ -423,7 +422,7 @@ static void test_sim_space_pause(void)
 	CHECK(0 == sim.paused, "SPACE again resumes");
 }
 
-static void test_sim_escape_and_ignored_input(void)
+static void test_sim_escape_and_ignored_input(int* failures)
 {
 	engine_sim_state sim;
 	abyssal_engine_event ev;
@@ -484,7 +483,7 @@ static double distance_to_turn_zero(double value)
 	return (rem < TWO_PI - rem) ? rem : TWO_PI - rem;
 }
 
-static void test_extract_interpolation(void)
+static void test_extract_interpolation(int* failures)
 {
 	abyssal_engine_render_extract prev = extract_at(1u << 30);  /* quarter turn = pi/2 */
 	abyssal_engine_render_extract cur = extract_at(1u << 31);   /* half turn = pi */
@@ -499,7 +498,7 @@ static void test_extract_interpolation(void)
 	CHECK(0.0f == render_extract_angle_radians(&prev, NULL, 0.5f), "NULL current gives 0");
 }
 
-static void test_extract_wrap_short_way(void)
+static void test_extract_wrap_short_way(int* failures)
 {
 	/* -16 units then +16 units across 2^32: the short way is through 0 (2*pi), not through pi */
 	abyssal_engine_render_extract prev = extract_at(0xFFFFFFF0u);
@@ -522,31 +521,34 @@ static void test_extract_wrap_short_way(void)
 
 int main(void)
 {
+	int failure_count = 0;
+	int* failures = &failure_count;
+
 	printf("Abyssal Engine core tests (headless)\n");
-	test_timing_first_frame();
-	test_timing_one_step();
-	test_timing_sub_step_accumulates();
-	test_timing_n_steps_one_frame();
-	test_timing_clamp();
-	test_timing_alpha_range();
-	test_timing_non_monotonic();
-	test_timing_very_large_dt();
-	test_timing_zero_defaults();
-	test_event_queue_capacity_and_fifo();
-	test_event_queue_zero_capacity();
-	test_event_is_input();
-	test_arena_measure_matches_carve();
-	test_arena_alignment_and_zeroing();
-	test_arena_overflow();
-	test_sim_init();
-	test_sim_key_right_speed();
-	test_sim_space_pause();
-	test_sim_escape_and_ignored_input();
-	test_extract_interpolation();
-	test_extract_wrap_short_way();
-	if(0 != failures)
+	test_timing_first_frame(failures);
+	test_timing_one_step(failures);
+	test_timing_sub_step_accumulates(failures);
+	test_timing_n_steps_one_frame(failures);
+	test_timing_clamp(failures);
+	test_timing_alpha_range(failures);
+	test_timing_non_monotonic(failures);
+	test_timing_very_large_dt(failures);
+	test_timing_zero_defaults(failures);
+	test_event_queue_capacity_and_fifo(failures);
+	test_event_queue_zero_capacity(failures);
+	test_event_is_input(failures);
+	test_arena_measure_matches_carve(failures);
+	test_arena_alignment_and_zeroing(failures);
+	test_arena_overflow(failures);
+	test_sim_init(failures);
+	test_sim_key_right_speed(failures);
+	test_sim_space_pause(failures);
+	test_sim_escape_and_ignored_input(failures);
+	test_extract_interpolation(failures);
+	test_extract_wrap_short_way(failures);
+	if(0 != failure_count)
 	{
-		printf("%d failure(s)\n", failures);
+		printf("%d failure(s)\n", failure_count);
 		return 1;
 	}
 	printf("All core tests passed\n");

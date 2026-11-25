@@ -31,9 +31,7 @@
 
 #include "api/engine.h"
 
-static int failures = 0;
-
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /**
  * @brief   Create a headless engine with a malloc'd memory block.
@@ -45,7 +43,7 @@ static int failures = 0;
  * @param[out] block_out  Memory block to free after destroy.
  * @return  The engine, or NULL on failure (reported by CHECK).
  */
-static abyssal_engine* create_headless(const abyssal_engine_host* host, void** block_out)
+static abyssal_engine* create_headless(const abyssal_engine_host* host, void** block_out, int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
@@ -67,7 +65,7 @@ static void destroy_headless(abyssal_engine* engine, void* block)
 	free(block);
 }
 
-static void test_config_init(void)
+static void test_config_init(int* failures)
 {
 	abyssal_engine_config config;
 	memset(&config, 0xAB, sizeof(config));
@@ -85,7 +83,7 @@ static void test_config_init(void)
 	printf("  ok config_init\n");
 }
 
-static void test_query_memory(void)
+static void test_query_memory(int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
@@ -106,7 +104,7 @@ static void test_query_memory(void)
 	printf("  ok query_memory (size %zu, alignment %zu)\n", req.size, req.alignment);
 }
 
-static void test_create_errors(void)
+static void test_create_errors(int* failures)
 {
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
@@ -164,7 +162,7 @@ static void test_create_errors(void)
 	printf("  ok create argument and memory-block errors\n");
 }
 
-static void test_headless_success(void)
+static void test_headless_success(int* failures)
 {
 	char version[16] = "1.0.0";
 	char gpu[16] = "Intel";
@@ -207,12 +205,12 @@ static void test_headless_success(void)
 	printf("  ok headless frame lifecycle and settings copy\n");
 }
 
-static void test_quit_event(void)
+static void test_quit_event(int* failures)
 {
 	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block);
+	abyssal_engine* engine = create_headless(&host, &block, failures);
 	CHECK(NULL != engine, "engine for quit test");
 
 	abyssal_engine_event quit;
@@ -228,12 +226,12 @@ static void test_quit_event(void)
 	printf("  ok QUIT event is latched\n");
 }
 
-static void test_surface_and_input_events(void)
+static void test_surface_and_input_events(int* failures)
 {
 	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block);
+	abyssal_engine* engine = create_headless(&host, &block, failures);
 	CHECK(NULL != engine, "engine for surface test");
 
 	abyssal_engine_event ev;
@@ -270,40 +268,44 @@ static void test_surface_and_input_events(void)
 	printf("  ok surface events without surface, input events\n");
 }
 
-static int present_calls = 0;
+typedef struct present_ctx
+{
+	int present_calls;
+} present_ctx;
 
 static void count_present(void* user)
 {
-	(void)user;
-	present_calls++;
+	present_ctx* ctx = (present_ctx*)user;
+	ctx->present_calls++;
 }
 
-static void test_present_never_called_headless(void)
+static void test_present_never_called_headless(int* failures)
 {
 	void* block = NULL;
+	present_ctx ctx = {0};
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
+	host.user = &ctx;
 	host.present = count_present;
-	present_calls = 0;
-	abyssal_engine* engine = create_headless(&host, &block);
+	abyssal_engine* engine = create_headless(&host, &block, failures);
 	CHECK(NULL != engine, "engine for present test");
 
 	abyssal_engine_frame_stats stats;
 	for(int i = 0; i < 3; i++)
 		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000 + (uint64_t)i * 1000, NULL, 0, &stats), "frame with present callback");
 	CHECK(RETURN_SUCCESS == abyssal_engine_render(engine, NULL, NULL, 0.5f), "render with present callback");
-	CHECK(0 == present_calls, "present not called without surface");
+	CHECK(0 == ctx.present_calls, "present not called without surface");
 
 	destroy_headless(engine, block);
 	printf("  ok present callback never called headless\n");
 }
 
-static void test_destroy(void)
+static void test_destroy(int* failures)
 {
 	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block);
+	abyssal_engine* engine = create_headless(&host, &block, failures);
 	CHECK(NULL != engine, "engine for destroy test");
 
 	abyssal_engine_destroy(engine);
@@ -316,7 +318,7 @@ static void test_destroy(void)
 	printf("  ok destroy semantics\n");
 }
 
-static void test_status_strings(void)
+static void test_status_strings(int* failures)
 {
 	CHECK(0 == strcmp(abyssal_engine_status_string(RETURN_SUCCESS), "Success"), "status string success");
 	CHECK(0 == strcmp(abyssal_engine_status_string(ENGINE_MEMORY_EXCEPTION), "Engine memory block missing, too small or misaligned"), "status string engine memory");
@@ -330,15 +332,18 @@ static void test_status_strings(void)
 /* Fake SPIR-V: magic, version, generator, bound, schema. Never given to Vulkan here. */
 static const uint32_t k_spv[8] = { 0x07230203u, 0x00010000u, 0, 8, 0, 0, 0, 0 };
 
-static int surface_calls = 0;
+typedef struct surface_ctx
+{
+	int surface_calls;
+} surface_ctx;
 
 /** Stand-in vk_create_surface: must never be called by these tests. */
 static abyssal_engine_status fake_create_surface(void* user, void* vk_instance, uint64_t* vk_surface)
 {
-	(void)user;
+	surface_ctx* ctx = (surface_ctx*)user;
 	(void)vk_instance;
 	(void)vk_surface;
-	surface_calls++;
+	ctx->surface_calls++;
 	return RETURN_SUCCESS;
 }
 
@@ -369,7 +374,7 @@ static size_t shader_block_size(void)
 
 /** An invalid shader set: query_memory size 0 and create GRAPHICS_SHADER_EXCEPTION. */
 static void expect_shaders_rejected(const char* what, abyssal_engine_shader_blob vertex,
-                                    abyssal_engine_shader_blob fragment)
+                                    abyssal_engine_shader_blob fragment, int* failures)
 {
 	char msg[160];
 	abyssal_engine_config config;
@@ -392,7 +397,7 @@ static void expect_shaders_rejected(const char* what, abyssal_engine_shader_blob
 	free(block);
 }
 
-static void test_shader_blobs(void)
+static void test_shader_blobs(int* failures)
 {
 	/* a) query_memory grows by the two blobs; alignment unchanged */
 	abyssal_engine_config none;
@@ -429,17 +434,19 @@ static void test_shader_blobs(void)
 	bad_magic[0] = 0x12345678u;
 	abyssal_engine_shader_blob good = shader_blob(k_spv, sizeof(k_spv));
 	abyssal_engine_shader_blob none_blob = shader_blob(NULL, 0);
-	expect_shaders_rejected("vertex code NULL with size 32", shader_blob(NULL, 32), good);
-	expect_shaders_rejected("vertex size 30 (not a multiple of 4)", shader_blob(k_spv, 30), good);
-	expect_shaders_rejected("vertex size 16 (< 20)", shader_blob(k_spv, 16), good);
-	expect_shaders_rejected("vertex wrong magic", shader_blob(bad_magic, sizeof(bad_magic)), good);
-	expect_shaders_rejected("fragment size 30 (not a multiple of 4)", good, shader_blob(k_spv, 30));
-	expect_shaders_rejected("only vertex given", good, none_blob);
-	expect_shaders_rejected("only fragment given", none_blob, good);
+	expect_shaders_rejected("vertex code NULL with size 32", shader_blob(NULL, 32), good, failures);
+	expect_shaders_rejected("vertex size 30 (not a multiple of 4)", shader_blob(k_spv, 30), good, failures);
+	expect_shaders_rejected("vertex size 16 (< 20)", shader_blob(k_spv, 16), good, failures);
+	expect_shaders_rejected("vertex wrong magic", shader_blob(bad_magic, sizeof(bad_magic)), good, failures);
+	expect_shaders_rejected("fragment size 30 (not a multiple of 4)", good, shader_blob(k_spv, 30), failures);
+	expect_shaders_rejected("only vertex given", good, none_blob, failures);
+	expect_shaders_rejected("only fragment given", none_blob, good, failures);
 
 	/* d) no shaders + vk_create_surface: refused; with a valid set: accepted, surface never called */
+	surface_ctx sctx = {0};
 	abyssal_engine_host surface_host;
 	memset(&surface_host, 0, sizeof(surface_host));
+	surface_host.user = &sctx;
 	surface_host.vk_create_surface = fake_create_surface;
 	abyssal_engine_config no_shaders;
 	abyssal_engine_config_init(&no_shaders);
@@ -456,7 +463,7 @@ static void test_shader_blobs(void)
 	engine = NULL;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&surface_host, &valid, &memory, &engine) && NULL != engine,
 	      "valid shaders with vk_create_surface -> success");
-	CHECK(0 == surface_calls, "vk_create_surface not called by create");
+	CHECK(0 == sctx.surface_calls, "vk_create_surface not called by create");
 	destroy_headless(engine, block);
 
 	/* e) status string for the new code is distinct */
@@ -469,7 +476,7 @@ static void test_shader_blobs(void)
 	       req_none.size, req_valid.size);
 }
 
-static void test_list_gpus_arguments(void)
+static void test_list_gpus_arguments(int* failures)
 {
 	size_t count = 0;
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 0, NULL), "list_gpus NULL count");
@@ -479,21 +486,24 @@ static void test_list_gpus_arguments(void)
 
 int main(void)
 {
+	int failure_count = 0;
+	int* failures = &failure_count;
+
 	printf("Abyssal Engine API tests (headless)\n");
-	test_config_init();
-	test_query_memory();
-	test_create_errors();
-	test_headless_success();
-	test_quit_event();
-	test_surface_and_input_events();
-	test_present_never_called_headless();
-	test_destroy();
-	test_status_strings();
-	test_shader_blobs();
-	test_list_gpus_arguments();
-	if(0 != failures)
+	test_config_init(failures);
+	test_query_memory(failures);
+	test_create_errors(failures);
+	test_headless_success(failures);
+	test_quit_event(failures);
+	test_surface_and_input_events(failures);
+	test_present_never_called_headless(failures);
+	test_destroy(failures);
+	test_status_strings(failures);
+	test_shader_blobs(failures);
+	test_list_gpus_arguments(failures);
+	if(0 != failure_count)
 	{
-		printf("%d failure(s)\n", failures);
+		printf("%d failure(s)\n", failure_count);
 		return 1;
 	}
 	printf("All API tests passed\n");
