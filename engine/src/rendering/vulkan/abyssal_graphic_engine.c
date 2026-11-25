@@ -23,8 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/abyssal_graphic_engine.h"
-#include "abyssal_engine/window_layer.h"
+#include "rendering/vulkan/abyssal_graphic_engine.h"
+#include "window/window_layer.h"
 
 /*const int WIDTH = 800;
 const int HEIGHT = 600;*/

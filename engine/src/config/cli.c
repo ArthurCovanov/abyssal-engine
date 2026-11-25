@@ -27,8 +27,8 @@
 #include <unistd.h>
 #endif
 
-#include "cli.h"
-#include "abyssal_engine/graphic_engine/gpu_selection.h"
+#include "config/cli.h"
+#include "rendering/gpu/gpu_selection.h"
 
 /**
  * @brief   Parse a non-negative decimal integer that fits in uint32_t.

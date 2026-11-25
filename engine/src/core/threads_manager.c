@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/threads_manager.h"
+#include "core/threads_manager.h"
 
 /**
  * @brief   Initialize the threads manager (stub / not implemented yet).

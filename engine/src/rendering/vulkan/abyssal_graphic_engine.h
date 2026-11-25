@@ -22,7 +22,7 @@
 #ifndef _INC_ABYSSAL_GRAPHIC_ENGINE_H_
 #define _INC_ABYSSAL_GRAPHIC_ENGINE_H_
 
-#include "abyssal_engine/return_codes.h"
+#include "core/return_codes.h"
 
 #include <vulkan/vulkan.h>
 
@@ -35,7 +35,7 @@
 
 #include "vulkan_utils.h"
 
-#include "abyssal_engine/graphic_engine/gpu_selection.h"
+#include "rendering/gpu/gpu_selection.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -150,7 +150,7 @@ extern "C"
 #endif
 
 #ifdef NEED_L_DEFINITION
-	#include "abyssal_engine/window_layer.h"
+	#include "window/window_layer.h"
 
 	#ifdef NDEBUG
 	const bool enableValidationLayers = false; /**< Disable validation in release / Désactive la validation en release. */

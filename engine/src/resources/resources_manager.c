@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/resources_manager.h"
+#include "resources/resources_manager.h"
 
 /**
  * @brief   Initialize the resources manager (stub / not implemented yet).

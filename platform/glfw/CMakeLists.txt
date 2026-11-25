@@ -1,8 +1,10 @@
 # platform/glfw/CMakeLists.txt — PC runtime (GLFW + Vulkan surface).
 #
 # Phase A content:
-#   src/main.c          entry point of the generic demo (bin/main in the Makefile build)
-#   src/window_layer.c  GLFW window layer + include/abyssal_engine/window_layer.h
+#   demo/main.c                         entry point of the generic demo (bin/main in the
+#                                       Makefile build); uses only the public engine API
+#   src/window/window_layer.{c,h}       GLFW window layer (window + Vulkan surface)
+#   src/configuration/configuration_layer.c  configuration layer stub (not built)
 #
 # TRANSITIONAL: window_layer.c is still compiled INTO the abyssal_engine library
 # (see ../../engine/CMakeLists.txt) because the engine calls it; phase B turns this
@@ -14,7 +16,7 @@ if(NOT TARGET abyssal_engine)
 endif()
 
 # Demo executable (bin/main): the platform host links GLFW, the engine library does not.
-add_executable(abyssal_glfw_demo src/main.c)
+add_executable(abyssal_glfw_demo demo/main.c)
 set_target_properties(abyssal_glfw_demo PROPERTIES
 	OUTPUT_NAME main
 	LINKER_LANGUAGE CXX

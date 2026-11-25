@@ -22,17 +22,17 @@
 #ifndef _INC_ABYSSAL_ENGINE_H_
 #define _INC_ABYSSAL_ENGINE_H_
 
-#include "abyssal_engine/return_codes.h"
+#include "core/return_codes.h"
 
-#include "abyssal_engine/resources_manager.h"
-#include "abyssal_engine/threads_manager.h"
+#include "resources/resources_manager.h"
+#include "core/threads_manager.h"
 
-#include "abyssal_engine/window_layer.h"
+#include "window/window_layer.h"
 
-#include "abyssal_engine/abyssal_audio_engine.h"
-#include "abyssal_engine/abyssal_graphic_engine.h"
+#include "audio/abyssal_audio_engine.h"
+#include "rendering/vulkan/abyssal_graphic_engine.h"
 
-#include "cli.h"
+#include "config/cli.h"
 
 #ifdef __cplusplus
 extern "C"

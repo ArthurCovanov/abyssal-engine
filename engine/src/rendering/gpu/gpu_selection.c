@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "abyssal_engine/graphic_engine/gpu_selection.h"
+#include "rendering/gpu/gpu_selection.h"
 
 /**
  * @brief   Parse 1 to 8 hexadecimal digits between begin and end.

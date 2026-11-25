@@ -20,8 +20,8 @@
 #ifndef _INC_RESOURCES_LOADER_H_
 #define _INC_RESOURCES_LOADER_H_
 
-#include "abyssal_engine/return_codes.h"
-#include "abyssal_engine/resources_manager.h"
+#include "core/return_codes.h"
+#include "resources/resources_manager.h"
 
 #ifdef __cplusplus
 extern "C"

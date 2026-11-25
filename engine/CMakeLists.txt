@@ -9,7 +9,7 @@
 # GLFW: the library compiles against the GLFW headers but does NOT link GLFW;
 # the host executable links it.
 #
-# TRANSITIONAL (phase A): the GLFW window layer (../platform/glfw/src/window_layer.c
+# TRANSITIONAL (phase A): the GLFW window layer (../platform/glfw/src/window/window_layer.c
 # and its header) is still compiled into this library because the engine calls it.
 # Phase B extracts it and inverts the dependency (platform -> engine only).
 #
@@ -85,22 +85,22 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 set(ABYSSAL_ENGINE_SOURCES
 	src/core/return_codes.c
 	src/core/abyssal_engine.c
-	src/core/abyssal_engine_api.c
+	src/abyssal_engine/abyssal_engine_api.c
 	src/core/threads_manager.c
-	src/core/resources_manager.c
-	src/core/abyssal_audio_engine.c
-	src/core/config.c
-	src/core/cli.c
-	src/rendering/abyssal_graphic_engine.c
-	src/rendering/gpu_selection.c
+	src/resources/resources_manager.c
+	src/audio/abyssal_audio_engine.c
+	src/config/config.c
+	src/config/cli.c
+	src/rendering/vulkan/abyssal_graphic_engine.c
+	src/rendering/gpu/gpu_selection.c
 	# TRANSITIONAL: GLFW window layer, moves out of the library in phase B
-	"${ABYSSAL_PLATFORM_GLFW_DIR}/src/window_layer.c")
+	"${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c")
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
 target_compile_options(abyssal_engine PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 target_include_directories(abyssal_engine PUBLIC
-	"${CMAKE_CURRENT_SOURCE_DIR}/include"
-	"${ABYSSAL_PLATFORM_GLFW_DIR}/include")   # TRANSITIONAL: abyssal_engine/window_layer.h
+	"${CMAKE_CURRENT_SOURCE_DIR}/src"   # headers live next to their sources
+	"${ABYSSAL_PLATFORM_GLFW_DIR}/src")   # TRANSITIONAL: window/window_layer.h
 # GLFW: compile-time headers only, no link dependency
 target_include_directories(abyssal_engine PRIVATE ${ABYSSAL_GLFW_INCLUDE_DIRS})
 target_link_libraries(abyssal_engine PUBLIC
@@ -108,11 +108,11 @@ target_link_libraries(abyssal_engine PUBLIC
 	PkgConfig::ABYSSAL_VULKAN PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
 
 # Per-file flags copied from bld/Makefile_engine and Makefile (-D...)
-set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window_layer.c"
+set_source_files_properties("${ABYSSAL_PLATFORM_GLFW_DIR}/src/window/window_layer.c"
 	PROPERTIES COMPILE_DEFINITIONS NEED_G_DEFINITION)
-set_source_files_properties(src/rendering/abyssal_graphic_engine.c
+set_source_files_properties(src/rendering/vulkan/abyssal_graphic_engine.c
 	PROPERTIES COMPILE_DEFINITIONS NEED_L_DEFINITION)
-set_source_files_properties(src/core/abyssal_engine_api.c
+set_source_files_properties(src/abyssal_engine/abyssal_engine_api.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
 # ---------------------------------------------------------------------------
@@ -145,12 +145,12 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	# config / CLI / GPU selection, no GPU or window
 	add_executable(abyssal_engine_unit_tests
 		tst/010_test_config_cli.c
-		src/core/config.c
-		src/core/cli.c
-		src/rendering/gpu_selection.c)
+		src/config/config.c
+		src/config/cli.c
+		src/rendering/gpu/gpu_selection.c)
 	target_compile_options(abyssal_engine_unit_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 	target_include_directories(abyssal_engine_unit_tests PRIVATE
-		"${CMAKE_CURRENT_SOURCE_DIR}/include" "${ABYSSAL_PLATFORM_GLFW_DIR}/include"
+		"${CMAKE_CURRENT_SOURCE_DIR}/src" "${ABYSSAL_PLATFORM_GLFW_DIR}/src"
 		${ABYSSAL_GLFW_INCLUDE_DIRS})
 	target_link_libraries(abyssal_engine_unit_tests PRIVATE
 		abyssal::vulkan_utils abyssal::c_utils abyssal::sqlite abyssal::inih PkgConfig::ABYSSAL_VULKAN)

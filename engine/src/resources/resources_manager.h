@@ -18,7 +18,7 @@
 #ifndef _INC_RESOURCES_MANAGER_H_
 #define _INC_RESOURCES_MANAGER_H_
 
-#include "abyssal_engine/return_codes.h"
+#include "core/return_codes.h"
 
 #ifdef __cplusplus
 extern "C"

@@ -35,9 +35,9 @@
 #define MAKE_DIR(path) mkdir(path, 0755)
 #endif
 
-#include "config.h"
-#include "cli.h"
-#include "abyssal_engine/graphic_engine/gpu_selection.h"
+#include "config/config.h"
+#include "config/cli.h"
+#include "rendering/gpu/gpu_selection.h"
 
 /** Directory for temporary files. / Répertoire des fichiers temporaires. */
 #define OUT_DIR "tst/out"

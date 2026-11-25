@@ -14,7 +14,7 @@
  * @note    Abyssal Engine
  */
 
-#include "abyssal_engine/return_codes.h"
+#include "core/return_codes.h"
 
 /**
  * @brief   Translate AbyssalReturnCode to a static description string.

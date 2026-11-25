@@ -16,9 +16,9 @@ CPPFLAGS = $(CFLAGS) -std=c++14
 
 # Transitional (phase A): the GLFW window layer and the demo entry point live in
 # ../platform/glfw but are still built here; the engine headers include
-# abyssal_engine/window_layer.h from there. Phase B extracts them.
+# window/window_layer.h from there. Phase B extracts them.
 PLATFORM_GLFW_DIR = ../platform/glfw
-CFLAGS += -I $(PLATFORM_GLFW_DIR)/include
+CFLAGS += -I $(PLATFORM_GLFW_DIR)/src
 
 PKGCMD   = pkg-config --dont-define-prefix
 PKGLOCAL = /usr/local/pkgconfig
@@ -46,7 +46,8 @@ AR  = $(CAR) $(ARFLAGS)
 
 
 SDIR	= src
-IDIR	= include
+# Headers live next to their sources: src/ is the include root
+IDIR	= $(SDIR)
 LDIR	= lib
 ODIR	= obj
 TDIR	= bin
@@ -93,19 +94,19 @@ ODIRS_OBJS	= $(OBJS) $(LIB_STATIC)
 
 TARGET		= $(TDIR)/main
 
-$(ODIR)/config.o: $(SDIR)/core/config.c
+$(ODIR)/config.o: $(SDIR)/config/config.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ODIR)/cli.o: $(SDIR)/core/cli.c
+$(ODIR)/cli.o: $(SDIR)/config/cli.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ODIR)/main.o: $(PLATFORM_GLFW_DIR)/src/main.c
+$(ODIR)/main.o: $(PLATFORM_GLFW_DIR)/demo/main.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 al: al.c
 	$(GCC) -o $@ $^ $(PKGCCFLAGS) $(PKGCLIBS) -lm
 
-$(ENGINE_ODIR)/abyssal_engine_api.o: $(SDIR)/core/abyssal_engine_api.c
+$(ENGINE_ODIR)/abyssal_engine_api.o: $(SDIR)/abyssal_engine/abyssal_engine_api.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 

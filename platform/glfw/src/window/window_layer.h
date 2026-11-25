@@ -22,7 +22,7 @@
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
 
-#include "abyssal_engine/return_codes.h"
+#include "core/return_codes.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -30,7 +30,7 @@ extern "C"
 #endif
 
 #ifdef NEED_G_DEFINITION
-	#include "abyssal_engine/abyssal_graphic_engine.h"
+	#include "rendering/vulkan/abyssal_graphic_engine.h"
 #else
 	typedef struct AbyssalGraphicEngine AbyssalGraphicEngine;
 	typedef struct AbyssalGraphicDatas AbyssalGraphicDatas;

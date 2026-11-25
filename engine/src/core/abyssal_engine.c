@@ -38,8 +38,8 @@
 
 #include <inih/ini.h>
 
-#include "abyssal_engine/abyssal_engine.h"
-#include "config.h"
+#include "core/abyssal_engine.h"
+#include "config/config.h"
 
 /* ------------------------------------------------------------------ */
 /* Vulkan application / instance helpers (EN / FR)                    */

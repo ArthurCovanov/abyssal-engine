@@ -25,8 +25,8 @@
 
 #include <inih/ini.h>
 
-#include "config.h"
-#include "abyssal_engine/graphic_engine/gpu_selection.h"
+#include "config/config.h"
+#include "rendering/gpu/gpu_selection.h"
 
 /** Match INI section+name pair. / Correspondance section+clé INI. */
 #define MATCH(s, n) strcmp(section, s) == 0 && strcmp(name, n) == 0

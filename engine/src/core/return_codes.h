@@ -20,10 +20,10 @@
 
 #include <stdio.h>
 
-#include "abyssal_engine/managers_exceptions.h"
-#include "abyssal_engine/layers_exceptions.h"
-#include "abyssal_engine/audio_engine/audio_exceptions.h"
-#include "abyssal_engine/graphic_engine/graphic_exceptions.h"
+#include "core/managers_exceptions.h"
+#include "core/layers_exceptions.h"
+#include "core/audio_exceptions.h"
+#include "core/graphic_exceptions.h"
 
 /** Basic success/error numeric returns. / Retours numériques de base. */
 #define BASIC_RETURNS \

@@ -23,7 +23,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 
-#include "abyssal_engine/abyssal_audio_engine.h"
+#include "audio/abyssal_audio_engine.h"
 
 /**
  * @brief   Decode an OGG Vorbis file into a newly generated OpenAL buffer.

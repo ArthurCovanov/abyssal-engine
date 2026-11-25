@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/resources_manager/png.h"
+#include "resources/png.h"
 
 /**
  * @brief   Decode a PNG file to an 8-bit interleaved pixel buffer.

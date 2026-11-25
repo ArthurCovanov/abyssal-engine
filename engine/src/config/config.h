@@ -24,8 +24,8 @@
 #ifndef _INC_CONFIG_H_
 #define _INC_CONFIG_H_
 
-#include "abyssal_engine/abyssal_engine.h"
-#include "cli.h"
+#include "core/abyssal_engine.h"
+#include "config/cli.h"
 
 /** Default config file, relative to the game directory. / Fichier par défaut, relatif au répertoire du jeu. */
 #define CONFIG_DEFAULT_PATH "etc/config.ini"

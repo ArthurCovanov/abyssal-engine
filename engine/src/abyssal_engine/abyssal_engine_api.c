@@ -33,9 +33,9 @@
 #endif
 
 #include "abyssal_engine/abyssal_engine_api.h"
-#include "abyssal_engine/abyssal_engine.h"
-#include "config.h"
-#include "cli.h"
+#include "core/abyssal_engine.h"
+#include "config/config.h"
+#include "config/cli.h"
 
 /* Defined in abyssal_engine.c / Définies dans abyssal_engine.c */
 VkApplicationInfo initVkApplicationInfo();

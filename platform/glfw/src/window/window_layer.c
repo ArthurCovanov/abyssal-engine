@@ -21,7 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "abyssal_engine/window_layer.h"
+#include "window/window_layer.h"
 
 /**
  * @brief   Log GLFW window focus/visibility/size (diagnostics after launcher).
