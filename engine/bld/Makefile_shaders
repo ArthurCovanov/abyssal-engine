@@ -1,4 +1,4 @@
-SHADERS_SRC = src/shaders
+SHADERS_SRC = src/rendering/shaders
 SHADERS_DIR = res/shaders
 SHADERS		= base.frag triangle.vert
 

@@ -14,7 +14,7 @@ $(ENGINE_ODIR)/abyssal_engine.o: $(SDIR)/core/abyssal_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/resources_manager.o: $(SDIR)/resources/resources_manager.c
+$(ENGINE_ODIR)/resources_manager.o: $(SDIR)/core/resources_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
@@ -22,11 +22,11 @@ $(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/window_layer.o: $(SDIR)/window/window_layer.c
+$(ENGINE_ODIR)/window_layer.o: $(PLATFORM_GLFW_DIR)/src/window_layer.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -DNEED_G_DEFINITION -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
-$(ENGINE_ODIR)/abyssal_audio_engine.o: $(SDIR)/audio/abyssal_audio_engine.c
+$(ENGINE_ODIR)/abyssal_audio_engine.o: $(SDIR)/core/abyssal_audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 

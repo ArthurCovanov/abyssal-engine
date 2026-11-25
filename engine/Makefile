@@ -14,6 +14,12 @@ CFLAGS_RELEASE := -O2 -DNDEBUG
 CFLAGS   = $(CFLAGS_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z))
 CPPFLAGS = $(CFLAGS) -std=c++14
 
+# Transitional (phase A): the GLFW window layer and the demo entry point live in
+# ../platform/glfw but are still built here; the engine headers include
+# abyssal_engine/window_layer.h from there. Phase B extracts them.
+PLATFORM_GLFW_DIR = ../platform/glfw
+CFLAGS += -I $(PLATFORM_GLFW_DIR)/include
+
 PKGCMD   = pkg-config --dont-define-prefix
 PKGLOCAL = /usr/local/pkgconfig
 
@@ -88,13 +94,13 @@ ODIRS_OBJS	= $(OBJS) $(LIB_STATIC)
 
 TARGET		= $(TDIR)/main
 
-$(ODIR)/config.o: $(SDIR)/config/config.c
+$(ODIR)/config.o: $(SDIR)/core/config.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
-$(ODIR)/cli.o: $(SDIR)/config/cli.c
+$(ODIR)/cli.o: $(SDIR)/core/cli.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ODIR)/main.o: $(SDIR)/main.c
+$(ODIR)/main.o: $(PLATFORM_GLFW_DIR)/src/main.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(EDIR) $(PKGCCFLAGS)
 
 al: al.c
