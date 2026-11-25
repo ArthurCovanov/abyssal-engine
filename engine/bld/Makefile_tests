@@ -110,7 +110,7 @@ $(FRAME_ALLOC_TEST): $(UNIT_ODIR)/016_test_frame_alloc.o $(LDIR)/libabyssal_engi
 
 # --- end B3 block ---------------------------------------------------------
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) check_glfw_free
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)

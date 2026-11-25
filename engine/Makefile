@@ -124,7 +124,7 @@ clean: clean_tests clean_engine clean_shaders
 	rm -f $(LIB_STATIC) $(LIB_DYNAMIC) $(LIB_IMPLIB) $(PC_FOLD)/$(PC_FILE)
 
 
-.PHONY:    build rebuild install uninstall all clean lib check_glfw_free
+.PHONY:    build rebuild install uninstall all clean lib check_glfw_free check_frame_alloc
 
 build:     lib
 rebuild:   clean build
@@ -158,3 +158,7 @@ release:
 # GLFW-free gate (sources, build files, optional static archive symbols)
 check_glfw_free: $(LIB_STATIC)
 	./tst/check_glfw_free.sh . $(LIB_STATIC)
+
+# Static gate: no allocator call in the frame path (runtime twin: tst/016_test_frame_alloc.c)
+check_frame_alloc:
+	bash ./tst/check_frame_alloc.sh .

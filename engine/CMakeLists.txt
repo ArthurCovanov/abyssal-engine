@@ -240,4 +240,10 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	else()
 		message(STATUS "bash or check_glfw_free.sh not found: abyssal_engine_glfw_free test skipped")
 	endif()
+
+	# Frame-path allocation gate (static grep; runtime twin: abyssal_engine_frame_alloc_tests)
+	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_frame_alloc.sh")
+		add_test(NAME abyssal_engine_frame_alloc_check
+			COMMAND "${ABYSSAL_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_frame_alloc.sh" "${CMAKE_CURRENT_SOURCE_DIR}")
+	endif()
 endif()

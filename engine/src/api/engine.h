@@ -283,7 +283,9 @@ typedef struct abyssal_engine_frame_stats
 	uint32_t events_received;  /**< event_count of this call. */
 	uint32_t events_dropped;   /**< Input events lost (pending queue full). */
 	uint8_t rendered;          /**< A frame was submitted (0: headless, no surface, minimized). */
-	uint8_t has_surface;       /**< A surface is attached after this frame. */
+	uint8_t has_surface;       /**< A presentable swapchain exists after this frame (0 headless, before
+	                                SURFACE_CREATED, after SURFACE_DESTROYED, or while minimized
+	                                when the surface was (re)created at 0x0). */
 	uint8_t surface_changed;   /**< Surface created/destroyed/resized or swapchain recreated
 	                                in this frame: exclude it from performance statistics. */
 	uint8_t quit_requested;    /**< EV_QUIT received or the game asked to exit: the host stops calling frame. */
@@ -298,7 +300,8 @@ typedef struct abyssal_engine_frame_stats
  * the first ABYSSAL_EV_SURFACE_CREATED), no allocation. memory must satisfy
  * abyssal_engine_query_memory(config). On success *out points inside memory->base.
  * Errors: NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION (api_version,
- * settings), ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
+ * max_pending_events > 65536, extension count without names),
+ * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,
@@ -320,7 +323,7 @@ abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
                                            abyssal_engine_frame_stats* stats);
 
 /**
- * Release every GPU object (device, surface, instance) and invalidate the
+ * Release every GPU object (swapchain, surface, device, instance) and invalidate the
  * engine. Call it while the native window still exists. The host frees the
  * memory block afterwards. NULL is a no-op.
  */
@@ -340,8 +343,10 @@ size_t abyssal_engine_render_extract_size(const abyssal_engine* engine);
 /**
  * Process events (same rules as frame), then run exactly ONE simulation step
  * applying the input events, and copy the resulting render data to
- * extract_out (may be NULL). Deterministic: same binary + same machine + same
- * sequence of step calls => bit-identical simulation state.
+ * extract_out (may be NULL; abyssal_engine_render_extract_size() bytes).
+ * Does not touch the frame clock (replays, tests, tools). Deterministic: same
+ * binary + same machine + same sequence of step calls => bit-identical
+ * simulation state (see abyssal_engine_state_hash).
  */
 abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
                                           const abyssal_engine_event* events,
