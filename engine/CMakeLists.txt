@@ -194,6 +194,41 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_api_tests COMMAND abyssal_engine_api_tests)
 	endif()
 
+	# --- B3 replay / headless / zero-allocation tests (014-016) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/014_test_determinism.c")
+		add_executable(abyssal_engine_determinism_tests tst/014_test_determinism.c)
+		target_include_directories(abyssal_engine_determinism_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_link_libraries(abyssal_engine_determinism_tests PRIVATE abyssal_engine)
+		set_target_properties(abyssal_engine_determinism_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_determinism_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_determinism_tests COMMAND abyssal_engine_determinism_tests)
+	endif()
+
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/015_test_headless.c")
+		add_executable(abyssal_engine_headless_tests tst/015_test_headless.c)
+		target_include_directories(abyssal_engine_headless_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_link_libraries(abyssal_engine_headless_tests PRIVATE abyssal_engine)
+		set_target_properties(abyssal_engine_headless_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_headless_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_headless_tests COMMAND abyssal_engine_headless_tests)
+	endif()
+
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/016_test_frame_alloc.c")
+		add_executable(abyssal_engine_frame_alloc_tests tst/016_test_frame_alloc.c)
+		target_include_directories(abyssal_engine_frame_alloc_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_link_libraries(abyssal_engine_frame_alloc_tests PRIVATE abyssal_engine)
+		# Same interception as bld/Makefile_tests (B3_WRAP_LDFLAGS): counts malloc/calloc/realloc
+		target_link_options(abyssal_engine_frame_alloc_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		set_target_properties(abyssal_engine_frame_alloc_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_frame_alloc_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_frame_alloc_tests COMMAND abyssal_engine_frame_alloc_tests)
+	endif()
+	# --- end B3 block ---
+
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
