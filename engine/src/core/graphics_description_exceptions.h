@@ -1,0 +1,26 @@
+/**
+ * @file    graphics_description_exceptions.h
+ * @brief   X-macro exception list of the application graphics descriptions
+ *          (shader stages).
+ *
+ * @details Aggregated by core/return_codes.h LAST, after RESOURCES_EXCEPTIONS,
+ *          so every existing AbyssalReturnCode keeps its numeric value. New
+ *          rows are only ever appended at the end of this table.
+ *
+ * @par Français
+ *          Liste X-macro des exceptions des descriptions graphiques fournies
+ *          par l'application (étages de shaders), agrégée en
+ *          dernier par return_codes.h : les valeurs existantes ne bougent pas ;
+ *          on n'ajoute qu'en fin de table.
+ *
+ * @note    Abyssal Engine
+ */
+
+#ifndef GRAPHICS_DESCRIPTION_EXCEPTIONS_H
+#define GRAPHICS_DESCRIPTION_EXCEPTIONS_H
+
+/** Graphics description exception enumerators + messages. / Exceptions des descriptions graphiques + messages. */
+#define GRAPHICS_DESCRIPTION_EXCEPTIONS \
+	EXCEPTION(GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, "Shader stage declared but not supported by the engine yet")
+
+#endif /* GRAPHICS_DESCRIPTION_EXCEPTIONS_H */

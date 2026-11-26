@@ -23,7 +23,6 @@
 	EXCEPTION(ENGINE_STATE_EXCEPTION,         "Engine call not allowed in the current state") \
 	EXCEPTION(GRAPHICS_SURFACE_EXCEPTION,     "Graphic surface lost or unusable") \
 	EXCEPTION(GRAPHICS_DEVICE_LOST_EXCEPTION, "Graphic device lost") \
-	EXCEPTION(GRAPHICS_SHADER_EXCEPTION,      "Shader description invalid (SPIR-V code, stage, entry point or stage set)") \
-	EXCEPTION(GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, "Shader stage declared but not supported by the engine yet")
+	EXCEPTION(GRAPHICS_SHADER_EXCEPTION,      "Shader description invalid (SPIR-V code, stage, entry point or stage set)")
 
 #endif /* ENGINE_EXCEPTIONS_H */

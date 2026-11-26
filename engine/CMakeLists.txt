@@ -147,6 +147,7 @@ install(FILES
 	src/core/graphic_exceptions.h
 	src/core/engine_exceptions.h
 	src/core/resources_exceptions.h
+	src/core/graphics_description_exceptions.h
 	DESTINATION include/abyssal_engine/core)
 # Drop the obsolete public header name and the old share/ shader tree if a
 # previous install left them behind.
