@@ -8,8 +8,9 @@
  *          enters the LRU with the last clock seen by update; a FAILED or
  *          never processed entry is freed at once. Eviction (bounded per
  *          update) unloads LRU entries whose ttl expired, then the oldest
- *          ones while a CPU/GPU byte budget is exceeded. Permanent entries
- *          and placeholders are never in the LRU.
+ *          ones while a CPU/GPU byte budget is exceeded and eviction can
+ *          still meet it (not when in-use bytes alone exceed it). Permanent
+ *          entries and placeholders are never in the LRU.
  *
  * @par Français
  *          Listes intrusives (file des requêtes, LRU des entrées LOADED sans
