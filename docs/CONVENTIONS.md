@@ -58,7 +58,7 @@ Every C module uses the same short names:
 | Dir        | Content |
 |------------|---------|
 | `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
-| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–016; platform/glfw 010, 020), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
+| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–018; platform/glfw 010, 020), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
 | `bld/`     | Makefile fragments `Makefile_<section>` (apps may have `Makefile_shaders`; the engine no longer has one) |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`). App/demo `res/shaders/*.spv` are **generated**, not tracked |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
@@ -115,7 +115,13 @@ engine/src/
 │   ├── renderer.h
 │   ├── vulkan/       vulkan_renderer (pipeline from app SPIR-V)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
-└── resources/        resources_manager, resources_loader, png loader (not used for shaders)
+└── resources/        resource manager (internal, Phase 2 synchronous core); png.{c,h} = legacy, not built
+    ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)
+    ├── fs/                file_system.h (file access vtable, host-implemented)
+    ├── registry/          asset_registry (declare/lookup, manifest, DEV scan)
+    ├── manager/           resource_manager (+ resource_cache, resource_deps, resource_manager_internal.h)
+    ├── loader/            resource_loader.h, loader_text, loader_data, loader_font
+    └── placeholder/       resource_placeholders (per-type placeholder table)
 platform/glfw/
 ├── src/
 │   ├── api/          platform_glfw.{c,h}

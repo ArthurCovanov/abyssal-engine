@@ -109,6 +109,7 @@ Files (all in `engine/src/resources/`, headers beside sources):
 | `resource_loader.h` | `abyssal_resource_loader` vtable, loader context |
 | `loaders/loader_text.c`, `loader_image.c` (PNG), `loader_shader.c`, `loader_audio.c` (OGG), `loader_model.c`, `loader_texture.c`, `loader_sound.c` | one file per type |
 | `resource_placeholders.c` | built-in placeholders (§7) |
+| *(Phase 2 actual layout)* | subfolders `fs/ registry/ manager/ loader/ placeholder/`, see §13 |
 | `png.{h,c}` | kept, header fixed, decode from memory |
 
 ## 3. Data structures
@@ -124,7 +125,7 @@ typedef uint32_t abyssal_asset_id;            /* stable id: 64->32 bit FNV-1a of
 typedef uint32_t abyssal_resource_type;       /* open set, see below */
 enum { ABYSSAL_RES_NONE = 0, ABYSSAL_RES_DATA, ABYSSAL_RES_TEXT, ABYSSAL_RES_IMAGE /*CPU pixels*/,
        ABYSSAL_RES_TEXTURE /*GPU*/, ABYSSAL_RES_AUDIO /*AL buffer*/, ABYSSAL_RES_MODEL,
-       ABYSSAL_RES_SHADER, ABYSSAL_RES_USER_BASE = 0x100 };
+       ABYSSAL_RES_SHADER, ABYSSAL_RES_FONT /*TTF/OTF, = 8, added by the user*/, ABYSSAL_RES_USER_BASE = 0x100 };
 
 typedef enum { ABYSSAL_RES_UNLOADED, ABYSSAL_RES_LOADING, ABYSSAL_RES_LOADED, ABYSSAL_RES_FAILED }
         abyssal_resource_state;               /* the 4 states of the spec; the only thing consumers see */
@@ -279,7 +280,14 @@ typedef struct rm_audio_backend { void* user;
 
 ### 4.5 Specialised loaders (spec §11 "fonctions spécialisées")
 
-`abyssal_resource_register_builtin_loaders(rm)` registers text, data, image (PNG), shader (SPIR-V
+**Font (user request, 2026-11-26).** Phase 2: `RES_FONT` keeps the raw TTF/OTF bytes as the payload
+(`resource_font`), because FreeType's `FT_New_Memory_Face` reads from the caller's buffer, which must
+outlive the face. No FreeType call in Phase 2 (portable core, no new link dependency). The placeholder is a
+zero-length blob flagged `is_placeholder` (no font file embedded). Phase 3: FreeType decode in the loader
+(face from memory, size-specific glyph cache / atlas as a dependent or derived resource) and the atlas
+texture created through the GPU backend (`finalize`).
+
+`abyssal_resource_register_builtin_loaders(rm)` registers text, data, font, image (PNG), shader (SPIR-V
 validated like `engine_shaders_valid`), audio (OGG -> PCM), and, when backends are given, texture,
 sound/audio-buffer, model. Typed convenience getters: `abyssal_resource_get_text(rm,h)`,
 `..._get_image`, `..._get_texture`, `..._get_audio`, `..._get_shader` (type-checked, NULL on mismatch).
@@ -498,3 +506,90 @@ Each step: own branch `agent/<profile>/<topic>` from `agent/iago/resource-manage
 - OpenAL context ownership is undecided in the engine (today only `playSword`).
 - 32-bit asset ids can collide in a large project; the registry rejects a collision at declare time
   (the manifest tool can assign explicit ids).
+
+## 13. Phase 2 status (implemented, synchronous core)
+
+Branch `agent/devl/resource-manager-core`. Synchronous mode only (D2): no thread, no mutex.
+Tests: `tst/017_test_resource_registry.c`, `tst/018_test_resource_manager.c` (make `unit_tests`, ctest).
+
+### Files (one subfolder per responsibility, includes rooted at `src/`)
+
+| File | Content |
+|---|---|
+| `resources/resource_types.h` | `asset_id`, `resource_type` + `RES_*` types, `resource_state` (`RES_UNLOADED/LOADING/LOADED/FAILED`), flags `RES_SYNC/RES_PERMANENT/RES_NO_FALLBACK`, `resource_allocator`, `resource_log_fn`, limits (`RES_PATH_MAX` 256, `RES_MAX_DEPS` 16, `RES_MAX_DEPTH` 8, `RES_MAX_LOADERS` 16) |
+| `resources/fs/file_system.h` | `file_system` vtable: `exists` (opt), `read_all`, `free_data`, `list` (opt) |
+| `resources/registry/asset_registry.{h,c}` | asset table + path/id indexes, DEV/PROD policy, manifest, DEV scan |
+| `resources/manager/resource_manager.{h,c}` | lifetime, slots, path index, pipeline, requests, queries, stats |
+| `resources/manager/resource_cache.c` | queue/LRU lists, reference drop, unload, ttl/budget eviction, `resource_unload_unused` |
+| `resources/manager/resource_deps.c` | dependency edges, cycle/depth refusal, degraded parent, release at unload (D4), `resource_loader_add_dependency` |
+| `resources/manager/resource_manager_internal.h` | entry/manager structs shared by the three manager files only |
+| `resources/loader/resource_loader.h` | `resource_loader` vtable, `resource_loader_ctx` API, payloads `resource_text`, `resource_data`, `resource_font` |
+| `resources/loader/loader_{text,data,font}.c` | built-in loaders |
+| `resources/placeholder/resource_placeholders.{h,c}` | per-type placeholder table |
+| `core/resources_exceptions.h` | the 8 `RESOURCE_*_EXCEPTION` codes, appended after `ENGINE_EXCEPTIONS` |
+
+Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (unreferenced stubs).
+`png.{h,c}` untouched (still broken, still not built; PNG loader is Phase 3).
+
+### Final function names
+
+- Manager: `resource_manager_config_init`, `resource_manager_init`, `resource_manager_shutdown`,
+  `resource_manager_register_loader`, `resource_manager_register_builtin_loaders` (text, data, font),
+  `resource_manager_registry`, `resource_manager_update(rm, now_ns)`, `resource_manager_stats`,
+  `resource_manager_last_error`.
+- Requests/references: `resource_request(rm, type, path, flags)`, `resource_request_id`,
+  `resource_retain`, `resource_release`, `resource_unload_unused`.
+- Queries: `resource_state_of`, `resource_is_ready`, `resource_get`, `resource_get_text`,
+  `resource_get_data`, `resource_get_font`, `resource_type_of`, `resource_refcount`,
+  `resource_is_degraded`, `resource_error`.
+- Handles: `resource_handle_invalid`, `resource_handle_equal`, `resource_handle_is_set`.
+- Registry: `asset_path_normalize`, `asset_id_from_path`, `asset_type_from_name`,
+  `asset_registry_config_init`, `asset_registry_create`, `asset_registry_destroy`,
+  `asset_registry_declare`, `asset_registry_find_path`, `asset_registry_find_id`,
+  `asset_registry_resolve`, `asset_registry_parse_manifest`, `asset_registry_load_manifest`,
+  `asset_registry_scan_dev`, `asset_registry_count`, `asset_registry_get_mode`.
+- Loader context: `resource_loader_add_dependency`, `resource_loader_set_memory`,
+  `resource_loader_path`, `resource_loader_alloc`, `resource_loader_free`;
+  built-ins `resource_loader_text`, `resource_loader_data`, `resource_loader_font`.
+- Placeholders: `resource_placeholders_init/add/find/pop/totals`.
+
+### Deviations from the proposal
+
+1. Names without the `abyssal_` prefix (D5); one request function `resource_request(type, path)`
+   (`type` = `RES_NONE` takes the declared type) + `resource_request_id`; no separate `request_path`.
+2. `resource_types.h` added (shared vocabulary) instead of repeating typedefs in each header.
+3. Placeholders are not slots: a per-type table (`placeholder/`) filled at loader registration.
+   They are never in the LRU, so `unload_unused` and budget pressure cannot evict them.
+4. Every loader callback (`destroy`, `destroy_cpu`, `make_placeholder` too) receives the
+   `resource_loader_ctx`, which gives access to the manager allocator. Without `finalize`, the
+   decode result is the payload and is discarded with `destroy`.
+5. Dependencies are processed inline (RES_SYNC, depth + 1), right after the parent's decode,
+   including the parent's whole tree inside one `update` budget unit (bounded by depth 8 x
+   fan-out 16). A cycle is detected as an edge to an entry still on the processing stack. The
+   entry that would close the cycle FAILS with `RESOURCE_DEPENDENCY_CYCLE_EXCEPTION` and its edge is
+   not added. The cycle root is only *degraded*. Degradation does not propagate to grand-parents.
+6. A FAILED entry is kept while referenced (no automatic retry) and freed when its last reference
+   is released. A queued request released before processing is cancelled (slot freed, no read).
+7. `resource_unload_unused(rm)` unloads the whole cache (TTL ignored, cascades included) and
+   returns the count. It takes no byte target.
+8. `max_loads_per_update` / `max_unloads_per_update` bound the work of `update`.
+   `dependency_failure_fails_parent` is the D8 option.
+9. Error detail per entry: `"path: reason"`, `RES_ERROR_DETAIL_MAX` = 386 bytes (reason
+   truncated at 128).
+10. FONT type added (user request): `RES_FONT` = 8 (appended), manifest name `font`, DEV scan
+    `.ttf/.otf`, loader keeps the raw bytes (`resource_font{size, is_placeholder, bytes[]}`).
+    Placeholder = zero-length blob with `is_placeholder = 1`: no font file is embedded in the
+    engine, so a consumer must treat it as "no font".
+
+### Not done in Phase 2
+
+- Worker threads, `resource_queue.c`, mutex, and the "simultaneous requests" test (deferred with D2).
+- Hot reload (`resource_reload`), `rm_gpu_backend` / `rm_audio_backend`, the PNG/OGG/shader/model/texture
+  loaders, the host `file_system` implementations (PC wrapper, Android assets).
+- Android: `platform/android/CMakeLists.txt` (nested repo, not edited) must add the 8 portable
+  `.c` files of `resources/` (registry, manager x3, placeholder, loader x3) to
+  `ABYSSAL_ENGINE_ANDROID_SOURCES` when the module is used on Android. `return_codes.c` already
+  compiles there and picks up `resources_exceptions.h` through the include root.
+- Install: the Makefile installs `core/*_exceptions.h` by wildcard, so `resources_exceptions.h`
+  is installed because the installed `return_codes.h` includes it. CMake install lists it
+  explicitly. No `resources/` header is installed.
