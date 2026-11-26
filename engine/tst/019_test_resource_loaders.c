@@ -605,7 +605,7 @@ static void test_png_byte_budget(int* failures)
 /* OGG                                                                 */
 /* ------------------------------------------------------------------ */
 
-static void test_ogg(const char* root, int* failures)
+static void test_ogg(const char* root, int* failures, int* skipped)
 {
 	static const unsigned char garbage[64] = "OggS this is not a vorbis stream at all, just bytes........";
 	void* ogg = NULL;
@@ -617,6 +617,7 @@ static void test_ogg(const char* root, int* failures)
 	if(!read_fixture(root, OGG_FIXTURE, &ogg, &ogg_size))
 	{
 		printf("  SKIP ogg decode cases: fixture '%s/%s' not found\n", root, OGG_FIXTURE);
+		(*skipped)++;
 		return;
 	}
 	CHECK(fixture_open(&f, 0, 0), "start");
@@ -1118,7 +1119,7 @@ static int find_font(const char* root, void** data, size_t* size, char* used, si
 	return 0;
 }
 
-static void test_font(const char* root, int* failures)
+static void test_font(const char* root, int* failures, int* skipped)
 {
 	static const unsigned char garbage[32] = "\0\1\0\0garbage that is not a font";
 	void* ttf = NULL;
@@ -1128,6 +1129,7 @@ static void test_font(const char* root, int* failures)
 	resource_handle h;
 	resource_handle again;
 	const resource_font* font;
+	uint32_t warnings_before;
 	CHECK(fixture_open(&f, 0, 0), "start");
 	mem_fs_add(&f.files, "fonts/garbage.ttf", garbage, sizeof(garbage));
 	mem_fs_add(&f.files, "fonts/empty.ttf", garbage, 0u);
@@ -1135,11 +1137,21 @@ static void test_font(const char* root, int* failures)
 	font = resource_get_font(f.rm, h);
 	CHECK(NULL != font && 1 == font->is_placeholder && 0u == font->size && 0u == font->num_glyphs,
 		"FAILED font -> zero-length placeholder flagged");
+	resource_release(f.rm, h);
 	CHECK(EMPTY_DATAS_EXCEPTION == request_sync(&f, RES_FONT, "fonts/empty.ttf", &h), "empty font -> EMPTY_DATAS_EXCEPTION");
+	resource_release(f.rm, h);
+	{
+		resource_stats stats;
+		resource_manager_stats(f.rm, &stats);
+		CHECK(0u == stats.failed && 0u == stats.references, "FAILED font entries released (nothing left referenced)");
+	}
+	warnings_before = f.log.counts[RES_LOG_WARNING];
 	if(!find_font(root, &ttf, &ttf_size, used, sizeof(used)))
 	{
 		printf("  SKIP valid font case: no TrueType file found (set ABYSSAL_TEST_FONT)\n");
+		(*skipped)++;
 		fixture_close(&f, failures);
+		CHECK(warnings_before == f.log.counts[RES_LOG_WARNING], "skip path: shutdown reports no leaked entry");
 		return;
 	}
 	mem_fs_add(&f.files, "fonts/ui.ttf", ttf, ttf_size);
@@ -1170,7 +1182,7 @@ static void test_font(const char* root, int* failures)
 /* End to end through the builtin registration                         */
 /* ------------------------------------------------------------------ */
 
-static void test_end_to_end(const char* root, int* failures)
+static void test_end_to_end(const char* root, int* failures, int* skipped)
 {
 	static const unsigned char rgba[4] = {9, 8, 7, 6};
 	void* ogg = NULL;
@@ -1187,6 +1199,11 @@ static void test_end_to_end(const char* root, int* failures)
 	resource_handle text;
 	resource_handle bad;
 	resource_loader loader;
+	if(!have_ogg)
+	{
+		printf("  SKIP end-to-end audio part: fixture '%s/%s' not found\n", root, OGG_FIXTURE);
+		(*skipped)++;
+	}
 	memset(&spec, 0, sizeof(spec));
 	spec.width = 1; spec.height = 1; spec.color_type = PNG_COLOR_TYPE_RGBA; spec.bit_depth = 8;
 	spec.rows = rgba; spec.row_bytes = 4;
@@ -1266,16 +1283,26 @@ int main(int argc, char** argv)
 	printf("  ok png errors (truncated, corrupt, not png, over limit, huge IHDR) + placeholder\n");
 	test_png_byte_budget(&failures);
 	printf("  ok png byte budget (1 GiB header refused before allocating, exactly-at-limit)\n");
-	test_ogg(root, &failures);
+	test_ogg(root, &failures, &skipped);
 	printf("  ok ogg vorbis decode, errors, limit, placeholder\n");
 	test_ogg_hardening(root, &failures, &skipped);
 	printf("  ok ogg hardening (forged length hint, SIZE_MAX limit, growth path, exact limit, 3 channels, chains)\n");
 	test_shader(&failures);
 	printf("  ok shader SPIR-V check, byte swap, placeholder\n");
-	test_font(root, &failures);
+	test_font(root, &failures, &skipped);
 	printf("  ok font FreeType validation, metadata, placeholder\n");
-	test_end_to_end(root, &failures);
+	test_end_to_end(root, &failures, &skipped);
 	printf("  ok end to end through resource_register_builtin_loaders\n");
+	if(0 != skipped)
+	{
+		const char* require = getenv("ABYSSAL_REQUIRE_FIXTURES");
+		printf("SKIPPED %d check group(s): fixture missing (see SKIP lines above)\n", skipped);
+		if(NULL != require && '\0' != require[0] && 0 != strcmp(require, "0"))
+		{
+			printf("  FAIL ABYSSAL_REQUIRE_FIXTURES is set: a skipped group counts as a failure\n");
+			failures += skipped;
+		}
+	}
 	if(0 != failures)
 	{
 		printf("FAILED: %d check(s)\n", failures);
