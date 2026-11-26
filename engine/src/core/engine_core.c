@@ -36,39 +36,6 @@
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-static int shader_blob_empty(const abyssal_engine_shader_blob* blob)
-{
-	return NULL == blob->code && 0 == blob->size_bytes;
-}
-
-static int shader_blob_valid(const abyssal_engine_shader_blob* blob)
-{
-	return NULL != blob->code
-		&& ABYSSAL_SPIRV_MIN_SIZE <= blob->size_bytes
-		&& 0 == (blob->size_bytes % sizeof(uint32_t))
-		&& ABYSSAL_SPIRV_MAGIC == blob->code[0];
-}
-
-int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present)
-{
-	*present = 0;
-	if(shader_blob_empty(&(shaders->vertex)) && shader_blob_empty(&(shaders->fragment)))
-		return 1;
-	*present = 1;
-	return shader_blob_valid(&(shaders->vertex)) && shader_blob_valid(&(shaders->fragment));
-}
-
-/** Reserve blob->size_bytes (uint32_t aligned) and copy the words (when carving). Empty blob -> NULL. */
-static uint32_t* arena_shader(engine_arena* arena, const abyssal_engine_shader_blob* blob)
-{
-	if(NULL == blob->code || 0 == blob->size_bytes)
-		return NULL;
-	uint32_t* out = (uint32_t*)engine_arena_push(arena, blob->size_bytes, _Alignof(uint32_t));
-	if(NULL != out)
-		memcpy(out, blob->code, blob->size_bytes);
-	return out;
-}
-
 static uint32_t pending_capacity_of(const abyssal_engine_config* config)
 {
 	return (0 != config->max_pending_events) ? config->max_pending_events : ENGINE_DEFAULT_MAX_PENDING_EVENTS;
@@ -83,6 +50,34 @@ static char* arena_string(engine_arena* arena, const char* s)
 	char* out = (char*)engine_arena_push(arena, n, 1);
 	if(NULL != out)
 		memcpy(out, s, n);
+	return out;
+}
+
+/**
+ * Reserve a copy of a validated shader set (descriptions, SPIR-V words, entry
+ * point names) and fill it when carving. Every pointer of the copy points into
+ * the block: the pipeline is rebuilt from it after the host freed its buffers.
+ * count 0 -> NULL.
+ */
+static abyssal_engine_shader_desc* arena_shaders(engine_arena* arena, const abyssal_engine_shader_desc* shaders, uint32_t count)
+{
+	uint32_t i = 0;
+	if(0 == count)
+		return NULL;
+	abyssal_engine_shader_desc* out = (abyssal_engine_shader_desc*)engine_arena_push(arena, (size_t)count * sizeof(abyssal_engine_shader_desc), _Alignof(abyssal_engine_shader_desc));
+	for(i = 0; i < count; i++)
+	{
+		uint32_t* code = (uint32_t*)engine_arena_push(arena, shaders[i].size_bytes, _Alignof(uint32_t));
+		char* entry_point = arena_string(arena, shaders[i].entry_point);
+		if(NULL != code)
+			memcpy(code, shaders[i].code, shaders[i].size_bytes);
+		if(NULL != out)
+		{
+			out[i] = shaders[i];
+			out[i].code = code;
+			out[i].entry_point = entry_point;
+		}
+	}
 	return out;
 }
 
@@ -123,11 +118,10 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 {
 	const size_t alignment = engine_memory_alignment();
 	engine_arena arena;
-	int shaders_present = 0;
 	*required = 0;
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
-		|| !engine_shaders_valid(&(config->shaders), &shaders_present))
+		|| SHADER_CHECK_OK != shader_set_check(config->shaders, config->shader_count))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
@@ -141,10 +135,9 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	abyssal_engine_event* pending = (abyssal_engine_event*)engine_arena_push(&arena, (size_t)pending_capacity_of(config) * sizeof(abyssal_engine_event), alignment);
 	char* version = arena_string(&arena, config->settings.version);
 	char* gpu = arena_string(&arena, config->settings.gpu);
-	// Shader words copied once: the pipeline is rebuilt from them on every surface/swapchain recreation
-	// Mots SPIR-V copiés une fois : le pipeline est reconstruit à partir d'eux à chaque recréation
-	uint32_t* vertex_code = arena_shader(&arena, &(config->shaders.vertex));
-	uint32_t* fragment_code = arena_shader(&arena, &(config->shaders.fragment));
+	// Shader set copied once: the pipeline is rebuilt from it on every surface/swapchain recreation
+	// Jeu de shaders copié une fois : le pipeline est reconstruit à partir de lui à chaque recréation
+	abyssal_engine_shader_desc* shaders = arena_shaders(&arena, config->shaders, config->shader_count);
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -153,8 +146,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config = *config;
 	engine->config.settings.version = version;
 	engine->config.settings.gpu = gpu;
-	engine->config.shaders.vertex.code = vertex_code;
-	engine->config.shaders.fragment.code = fragment_code;
+	engine->config.shaders = shaders;
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -192,7 +184,8 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	memset(&desc, 0, sizeof(desc));
 	desc.host = &(engine->host);
 	desc.debug = engine->config.settings.debug;
-	desc.shaders = &(engine->config.shaders);
+	desc.shaders = engine->config.shaders;
+	desc.shader_count = engine->config.shader_count;
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;

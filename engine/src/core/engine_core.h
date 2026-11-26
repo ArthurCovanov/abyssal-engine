@@ -26,6 +26,7 @@
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
+#include "rendering/description/shader_description.h"
 #include "rendering/renderer.h"
 #include "simulation/render_extract.h"
 #include "simulation/sim_state.h"
@@ -50,7 +51,7 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings point into the block; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings and shader set point into the block; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
 	/* Core */
@@ -81,14 +82,6 @@ size_t engine_memory_alignment(void);
  *         not NULL and size is enough; NULL otherwise.
  */
 abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
-
-/**
- * Check config->shaders: both blobs zero (no shaders) or both valid SPIR-V
- * blobs (code != NULL, size >= ABYSSAL_SPIRV_MIN_SIZE, size % 4 == 0,
- * code[0] == ABYSSAL_SPIRV_MAGIC).
- * @return 1 when valid, 0 otherwise. *present = 1 when shaders are given.
- */
-int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present);
 
 /** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan). */
 void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);

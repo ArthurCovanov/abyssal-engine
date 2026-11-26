@@ -7,8 +7,9 @@
  *          and memory-block errors of abyssal_engine_create, a headless
  *          frame lifecycle (frame index, quit, surface events without a
  *          surface, input events, render no-op, present never called),
- *          destroy semantics, shader blob validation (create and query_memory,
- *          copy into the block, no-shader rule with a surface bridge), status
+ *          destroy semantics, shader description validation (create and
+ *          query_memory, status per rule, copy of descriptions / words / entry
+ *          points into the block, no-shader rule with a surface bridge), status
  *          strings and the argument checks of abyssal_engine_list_gpus (its
  *          success path needs Vulkan and is not called here).
  *
@@ -17,7 +18,7 @@
  *          libabyssal_engine.a et ses dépendances, sans GLFW, sans fenêtre ni GPU.
  *          Couvre config_init, query_memory, les erreurs d'arguments et de bloc
  *          mémoire de abyssal_engine_create, le cycle de frame headless, la fin
- *          de vie (destroy), la validation des blobs de shader et les chaînes de
+ *          de vie (destroy), la validation des descriptions de shaders et les chaînes de
  *          statut.
  *
  * @note    Abyssal Engine
@@ -30,6 +31,7 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "core/engine_core.h" /* white box: the shader copy of test_shader_copy */
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
@@ -72,8 +74,7 @@ static void test_config_init(int* failures)
 	abyssal_engine_config_init(&config);
 	CHECK(ABYSSAL_ENGINE_API_VERSION == config.api_version, "config_init api_version");
 	CHECK(NULL == config.settings.version && NULL == config.settings.gpu, "config_init strings NULL");
-	CHECK(NULL == config.shaders.vertex.code && 0 == config.shaders.vertex.size_bytes
-	      && NULL == config.shaders.fragment.code && 0 == config.shaders.fragment.size_bytes, "config_init shaders empty");
+	CHECK(NULL == config.shaders && 0 == config.shader_count, "config_init shaders empty");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
@@ -347,40 +348,52 @@ static abyssal_engine_status fake_create_surface(void* user, void* vk_instance, 
 	return RETURN_SUCCESS;
 }
 
-static abyssal_engine_shader_blob shader_blob(const uint32_t* code, size_t size_bytes)
+/** One description (stage, code, size, entry point). */
+static abyssal_engine_shader_desc shader_desc(abyssal_engine_shader_stage stage, const uint32_t* code,
+                                              size_t size_bytes, const char* entry_point)
 {
-	abyssal_engine_shader_blob blob;
-	blob.code = code;
-	blob.size_bytes = size_bytes;
-	return blob;
+	abyssal_engine_shader_desc desc;
+	desc.stage = stage;
+	desc.code = code;
+	desc.size_bytes = size_bytes;
+	desc.entry_point = entry_point;
+	return desc;
 }
 
-/** Default config with both shader stages set. */
-static void config_with_shaders(abyssal_engine_config* config, abyssal_engine_shader_blob vertex,
-                                abyssal_engine_shader_blob fragment)
+/** shaders[0..1] = valid VERTEX + FRAGMENT descriptions on k_spv. */
+static void valid_pair(abyssal_engine_shader_desc shaders[2])
+{
+	shaders[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, k_spv, sizeof(k_spv), "main");
+	shaders[1] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, k_spv, sizeof(k_spv), "main");
+}
+
+/** Default config pointing to count descriptions. */
+static void config_with_shaders(abyssal_engine_config* config, const abyssal_engine_shader_desc* shaders, uint32_t count)
 {
 	abyssal_engine_config_init(config);
-	config->shaders.vertex = vertex;
-	config->shaders.fragment = fragment;
+	config->shaders = shaders;
+	config->shader_count = count;
 }
 
-/** Block size large enough for every config used in test_shader_blobs. */
+/** Block size large enough for every config used in test_shader_descriptions. */
 static size_t shader_block_size(void)
 {
+	abyssal_engine_shader_desc shaders[2];
 	abyssal_engine_config config;
-	config_with_shaders(&config, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
+	valid_pair(shaders);
+	config_with_shaders(&config, shaders, 2);
 	return abyssal_engine_query_memory(&config).size;
 }
 
-/** An invalid shader set: query_memory size 0 and create GRAPHICS_SHADER_EXCEPTION. */
-static void expect_shaders_rejected(const char* what, abyssal_engine_shader_blob vertex,
-                                    abyssal_engine_shader_blob fragment, int* failures)
+/** An invalid shader set: query_memory size 0 and create returns expected. */
+static void expect_shaders_rejected(const char* what, const abyssal_engine_shader_desc* shaders, uint32_t count,
+                                    abyssal_engine_status expected, int* failures)
 {
 	char msg[160];
 	abyssal_engine_config config;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	config_with_shaders(&config, vertex, fragment);
+	config_with_shaders(&config, shaders, count);
 
 	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
 	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
@@ -390,57 +403,161 @@ static void expect_shaders_rejected(const char* what, abyssal_engine_shader_blob
 	CHECK(NULL != block, "malloc shader rejection block");
 	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
-	snprintf(msg, sizeof(msg), "create GRAPHICS_SHADER_EXCEPTION for %s", what);
-	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
+	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
 	free(block);
 }
 
-static void test_shader_blobs(int* failures)
+/** 1 when [p, p + size) lies inside [base, base + block_size). */
+static int inside_block(const void* p, size_t size, const void* base, size_t block_size)
 {
-	/* a) query_memory grows by the two blobs; alignment unchanged */
-	abyssal_engine_config none;
-	abyssal_engine_config_init(&none);
-	abyssal_engine_memory_req req_none = abyssal_engine_query_memory(&none);
-	abyssal_engine_config valid;
-	config_with_shaders(&valid, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
-	abyssal_engine_memory_req req_valid = abyssal_engine_query_memory(&valid);
-	CHECK(req_valid.size >= req_none.size + 2 * sizeof(k_spv), "query_memory with shaders grows by the two blobs");
-	CHECK(req_valid.alignment == req_none.alignment, "query_memory alignment unchanged by shaders");
+	const unsigned char* b = (const unsigned char*)base;
+	const unsigned char* q = (const unsigned char*)p;
+	return NULL != p && q >= b && q + size <= b + block_size;
+}
 
-	/* b) create copies the words: overwrite the source, the engine still runs */
+/** create copies descriptions, words and entry points into the block (white box: core/engine_core.h). */
+static void test_shader_copy(int* failures)
+{
+	uint32_t vert_words[8];
+	uint32_t frag_words[8];
+	char vert_entry[ABYSSAL_SHADER_ENTRY_POINT_MAX];
+	char frag_entry[ABYSSAL_SHADER_ENTRY_POINT_MAX];
+	abyssal_engine_shader_desc shaders[2];
+	abyssal_engine_config config;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	uint32_t spv[8];
-	memcpy(spv, k_spv, sizeof(spv));
-	config_with_shaders(&valid, shader_blob(spv, sizeof(spv)), shader_blob(spv, sizeof(spv)));
-	req_valid = abyssal_engine_query_memory(&valid);
-	void* block = malloc(req_valid.size);
-	CHECK(NULL != block, "malloc valid shader block");
-	abyssal_engine_memory memory = { block, req_valid.size };
-	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &valid, &memory, &engine) && NULL != engine,
-	      "create with valid shader set");
-	memset(spv, 0xEE, sizeof(spv)); /* the engine must have its own copy */
-	abyssal_engine_frame_stats stats;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after source overwritten");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "second frame after source overwritten");
-	destroy_headless(engine, block);
+	memcpy(vert_words, k_spv, sizeof(vert_words));
+	memcpy(frag_words, k_spv, sizeof(frag_words));
+	frag_words[3] = 9; /* distinguishes the two modules */
+	snprintf(vert_entry, sizeof(vert_entry), "%s", "vs_main");
+	snprintf(frag_entry, sizeof(frag_entry), "%s", "fs_main");
+	/* Any order is accepted (FRAGMENT first here) and kept by the copy */
+	shaders[0] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, frag_words, sizeof(frag_words), frag_entry);
+	shaders[1] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, vert_words, sizeof(vert_words), vert_entry);
+	config_with_shaders(&config, shaders, 2);
 
-	/* c) invalid blobs, one case each */
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc shader copy block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	      "create with FRAGMENT + VERTEX and custom entry points");
+
+	/* The host frees / reuses everything right after create */
+	memset(vert_words, 0xEE, sizeof(vert_words));
+	memset(frag_words, 0xEE, sizeof(frag_words));
+	memset(vert_entry, 'x', sizeof(vert_entry) - 1);
+	memset(frag_entry, 'x', sizeof(frag_entry) - 1);
+	memset(shaders, 0xEE, sizeof(shaders));
+
+	if(NULL != engine)
+	{
+		const abyssal_engine_config* copy = &(engine->config);
+		CHECK(2 == copy->shader_count, "copy shader_count");
+		CHECK(inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size),
+		      "copied description array inside the block");
+		if(2 == copy->shader_count && inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size))
+		{
+			CHECK(ABYSSAL_SHADER_STAGE_FRAGMENT == copy->shaders[0].stage
+			      && ABYSSAL_SHADER_STAGE_VERTEX == copy->shaders[1].stage, "copy keeps stages and order");
+			CHECK(sizeof(k_spv) == copy->shaders[0].size_bytes && sizeof(k_spv) == copy->shaders[1].size_bytes,
+			      "copy keeps sizes");
+			CHECK(inside_block(copy->shaders[0].code, sizeof(k_spv), block, req.size)
+			      && inside_block(copy->shaders[1].code, sizeof(k_spv), block, req.size), "copied words inside the block");
+			CHECK(ABYSSAL_SPIRV_MAGIC == copy->shaders[0].code[0] && 9 == copy->shaders[0].code[3]
+			      && ABYSSAL_SPIRV_MAGIC == copy->shaders[1].code[0] && 8 == copy->shaders[1].code[3],
+			      "copied words intact after the source was overwritten");
+			CHECK(inside_block(copy->shaders[0].entry_point, sizeof("fs_main"), block, req.size)
+			      && inside_block(copy->shaders[1].entry_point, sizeof("vs_main"), block, req.size),
+			      "copied entry points inside the block");
+			CHECK(0 == strcmp("fs_main", copy->shaders[0].entry_point) && 0 == strcmp("vs_main", copy->shaders[1].entry_point),
+			      "copied entry points intact after the source was overwritten");
+		}
+	}
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after sources overwritten");
+	destroy_headless(engine, block);
+	printf("  ok shader copy (descriptions, words, entry points in the block, %zu bytes)\n", req.size);
+}
+
+static void test_shader_descriptions(int* failures)
+{
+	/* a) query_memory grows by the array, the words and the entry points; alignment unchanged */
+	abyssal_engine_config none;
+	abyssal_engine_config_init(&none);
+	CHECK(NULL == none.shaders && 0 == none.shader_count, "config_init: no shaders");
+	abyssal_engine_memory_req req_none = abyssal_engine_query_memory(&none);
+	abyssal_engine_shader_desc pair[2];
+	valid_pair(pair);
+	abyssal_engine_config valid;
+	config_with_shaders(&valid, pair, 2);
+	abyssal_engine_memory_req req_valid = abyssal_engine_query_memory(&valid);
+	CHECK(req_valid.size >= req_none.size + 2 * (sizeof(abyssal_engine_shader_desc) + sizeof(k_spv) + sizeof("main")),
+	      "query_memory with shaders grows by descriptions + words + entry points");
+	CHECK(req_valid.alignment == req_none.alignment, "query_memory alignment unchanged by shaders");
+	abyssal_engine_shader_desc long_entry[2];
+	valid_pair(long_entry);
+	long_entry[0].entry_point = "a_much_longer_entry_point_name";
+	config_with_shaders(&valid, long_entry, 2);
+	CHECK(abyssal_engine_query_memory(&valid).size >= req_valid.size, "query_memory follows the entry point length");
+
+	/* b) copy into the block */
+	test_shader_copy(failures);
+
+	/* c) invalid sets, one rule each (the pure rules are covered in depth by 021) */
 	uint32_t bad_magic[8];
 	memcpy(bad_magic, k_spv, sizeof(bad_magic));
 	bad_magic[0] = 0x12345678u;
-	abyssal_engine_shader_blob good = shader_blob(k_spv, sizeof(k_spv));
-	abyssal_engine_shader_blob none_blob = shader_blob(NULL, 0);
-	expect_shaders_rejected("vertex code NULL with size 32", shader_blob(NULL, 32), good, failures);
-	expect_shaders_rejected("vertex size 30 (not a multiple of 4)", shader_blob(k_spv, 30), good, failures);
-	expect_shaders_rejected("vertex size 16 (< 20)", shader_blob(k_spv, 16), good, failures);
-	expect_shaders_rejected("vertex wrong magic", shader_blob(bad_magic, sizeof(bad_magic)), good, failures);
-	expect_shaders_rejected("fragment size 30 (not a multiple of 4)", good, shader_blob(k_spv, 30), failures);
-	expect_shaders_rejected("only vertex given", good, none_blob, failures);
-	expect_shaders_rejected("only fragment given", none_blob, good, failures);
+	abyssal_engine_shader_desc set[ABYSSAL_ENGINE_MAX_SHADERS + 1];
+	char too_long[ABYSSAL_SHADER_ENTRY_POINT_MAX + 1];
+	memset(too_long, 'e', sizeof(too_long) - 1);
+	too_long[sizeof(too_long) - 1] = '\0';
+
+	expect_shaders_rejected("shaders NULL with count 2", NULL, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[0].code = NULL;
+	expect_shaders_rejected("vertex code NULL", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[0].size_bytes = 30;
+	expect_shaders_rejected("vertex size 30 (not a multiple of 4)", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[0].size_bytes = 16;
+	expect_shaders_rejected("vertex size 16 (< 20)", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[1].code = bad_magic;
+	expect_shaders_rejected("fragment wrong magic", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[1].entry_point = NULL;
+	expect_shaders_rejected("fragment entry point NULL", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[1].entry_point = "";
+	expect_shaders_rejected("fragment entry point empty", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[0].entry_point = too_long;
+	expect_shaders_rejected("vertex entry point too long", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[1].stage = (abyssal_engine_shader_stage)ABYSSAL_SHADER_STAGE_COUNT;
+	expect_shaders_rejected("unknown stage", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[1].stage = ABYSSAL_SHADER_STAGE_VERTEX;
+	expect_shaders_rejected("VERTEX twice", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	expect_shaders_rejected("only VERTEX", set, 1, GRAPHICS_SHADER_EXCEPTION, failures);
+	expect_shaders_rejected("only FRAGMENT", &(set[1]), 1, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[2] = shader_desc(ABYSSAL_SHADER_STAGE_GEOMETRY, k_spv, sizeof(k_spv), "main");
+	expect_shaders_rejected("GEOMETRY stage", set, 3, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, failures);
+	set[2].stage = ABYSSAL_SHADER_STAGE_COMPUTE;
+	expect_shaders_rejected("COMPUTE stage", set, 3, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, failures);
+	uint32_t i = 0;
+	for(i = 0; i <= ABYSSAL_ENGINE_MAX_SHADERS; i++)
+		set[i] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, k_spv, sizeof(k_spv), "main");
+	expect_shaders_rejected("count above ABYSSAL_ENGINE_MAX_SHADERS", set, ABYSSAL_ENGINE_MAX_SHADERS + 1,
+	                        GRAPHICS_SHADER_EXCEPTION, failures);
 
 	/* d) no shaders + vk_create_surface: refused; with a valid set: accepted, surface never called */
 	surface_ctx sctx = {0};
@@ -451,28 +568,30 @@ static void test_shader_blobs(int* failures)
 	abyssal_engine_config no_shaders;
 	abyssal_engine_config_init(&no_shaders);
 	size_t size = shader_block_size();
-	block = malloc(size);
+	void* block = malloc(size);
 	CHECK(NULL != block, "malloc surface block");
-	memory.base = block;
-	memory.size = size;
-	engine = (abyssal_engine*)1;
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = (abyssal_engine*)1;
 	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&surface_host, &no_shaders, &memory, &engine),
 	      "no shaders with vk_create_surface -> GRAPHICS_SHADER_EXCEPTION");
 	CHECK(NULL == engine, "out NULL after no-shader surface refusal");
-	config_with_shaders(&valid, shader_blob(k_spv, sizeof(k_spv)), shader_blob(k_spv, sizeof(k_spv)));
+	config_with_shaders(&valid, pair, 2);
 	engine = NULL;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&surface_host, &valid, &memory, &engine) && NULL != engine,
 	      "valid shaders with vk_create_surface -> success");
 	CHECK(0 == sctx.surface_calls, "vk_create_surface not called by create");
 	destroy_headless(engine, block);
 
-	/* e) status string for the new code is distinct */
+	/* e) status strings of the shader codes are distinct */
 	const char* shader_str = abyssal_engine_status_string(GRAPHICS_SHADER_EXCEPTION);
+	const char* stage_str = abyssal_engine_status_string(GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION);
 	CHECK(NULL != shader_str && '\0' != shader_str[0], "GRAPHICS_SHADER_EXCEPTION string non-empty");
 	CHECK(NULL != shader_str && 0 != strcmp(shader_str, abyssal_engine_status_string(INVALID_PARAMETER_EXCEPTION)),
 	      "GRAPHICS_SHADER_EXCEPTION string differs from INVALID_PARAMETER_EXCEPTION");
+	CHECK(NULL != stage_str && 0 != strcmp(stage_str, "Unknown error code") && 0 != strcmp(stage_str, shader_str),
+	      "GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION string known and distinct");
 
-	printf("  ok shader blobs (query_memory %zu -> %zu, validation, copy, no-shader rule)\n",
+	printf("  ok shader descriptions (query_memory %zu -> %zu, validation, copy, no-shader rule)\n",
 	       req_none.size, req_valid.size);
 }
 
@@ -499,7 +618,7 @@ int main(void)
 	test_present_never_called_headless(failures);
 	test_destroy(failures);
 	test_status_strings(failures);
-	test_shader_blobs(failures);
+	test_shader_descriptions(failures);
 	test_list_gpus_arguments(failures);
 	if(0 != failure_count)
 	{

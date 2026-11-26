@@ -152,7 +152,18 @@ $(RES_POSIX_FS_TEST): $(UNIT_ODIR)/020_test_posix_file_system.o $(RES_MODULE_OBJ
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) check_glfw_free check_frame_alloc
+# --- Graphics descriptions: 021 shader descriptions (pure validator, no Vulkan) ---
+SHADER_DESC_TEST	= $(TST_TDIR)/shader_description_tests
+
+$(UNIT_ODIR)/021_test_shader_description.o: $(TST_SDIR)/021_test_shader_description.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(SHADER_DESC_TEST): $(UNIT_ODIR)/021_test_shader_description.o $(RENDERING_DESC_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -165,6 +176,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(RES_MANAGER_TEST)
 	$(RES_LOADERS_TEST) .
 	$(RES_POSIX_FS_TEST) .
+	# Graphics descriptions (021)
+	$(SHADER_DESC_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -184,6 +197,7 @@ clean_tests:
 	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST)
 	rm -f $(B3_TESTS)
 	rm -f $(RES_TESTS)
+	rm -f $(SHADER_DESC_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

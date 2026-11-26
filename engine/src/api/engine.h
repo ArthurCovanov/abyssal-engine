@@ -45,8 +45,9 @@ extern "C"
 #endif
 
 /** Bumped on every incompatible change of this header (1 = old create/run API,
- *  2 = frame API with resources_dir/read_file, 3 = shaders supplied by the app). */
-#define ABYSSAL_ENGINE_API_VERSION 3
+ *  2 = frame API with resources_dir/read_file, 3 = shaders supplied by the app,
+ *  4 = generic shader descriptions: stage + SPIR-V + entry point array). */
+#define ABYSSAL_ENGINE_API_VERSION 4
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -105,32 +106,69 @@ typedef struct abyssal_engine_settings
 #define ABYSSAL_SPIRV_MIN_SIZE 20u
 
 /**
- * One SPIR-V module in memory (already compiled: the engine has no GLSL
- * compiler and does no file IO). The host loads the bytes (PC: file read by
- * the PC platform helper; Android: AAssetManager) and passes them in
- * abyssal_engine_config. abyssal_engine_create COPIES the words into the engine
- * memory block, so the host may free its buffer as soon as create returns.
- *
- * Valid blob: code != NULL, size_bytes >= ABYSSAL_SPIRV_MIN_SIZE,
- * size_bytes % 4 == 0, code[0] == ABYSSAL_SPIRV_MAGIC (host byte order).
+ * Pipeline stage of a shader. Every stage of the Vulkan graphics and compute
+ * pipelines is declared so that descriptions do not change when a stage
+ * becomes supported. Supported today: VERTEX and FRAGMENT (the graphics
+ * pipeline). COMPUTE, GEOMETRY, TESSELLATION_CONTROL and
+ * TESSELLATION_EVALUATION are rejected by abyssal_engine_create with
+ * GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION (no compute pipeline yet; the
+ * geometry/tessellation device features are not enabled).
  */
-typedef struct abyssal_engine_shader_blob
+typedef enum abyssal_engine_shader_stage
 {
-	const uint32_t* code;  /**< SPIR-V words (4-byte aligned). */
-	size_t size_bytes;     /**< Size in bytes. */
-} abyssal_engine_shader_blob;
+	ABYSSAL_SHADER_STAGE_VERTEX = 0,
+	ABYSSAL_SHADER_STAGE_FRAGMENT,
+	ABYSSAL_SHADER_STAGE_COMPUTE,
+	ABYSSAL_SHADER_STAGE_GEOMETRY,
+	ABYSSAL_SHADER_STAGE_TESSELLATION_CONTROL,
+	ABYSSAL_SHADER_STAGE_TESSELLATION_EVALUATION,
+	ABYSSAL_SHADER_STAGE_COUNT                    /**< Number of stages, not a stage. */
+} abyssal_engine_shader_stage;
+
+/** Most shaders in one config: one per stage (a stage may appear only once). */
+#define ABYSSAL_ENGINE_MAX_SHADERS ((uint32_t)ABYSSAL_SHADER_STAGE_COUNT)
+
+/** Size limit of a shader entry point name, terminating NUL included. */
+#define ABYSSAL_SHADER_ENTRY_POINT_MAX 64u
 
 /**
- * Shader code of the engine graphics pipeline. The application owns the
- * shader CODE; the engine owns the PIPELINE (VkShaderModule, layout, render
- * pass, pipeline object, rebuilt on surface/swapchain recreation).
+ * One shader supplied by the application: stage, SPIR-V module in memory
+ * (already compiled: the engine has no GLSL compiler and does no file IO) and
+ * entry point. The host loads the bytes (PC: platform helper; Android:
+ * AAssetManager). abyssal_engine_create COPIES the description, the words and
+ * the entry point string into the engine memory block, so the host may free
+ * all of them as soon as create returns.
  *
- * Both blobs zero (code NULL, size 0) = no shaders: allowed only for a
- * headless host (host.vk_create_surface == NULL). Otherwise both must be valid.
+ * Valid description:
+ *   - stage < ABYSSAL_SHADER_STAGE_COUNT and supported (see above);
+ *   - code != NULL, size_bytes >= ABYSSAL_SPIRV_MIN_SIZE, size_bytes % 4 == 0,
+ *     code[0] == ABYSSAL_SPIRV_MAGIC (host byte order);
+ *   - entry_point != NULL, not empty, shorter than ABYSSAL_SHADER_ENTRY_POINT_MAX
+ *     (no default: the name must match the OpEntryPoint of the module).
+ */
+typedef struct abyssal_engine_shader_desc
+{
+	abyssal_engine_shader_stage stage;  /**< Pipeline stage of the module. */
+	const uint32_t* code;               /**< SPIR-V words (4-byte aligned). */
+	size_t size_bytes;                  /**< Size of code in bytes. */
+	const char* entry_point;            /**< Entry point name, e.g. "main". */
+} abyssal_engine_shader_desc;
+
+/*
+ * Shader set of the engine graphics pipeline (abyssal_engine_config.shaders,
+ * .shader_count). The application owns the shader CODE; the engine owns the
+ * PIPELINE (VkShaderModule, layout, render pass, pipeline object, rebuilt on
+ * surface/swapchain recreation). Order of the array is free.
  *
- * v0 SHADER INTERFACE CONTRACT (the only pipeline the engine builds today; a
- * material system will replace it, it is not generic on purpose):
- *   - entry point "main" in both stages;
+ * shader_count == 0 = no shaders: allowed only for a headless host
+ * (host.vk_create_surface == NULL). Otherwise: at most
+ * ABYSSAL_ENGINE_MAX_SHADERS valid descriptions, each stage at most once,
+ * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
+ *
+ * INTERFACE CONTRACT of the graphics pipeline (intermediate state: the
+ * pipeline layout, vertex input, states, draw call and push-constant values
+ * are still fixed by the engine; later API versions make them describable):
+ *   - entry points: those given in the descriptions;
  *   - no vertex buffer, no vertex attribute: the vertex shader produces the
  *     positions from gl_VertexIndex; the engine draws 3 vertices, 1 instance,
  *     topology TRIANGLE_LIST, once per rendered frame (one triangle);
@@ -145,23 +183,19 @@ typedef struct abyssal_engine_shader_blob
  *     framebuffer space, Y down);
  *   - dynamic viewport and scissor = whole swapchain extent.
  */
-typedef struct abyssal_engine_shaders
-{
-	abyssal_engine_shader_blob vertex;    /**< Vertex stage (gl_VertexIndex + push constants). */
-	abyssal_engine_shader_blob fragment;  /**< Fragment stage (writes location 0). */
-} abyssal_engine_shaders;
 
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
 	abyssal_engine_settings settings;  /**< Resolved settings. */
-	abyssal_engine_shaders shaders;    /**< Pipeline shader code, copied at create (zero = headless only). */
+	const abyssal_engine_shader_desc* shaders; /**< shader_count descriptions, copied at create (see above). */
+	uint32_t shader_count;             /**< 0 = no shaders (headless host only). */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
-/** Fill config with the defaults above (api_version set, strings and shaders NULL). */
+/** Fill config with the defaults above (api_version set, strings and shaders NULL, shader_count 0). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -182,8 +216,10 @@ typedef struct abyssal_engine_memory
 } abyssal_engine_memory;
 
 /** Pure function: no allocation, no OS or Vulkan call. The size includes the
- *  copies of the strings and of the shader blobs. size = 0 when config is
- *  invalid (NULL, api_version, max_pending_events, invalid shader blob). */
+ *  copies of the strings and of the shader descriptions (array, SPIR-V words,
+ *  entry point names). size = 0 when config is invalid (NULL, api_version,
+ *  max_pending_events, invalid shader set: any rule of the shader set above
+ *  except the headless-only rule of shader_count == 0, checked by create). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -352,13 +388,17 @@ typedef struct abyssal_engine_frame_stats
 
 /**
  * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings and the shader blobs into memory, which must satisfy
- * abyssal_engine_query_memory(config). On success *out points inside memory->base.
- * The GPU pipeline is built from the copied shaders at the first
- * ABYSSAL_EV_SURFACE_CREATED (a shader the driver rejects fails that frame
- * with GRAPHICS_SHADER_EXCEPTION).
- * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_EXCEPTION (invalid blob,
- * only one stage given, or no shaders with host.vk_create_surface set),
+ * the settings strings and the shader descriptions into memory, which must
+ * satisfy abyssal_engine_query_memory(config). On success *out points inside
+ * memory->base. The GPU pipeline is built from the copied shaders at the first
+ * ABYSSAL_EV_SURFACE_CREATED (a shader module the driver rejects fails that
+ * frame with GRAPHICS_SHADER_EXCEPTION).
+ * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
+ * (a declared stage the engine cannot build yet), GRAPHICS_SHADER_EXCEPTION
+ * (any other shader set rule: shaders NULL with shader_count > 0, too many,
+ * unknown or repeated stage, invalid SPIR-V, missing / empty / too long entry
+ * point, VERTEX or FRAGMENT missing, or no shaders with host.vk_create_surface
+ * set),
  * INVALID_PARAMETER_EXCEPTION (api_version, max_pending_events > 65536,
  * extension count without names), ENGINE_MEMORY_EXCEPTION (block missing /
  * too small / misaligned).

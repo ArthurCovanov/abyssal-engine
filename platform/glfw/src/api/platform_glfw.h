@@ -113,17 +113,30 @@ abyssal_engine_status abyssal_platform_glfw_read_file(const char* path, void** d
 /** free() of a buffer returned by abyssal_platform_glfw_read_file. NULL = no-op. */
 void abyssal_platform_glfw_free_file(void* data);
 
-/** Read the application's compiled vertex + fragment SPIR-V files into
- *  *shaders (both or none: *shaders is zeroed on error). The SPIR-V checks
- *  (size, magic) are done by abyssal_engine_create, which copies the code:
- *  call abyssal_platform_glfw_free_shaders right after create.
- *  Errors: those of abyssal_platform_glfw_read_file. */
-abyssal_engine_status abyssal_platform_glfw_load_shaders(const char* vertex_path,
-                                                         const char* fragment_path,
-                                                         abyssal_engine_shaders* shaders);
+/** One compiled SPIR-V file of the application and how the engine uses it. */
+typedef struct abyssal_platform_glfw_shader_file
+{
+	abyssal_engine_shader_stage stage;  /**< Pipeline stage of the module. */
+	const char* path;                   /**< SPIR-V file, relative to the current directory. */
+	const char* entry_point;            /**< Entry point name (stored as is in the description). */
+} abyssal_platform_glfw_shader_file;
 
-/** Free the buffers of abyssal_platform_glfw_load_shaders and zero *shaders. NULL = no-op. */
-void abyssal_platform_glfw_free_shaders(abyssal_engine_shaders* shaders);
+/** Read count SPIR-V files into shaders[0..count-1] (stage and entry_point
+ *  copied from files[i], code/size_bytes = the file read). All or none:
+ *  on error the buffers already read are freed and shaders[] is zeroed.
+ *  The description checks (stage, size, magic, entry point) are done by
+ *  abyssal_engine_create, which copies everything: call
+ *  abyssal_platform_glfw_free_shaders right after create. entry_point
+ *  strings are not copied: they must outlive create.
+ *  Errors: NULL_POINTER_EXCEPTION (files/shaders NULL with count > 0, a NULL
+ *  path), those of abyssal_platform_glfw_read_file. */
+abyssal_engine_status abyssal_platform_glfw_load_shaders(const abyssal_platform_glfw_shader_file* files,
+                                                         uint32_t count,
+                                                         abyssal_engine_shader_desc* shaders);
+
+/** Free the code buffers of abyssal_platform_glfw_load_shaders and zero
+ *  shaders[0..count-1]. NULL = no-op. */
+void abyssal_platform_glfw_free_shaders(abyssal_engine_shader_desc* shaders, uint32_t count);
 
 /* ------------------------------------------------------------------ */
 /* Main loop (owned by the platform)                                    */
@@ -181,16 +194,18 @@ int abyssal_platform_glfw_print_gpus(FILE* out);
 typedef struct abyssal_platform_glfw_app
 {
 	const char* title;                 /**< Window title; NULL = "Abyssal Engine demo". */
-	const char* vertex_shader_path;    /**< Compiled vertex SPIR-V, relative to <game>/ (parent of bin/). */
-	const char* fragment_shader_path;  /**< Compiled fragment SPIR-V, relative to <game>/. */
+	const abyssal_platform_glfw_shader_file* shaders; /**< Compiled SPIR-V files, paths relative to <game>/ (parent of bin/). */
+	uint32_t shader_count;             /**< 1..ABYSSAL_ENGINE_MAX_SHADERS. */
 } abyssal_platform_glfw_app;
 
 /** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,
  *  --list-gpus, chdir <game>/, settings, shaders of app, window, loop,
  *  teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when a shader file
- *  is missing). Platform options on top of the contract: --max-frames N,
- *  --windowed, --resizable, --surface-cycle N, --resize-test, --stats.
- *  app == NULL or a NULL shader path: exit 1. */
+ *  is missing or the shader set is refused by the engine). Platform options
+ *  on top of the contract: --max-frames N, --windowed, --resizable,
+ *  --surface-cycle N, --resize-test, --stats.
+ *  app == NULL, no shader file, more than ABYSSAL_ENGINE_MAX_SHADERS or a
+ *  NULL shader path: exit 1. */
 int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glfw_app* app);
 
 #ifdef __cplusplus

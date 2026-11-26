@@ -29,9 +29,14 @@
  */
 int main(int argc, char** argv)
 {
+	// Paths relative to platform/glfw (parent of bin/) / chemins relatifs à platform/glfw
+	const abyssal_platform_glfw_shader_file shaders[] = {
+		{ ABYSSAL_SHADER_STAGE_VERTEX, "res/shaders/triangle.vert.spv", "main" },
+		{ ABYSSAL_SHADER_STAGE_FRAGMENT, "res/shaders/base.frag.spv", "main" }
+	};
 	abyssal_platform_glfw_app app;
 	app.title = "Abyssal Engine demo";
-	app.vertex_shader_path = "res/shaders/triangle.vert.spv";   // relative to platform/glfw (parent of bin/)
-	app.fragment_shader_path = "res/shaders/base.frag.spv";
+	app.shaders = shaders;
+	app.shader_count = (uint32_t)(sizeof(shaders) / sizeof(shaders[0]));
 	return abyssal_platform_glfw_main(argc, argv, &app);
 }

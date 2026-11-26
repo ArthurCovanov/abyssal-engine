@@ -110,6 +110,8 @@ set(ABYSSAL_ENGINE_SOURCES
 	${ABYSSAL_RESOURCE_LOADER_SOURCES}
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
+	src/rendering/vulkan/vulkan_shader.c
+	src/rendering/description/shader_description.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
@@ -125,8 +127,8 @@ target_link_libraries(abyssal_engine PUBLIC
 set_source_files_properties(src/api/engine.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
-# No shaders here: the application supplies the SPIR-V through
-# abyssal_engine_config.shaders (engine.h v0 shader contract).
+# No shaders here: the application supplies its shader descriptions (stage,
+# SPIR-V, entry point) through abyssal_engine_config.shaders (engine.h).
 
 # ---------------------------------------------------------------------------
 # Install (mirrors engine/Makefile install rules)
@@ -273,6 +275,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_compile_options(abyssal_engine_resource_posix_fs_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_resource_posix_fs_tests COMMAND abyssal_engine_resource_posix_fs_tests .
 			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+	endif()
+
+	# --- Graphics descriptions: shader descriptions 021 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/021_test_shader_description.c")
+		add_executable(abyssal_engine_shader_description_tests
+			tst/021_test_shader_description.c
+			src/rendering/description/shader_description.c)
+		target_include_directories(abyssal_engine_shader_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_shader_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_shader_description_tests COMMAND abyssal_engine_shader_description_tests)
 	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)

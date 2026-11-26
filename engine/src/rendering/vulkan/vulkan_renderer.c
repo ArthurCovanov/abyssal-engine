@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_shader.h"
 #include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
@@ -1536,41 +1537,14 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 #define PIPELINE_SHADER_FAILURE 16
 
 /**
- * @brief	Create a VkShaderModule from SPIR-V bytes.
- *
- * @par Français
- *		Crée un VkShaderModule à partir d'octets SPIR-V.
- *
- * @param[in]	device	Logical device.
- * @param[in]	code	SPIR-V words.
- * @param[in]	fileSize	Byte size of code.
- *
- * @return	Shader module handle, VK_NULL_HANDLE on failure.
- */
-static VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, size_t fileSize)
-{
-	VkShaderModuleCreateInfo createInfo = { };
-	createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-	createInfo.codeSize = fileSize;
-	createInfo.pCode = code;
-
-	VkShaderModule shaderModule = VK_NULL_HANDLE;
-	if(vkCreateShaderModule(device, &createInfo, NULL, &shaderModule) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to create shader module!\n");
-		return VK_NULL_HANDLE;
-	}
-
-	return shaderModule;
-}
-
-/**
  * @brief	Build the graphics pipeline from the application SPIR-V.
  *
  * @details	The engine owns the pipeline (modules, fixed-function state,
  *		layout from createPipelineLayout, render pass); the application
- *		owns the shader code, validated and copied into the engine block at
- *		abyssal_engine_create. Fixed state = v0 shader contract of engine.h.
+ *		owns the shader set (stage, SPIR-V, entry point per description),
+ *		validated and copied into the engine block at abyssal_engine_create;
+ *		one stage per description (rendering/vulkan/vulkan_shader.c).
+ *		Fixed state = shader set contract of engine.h.
  *		No file IO, no allocation by the engine (driver objects only).
  *
  * @par Français
@@ -1585,37 +1559,17 @@ static VkShaderModule createShaderModule(VkDevice device, const uint32_t* code, 
  */
 static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 {
-	const abyssal_engine_shaders* shaders = vulkanDatas->shaders;
-	if(NULL == shaders || NULL == shaders->vertex.code || NULL == shaders->fragment.code)
+	const uint32_t shaderCount = vulkanDatas->shaderCount;
+	if(NULL == vulkanDatas->shaders || 0 == shaderCount || ABYSSAL_ENGINE_MAX_SHADERS < shaderCount)
 	{
-		fprintf(stderr, "no shader code for the graphics pipeline!\n");
+		fprintf(stderr, "no shader set for the graphics pipeline!\n");
 		return PIPELINE_SHADER_FAILURE;
 	}
 
-	VkShaderModule vertShaderModule = createShaderModule(vulkanDatas->logicalDevice, shaders->vertex.code, shaders->vertex.size_bytes);
-	VkShaderModule fragShaderModule = createShaderModule(vulkanDatas->logicalDevice, shaders->fragment.code, shaders->fragment.size_bytes);
-	if(VK_NULL_HANDLE == vertShaderModule || VK_NULL_HANDLE == fragShaderModule)
-	{
-		if(VK_NULL_HANDLE != vertShaderModule)
-			vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
-		if(VK_NULL_HANDLE != fragShaderModule)
-			vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
+	VkShaderModule shaderModules[ABYSSAL_ENGINE_MAX_SHADERS];
+	VkPipelineShaderStageCreateInfo shaderStages[ABYSSAL_ENGINE_MAX_SHADERS];
+	if(!vulkan_shader_stages_create(vulkanDatas->logicalDevice, vulkanDatas->shaders, shaderCount, shaderModules, shaderStages))
 		return PIPELINE_SHADER_FAILURE;
-	}
-
-	VkPipelineShaderStageCreateInfo vertShaderStageInfo = { };
-	vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-	vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
-	vertShaderStageInfo.module = vertShaderModule;
-	vertShaderStageInfo.pName = "main";
-
-	VkPipelineShaderStageCreateInfo fragShaderStageInfo = { };
-	fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-	fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-	fragShaderStageInfo.module = fragShaderModule;
-	fragShaderStageInfo.pName = "main";
-
-	VkPipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
 
 	VkPipelineVertexInputStateCreateInfo vertexInputInfo = { };
 	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -1677,7 +1631,7 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 
 	VkGraphicsPipelineCreateInfo pipelineInfo = { };
 	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-	pipelineInfo.stageCount = 2;
+	pipelineInfo.stageCount = shaderCount;
 	pipelineInfo.pStages = shaderStages;
 	pipelineInfo.pVertexInputState = &vertexInputInfo;
 	pipelineInfo.pInputAssemblyState = &inputAssembly;
@@ -1694,13 +1648,11 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	if(vkCreateGraphicsPipelines(vulkanDatas->logicalDevice, VK_NULL_HANDLE, 1, &pipelineInfo, NULL, &(vulkanDatas->graphicsPipeline)) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create graphics pipeline!\n");
-		vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
-		vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
+		vulkan_shader_modules_destroy(vulkanDatas->logicalDevice, shaderModules, shaderCount);
 		return 18;
 	}
 
-	vkDestroyShaderModule(vulkanDatas->logicalDevice, fragShaderModule, NULL);
-	vkDestroyShaderModule(vulkanDatas->logicalDevice, vertShaderModule, NULL);
+	vulkan_shader_modules_destroy(vulkanDatas->logicalDevice, shaderModules, shaderCount);
 
 	return 0;
 }
@@ -2249,6 +2201,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
 	r->vk.shaders = desc->shaders;
+	r->vk.shaderCount = desc->shader_count;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 
