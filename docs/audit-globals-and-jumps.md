@@ -76,6 +76,22 @@ user pointer of the callback (`host.user`, ...). Output and exit codes unchanged
 | X4 | `*.cpp` Catch2 tests (engine/tst 000-006, libs/*/tst) | `TEST_CASE` expands to static auto-registration objects (third-party framework) | test executables only |
 | X5 | process state owned by the C runtime / OS / libraries, not by a variable of ours: C locale (`setlocale`, launcher saves and restores it), process fds 1/2 (android_stdio), GLib resource registry (A1), default Pango font map (A2) | process-wide by definition | we only query/update them, no mirror global |
 
-## 4. Status
+## 4. Status (2026-11-26, branch `agent/devl/no-goto-globals` in every repo)
 
-Filled in after the fixes: see section 5 (results) once integrated.
+All items G1-G5, A1-A7 and T1-T8 are fixed and integrated; only X1-X5 remain.
+
+| item | fix | commit (repo) |
+|------|-----|---------------|
+| G1 | `renderer_fail_resources()` helper, called before each `return` | ab6f235 (engine) |
+| G2, A1 | `launcher_prepare_state()` + `launcher_run_ui()`; caller restores locale / frees state once; GResource probe via `g_resources_get_info` | a234722, 9df25c2 (launcher) |
+| G3 | `write_state_to_ini()` helper, caller frees the INI | 0b70fdd, 240bb27 (launcher) |
+| G4, G5 | `app_run` context zeroed in `main`, `app_run_start()` + `app_run_cleanup()` (safe on partial init) | 3fc82a3/864b3d2 (app 00), 204f548/0e81a5d (app 01) |
+| A2, A3 | Pango font-map object data; local `GParamSpec*` | 5a05494 (launcher) |
+| A4-A7, T8 | bridge `calloc`ed in `android_main`; local version buffer; pipe fd in the thread argument; redirect detected from fd 1 (FIFO); test counters struct | 7c7be6c (android) |
+| T1-T5 | counters by pointer / through `host.user`; 014 log `malloc`ed | 4f981a7 (engine) |
+| T6 | counter by pointer, local array | d880049 + 675b369 (engine) |
+| T7 | counter by pointer | 38f90a1 (launcher) |
+
+Gates: `grep -rnwE goto` over the 138 scanned files is empty; the scanner reports only X3
+(016_test_frame_alloc.c) plus a false positive on the `return_codes.h` X-macro table.
+Exported symbols of `libabyssal_engine.a` unchanged (73).
