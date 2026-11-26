@@ -35,11 +35,13 @@
  * @note    Abyssal Engine
  */
 
+#include <limits.h>
 #include <png.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vorbis/vorbisfile.h>
 
 #include "api/engine.h"
 #include "resources/fs/posix_file_system.h"
@@ -656,6 +658,358 @@ static void test_ogg(const char* root, int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* OGG hardening: forged pages built from the real fixture             */
+/* ------------------------------------------------------------------ */
+
+/** Ogg page CRC (polynomial 0x04C11DB7, not reflected, init 0). */
+static uint32_t ogg_crc(const unsigned char* data, size_t length)
+{
+	uint32_t crc = 0;
+	size_t i;
+	int bit;
+	for(i = 0; i < length; i++)
+	{
+		crc ^= (uint32_t)data[i] << 24;
+		for(bit = 0; bit < 8; bit++)
+		{
+			crc = (crc & 0x80000000u) ? (crc << 1) ^ 0x04C11DB7u : crc << 1;
+		}
+	}
+	return crc;
+}
+
+/** Size of the Ogg page at data (left bytes available), 0 if it is not a whole page. */
+static size_t ogg_page_size(const unsigned char* data, size_t left)
+{
+	size_t segments;
+	size_t body = 0;
+	size_t i;
+	if(left < 27u || 0 != memcmp(data, "OggS", 4))
+	{
+		return 0;
+	}
+	segments = data[26];
+	if(left < 27u + segments)
+	{
+		return 0;
+	}
+	for(i = 0; i < segments; i++)
+	{
+		body += data[27 + i];
+	}
+	return (27u + segments + body <= left) ? 27u + segments + body : 0u;
+}
+
+static void ogg_page_fix_crc(unsigned char* page, size_t size)
+{
+	uint32_t crc;
+	memset(page + 22, 0, 4);
+	crc = ogg_crc(page, size);
+	page[22] = (unsigned char)crc;
+	page[23] = (unsigned char)(crc >> 8);
+	page[24] = (unsigned char)(crc >> 16);
+	page[25] = (unsigned char)(crc >> 24);
+}
+
+/** Offset of the last page of a single-link stream (size bytes), or size if none. */
+static size_t ogg_last_page(const unsigned char* data, size_t size)
+{
+	size_t offset = 0;
+	size_t last = size;
+	while(offset < size)
+	{
+		size_t page = ogg_page_size(data + offset, size - offset);
+		if(0u == page)
+		{
+			break;
+		}
+		last = offset;
+		offset += page;
+	}
+	return last;
+}
+
+/** Set the granule position of the last page (claimed length) and fix its CRC. */
+static int ogg_forge_granule(unsigned char* data, size_t size, uint64_t granule)
+{
+	size_t last = ogg_last_page(data, size);
+	int i;
+	if(last >= size)
+	{
+		return 0;
+	}
+	for(i = 0; i < 8; i++)
+	{
+		data[last + 6u + (size_t)i] = (unsigned char)(granule >> (8 * i));
+	}
+	ogg_page_fix_crc(data + last, ogg_page_size(data + last, size - last));
+	return 1;
+}
+
+/** XOR the serial number of every page with mask (new logical stream), CRCs fixed. */
+static void ogg_change_serial(unsigned char* data, size_t size, unsigned char mask)
+{
+	size_t offset = 0;
+	while(offset < size)
+	{
+		size_t page = ogg_page_size(data + offset, size - offset);
+		if(0u == page)
+		{
+			break;
+		}
+		data[offset + 14u] ^= mask;
+		ogg_page_fix_crc(data + offset, page);
+		offset += page;
+	}
+}
+
+/**
+ * Patch the identification header of the first page (packet at offset 27 +
+ * segments: 0x01 "vorbis", version, channels, rate LE) and fix the CRC.
+ * channels / rate 0 = unchanged.
+ */
+static int ogg_patch_ident(unsigned char* data, size_t size, unsigned char channels, uint32_t rate)
+{
+	size_t page = ogg_page_size(data, size);
+	size_t packet;
+	if(0u == page)
+	{
+		return 0;
+	}
+	packet = 27u + data[26];
+	if(packet + 16u > page || 0x01 != data[packet] || 0 != memcmp(data + packet + 1u, "vorbis", 6))
+	{
+		return 0;
+	}
+	if(0u != channels)
+	{
+		data[packet + 11u] = channels;
+	}
+	if(0u != rate)
+	{
+		data[packet + 12u] = (unsigned char)rate;
+		data[packet + 13u] = (unsigned char)(rate >> 8);
+		data[packet + 14u] = (unsigned char)(rate >> 16);
+		data[packet + 15u] = (unsigned char)(rate >> 24);
+	}
+	ogg_page_fix_crc(data, page);
+	return 1;
+}
+
+/** Memory cursor for a direct vorbisfile probe (proves what the forged header says). */
+typedef struct ogg_probe
+{
+	const unsigned char* bytes;
+	size_t size;
+	size_t offset;
+} ogg_probe;
+
+static size_t ogg_probe_read(void* out, size_t size, size_t count, void* user)
+{
+	ogg_probe* probe = (ogg_probe*)user;
+	size_t items = (0u == size) ? 0u : (probe->size - probe->offset) / size;
+	if(items > count)
+	{
+		items = count;
+	}
+	memcpy(out, probe->bytes + probe->offset, items * size);
+	probe->offset += items * size;
+	return items;
+}
+
+static int ogg_probe_seek(void* user, ogg_int64_t offset, int whence)
+{
+	ogg_probe* probe = (ogg_probe*)user;
+	ogg_int64_t base = (SEEK_SET == whence) ? 0 : (SEEK_CUR == whence) ? (ogg_int64_t)probe->offset : (ogg_int64_t)probe->size;
+	if(base + offset < 0 || (uint64_t)(base + offset) > probe->size)
+	{
+		return -1;
+	}
+	probe->offset = (size_t)(base + offset);
+	return 0;
+}
+
+static long ogg_probe_tell(void* user)
+{
+	return (long)((ogg_probe*)user)->offset;
+}
+
+/** Channel count vorbisfile reads from bytes, -1 if it cannot open them. */
+static int ogg_probe_channels(const unsigned char* bytes, size_t size)
+{
+	ogg_probe probe;
+	OggVorbis_File file;
+	ov_callbacks callbacks;
+	int channels = -1;
+	probe.bytes = bytes;
+	probe.size = size;
+	probe.offset = 0;
+	callbacks.read_func = ogg_probe_read;
+	callbacks.seek_func = ogg_probe_seek;
+	callbacks.close_func = NULL;
+	callbacks.tell_func = ogg_probe_tell;
+	if(0 == ov_open_callbacks(&probe, &file, NULL, 0, callbacks))
+	{
+		channels = (NULL != ov_info(&file, -1)) ? ov_info(&file, -1)->channels : -1;
+		ov_clear(&file);
+	}
+	return channels;
+}
+
+/** Decode path with limits; fills *pcm_copy (malloc'd) and the largest allocation of ours. */
+static AbyssalReturnCode ogg_decode_with(const void* bytes, size_t size, const resource_loader_limits* limits,
+	int* failures, resource_audio_pcm* info, int16_t** samples, size_t* largest)
+{
+	loader_fixture f;
+	resource_handle h;
+	AbyssalReturnCode code;
+	const resource_audio_pcm* pcm;
+	*samples = NULL;
+	memset(info, 0, sizeof(*info));
+	CHECK(fixture_open_limits(&f, limits), "start");
+	mem_fs_add(&f.files, "snd/x.ogg", bytes, size);
+	f.alloc.largest = 0;
+	code = request_sync(&f, RES_AUDIO, "snd/x.ogg", &h);
+	*largest = f.alloc.largest;
+	pcm = resource_get_audio(f.rm, h);
+	if(RETURN_SUCCESS == code && NULL != pcm)
+	{
+		*info = *pcm;
+		*samples = (int16_t*)malloc(pcm->size);
+		if(NULL != *samples)
+		{
+			memcpy(*samples, pcm->samples, pcm->size);
+		}
+	}
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+	return code;
+}
+
+static void test_ogg_hardening(const char* root, int* failures, int* skipped)
+{
+	void* ogg = NULL;
+	size_t size = 0;
+	unsigned char* forged = NULL;
+	unsigned char* chain = NULL;
+	resource_loader_limits limits;
+	resource_audio_pcm ref;
+	resource_audio_pcm got;
+	int16_t* ref_samples = NULL;
+	int16_t* samples = NULL;
+	size_t largest = 0;
+	size_t cap;
+	if(!read_fixture(root, OGG_FIXTURE, &ogg, &size))
+	{
+		printf("  SKIP ogg hardening cases: fixture '%s/%s' not found\n", root, OGG_FIXTURE);
+		(*skipped)++;
+		return;
+	}
+	cap = size * 64u;
+	forged = (unsigned char*)malloc(size);
+	chain = (unsigned char*)malloc(size * 2u);
+	CHECK(NULL != forged && NULL != chain, "fixture memory");
+	if(NULL == forged || NULL == chain)
+	{
+		free(forged);
+		free(chain);
+		free(ogg);
+		return;
+	}
+
+	/* reference decode with the default limits */
+	CHECK(RETURN_SUCCESS == ogg_decode_with(ogg, size, NULL, failures, &ref, &ref_samples, &largest) && NULL != ref_samples,
+		"reference decode");
+	CHECK(largest <= sizeof(resource_audio_pcm) + ref.size, "exact length hint: one reservation of the PCM size");
+
+	/* forged granule: a 33 KB file claiming 50 000 000 frames (100 MB, under the 256 MiB limit) */
+	memcpy(forged, ogg, size);
+	CHECK(ogg_forge_granule(forged, size, 50000000u), "forge last-page granule");
+	CHECK(RETURN_SUCCESS == ogg_decode_with(forged, size, NULL, failures, &got, &samples, &largest),
+		"forged length hint still decodes");
+	CHECK(largest <= sizeof(resource_audio_pcm) + cap, "forged hint: first reservation capped to 64 x input size");
+	printf("    forged granule: largest allocation %llu bytes (cap %llu), %llu frames (real %llu)\n",
+		(unsigned long long)largest, (unsigned long long)(sizeof(resource_audio_pcm) + cap),
+		(unsigned long long)got.frames, (unsigned long long)ref.frames);
+	/* without the real end granule vorbisfile no longer trims the last packet's padding: a few more frames */
+	CHECK(got.frames >= ref.frames && got.frames < ref.frames + 4096u && NULL != samples
+		&& 0 == memcmp(samples, ref_samples, ref.size), "forged hint: the real samples are decoded (end not trimmed)");
+	free(samples);
+	samples = NULL;
+
+	/* claim above the byte limit: refused before any PCM reservation */
+	memset(&limits, 0, sizeof(limits));
+	memcpy(forged, ogg, size);
+	CHECK(ogg_forge_granule(forged, size, (uint64_t)1u << 40), "forge granule 2^40");
+	CHECK(RESOURCE_DECODE_EXCEPTION == ogg_decode_with(forged, size, NULL, failures, &got, &samples, &largest),
+		"claimed 2^40 frames > 256 MiB limit -> decode error");
+	CHECK(largest < 4096u, "claim over the limit: no PCM reservation");
+
+	/* audio_max_bytes = SIZE_MAX: no wrap, the cap still bounds the reservation */
+	limits.audio_max_bytes = (size_t)-1;
+	CHECK(RETURN_SUCCESS == ogg_decode_with(forged, size, &limits, failures, &got, &samples, &largest),
+		"SIZE_MAX limit with a 2^40-frame claim decodes");
+	CHECK(largest <= sizeof(resource_audio_pcm) + cap && got.frames >= ref.frames, "SIZE_MAX limit does not bypass the cap");
+	free(samples);
+	samples = NULL;
+
+	/* growth path: first reservation of 2 bytes, then doubling */
+	memset(&limits, 0, sizeof(limits));
+	limits.audio_reserve_bytes = 2u;
+	CHECK(RETURN_SUCCESS == ogg_decode_with(ogg, size, &limits, failures, &got, &samples, &largest),
+		"decode with a 2-byte first reservation");
+	CHECK(got.frames == ref.frames && NULL != samples && 0 == memcmp(samples, ref_samples, ref.size),
+		"growth path: same samples as the one-shot decode");
+	CHECK(largest >= sizeof(resource_audio_pcm) + ref.size && largest < sizeof(resource_audio_pcm) + 2u * ref.size,
+		"growth path: buffer grew by doubling to at least the PCM size");
+	free(samples);
+	samples = NULL;
+
+	/* exactly at the limit / one frame under */
+	memset(&limits, 0, sizeof(limits));
+	limits.audio_max_bytes = ref.size;
+	CHECK(RETURN_SUCCESS == ogg_decode_with(ogg, size, &limits, failures, &got, &samples, &largest),
+		"audio_max_bytes == PCM size: decodes");
+	free(samples);
+	samples = NULL;
+	limits.audio_max_bytes = ref.size - 2u;
+	CHECK(RESOURCE_DECODE_EXCEPTION == ogg_decode_with(ogg, size, &limits, failures, &got, &samples, &largest),
+		"audio_max_bytes one frame under: decode error");
+	/*
+	 * Not testable through vorbisfile: the growth path hitting audio_max_bytes.
+	 * vorbisfile trims a stream at its claimed end granule, so the decoded
+	 * size never exceeds the claim, and a claim above the limit is refused
+	 * first. The check in ogg_pcm_reserve stays as defence in depth.
+	 */
+
+	/* 3 channels: vorbisfile accepts the patched header, the loader refuses it */
+	memcpy(forged, ogg, size);
+	CHECK(ogg_patch_ident(forged, size, 3u, 0u), "patch identification header to 3 channels");
+	CHECK(3 == ogg_probe_channels(forged, size), "vorbisfile opens the patched stream with 3 channels");
+	CHECK(RESOURCE_DECODE_EXCEPTION == ogg_decode_with(forged, size, NULL, failures, &got, &samples, &largest),
+		"3 channels -> decode error");
+
+	/* chained stream: the fixture twice, second link with another serial number */
+	memcpy(chain, ogg, size);
+	memcpy(chain + size, ogg, size);
+	ogg_change_serial(chain + size, size, 0x5Au);
+	CHECK(RETURN_SUCCESS == ogg_decode_with(chain, size * 2u, NULL, failures, &got, &samples, &largest),
+		"two-link chained stream decodes");
+	CHECK(got.frames == 2u * ref.frames && NULL != samples && 0 == memcmp(samples, ref_samples, ref.size)
+		&& 0 == memcmp(samples + ref.frames * ref.channels, ref_samples, ref.size), "chained stream: both links in order");
+	free(samples);
+	samples = NULL;
+	CHECK(ogg_patch_ident(chain + size, size, 0u, 22050u), "second link resampled to 22050 Hz");
+	CHECK(RESOURCE_DECODE_EXCEPTION == ogg_decode_with(chain, size * 2u, NULL, failures, &got, &samples, &largest),
+		"chained links with different rates -> decode error");
+	free(samples);
+	free(ref_samples);
+	free(forged);
+	free(chain);
+	free(ogg);
+}
+
+/* ------------------------------------------------------------------ */
 /* Shader                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -901,6 +1255,7 @@ static void test_end_to_end(const char* root, int* failures)
 int main(int argc, char** argv)
 {
 	int failures = 0;
+	int skipped = 0;
 	const char* root = (argc > 1) ? argv[1] : ".";
 	printf("Abyssal Engine resource loader tests (PNG, OGG, SPIR-V, font; fixtures under '%s')\n", root);
 	test_png_formats(&failures);
@@ -913,6 +1268,8 @@ int main(int argc, char** argv)
 	printf("  ok png byte budget (1 GiB header refused before allocating, exactly-at-limit)\n");
 	test_ogg(root, &failures);
 	printf("  ok ogg vorbis decode, errors, limit, placeholder\n");
+	test_ogg_hardening(root, &failures, &skipped);
+	printf("  ok ogg hardening (forged length hint, SIZE_MAX limit, growth path, exact limit, 3 channels, chains)\n");
 	test_shader(&failures);
 	printf("  ok shader SPIR-V check, byte swap, placeholder\n");
 	test_font(root, &failures);

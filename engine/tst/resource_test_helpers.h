@@ -51,6 +51,7 @@ typedef struct test_alloc
 	size_t live;        /**< allocs - frees. */
 	size_t live_bytes;
 	size_t bad_frees;   /**< Double or foreign frees. */
+	size_t largest;     /**< Largest single allocation size seen (reset it to measure a phase). */
 	long fail_after;    /**< -1: never fail; n: the (n+1)-th allocation fails. */
 } test_alloc;
 
@@ -76,6 +77,10 @@ static inline void* test_alloc_alloc(void* user, size_t size)
 	counters->allocs++;
 	counters->live++;
 	counters->live_bytes += size;
+	if(size > counters->largest)
+	{
+		counters->largest = size;
+	}
 	return header + 1;
 }
 

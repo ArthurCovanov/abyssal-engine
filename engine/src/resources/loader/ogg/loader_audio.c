@@ -11,10 +11,14 @@
  *
  *          Accepted: 1 or 2 channels (the OpenAL mono16 / stereo16 formats of
  *          the engine), every chained link with the same channel count and
- *          rate. The PCM buffer is sized from ov_pcm_total and grows by
- *          doubling (alloc + copy + free through the manager allocator; no
- *          realloc in resource_allocator) if the stream turns out longer;
- *          every size is checked against overflow and limits->audio_max_bytes.
+ *          rate. The first PCM reservation uses ov_pcm_total (a forgeable
+ *          hint) capped to 64 x the input size (limits->audio_reserve_bytes
+ *          overrides the cap); the buffer then grows by doubling (alloc +
+ *          copy + free through the manager allocator; no realloc in
+ *          resource_allocator) if the stream turns out longer; every size is
+ *          checked against overflow and limits->audio_max_bytes. Inputs above
+ *          LONG_MAX bytes are refused (long offsets in the vorbisfile
+ *          callbacks).
  *          vorbisfile allocates its decoder state with its own malloc (not
  *          through the manager allocator); ov_clear frees it on every path.
  *
@@ -33,6 +37,7 @@
 
 #include "resources/loader/resource_loader.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <vorbis/vorbisfile.h>
@@ -41,6 +46,8 @@
 #define LOADER_AUDIO_PLACEHOLDER_RATE 44100u
 /** Bytes asked per ov_read call. / Octets demandés par appel à ov_read. */
 #define LOADER_AUDIO_READ_CHUNK 4096
+/** Default cap of the first PCM reservation: this many times the compressed input size. */
+#define LOADER_AUDIO_RESERVE_RATIO 64u
 
 /** Memory cursor used as the vorbisfile datasource. / Curseur mémoire source de vorbisfile. */
 typedef struct ogg_memory_source
@@ -57,6 +64,7 @@ typedef struct ogg_pcm_buffer
 	size_t capacity;         /**< Sample bytes available after the header. */
 	size_t used;             /**< Sample bytes written. */
 	size_t max_bytes;        /**< limits->audio_max_bytes. */
+	size_t reserve_cap;      /**< Largest first reservation (forged length hints stay bounded). */
 } ogg_pcm_buffer;
 
 static size_t ogg_memory_read(void* out, size_t size, size_t count, void* datasource)
@@ -116,6 +124,21 @@ static long ogg_memory_tell(void* datasource)
 {
 	const ogg_memory_source* source = (const ogg_memory_source*)datasource;
 	return (long)source->offset;
+}
+
+/** Cap of the first reservation: limits->audio_reserve_bytes, else RATIO x input size (saturating). */
+static size_t loader_audio_reserve_cap(const void* user, size_t input_size)
+{
+	const resource_loader_limits* limits = (const resource_loader_limits*)user;
+	if(NULL != limits && 0u != limits->audio_reserve_bytes)
+	{
+		return limits->audio_reserve_bytes;
+	}
+	if(input_size > ((size_t)-1) / LOADER_AUDIO_RESERVE_RATIO)
+	{
+		return (size_t)-1;
+	}
+	return input_size * LOADER_AUDIO_RESERVE_RATIO;
 }
 
 static size_t loader_audio_max_bytes(const void* user)
@@ -190,11 +213,34 @@ static AbyssalReturnCode ogg_decode_stream(resource_loader_ctx* ctx, OggVorbis_F
 		return RESOURCE_DECODE_EXCEPTION;
 	}
 	frame_bytes = (size_t)info->channels * sizeof(int16_t);
+	/*
+	 * First reservation. ov_pcm_total comes from the granule position of the
+	 * last page: a crafted file can forge it, so it is only a hint.
+	 * - A claimed length whose PCM exceeds max_bytes fails at once (the
+	 *   stream says it is too long; no sentinel, so max_bytes == SIZE_MAX
+	 *   cannot wrap).
+	 * - Otherwise the reservation is min(claimed bytes, reserve_cap), with
+	 *   reserve_cap = 64 x the compressed size by default, and at least one
+	 *   frame. A real stream longer than the reservation goes through the
+	 *   doubling growth of ogg_pcm_reserve, still bounded by max_bytes.
+	 * So a tiny file claiming a huge length reserves at most reserve_cap.
+	 */
 	estimate = frame_bytes;
 	if(total > 0)
 	{
-		estimate = ((uint64_t)total > (uint64_t)(buffer->max_bytes / frame_bytes))
-			? buffer->max_bytes + 1u : (size_t)total * frame_bytes;
+		if((uint64_t)total > (uint64_t)(buffer->max_bytes / frame_bytes))
+		{
+			return RESOURCE_DECODE_EXCEPTION;
+		}
+		estimate = (size_t)total * frame_bytes;
+	}
+	if(estimate > buffer->reserve_cap)
+	{
+		estimate = buffer->reserve_cap;
+	}
+	if(estimate < frame_bytes)
+	{
+		estimate = frame_bytes;
 	}
 	code = ogg_pcm_reserve(ctx, buffer, estimate);
 	while(RETURN_SUCCESS == code)
@@ -253,7 +299,8 @@ static AbyssalReturnCode loader_audio_decode(void* user, resource_loader_ctx* ct
 	{
 		return NULL_POINTER_EXCEPTION;
 	}
-	if(0u == size)
+	/* the vorbisfile tell / seek callbacks use long offsets (32-bit on Windows) */
+	if(0u == size || size > (size_t)LONG_MAX)
 	{
 		return RESOURCE_DECODE_EXCEPTION;
 	}
@@ -262,6 +309,7 @@ static AbyssalReturnCode loader_audio_decode(void* user, resource_loader_ctx* ct
 	source.offset = 0;
 	memset(&buffer, 0, sizeof(buffer));
 	buffer.max_bytes = loader_audio_max_bytes(user);
+	buffer.reserve_cap = loader_audio_reserve_cap(user, size);
 	callbacks.read_func = ogg_memory_read;
 	callbacks.seek_func = ogg_memory_seek;
 	callbacks.close_func = NULL; /* the bytes belong to the manager */

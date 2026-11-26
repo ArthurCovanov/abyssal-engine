@@ -246,7 +246,11 @@ typedef struct resource_loader_limits
 	size_t image_max_bytes;       /**< Largest decoded pixels, width * height * 4, checked from the
 	                                   header before allocating (0 = RES_IMAGE_MAX_BYTES_DEFAULT). /
 	                                   Pixels décodés max, vérifié sur l'en-tête avant allocation. */
-	size_t audio_max_bytes;       /**< Largest decoded PCM (0 = RES_AUDIO_MAX_BYTES_DEFAULT). */
+	size_t audio_max_bytes;       /**< Largest decoded PCM (0 = RES_AUDIO_MAX_BYTES_DEFAULT). A stream whose
+	                                   claimed length exceeds it fails before decoding. */
+	size_t audio_reserve_bytes;   /**< Largest FIRST PCM reservation (0 = 64 x the compressed size): bounds
+	                                   what a forged length hint can reserve; longer streams grow by
+	                                   doubling up to audio_max_bytes. / Première réservation PCM max. */
 } resource_loader_limits;
 
 /**
@@ -314,7 +318,10 @@ void resource_loader_image(resource_loader* out, const resource_loader_limits* l
  *          interleaved 16-bit PCM. 1 or 2 channels only (more ->
  *          RESOURCE_DECODE_EXCEPTION, like the OpenAL formats the engine
  *          uses); every chained link must keep the channel count and rate.
- *          The decoded size is bounded by limits->audio_max_bytes. Errors:
+ *          The decoded size is bounded by limits->audio_max_bytes; the first
+ *          buffer reservation trusts the stream's length hint only up to
+ *          limits->audio_reserve_bytes (default 64 x the input size), then
+ *          grows by doubling. Inputs above LONG_MAX bytes are refused. Errors:
  *          not Ogg Vorbis / corrupt -> RESOURCE_DECODE_EXCEPTION, over the
  *          limit -> RESOURCE_DECODE_EXCEPTION. Placeholder: one frame of
  *          silence, mono, 44100 Hz.
