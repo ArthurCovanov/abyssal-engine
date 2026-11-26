@@ -269,7 +269,19 @@ resource_type asset_type_from_name(const char* name)
 	}
 	if(registry_parse_u32(name, name + strlen(name), &value))
 	{
-		return (resource_type)value;
+		/* a number names a built-in type of the table above or an application type (>= RES_USER_BASE);
+		 * the reserved range in between (future built-ins) is refused */
+		if(value >= RES_USER_BASE)
+		{
+			return (resource_type)value;
+		}
+		for(i = 0; i < sizeof(ASSET_TYPE_NAMES) / sizeof(ASSET_TYPE_NAMES[0]); i++)
+		{
+			if(ASSET_TYPE_NAMES[i].type == value)
+			{
+				return (resource_type)value;
+			}
+		}
 	}
 	return RES_NONE;
 }
@@ -432,12 +444,13 @@ AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, 
 	existing = registry_find_normalized(registry, normalized);
 	if(NULL != existing)
 	{
-		if(existing->id == id && existing->type == type)
+		if(existing->id == id && existing->type == type && existing->dep_count == dep_count
+			&& (0u == dep_count || 0 == memcmp(existing->deps, deps, sizeof(asset_id) * dep_count)))
 		{
 			return RETURN_SUCCESS;
 		}
-		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': already declared with id 0x%08x type %u",
-			normalized, (unsigned)existing->id, (unsigned)existing->type);
+		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': already declared with id 0x%08x type %u and %u other dependencies",
+			normalized, (unsigned)existing->id, (unsigned)existing->type, (unsigned)existing->dep_count);
 		return INVALID_PARAMETER_EXCEPTION;
 	}
 	existing = asset_registry_find_id(registry, id);
@@ -545,13 +558,16 @@ typedef struct manifest_line
 	asset_id deps[RES_MAX_DEPS];
 } manifest_line;
 
-/** Split a data line in place (tabs become NULs) and parse its fields. */
-static int manifest_parse_fields(char* line, manifest_line* out)
+/**
+ * Split a data line in place (tabs become NULs) and parse its fields.
+ * Returns NULL on success, else the reason (static string) for the log.
+ */
+static const char* manifest_parse_fields(char* line, manifest_line* out)
 {
 	char* fields[4] = {NULL, NULL, NULL, NULL};
 	char* cursor = line;
 	char normalized[RES_PATH_MAX];
-	uint32_t field_count = 1;
+	uint32_t field_count = 1, i;
 	fields[0] = line;
 	while('\0' != *cursor)
 	{
@@ -559,7 +575,7 @@ static int manifest_parse_fields(char* line, manifest_line* out)
 		{
 			if(field_count >= 4u)
 			{
-				return 0;
+				return "more than 4 fields";
 			}
 			*cursor = '\0';
 			fields[field_count++] = cursor + 1;
@@ -568,21 +584,29 @@ static int manifest_parse_fields(char* line, manifest_line* out)
 	}
 	if(field_count < 3u)
 	{
-		return 0;
+		return "fewer than 3 fields";
+	}
+	for(i = 0; i < field_count; i++)
+	{
+		size_t length = strlen(fields[i]);
+		if(length > 0u && (' ' == fields[i][0] || ' ' == fields[i][length - 1u]))
+		{
+			return "field with a leading or trailing space";
+		}
 	}
 	memset(out, 0, sizeof(*out));
 	if(!registry_parse_u32(fields[0], fields[0] + strlen(fields[0]), &out->id))
 	{
-		return 0;
+		return "bad id";
 	}
 	out->type = asset_type_from_name(fields[1]);
 	if(RES_NONE == out->type)
 	{
-		return 0;
+		return "unknown or reserved type";
 	}
 	if(RETURN_SUCCESS != asset_path_normalize(fields[2], normalized, sizeof(normalized)))
 	{
-		return 0;
+		return "invalid path";
 	}
 	out->path = fields[2];
 	if(4u == field_count && '\0' != fields[3][0])
@@ -598,7 +622,7 @@ static int manifest_parse_fields(char* line, manifest_line* out)
 			if(out->dep_count >= RES_MAX_DEPS || !registry_parse_u32(begin, end, &out->deps[out->dep_count])
 				|| 0u == out->deps[out->dep_count])
 			{
-				return 0;
+				return "bad dependency list";
 			}
 			out->dep_count++;
 			if('\0' == *end)
@@ -608,7 +632,7 @@ static int manifest_parse_fields(char* line, manifest_line* out)
 			begin = end + 1;
 		}
 	}
-	return 1;
+	return NULL;
 }
 
 /** Walk every line; declare == 0: syntax check only. */
@@ -623,6 +647,7 @@ static AbyssalReturnCode manifest_walk(asset_registry* registry, const char* tex
 	{
 		size_t start = position, length;
 		char* trimmed;
+		const char* reason;
 		manifest_line parsed;
 		AbyssalReturnCode code;
 		while(position < size && '\n' != text[position])
@@ -645,14 +670,17 @@ static AbyssalReturnCode manifest_walk(asset_registry* registry, const char* tex
 			registry_log(registry, RES_LOG_ERROR, "manifest line %u: too long", (unsigned)line_number);
 			return INVALID_PARAMETER_EXCEPTION;
 		}
+		if(NULL != memchr(text + start, '\0', length))
+		{
+			*error_line = line_number;
+			registry_log(registry, RES_LOG_ERROR, "manifest line %u: embedded NUL byte", (unsigned)line_number);
+			return INVALID_PARAMETER_EXCEPTION;
+		}
 		memcpy(line, text + start, length);
 		line[length] = '\0';
-		while(length > 0 && (' ' == line[length - 1u] || '\t' == line[length - 1u]))
-		{
-			line[--length] = '\0';
-		}
+		/* blank / comment / header detection ignores surrounding blanks; data fields do not */
 		trimmed = line;
-		while(' ' == *trimmed)
+		while(' ' == *trimmed || '\t' == *trimmed)
 		{
 			trimmed++;
 		}
@@ -662,6 +690,11 @@ static AbyssalReturnCode manifest_walk(asset_registry* registry, const char* tex
 		}
 		if(!header_seen)
 		{
+			size_t header_length = strlen(trimmed);
+			while(header_length > 0u && (' ' == trimmed[header_length - 1u] || '\t' == trimmed[header_length - 1u]))
+			{
+				trimmed[--header_length] = '\0';
+			}
 			if(0 != strcmp(trimmed, ASSET_MANIFEST_HEADER))
 			{
 				*error_line = line_number;
@@ -672,10 +705,11 @@ static AbyssalReturnCode manifest_walk(asset_registry* registry, const char* tex
 			header_seen = 1;
 			continue;
 		}
-		if(!manifest_parse_fields(trimmed, &parsed))
+		reason = manifest_parse_fields(line, &parsed);
+		if(NULL != reason)
 		{
 			*error_line = line_number;
-			registry_log(registry, RES_LOG_ERROR, "manifest line %u: malformed entry", (unsigned)line_number);
+			registry_log(registry, RES_LOG_ERROR, "manifest line %u: malformed entry (%s)", (unsigned)line_number, reason);
 			return INVALID_PARAMETER_EXCEPTION;
 		}
 		if(declare)
@@ -758,13 +792,30 @@ typedef struct registry_scan_state
 	AbyssalReturnCode code;
 } registry_scan_state;
 
+/** ASCII case-insensitive equality (extensions are ASCII; no locale dependency). */
+static int registry_equal_ascii_nocase(const char* a, const char* b)
+{
+	while('\0' != *a && '\0' != *b)
+	{
+		char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
+		char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b - 'A' + 'a') : *b;
+		if(ca != cb)
+		{
+			return 0;
+		}
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
 static resource_type registry_type_from_extension(const char* path)
 {
 	size_t i, length = strlen(path);
 	for(i = 0; i < sizeof(ASSET_EXTENSION_TYPES) / sizeof(ASSET_EXTENSION_TYPES[0]); i++)
 	{
 		size_t ext_length = strlen(ASSET_EXTENSION_TYPES[i].extension);
-		if(length > ext_length && 0 == strcmp(path + length - ext_length, ASSET_EXTENSION_TYPES[i].extension))
+		if(length > ext_length && registry_equal_ascii_nocase(path + length - ext_length, ASSET_EXTENSION_TYPES[i].extension))
 		{
 			return ASSET_EXTENSION_TYPES[i].type;
 		}

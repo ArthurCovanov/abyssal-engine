@@ -15,7 +15,13 @@
  *          <id>\t<type>\t<path>[\t<dep_id>,<dep_id>...]
  *          @endcode
  *          id: decimal or 0x-hex (0 = derived from the path);
- *          type: data|text|image|texture|audio|model|shader|font or a number.
+ *          type: data|text|image|texture|audio|model|shader|font or a number
+ *          that is one of those built-in ids or >= RES_USER_BASE (the
+ *          reserved range in between is refused). Fields are separated by
+ *          one tab and must not start or end with a space; a line holding a
+ *          NUL byte or longer than the internal line limit (RES_PATH_MAX +
+ *          512 bytes) is refused. Blank lines and '#' comments may be
+ *          indented.
  *
  * @par Français
  *          Inventaire des assets chargeables : id <-> chemin logique
@@ -117,11 +123,13 @@ asset_id asset_id_from_path(const char* normalized_path);
 
 /**
  * @brief   Parse a type name ("text", "data", ...) or a decimal/hex number.
+ *          A number must be a built-in type id (RES_DATA..RES_FONT) or
+ *          >= RES_USER_BASE.
  *
  * @par Français
- *          Analyse un nom de type ou un nombre.
+ *          Analyse un nom de type ou un nombre (id intégré ou >= RES_USER_BASE).
  *
- * @return  The type, RES_NONE if unknown. / Le type, RES_NONE si inconnu.
+ * @return  The type, RES_NONE if unknown or reserved. / Le type, RES_NONE si inconnu ou réservé.
  */
 resource_type asset_type_from_name(const char* name);
 
@@ -144,15 +152,18 @@ void asset_registry_destroy(asset_registry* registry);
 
 /**
  * @brief   Declare an asset. id 0 = asset_id_from_path. Declaring the exact
- *          same (id, type, path) again is accepted (no-op).
+ *          same (id, type, path, dependency list in the same order) again is
+ *          accepted (no-op).
  *
  * @par Français
  *          Déclare un asset. id 0 = dérivé du chemin. Redéclarer à
- *          l'identique est accepté (sans effet).
+ *          l'identique (dépendances comprises) est accepté (sans effet).
  *
  * @return  RETURN_SUCCESS; INVALID_PARAMETER_EXCEPTION (bad path, type
  *          RES_NONE, too many deps, id collision, path redeclared with
- *          another id/type); RESOURCE_TABLE_FULL_EXCEPTION; NULL_POINTER_EXCEPTION.
+ *          another id/type/dependency list); RESOURCE_TABLE_FULL_EXCEPTION
+ *          (also for a DEV auto-declare through asset_registry_resolve);
+ *          NULL_POINTER_EXCEPTION.
  */
 AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, resource_type type,
 	const char* path, const asset_id* deps, uint32_t dep_count);
@@ -213,8 +224,8 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
 
 /**
  * @brief   DEV scan: declare every file below root reported by fs->list
- *          whose extension is known (.txt -> RES_TEXT, .bin/.dat -> RES_DATA,
- *          .ttf/.otf -> RES_FONT).
+ *          whose extension is known, ASCII case-insensitive (.txt -> RES_TEXT,
+ *          .bin/.dat -> RES_DATA, .ttf/.otf -> RES_FONT; .TTF matches too).
  *          Files already declared are kept.
  *
  * @par Français
