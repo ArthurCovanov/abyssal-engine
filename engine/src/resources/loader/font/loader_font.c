@@ -15,7 +15,10 @@
  *          this phase. FreeType allocates with its own malloc (not through
  *          the manager allocator) and frees everything in FT_Done_FreeType.
  *          A file above limits->font_max_bytes (default 64 MiB) is refused
- *          before FreeType is called.
+ *          before FreeType is called. Because FreeType reads tables lazily
+ *          (a TTF cut after its header tables still opens), TrueType /
+ *          OpenType files and collections are also checked structurally:
+ *          every table directory entry must lie inside the file.
  *
  *          Placeholder: zero-length blob flagged is_placeholder = 1: no font
  *          file is embedded in the engine, so a consumer must check
@@ -84,13 +87,82 @@ static int font_read_face(FT_Face face, font_metadata* meta)
 	return 1;
 }
 
+static uint32_t font_be32(const unsigned char* p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+/** 1 when every table of the sfnt offset table at offset lies inside the file. */
+static int font_sfnt_tables_inside(const unsigned char* bytes, size_t size, size_t offset)
+{
+	size_t count;
+	size_t i;
+	if(offset > size || size - offset < 12u)
+	{
+		return 0;
+	}
+	count = ((size_t)bytes[offset + 4u] << 8) | (size_t)bytes[offset + 5u];
+	if(0u == count || count > (size - offset - 12u) / 16u)
+	{
+		return 0;
+	}
+	for(i = 0; i < count; i++)
+	{
+		const unsigned char* record = bytes + offset + 12u + i * 16u;
+		uint32_t table_offset = font_be32(record + 8);
+		uint32_t table_length = font_be32(record + 12);
+		if((size_t)table_offset > size || (size_t)table_length > size - (size_t)table_offset)
+		{
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/**
+ * Structural check of TrueType / OpenType files and collections: every table
+ * directory entry must lie inside the file. FreeType loads tables lazily, so
+ * FT_New_Memory_Face alone accepts a file truncated after its header tables.
+ * Other formats (Type 1, bitmap fonts...) are left to FreeType.
+ */
+static int font_structure_ok(const unsigned char* bytes, size_t size)
+{
+	uint32_t tag;
+	if(size < 12u)
+	{
+		return 1; /* FreeType decides */
+	}
+	tag = font_be32(bytes);
+	if(0x00010000u == tag || 0x4F54544Fu == tag || 0x74727565u == tag) /* 1.0, 'OTTO', 'true' */
+	{
+		return font_sfnt_tables_inside(bytes, size, 0u);
+	}
+	if(0x74746366u == tag) /* 'ttcf' collection */
+	{
+		size_t fonts = font_be32(bytes + 8);
+		size_t i;
+		if(0u == fonts || fonts > (size - 12u) / 4u)
+		{
+			return 0;
+		}
+		for(i = 0; i < fonts; i++)
+		{
+			if(!font_sfnt_tables_inside(bytes, size, font_be32(bytes + 12u + i * 4u)))
+			{
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 /** Open face 0 of the bytes with a temporary FreeType library. */
 static AbyssalReturnCode font_validate(const void* bytes, size_t size, font_metadata* meta)
 {
 	FT_Library library = NULL;
 	FT_Face face = NULL;
 	int usable;
-	if(size > (size_t)LONG_MAX)
+	if(size > (size_t)LONG_MAX || !font_structure_ok((const unsigned char*)bytes, size))
 	{
 		return RESOURCE_DECODE_EXCEPTION;
 	}

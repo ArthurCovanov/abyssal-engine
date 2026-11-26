@@ -479,6 +479,7 @@ static void test_png_errors(int* failures)
 	unsigned char rows[17 * 4];
 	unsigned char* huge;
 	unsigned char* corrupt;
+	unsigned char no_idat[45];
 	loader_fixture f;
 	png_spec spec;
 	png_blob good;
@@ -506,6 +507,9 @@ static void test_png_errors(int* failures)
 		free(wide.bytes);
 		return;
 	}
+	/* signature + IHDR + IEND, no IDAT */
+	memcpy(no_idat, good.bytes, 33u);
+	memcpy(no_idat + 33, good.bytes + good.size - 12u, 12u);
 	memcpy(huge, good.bytes, good.size);
 	put_be32(huge + 16, 100000u);
 	put_be32(huge + 29, test_crc32(huge + 12, 17));
@@ -523,6 +527,7 @@ static void test_png_errors(int* failures)
 	mem_fs_add(&f.files, "wide.png", wide.bytes, wide.size);
 	mem_fs_add(&f.files, "huge.png", huge, good.size);
 	mem_fs_add(&f.files, "ok.png", good.bytes, good.size);
+	mem_fs_add(&f.files, "no_idat.png", no_idat, sizeof(no_idat));
 	live_before = f.alloc.live;
 	allocs_before = f.alloc.allocs;
 	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "truncated.png", &h), "truncated PNG -> decode error");
@@ -542,7 +547,8 @@ static void test_png_errors(int* failures)
 	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "not.png", &h), "not a PNG -> decode error");
 	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "wide.png", &h), "17 px wide over the limit 16 -> decode error");
 	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "huge.png", &h), "IHDR 100000 x 1 -> decode error");
-	CHECK(allocs_before == f.alloc.allocs, "header errors (not png, over limit, huge IHDR) fail before any allocation");
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "no_idat.png", &h), "IHDR + IEND without IDAT -> decode error");
+	CHECK(allocs_before == f.alloc.allocs, "header errors (not png, over limit, huge IHDR, no IDAT) fail before any allocation");
 	CHECK(live_before == f.alloc.live, "failed decodes leave no manager allocation (output freed after longjmp)");
 	CHECK(0u == f.files.outstanding, "file buffers of failed decodes freed");
 	CHECK(RETURN_SUCCESS == request_sync(&f, RES_IMAGE, "ok.png", &h) && NULL != resource_get_image(f.rm, h)
@@ -1178,6 +1184,12 @@ static void test_font(const char* root, int* failures, int* skipped)
 		return;
 	}
 	mem_fs_add(&f.files, "fonts/ui.ttf", ttf, ttf_size);
+	mem_fs_add(&f.files, "fonts/head.ttf", ttf, 1024u);
+	mem_fs_add(&f.files, "fonts/half.ttf", ttf, ttf_size / 2u);
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_FONT, "fonts/head.ttf", &again), "real TTF cut to 1 KB -> decode error");
+	resource_release(f.rm, again);
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_FONT, "fonts/half.ttf", &again), "real TTF cut in half -> decode error");
+	resource_release(f.rm, again);
 	h = resource_request(f.rm, RES_FONT, "fonts/ui.ttf", 0);
 	again = resource_request(f.rm, RES_FONT, "fonts/ui.ttf", 0);
 	resource_manager_update(f.rm, 0);
