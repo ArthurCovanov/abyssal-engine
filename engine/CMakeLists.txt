@@ -111,7 +111,9 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
 	src/rendering/vulkan/vulkan_shader.c
+	src/rendering/vulkan/vulkan_pipeline_layout.c
 	src/rendering/description/shader_description.c
+	src/rendering/description/pipeline_layout_description.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})

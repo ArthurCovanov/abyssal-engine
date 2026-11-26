@@ -30,6 +30,18 @@ static const VkShaderStageFlagBits k_vulkan_shader_stage_bits[ABYSSAL_SHADER_STA
 	VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT  /* ABYSSAL_SHADER_STAGE_TESSELLATION_EVALUATION */
 };
 
+VkShaderStageFlags vulkan_shader_stage_flags(uint32_t stage_flags)
+{
+	VkShaderStageFlags flags = 0;
+	uint32_t stage = 0;
+	for(stage = 0; stage < (uint32_t)ABYSSAL_SHADER_STAGE_COUNT; stage++)
+	{
+		if(0 != (stage_flags & ABYSSAL_SHADER_STAGE_BIT(stage)))
+			flags |= k_vulkan_shader_stage_bits[stage];
+	}
+	return flags;
+}
+
 int vulkan_shader_stages_create(VkDevice device,
                                 const abyssal_engine_shader_desc* shaders,
                                 uint32_t count,

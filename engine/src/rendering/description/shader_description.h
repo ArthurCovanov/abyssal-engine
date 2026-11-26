@@ -43,6 +43,18 @@ typedef enum
 } shader_check;
 
 /**
+ * @brief   1 for the stages the engine can build today (VERTEX and FRAGMENT,
+ *          the graphics pipeline); 0 for the other declared stages. Also
+ *          applies to the stage masks of the pipeline layout.
+ *
+ * @par Français
+ *          1 pour les étages que le moteur sait construire (VERTEX, FRAGMENT).
+ *
+ * @param[in] stage  Stage < ABYSSAL_SHADER_STAGE_COUNT.
+ */
+int shader_stage_supported(abyssal_engine_shader_stage stage);
+
+/**
  * @brief   Check one description (stage, SPIR-V header, entry point).
  *
  * @par Français

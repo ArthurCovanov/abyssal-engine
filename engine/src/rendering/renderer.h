@@ -14,7 +14,8 @@
  *            DEVICE    first renderer_create_resources only, kept until renderer_shutdown:
  *                      physical device pick, VkDevice + queues, command pool
  *                      (RESET_COMMAND_BUFFER), frames-in-flight sync, pipeline layout
- *                      (vertex push constants), render pass + graphics pipeline
+ *                      (app-described set layouts + push constant ranges, checked against
+ *                      the GPU descriptor limits), render pass + graphics pipeline
  *                      (recreated only when the swapchain image format changes).
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
@@ -57,6 +58,8 @@ typedef struct renderer_desc
 	int debug;                        /**< settings.debug: validation layers + debug report. */
 	const abyssal_engine_shader_desc* shaders; /**< Validated app shader set copied in the engine block (see engine.h shader set contract). */
 	uint32_t shader_count;            /**< Number of descriptions in shaders (0 = headless, no pipeline). */
+	const abyssal_engine_pipeline_layout_desc* pipeline_layout; /**< Validated app pipeline layout copied in the engine block. */
+	uint32_t engine_push_stages;      /**< ABYSSAL_SHADER_STAGE_BIT mask the engine push names (pipeline_layout_engine_push_stages); 0 = no push. */
 } renderer_desc;
 
 typedef struct renderer_frame_result
@@ -89,7 +92,7 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 /** Wait idle, destroy swapchain-level objects and the surface; keep the device. */
 void renderer_destroy_resources(renderer* r);
 
-/** acquire -> record from extracts (clear + push-constant angle) -> submit -> present.
+/** acquire -> record from extracts (clear + engine push constants when the layout declares them) -> submit -> present.
  *  No allocation unless the swapchain has to be recreated (OUT_OF_DATE/SUBOPTIMAL). */
 AbyssalReturnInfo renderer_render(renderer* r,
                                   const abyssal_engine_render_extract* previous,

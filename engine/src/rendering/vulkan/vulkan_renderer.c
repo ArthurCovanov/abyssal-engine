@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_pipeline_layout.h"
 #include "rendering/vulkan/vulkan_shader.h"
 #include "simulation/render_extract.h"
 
@@ -1536,11 +1537,32 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 /** createGraphicsPipeline step code: shader code missing or rejected by the driver. */
 #define PIPELINE_SHADER_FAILURE 16
 
+/** createPipelineLayout step code: layout above the descriptor limits of the picked GPU. */
+#define PIPELINE_LAYOUT_LIMIT_FAILURE 24
+
+_Static_assert(sizeof(RendererPushConstants) == PIPELINE_LAYOUT_ENGINE_PUSH_BYTES,
+               "engine push constants must match the bytes covered by the layout check");
+
+/**
+ * @brief	Public status of a failed device/swapchain step code.
+ *
+ * @par Français
+ *		Code de retour public d'une étape device/swapchain en échec.
+ */
+static AbyssalReturnCode stepFailureStatus(int code)
+{
+	if(PIPELINE_SHADER_FAILURE == code)
+		return GRAPHICS_SHADER_EXCEPTION;
+	if(PIPELINE_LAYOUT_LIMIT_FAILURE == code)
+		return GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION;
+	return GRAPHICS_INIT_EXCEPTION;
+}
+
 /**
  * @brief	Build the graphics pipeline from the application SPIR-V.
  *
  * @details	The engine owns the pipeline (modules, fixed-function state,
- *		layout from createPipelineLayout, render pass); the application
+ *		layout described by the application, render pass); the application
  *		owns the shader set (stage, SPIR-V, entry point per description),
  *		validated and copied into the engine block at abyssal_engine_create;
  *		one stage per description (rendering/vulkan/vulkan_shader.c).
@@ -1640,7 +1662,7 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	pipelineInfo.pMultisampleState = &multisampling;
 	pipelineInfo.pColorBlendState = &colorBlending;
 	pipelineInfo.pDynamicState = &dynamicState;
-	pipelineInfo.layout = vulkanDatas->pipelineLayout;
+	pipelineInfo.layout = vulkanDatas->pipelineLayout.layout;
 	pipelineInfo.renderPass = vulkanDatas->renderPass;
 	pipelineInfo.subpass = 0;
 	pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
@@ -1814,13 +1836,18 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 	scissor.extent = vulkanDatas->swapChainExtent;
 	vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-	RendererPushConstants push = { 0 };
-	push.angle = render_extract_angle_radians(previous, current, alpha);
-	push.aspect = (vulkanDatas->swapChainExtent.height > 0)
-		? ((float)vulkanDatas->swapChainExtent.width / (float)vulkanDatas->swapChainExtent.height)
-		: 1.0f;
-	vkCmdPushConstants(cmd, vulkanDatas->pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
-	                   0, sizeof(push), &push);
+	// Engine data only when the app layout declares it (stages = every range over [0, 8))
+	// Données du moteur seulement si le layout de l'application les déclare
+	if(0 != vulkanDatas->enginePushStages)
+	{
+		RendererPushConstants push = { 0 };
+		push.angle = render_extract_angle_radians(previous, current, alpha);
+		push.aspect = (vulkanDatas->swapChainExtent.height > 0)
+			? ((float)vulkanDatas->swapChainExtent.width / (float)vulkanDatas->swapChainExtent.height)
+			: 1.0f;
+		vkCmdPushConstants(cmd, vulkanDatas->pipelineLayout.layout, vulkanDatas->enginePushStages,
+		                   0, sizeof(push), &push);
+	}
 
 	vkCmdDraw(cmd, 3, 1, 0, 0);
 	vkCmdEndRenderPass(cmd);
@@ -1921,26 +1948,32 @@ static void destroyRenderPassAndPipeline(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Create pipeline layout with vertex push-constant range (device level, once).
+ * @brief	Create the application-described pipeline layout (device level, once).
+ *
+ * @details	Checks the descriptor counts against the limits of the picked GPU,
+ *		then creates the set layouts and the pipeline layout
+ *		(rendering/vulkan/vulkan_pipeline_layout.c).
+ *
+ * @par Français
+ *		Crée le pipeline layout décrit par l'application (niveau device),
+ *		après contrôle des limites de descripteurs du GPU choisi.
+ *
+ * @return	0 on success; PIPELINE_LAYOUT_LIMIT_FAILURE (24) above the GPU
+ *		limits; 17 driver failure.
  */
 static int createPipelineLayout(VulkanDatas *vulkanDatas)
 {
-	VkPushConstantRange pushRange = {};
-	pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-	pushRange.offset = 0;
-	pushRange.size = sizeof(RendererPushConstants);
-
-	VkPipelineLayoutCreateInfo pipelineLayoutInfo = { };
-	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	pipelineLayoutInfo.setLayoutCount = 0;
-	pipelineLayoutInfo.pushConstantRangeCount = 1;
-	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
-
-	if(vkCreatePipelineLayout(vulkanDatas->logicalDevice, &pipelineLayoutInfo, NULL, &(vulkanDatas->pipelineLayout)) != VK_SUCCESS)
+	VkPhysicalDeviceProperties properties;
+	pipeline_layout_limits limits;
+	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
+	vulkan_pipeline_layout_limits(&(properties.limits), &limits);
+	if(PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_check_limits(vulkanDatas->pipelineLayoutDesc, &limits))
 	{
-		fprintf(stderr, "failed to create pipeline layout!\n");
-		return 17;
+		fprintf(stderr, "pipeline layout exceeds the descriptor limits of %s!\n", properties.deviceName);
+		return PIPELINE_LAYOUT_LIMIT_FAILURE;
 	}
+	if(!vulkan_pipeline_layout_create(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayoutDesc, &(vulkanDatas->pipelineLayout)))
+		return 17;
 	return 0;
 }
 
@@ -2020,11 +2053,7 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		destroySwapchainLevelObjects(vulkanDatas, 1);
 		destroyRenderPassAndPipeline(vulkanDatas);
 
-		if(VK_NULL_HANDLE != vulkanDatas->pipelineLayout)
-		{
-			vkDestroyPipelineLayout(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayout, NULL);
-			vulkanDatas->pipelineLayout = VK_NULL_HANDLE;
-		}
+		vulkan_pipeline_layout_destroy(vulkanDatas->logicalDevice, &(vulkanDatas->pipelineLayout));
 
 		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 		{
@@ -2202,6 +2231,8 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.gpuSelection = desc->gpu_selection;
 	r->vk.shaders = desc->shaders;
 	r->vk.shaderCount = desc->shader_count;
+	r->vk.pipelineLayoutDesc = desc->pipeline_layout;
+	r->vk.enginePushStages = vulkan_shader_stage_flags(desc->engine_push_stages);
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 
@@ -2251,7 +2282,7 @@ static AbyssalReturnInfo renderer_fail_resources(renderer* r, int code)
 	VulkanDatas* vulkanDatas = &(r->vk);
 
 	fprintf(stderr, "Vulkan initialisation failed (step code %d).\n", code);
-	AbyssalReturnCode failure_code = (PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION;
+	AbyssalReturnCode failure_code = stepFailureStatus(code);
 	if(r->deviceReady)
 	{
 		/* Keep the device; drop only surface/swapchain leftovers. */
@@ -2349,7 +2380,7 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	{
 		destroySwapchainLevelObjects(&(r->vk), 1);
 		r->swapchainReady = 0;
-		return CREATE_RETURN_INFO((PIPELINE_SHADER_FAILURE == code) ? GRAPHICS_SHADER_EXCEPTION : GRAPHICS_INIT_EXCEPTION);
+		return CREATE_RETURN_INFO(stepFailureStatus(code));
 	}
 	r->swapchainReady = 1;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

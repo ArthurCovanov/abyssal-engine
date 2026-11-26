@@ -2,7 +2,8 @@
  * @file    vulkan_shader.h
  * @brief   INTERNAL: Vulkan translation of the application shader descriptions.
  *
- * @details Turns a validated abyssal_engine_shader_desc array (copied in the
+ * @details Translates stage masks (pipeline layout) and turns a validated
+ *          abyssal_engine_shader_desc array (copied in the
  *          engine block, see rendering/description/shader_description.h) into
  *          VkShaderModules and VkPipelineShaderStageCreateInfos. The modules
  *          are only needed while vkCreateGraphicsPipelines runs: the caller
@@ -30,6 +31,15 @@
 extern "C"
 {
 #endif
+
+/**
+ * @brief   Vulkan stage flags of an ABYSSAL_SHADER_STAGE_BIT mask (bits of
+ *          undeclared stages are ignored: masks are validated before).
+ *
+ * @par Français
+ *          Drapeaux d'étages Vulkan d'un masque ABYSSAL_SHADER_STAGE_BIT.
+ */
+VkShaderStageFlags vulkan_shader_stage_flags(uint32_t stage_flags);
 
 /**
  * @brief   Create one VkShaderModule per description and fill the matching

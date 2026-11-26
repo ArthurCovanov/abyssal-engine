@@ -26,6 +26,7 @@
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
+#include "rendering/description/pipeline_layout_description.h"
 #include "rendering/description/shader_description.h"
 #include "rendering/renderer.h"
 #include "simulation/render_extract.h"
@@ -51,7 +52,7 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings and shader set point into the block; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings, shader set and pipeline layout point into the block; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
 	/* Core */

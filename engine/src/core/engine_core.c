@@ -5,7 +5,7 @@
  *
  * @details abyssal_engine_create carves the host block (engine struct,
  *          renderer state, SimState, two RenderExtracts, pending events,
- *          strings) without allocating and without any Vulkan call. GPU
+ *          strings, shader set, pipeline layout) without allocating and without any Vulkan call. GPU
  *          objects are created when the platform reports
  *          ABYSSAL_EV_SURFACE_CREATED and released on SURFACE_DESTROYED or
  *          in destroy.
@@ -81,6 +81,42 @@ static abyssal_engine_shader_desc* arena_shaders(engine_arena* arena, const abys
 	return out;
 }
 
+/** Reserve size bytes and copy data there (when carving). size 0 -> NULL. */
+static void* arena_copy(engine_arena* arena, const void* data, size_t size, size_t alignment)
+{
+	if(0 == size)
+		return NULL;
+	void* out = engine_arena_push(arena, size, alignment);
+	if(NULL != out)
+		memcpy(out, data, size);
+	return out;
+}
+
+/**
+ * Reserve a copy of a validated pipeline layout (push constant ranges, set
+ * layouts, bindings of each set) and fill it when carving. Every pointer of
+ * the returned description points into the block: the Vulkan layout is built
+ * from it after the host freed its arrays. Empty arrays -> NULL.
+ */
+static abyssal_engine_pipeline_layout_desc arena_pipeline_layout(engine_arena* arena, const abyssal_engine_pipeline_layout_desc* layout)
+{
+	uint32_t i = 0;
+	abyssal_engine_pipeline_layout_desc out = *layout;
+	out.push_constant_ranges = (const abyssal_engine_push_constant_range*)arena_copy(arena, layout->push_constant_ranges,
+		(size_t)layout->push_constant_range_count * sizeof(abyssal_engine_push_constant_range), _Alignof(abyssal_engine_push_constant_range));
+	abyssal_engine_descriptor_set_layout_desc* sets = (abyssal_engine_descriptor_set_layout_desc*)arena_copy(arena, layout->set_layouts,
+		(size_t)layout->set_layout_count * sizeof(abyssal_engine_descriptor_set_layout_desc), _Alignof(abyssal_engine_descriptor_set_layout_desc));
+	for(i = 0; i < layout->set_layout_count; i++)
+	{
+		const abyssal_engine_descriptor_binding* bindings = (const abyssal_engine_descriptor_binding*)arena_copy(arena, layout->set_layouts[i].bindings,
+			(size_t)layout->set_layouts[i].binding_count * sizeof(abyssal_engine_descriptor_binding), _Alignof(abyssal_engine_descriptor_binding));
+		if(NULL != sets)
+			sets[i].bindings = bindings;
+	}
+	out.set_layouts = sets;
+	return out;
+}
+
 void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...)
 {
 	char message[512];
@@ -121,7 +157,8 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	*required = 0;
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
-		|| SHADER_CHECK_OK != shader_set_check(config->shaders, config->shader_count))
+		|| SHADER_CHECK_OK != shader_set_check(config->shaders, config->shader_count)
+		|| PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_desc_check(&(config->pipeline_layout)))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
@@ -138,6 +175,9 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	// Shader set copied once: the pipeline is rebuilt from it on every surface/swapchain recreation
 	// Jeu de shaders copié une fois : le pipeline est reconstruit à partir de lui à chaque recréation
 	abyssal_engine_shader_desc* shaders = arena_shaders(&arena, config->shaders, config->shader_count);
+	// Pipeline layout copied once: its Vulkan objects are built from it with the device
+	// Pipeline layout copié une fois : ses objets Vulkan sont construits avec le device
+	abyssal_engine_pipeline_layout_desc pipeline_layout = arena_pipeline_layout(&arena, &(config->pipeline_layout));
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -147,6 +187,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config.settings.version = version;
 	engine->config.settings.gpu = gpu;
 	engine->config.shaders = shaders;
+	engine->config.pipeline_layout = pipeline_layout;
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -186,6 +227,8 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	desc.debug = engine->config.settings.debug;
 	desc.shaders = engine->config.shaders;
 	desc.shader_count = engine->config.shader_count;
+	desc.pipeline_layout = &(engine->config.pipeline_layout);
+	desc.engine_push_stages = pipeline_layout_engine_push_stages(&(engine->config.pipeline_layout));
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;

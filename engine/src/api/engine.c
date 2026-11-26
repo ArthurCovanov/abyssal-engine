@@ -82,6 +82,11 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 		return shader_status;
 	if(0 == config->shader_count && NULL != host->vk_create_surface)
 		return GRAPHICS_SHADER_EXCEPTION;
+	// Pipeline layout: structural rules (GPU limits are checked with the device)
+	// Pipeline layout : règles structurelles (limites du GPU contrôlées avec le device)
+	abyssal_engine_status layout_status = pipeline_layout_check_status(pipeline_layout_desc_check(&(config->pipeline_layout)));
+	if(RETURN_SUCCESS != layout_status)
+		return layout_status;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;

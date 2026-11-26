@@ -29,8 +29,7 @@ static const uint32_t k_shader_execution_models[ABYSSAL_SHADER_STAGE_COUNT] = {
 	2u  /* TESSELLATION_EVALUATION: TessellationEvaluation */
 };
 
-/** 1 for the stages the engine can build today (graphics pipeline). */
-static int shader_stage_supported(abyssal_engine_shader_stage stage)
+int shader_stage_supported(abyssal_engine_shader_stage stage)
 {
 	return ABYSSAL_SHADER_STAGE_VERTEX == stage || ABYSSAL_SHADER_STAGE_FRAGMENT == stage;
 }

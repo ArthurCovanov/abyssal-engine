@@ -18,9 +18,9 @@ RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
 PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
-                $(ENGINE_ODIR)/gpu_selection.o
+                $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/gpu_selection.o
 # Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
-RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o
+RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/timing.o
 SIM_OBJS      = $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -128,7 +128,15 @@ $(ENGINE_ODIR)/vulkan_shader.o: $(SDIR)/rendering/vulkan/vulkan_shader.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
+$(ENGINE_ODIR)/vulkan_pipeline_layout.o: $(SDIR)/rendering/vulkan/vulkan_pipeline_layout.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
 $(ENGINE_ODIR)/shader_description.o: $(SDIR)/rendering/description/shader_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/pipeline_layout_description.o: $(SDIR)/rendering/description/pipeline_layout_description.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

@@ -9,7 +9,9 @@
  *          surface, input events, render no-op, present never called),
  *          destroy semantics, shader description validation (create and
  *          query_memory, status per rule, copy of descriptions / words / entry
- *          points into the block, no-shader rule with a surface bridge), status
+ *          points into the block, no-shader rule with a surface bridge), pipeline
+ *          layout validation (create and query_memory, copy of ranges / set
+ *          layouts / bindings into the block, order of the status codes), status
  *          strings and the argument checks of abyssal_engine_list_gpus (its
  *          success path needs Vulkan and is not called here).
  *
@@ -18,8 +20,8 @@
  *          libabyssal_engine.a et ses dépendances, sans GLFW, sans fenêtre ni GPU.
  *          Couvre config_init, query_memory, les erreurs d'arguments et de bloc
  *          mémoire de abyssal_engine_create, le cycle de frame headless, la fin
- *          de vie (destroy), la validation des descriptions de shaders et les chaînes de
- *          statut.
+ *          de vie (destroy), la validation des descriptions de shaders et du
+ *          pipeline layout et les chaînes de statut.
  *
  * @note    Abyssal Engine
  */
@@ -76,6 +78,9 @@ static void test_config_init(int* failures)
 	CHECK(ABYSSAL_ENGINE_API_VERSION == config.api_version, "config_init api_version");
 	CHECK(NULL == config.settings.version && NULL == config.settings.gpu, "config_init strings NULL");
 	CHECK(NULL == config.shaders && 0 == config.shader_count, "config_init shaders empty");
+	CHECK(NULL == config.pipeline_layout.push_constant_ranges && 0 == config.pipeline_layout.push_constant_range_count
+	      && NULL == config.pipeline_layout.set_layouts && 0 == config.pipeline_layout.set_layout_count,
+	      "config_init pipeline layout empty");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
@@ -617,6 +622,194 @@ static void test_shader_descriptions(int* failures)
 	       req_none.size, req_valid.size);
 }
 
+/** Engine push range (VERTEX, [0, 8)) + one set with a uniform buffer and a sampled image. */
+typedef struct layout_fixture
+{
+	abyssal_engine_push_constant_range ranges[1];
+	abyssal_engine_descriptor_binding bindings[2];
+	abyssal_engine_descriptor_set_layout_desc sets[1];
+	abyssal_engine_pipeline_layout_desc layout;
+} layout_fixture;
+
+static void layout_fixture_init(layout_fixture* f)
+{
+	const uint32_t vertex = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+	const uint32_t fragment = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT);
+	memset(f, 0, sizeof(*f));
+	f->ranges[0].stage_flags = vertex;
+	f->ranges[0].offset = 0;
+	f->ranges[0].size = 8;
+	f->bindings[0].binding = 0;
+	f->bindings[0].type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER;
+	f->bindings[0].count = 1;
+	f->bindings[0].stage_flags = vertex | fragment;
+	f->bindings[1].binding = 3;
+	f->bindings[1].type = ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE;
+	f->bindings[1].count = 2;
+	f->bindings[1].stage_flags = fragment;
+	f->sets[0].bindings = f->bindings;
+	f->sets[0].binding_count = 2;
+	f->layout.push_constant_ranges = f->ranges;
+	f->layout.push_constant_range_count = 1;
+	f->layout.set_layouts = f->sets;
+	f->layout.set_layout_count = 1;
+}
+
+/** An invalid layout (valid shaders): query_memory size 0 and create returns expected. */
+static void expect_layout_rejected(const char* what, const abyssal_engine_pipeline_layout_desc* layout,
+                                   abyssal_engine_status expected, int* failures)
+{
+	char msg[160];
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.pipeline_layout = *layout;
+
+	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
+	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc layout rejection block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = (abyssal_engine*)1;
+	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
+	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	snprintf(msg, sizeof(msg), "out NULL after %s", what);
+	CHECK(NULL == engine, msg);
+	free(block);
+}
+
+/** create copies the ranges, the set layouts and their bindings into the block (white box). */
+static void test_pipeline_layout_copy(int* failures)
+{
+	layout_fixture f;
+	layout_fixture saved;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	layout_fixture_init(&f);
+	layout_fixture_init(&saved);
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.pipeline_layout = f.layout;
+
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc layout copy block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	      "create with push range + one set layout");
+
+	/* The host frees / reuses its arrays right after create */
+	memset(&f, 0xEE, sizeof(f));
+
+	if(NULL != engine)
+	{
+		const abyssal_engine_pipeline_layout_desc* copy = &(engine->config.pipeline_layout);
+		CHECK(1 == copy->push_constant_range_count && 1 == copy->set_layout_count, "copy keeps the counts");
+		CHECK(inside_block(copy->push_constant_ranges, sizeof(saved.ranges), block, req.size)
+		      && 0 == memcmp(copy->push_constant_ranges, saved.ranges, sizeof(saved.ranges)),
+		      "copied push constant ranges inside the block and intact");
+		CHECK(inside_block(copy->set_layouts, sizeof(saved.sets), block, req.size), "copied set layouts inside the block");
+		if(inside_block(copy->set_layouts, sizeof(saved.sets), block, req.size))
+		{
+			CHECK(2 == copy->set_layouts[0].binding_count, "copy keeps the binding count");
+			CHECK(inside_block(copy->set_layouts[0].bindings, sizeof(saved.bindings), block, req.size)
+			      && 0 == memcmp(copy->set_layouts[0].bindings, saved.bindings, sizeof(saved.bindings)),
+			      "copied bindings inside the block and intact");
+		}
+	}
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after layout sources overwritten");
+	destroy_headless(engine, block);
+}
+
+static void test_pipeline_layout(int* failures)
+{
+	/* a) query_memory grows by the ranges, the set layouts and the bindings */
+	layout_fixture f;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
+	layout_fixture_init(&f);
+	config.pipeline_layout = f.layout;
+	abyssal_engine_memory_req req_layout = abyssal_engine_query_memory(&config);
+	CHECK(0 != req_empty.size && req_layout.size >= req_empty.size + sizeof(f.ranges) + sizeof(f.sets) + sizeof(f.bindings),
+	      "query_memory with a layout grows by ranges + set layouts + bindings");
+	CHECK(req_layout.alignment == req_empty.alignment, "query_memory alignment unchanged by the layout");
+	f.sets[0].binding_count = 0;
+	f.sets[0].bindings = NULL;
+	config.pipeline_layout = f.layout;
+	CHECK(abyssal_engine_query_memory(&config).size < req_layout.size, "query_memory follows the binding count (empty set accepted)");
+
+	/* b) copy into the block */
+	test_pipeline_layout_copy(failures);
+
+	/* c) invalid layouts, one rule each (the pure rules are covered in depth by 022) */
+	layout_fixture_init(&f);
+	f.layout.push_constant_ranges = NULL;
+	expect_layout_rejected("ranges NULL with count 1", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.ranges[0].size = 6;
+	expect_layout_rejected("range size 6 (not a multiple of 4)", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.ranges[0].offset = 124;
+	expect_layout_rejected("range end 132 > 128", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.ranges[0].stage_flags |= ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_GEOMETRY);
+	expect_layout_rejected("range with the GEOMETRY stage", &(f.layout), GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.bindings[1].binding = 0;
+	expect_layout_rejected("binding 0 twice", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.bindings[1].type = ABYSSAL_DESCRIPTOR_TYPE_COUNT;
+	expect_layout_rejected("unknown descriptor type", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+	layout_fixture_init(&f);
+	f.layout.set_layout_count = ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS + 1u;
+	expect_layout_rejected("set count above ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS", &(f.layout), GRAPHICS_PIPELINE_LAYOUT_EXCEPTION, failures);
+
+	/* d) the shader set is checked first */
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config both_bad;
+	valid_pair(pair);
+	pair[1].entry_point = NULL;
+	config_with_shaders(&both_bad, pair, 2);
+	layout_fixture_init(&f);
+	f.ranges[0].size = 0;
+	both_bad.pipeline_layout = f.layout;
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc order block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = NULL;
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	      "invalid shaders + invalid layout -> GRAPHICS_SHADER_EXCEPTION first");
+	free(block);
+
+	/* e) new codes: known strings, appended after every older code (values of older codes unchanged) */
+	const char* layout_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION);
+	const char* limit_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION);
+	CHECK(0 != strcmp(layout_str, "Unknown error code") && 0 != strcmp(limit_str, "Unknown error code")
+	      && 0 != strcmp(layout_str, limit_str), "pipeline layout status strings known and distinct");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == GRAPHICS_SHADER_EXCEPTION + 1
+	      && GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION == RESOURCE_NOT_READY_EXCEPTION + 1
+	      && GRAPHICS_PIPELINE_LAYOUT_EXCEPTION == GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION + 1
+	      && GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION == GRAPHICS_PIPELINE_LAYOUT_EXCEPTION + 1,
+	      "graphics description codes appended after RESOURCE_* (RESOURCE_* follow GRAPHICS_SHADER_EXCEPTION)");
+
+	printf("  ok pipeline layout (query_memory %zu -> %zu, validation, copy, status order)\n",
+	       req_empty.size, req_layout.size);
+}
+
 static void test_list_gpus_arguments(int* failures)
 {
 	size_t count = 0;
@@ -641,6 +834,7 @@ int main(void)
 	test_destroy(failures);
 	test_status_strings(failures);
 	test_shader_descriptions(failures);
+	test_pipeline_layout(failures);
 	test_list_gpus_arguments(failures);
 	if(0 != failure_count)
 	{

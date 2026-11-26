@@ -467,6 +467,7 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	shader_count = app->shader_count;
 	ecfg.shaders = shaders;
 	ecfg.shader_count = shader_count;
+	ecfg.pipeline_layout = app->pipeline_layout;
 
 	abyssal_platform_glfw_config_init(&pcfg);
 	pcfg.title = (NULL != app->title) ? app->title : "Abyssal Engine demo";
@@ -486,7 +487,7 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	req = abyssal_engine_query_memory(&ecfg);
 	if(0u == req.size)
 	{
-		fprintf(stderr, "Engine query_memory failed (invalid config or shader set)\n");
+		fprintf(stderr, "Engine query_memory failed (invalid config, shader set or pipeline layout)\n");
 		abyssal_platform_glfw_free_shaders(shaders, shader_count);
 		abyssal_platform_glfw_shutdown(platform);
 		abyssal_platform_glfw_free_settings(&settings);
@@ -505,7 +506,7 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	}
 
 	status = abyssal_engine_create(&host, &ecfg, &memory, &engine);
-	// The engine copied the shader descriptions into its block / le moteur a copié les descriptions
+	// The engine copied the shader descriptions and the layout into its block / le moteur a copié les descriptions
 	abyssal_platform_glfw_free_shaders(shaders, shader_count);
 	if(RETURN_SUCCESS != status)
 	{

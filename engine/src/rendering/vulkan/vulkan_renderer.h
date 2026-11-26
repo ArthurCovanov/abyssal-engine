@@ -33,6 +33,7 @@
 
 #include "rendering/gpu/gpu_selection.h"
 #include "rendering/renderer.h"
+#include "rendering/vulkan/vulkan_pipeline_layout.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -90,7 +91,8 @@ typedef struct
 /** Frames in flight (device-level fences + acquire semaphores). */
 #define ABYSSAL_MAX_FRAMES_IN_FLIGHT 2
 
-/** Vertex push constants: interpolated angle + drawable aspect. */
+/** Engine push constants (bytes [0, 8), pushed only when the app layout has a
+ *  VERTEX range covering them): interpolated angle + drawable aspect. */
 typedef struct
 {
 	float angle;
@@ -117,6 +119,8 @@ typedef struct
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	const abyssal_engine_shader_desc* shaders; /**< App shader set in the engine block, not owned / jeu de shaders de l'application dans le bloc moteur, non détenu. */
 	uint32_t shaderCount;             /**< Number of descriptions in shaders. */
+	const abyssal_engine_pipeline_layout_desc* pipelineLayoutDesc; /**< App pipeline layout in the engine block, not owned / layout de l'application dans le bloc moteur. */
+	VkShaderStageFlags enginePushStages; /**< Stages named by the engine push of RendererPushConstants; 0 = no push. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
@@ -145,7 +149,7 @@ typedef struct
 
 	VkRenderPass renderPass; /**< Main render pass (recreated if swapchain format changes). */
 	VkFormat renderPassFormat; /**< Format used to build renderPass/pipeline (VK_FORMAT_UNDEFINED if none). */
-	VkPipelineLayout pipelineLayout; /**< Graphics pipeline layout (push constants) / Layout du pipeline. */
+	vulkan_pipeline_layout pipelineLayout; /**< App-described set layouts + pipeline layout (device level) / Layout du pipeline décrit par l'application. */
 	VkPipeline graphicsPipeline; /**< Graphics pipeline object / Objet pipeline graphique. */
 
 	VkCommandPool commandPool; /**< Command pool (RESET_COMMAND_BUFFER) / Pool de commandes. */

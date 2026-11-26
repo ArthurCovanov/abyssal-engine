@@ -46,8 +46,10 @@ extern "C"
 
 /** Bumped on every incompatible change of this header (1 = old create/run API,
  *  2 = frame API with resources_dir/read_file, 3 = shaders supplied by the app,
- *  4 = generic shader descriptions: stage + SPIR-V + entry point array). */
-#define ABYSSAL_ENGINE_API_VERSION 4
+ *  4 = generic shader descriptions: stage + SPIR-V + entry point array,
+ *  5 = pipeline layout described by the app: push constant ranges + descriptor
+ *  set layouts). */
+#define ABYSSAL_ENGINE_API_VERSION 5
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -168,17 +170,21 @@ typedef struct abyssal_engine_shader_desc
  * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
  *
  * INTERFACE CONTRACT of the graphics pipeline (intermediate state: the
- * pipeline layout, vertex input, states, draw call and push-constant values
- * are still fixed by the engine; later API versions make them describable):
+ * vertex input, states, draw call and push-constant values are still fixed
+ * by the engine; later API versions make them describable):
  *   - entry points: those given in the descriptions;
+ *   - pipeline layout: the one described in abyssal_engine_config.pipeline_layout
+ *     (see "Pipeline layout" below);
  *   - no vertex buffer, no vertex attribute: the vertex shader produces the
  *     positions from gl_VertexIndex; the engine draws 3 vertices, 1 instance,
  *     topology TRIANGLE_LIST, once per rendered frame (one triangle);
- *   - push constants, stage VERTEX only, offset 0, 8 bytes:
+ *   - push-constant VALUES: when the layout has a range with the VERTEX stage
+ *     covering bytes [0, 8), the engine pushes before the draw
  *       layout(push_constant) uniform Push { float angle; float aspect; };
  *     angle = interpolated simulation angle in radians, aspect = swapchain
- *     width / height (1 when the height is 0);
- *   - no descriptor set, no texture, no uniform buffer;
+ *     width / height (1 when the height is 0); nothing is pushed otherwise;
+ *   - no descriptor set is allocated or bound (only their LAYOUTS exist):
+ *     shaders must not statically use a descriptor binding yet;
  *   - one colour attachment (location 0) in the swapchain format, cleared to
  *     black, no depth/stencil, no blending, 1 sample;
  *   - rasterizer: fill, back-face culling, front face CLOCKWISE (Vulkan
@@ -186,18 +192,113 @@ typedef struct abyssal_engine_shader_desc
  *   - dynamic viewport and scissor = whole swapchain extent.
  */
 
+/* ------------------------------------------------------------------ */
+/* Pipeline layout (described by the application)                      */
+/* ------------------------------------------------------------------ */
+
+/** Bit of a shader stage in a stage mask (push constant ranges, bindings). */
+#define ABYSSAL_SHADER_STAGE_BIT(stage) (1u << (uint32_t)(stage))
+
+/** Push constant bytes a layout may use: offset + size <= this (128 = the
+ *  maxPushConstantsSize every Vulkan device supports). */
+#define ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES 128u
+
+/** Most push constant ranges in a layout: one per stage (a stage may appear
+ *  in one range only). */
+#define ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_RANGES ABYSSAL_ENGINE_MAX_SHADERS
+
+/** Most descriptor set layouts in a layout (4 = the maxBoundDescriptorSets
+ *  every Vulkan device supports). Set n of the shaders = set_layouts[n]. */
+#define ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS 4u
+
+/** Binding numbers of a set are < this, hence at most this many bindings per set. */
+#define ABYSSAL_ENGINE_MAX_SET_BINDINGS 16u
+
+/** Resource type of a descriptor binding. */
+typedef enum abyssal_engine_descriptor_type
+{
+	ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER = 0,  /**< GLSL `uniform Block { ... }`. */
+	ABYSSAL_DESCRIPTOR_STORAGE_BUFFER,      /**< GLSL `buffer Block { ... }`. */
+	ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE,       /**< GLSL `texture2D` (separate image). */
+	ABYSSAL_DESCRIPTOR_SAMPLER,             /**< GLSL `sampler` (separate sampler). */
+	ABYSSAL_DESCRIPTOR_STORAGE_IMAGE,       /**< GLSL `image2D`. */
+	ABYSSAL_DESCRIPTOR_TYPE_COUNT           /**< Number of types, not a type. */
+} abyssal_engine_descriptor_type;
+
+/** Push constant bytes [offset, offset + size) visible to the stages of stage_flags. */
+typedef struct abyssal_engine_push_constant_range
+{
+	uint32_t stage_flags;  /**< ABYSSAL_SHADER_STAGE_BIT(...) mask, not 0. */
+	uint32_t offset;       /**< Multiple of 4. */
+	uint32_t size;         /**< Multiple of 4, > 0, offset + size <= ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES. */
+} abyssal_engine_push_constant_range;
+
+/** One binding of a descriptor set layout (GLSL `layout(set = s, binding = b)`). */
+typedef struct abyssal_engine_descriptor_binding
+{
+	uint32_t binding;                     /**< < ABYSSAL_ENGINE_MAX_SET_BINDINGS, unique in its set. */
+	abyssal_engine_descriptor_type type;  /**< Resource type. */
+	uint32_t count;                       /**< Array size in the shader, >= 1. */
+	uint32_t stage_flags;                 /**< ABYSSAL_SHADER_STAGE_BIT(...) mask of the stages that use it, not 0. */
+} abyssal_engine_descriptor_binding;
+
+/** Layout of one descriptor set: binding_count bindings in any order (0 = empty set). */
+typedef struct abyssal_engine_descriptor_set_layout_desc
+{
+	const abyssal_engine_descriptor_binding* bindings;
+	uint32_t binding_count;
+} abyssal_engine_descriptor_set_layout_desc;
+
+/**
+ * Pipeline layout of the graphics pipeline: what the shaders read outside
+ * their vertex input. The application describes it; the engine validates it
+ * at abyssal_engine_create, COPIES it (arrays included) into its memory block
+ * (the host may free its arrays after create) and translates it to Vulkan
+ * (VkDescriptorSetLayout per set + VkPipelineLayout) when the device is
+ * created. All zero (config_init) = empty layout: no push constant, no set.
+ *
+ * Valid layout (GRAPHICS_PIPELINE_LAYOUT_EXCEPTION otherwise):
+ *   - arrays not NULL when their count is > 0;
+ *   - push_constant_range_count <= ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_RANGES;
+ *     each range: stage_flags != 0 and only stage bits, offset and size
+ *     multiples of 4, size > 0, offset + size <= ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES;
+ *     no stage in two ranges (byte ranges of different stages may overlap);
+ *   - while the engine pushes its 8 bytes (VERTEX range covering [0, 8), see
+ *     the interface contract above), every range overlapping [0, 8) covers
+ *     it entirely (the push must be valid for all the stages that see it);
+ *   - set_layout_count <= ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS;
+ *     each set: binding_count <= ABYSSAL_ENGINE_MAX_SET_BINDINGS; each
+ *     binding: binding < ABYSSAL_ENGINE_MAX_SET_BINDINGS and unique in the
+ *     set, type < ABYSSAL_DESCRIPTOR_TYPE_COUNT, count >= 1, stage_flags != 0
+ *     and only stage bits.
+ * A stage bit of a declared but unsupported stage (COMPUTE, GEOMETRY,
+ * TESSELLATION_*) gives GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION.
+ * Descriptor counts above the limits of the picked GPU (descriptors per stage
+ * and type, resources per stage, descriptors per layout and type) fail the
+ * first SURFACE_CREATED with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION.
+ */
+typedef struct abyssal_engine_pipeline_layout_desc
+{
+	const abyssal_engine_push_constant_range* push_constant_ranges;
+	uint32_t push_constant_range_count;
+	const abyssal_engine_descriptor_set_layout_desc* set_layouts;
+	uint32_t set_layout_count;
+} abyssal_engine_pipeline_layout_desc;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
 	abyssal_engine_settings settings;  /**< Resolved settings. */
 	const abyssal_engine_shader_desc* shaders; /**< shader_count descriptions, copied at create (see above). */
 	uint32_t shader_count;             /**< 0 = no shaders (headless host only). */
+	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Layout of the graphics pipeline, copied at create; zero = empty. */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
-/** Fill config with the defaults above (api_version set, strings and shaders NULL, shader_count 0). */
+/** Fill config with the defaults above (api_version set, strings and shaders
+ *  NULL, shader_count 0, empty pipeline layout). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -218,10 +319,13 @@ typedef struct abyssal_engine_memory
 } abyssal_engine_memory;
 
 /** Pure function: no allocation, no OS or Vulkan call. The size includes the
- *  copies of the strings and of the shader descriptions (array, SPIR-V words,
- *  entry point names). size = 0 when config is invalid (NULL, api_version,
+ *  copies of the strings, of the shader descriptions (array, SPIR-V words,
+ *  entry point names) and of the pipeline layout (ranges, set layouts,
+ *  bindings). size = 0 when config is invalid (NULL, api_version,
  *  max_pending_events, invalid shader set: any rule of the shader set above
- *  except the headless-only rule of shader_count == 0, checked by create). */
+ *  except the headless-only rule of shader_count == 0, checked by create;
+ *  invalid pipeline layout: any rule of the layout above except the GPU
+ *  limits, checked at the first SURFACE_CREATED). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -390,20 +494,23 @@ typedef struct abyssal_engine_frame_stats
 
 /**
  * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings and the shader descriptions into memory, which must
- * satisfy abyssal_engine_query_memory(config). On success *out points inside
- * memory->base. The GPU pipeline is built from the copied shaders at the first
- * ABYSSAL_EV_SURFACE_CREATED (a shader module the driver rejects fails that
- * frame with GRAPHICS_SHADER_EXCEPTION).
+ * the settings strings, the shader descriptions and the pipeline layout into
+ * memory, which must satisfy abyssal_engine_query_memory(config). On success
+ * *out points inside memory->base. The GPU pipeline layout and pipeline are
+ * built from the copies at the first ABYSSAL_EV_SURFACE_CREATED (a shader
+ * module the driver rejects fails that frame with GRAPHICS_SHADER_EXCEPTION,
+ * a layout above the GPU limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION).
  * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
- * (a declared stage the engine cannot build yet), GRAPHICS_SHADER_EXCEPTION
+ * (a declared stage the engine cannot build yet, in a shader description or
+ * in a stage mask of the layout), GRAPHICS_SHADER_EXCEPTION
  * (any other shader set rule: shaders NULL with shader_count > 0, too many,
  * unknown or repeated stage, invalid SPIR-V, missing / empty / too long entry
  * point or one the module does not declare for the stage, VERTEX or FRAGMENT
  * missing, or no shaders with host.vk_create_surface set),
- * INVALID_PARAMETER_EXCEPTION (api_version, max_pending_events > 65536,
- * extension count without names), ENGINE_MEMORY_EXCEPTION (block missing /
- * too small / misaligned).
+ * GRAPHICS_PIPELINE_LAYOUT_EXCEPTION (any other pipeline layout rule, checked
+ * after the shader set), INVALID_PARAMETER_EXCEPTION (api_version,
+ * max_pending_events > 65536, extension count without names),
+ * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,

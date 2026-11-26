@@ -11,19 +11,20 @@
  *          callback), the event loop, the monotonic clock, the INI file,
  *          the command line of docs/engine-contract.md and the file reads
  *          (the engine does no file IO). It contains no gameplay and no
- *          rendering. The application owns the shader code; the engine
- *          owns the pipeline built from it.
+ *          rendering. The application owns the shader code and describes
+ *          the pipeline layout; the engine owns the pipeline built from them.
  *
  *          Typical use (the loop belongs to the platform, not the engine):
  *
  *            abyssal_platform_glfw_init(&pcfg, &platform);
  *            abyssal_platform_glfw_fill_host(platform, &host);
- *            abyssal_platform_glfw_load_shaders("res/shaders/triangle.vert.spv",
- *                                               "res/shaders/base.frag.spv", &ecfg.shaders);
+ *            abyssal_platform_glfw_load_shaders(files, count, shaders);
+ *            ecfg.shaders = shaders; ecfg.shader_count = count;
+ *            ecfg.pipeline_layout = layout;             // app-described push ranges / set layouts
  *            req = abyssal_engine_query_memory(&ecfg);
  *            memory.base = malloc(req.size); memory.size = req.size;
  *            abyssal_engine_create(&host, &ecfg, &memory, &engine);
- *            abyssal_platform_glfw_free_shaders(&ecfg.shaders); // engine kept a copy
+ *            abyssal_platform_glfw_free_shaders(shaders, count); // engine kept a copy
  *            abyssal_platform_glfw_run(platform, engine, &run, &summary);
  *              // = do { poll_events; abyssal_engine_frame(now_ns) } until quit
  *            abyssal_engine_destroy(engine);            // before the window goes
@@ -196,12 +197,14 @@ typedef struct abyssal_platform_glfw_app
 	const char* title;                 /**< Window title; NULL = "Abyssal Engine demo". */
 	const abyssal_platform_glfw_shader_file* shaders; /**< Compiled SPIR-V files, paths relative to <game>/ (parent of bin/). */
 	uint32_t shader_count;             /**< 1..ABYSSAL_ENGINE_MAX_SHADERS. */
+	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Pipeline layout of the shaders (engine.h), passed as is in the engine config; zero = empty layout. */
 } abyssal_platform_glfw_app;
 
 /** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,
- *  --list-gpus, chdir <game>/, settings, shaders of app, window, loop,
- *  teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when a shader file
- *  is missing or the shader set is refused by the engine). Platform options
+ *  --list-gpus, chdir <game>/, settings, shaders and pipeline layout of app,
+ *  window, loop, teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when a
+ *  shader file is missing or the shader set or pipeline layout is refused by
+ *  the engine). Platform options
  *  on top of the contract: --max-frames N, --windowed, --resizable,
  *  --surface-cycle N, --resize-test, --stats.
  *  app == NULL, no shader file, more than ABYSSAL_ENGINE_MAX_SHADERS or a
