@@ -98,6 +98,7 @@ Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
 Rationale: one source of truth (GLSL); no stale committed `.spv` in the engine.
 The host loads SPIR-V (PC: `abyssal_platform_glfw_load_shaders`; Android:
 `AAssetManager`) and passes blobs in `abyssal_engine_config.shaders`.
+See §6 for the full SPIR-V build policy (tools, missing-tool behaviour, gitignore).
 
 Source trees (headers beside sources):
 
@@ -128,12 +129,12 @@ platform/glfw/
 │   └── shaders/      GLSL owned by the demo
 ├── res/shaders/      generated *.spv (gitignored)
 └── tst/              010_test_config_cli, 020_test_glfw_input, ...
-platform/android/src/
-├── bridge/           main.cpp (GameActivity android_main, GLES path, not built)
-├── rendering/        renderer, shader, model (GLES path, not built)
-│   └── vulkan/       vulkan_renderer.{c,h} (built: JNI + Vulkan)
-├── assets/           texture_asset (Android later: SPIR-V from APK via AAssetManager)
-└── util/             android_out (log stream), utility
+platform/android/src/   (nested repo; Vulkan host of the same engine.h API)
+├── android_bridge.c      android_main, lifecycle -> engine events, frame loop
+├── android_surface.c/.h  VK_KHR_surface + android_surface, vkCreateAndroidSurfaceKHR
+├── android_input.c/.h    key/pointer -> abyssal_engine_event (unit-tested on PC)
+├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> config.shaders
+└── android_stdio.c/.h    Debug: stdout/stderr -> logcat
 launcher/src/
 ├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
 ├── core/             engine_spawn, gpu_list, ini_file, launcher_state, paths, theme
@@ -190,3 +191,63 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 (cd launcher && ./build_win.sh && ./build_win.sh check && ./build_win.sh install)
 cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 ```
+
+## 6. SPIR-V build policy (canonical)
+
+`.spv` files are **build products**, never source of truth and **never committed**.
+
+| Item | Rule |
+|---|---|
+| Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
+| Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
+| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` blobs only (API v3) |
+| PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
+| Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
+| Interface | App shaders must match the `v0 SHADER INTERFACE CONTRACT` in `engine/src/api/engine.h` |
+
+### How the tool is found (PC)
+
+- **Makefile** (`platform/glfw/Makefile`, app `bld/Makefile_shaders`): `GLSLANG ?= glslangValidator` — resolved from `PATH` (override with `make GLSANG=/path/to/glslangValidator`).
+- **CMake** (`platform/glfw/CMakeLists.txt`): `find_program(ABYSSAL_GLSLANG glslangValidator)`; custom commands use that path when found.
+
+### Recipe (PC)
+
+```
+glslangValidator -V <glsl> -o <out>.spv
+```
+
+Examples: `platform/glfw/demo/shaders/triangle.vert` → `platform/glfw/res/shaders/triangle.vert.spv`; app `src/shaders/*` → `res/shaders/*.spv`.
+
+### When the tool is missing (observed, not changed)
+
+- **Makefile**: the recipe runs `$(GLSLANG) -V ...`. If the binary is not on `PATH`, Make fails with the shell’s normal “command not found” / recipe error on that line — **no dedicated Abyssal message**.
+- **CMake**: configure prints only a **STATUS** line: `glslangValidator not found: demo shaders not built (bin/main will exit 1)` and **continues**; the demo target is still built without `.spv`, so a later run fails when loading shaders (exit 1). This is easy to miss at configure time.
+
+Gitignore: `platform/glfw/res/shaders/` in this repo; apps use `**/*.spv`. Do not force-add generated SPIR-V.
+
+At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) into `config.shaders`; `abyssal_engine_create` **copies** them into the engine memory block.
+
+### Cross-links
+
+- Architecture ownership table: [architecture.md](architecture.md) §1
+- Library contract: [engine-contract.md](engine-contract.md) §8
+- Phase B drafts (historical API v2 `resources_dir` / `read_file`): [design/phase-b/](design/phase-b/)
+
+## 7. Coding rules
+
+Standing rules for our own C/C++ (engine, platform, launcher, apps, libs) — production and tests:
+
+1. **No `goto`.** Prefer early returns and status codes; one cleanup helper per owned resource, safe on zero/partial init (`if (status != OK) { cleanup(&ctx); return status; }`).
+2. **No mutable global / file-scope state**, and no non-const `static` locals used as hidden mutable state. Allowed: `static const` tables, X-macro tables, `#define`, `static` functions. Callbacks that need data take a `void*` user pointer.
+3. **Status vocabulary** is `AbyssalReturnCode` / `abyssal_engine_status` from `core/return_codes.h` and the `*_exceptions.h` X-macro tables (`RETURN_SUCCESS` and the exception enumerators). Do not invent parallel error enums on the frame path.
+4. **Accepted exceptions** (platform/framework forced state, wrap-malloc test gate, Catch2/GObject generated statics, process-wide C locale/fds) are listed and confined in [audit-globals-and-jumps.md](audit-globals-and-jumps.md) (X1–X5). New exceptions need an in-place comment and an audit row.
+
+### Grep gate (`goto`)
+
+The audit gate used in-repo (see [audit-globals-and-jumps.md](audit-globals-and-jumps.md)):
+
+```
+grep -rnwE goto
+```
+
+(over the scanned first-party trees; must be empty outside design drafts / third_party). Method note in the same audit also records `grep -rnw goto` as the initial scan form. There is no separate committed shell script solely for this gate; the keyword form is the documented check.

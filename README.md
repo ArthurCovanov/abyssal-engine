@@ -30,7 +30,8 @@ platform/glfw/     PC runtime: libabyssal_platform_glfw + demo/main.c
                    demo/shaders/ (GLSL) -> res/shaders/*.spv (generated)
 platform/android/  Android runtime (nested git repository, Gradle + NDK)
 launcher/          GTK4 launcher (nested git repository)
-docs/              architecture.md, engine-contract.md, CONVENTIONS.md
+docs/              architecture.md, engine-contract.md, CONVENTIONS.md,
+                   audit-globals-and-jumps.md, design/phase-b/ (historical B1 drafts)
 Makefile, CMakeLists.txt  top-level dispatchers (engine, platform/glfw, launcher)
 ```
 
@@ -183,6 +184,8 @@ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucr
 `mingw-w64-ucrt-x86_64-glslang` provides **glslangValidator**, required to build
 the platform demo shaders (and any game app shaders). Without it, the demo
 `shaders` / `abyssal_glfw_demo_shaders` target fails.
+
+Canonical policy (generated `.spv`, tools, missing-tool behaviour): [docs/CONVENTIONS.md §6](docs/CONVENTIONS.md#6-spir-v-build-policy-canonical). Coding rules (no goto / no mutable globals): [docs/CONVENTIONS.md §7](docs/CONVENTIONS.md#7-coding-rules).
 
 The workspace `third_party/` libraries (inih, sqlite, catch2 for `./build_win.sh test`)
 must be installed in `C:/msys64/usr/local`: `make third-party` from the workspace root

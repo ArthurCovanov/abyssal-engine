@@ -119,6 +119,7 @@ For the bundled demo, prefer `abyssal_platform_glfw_main(argc, argv, &app)` with
 shader paths in `abyssal_platform_glfw_app`. Building that demo needs
 **glslangValidator** (`mingw-w64-ucrt-x86_64-glslang` on MSYS2) to compile
 `platform/glfw/demo/shaders/*` into `platform/glfw/res/shaders/*.spv`.
+Policy: [docs/CONVENTIONS.md §6](../docs/CONVENTIONS.md#6-spir-v-build-policy-canonical)  (`.spv` generated, not committed). Coding rules: [§7](../docs/CONVENTIONS.md#7-coding-rules).
 
 ## Linking
 
