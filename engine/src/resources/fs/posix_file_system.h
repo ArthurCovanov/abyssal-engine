@@ -10,8 +10,15 @@
  *          the engine-side adapter chosen instead of a platform one (see
  *          docs/design/resource-manager.md section 14): the platform cannot
  *          implement the internal file_system type without including
- *          engine-internal headers. Android reads its APK assets with
- *          AAssetManager and needs its own implementation.
+ *          engine-internal headers. It is NOT compiled into
+ *          libabyssal_engine (the engine library does no file IO): the tests
+ *          build it, and a PC host or tool adds this file to its own build.
+ *          Android reads its APK assets with AAssetManager and needs its own
+ *          implementation.
+ *
+ *          An empty file is read as size 0 with a non-NULL buffer (unlike
+ *          the desktop platform's whole-file reader, which refuses empty files): the
+ *          loader decides (an empty text is valid, an empty font is not).
  *
  *          Paths given to read_all / list are logical paths ('/' separated,
  *          normalised by the registry); the implementation prefixes the root

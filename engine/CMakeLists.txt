@@ -72,7 +72,7 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 
 # ---------------------------------------------------------------------------
 # Resource manager sources (RESOURCES_CORE_OBJS / RESOURCES_LOADER_OBJS of bld/Makefile_engine).
-# Core: portable, no external library. Loaders: FreeType, libpng, vorbisfile.
+# Core: portable, no external library. Loaders: FreeType, libpng, vorbisfile. FS: tests only.
 # ---------------------------------------------------------------------------
 set(ABYSSAL_RESOURCE_CORE_SOURCES
 	src/resources/registry/asset_registry.c
@@ -83,7 +83,9 @@ set(ABYSSAL_RESOURCE_CORE_SOURCES
 	src/resources/loader/loader_text.c
 	src/resources/loader/loader_data.c
 	src/resources/loader/shader/loader_shader.c
-	src/resources/loader/shader/spirv_module.c
+	src/resources/loader/shader/spirv_module.c)
+# Reference stdio file system: tests only, not in the library (the engine does no file IO).
+set(ABYSSAL_RESOURCE_FS_SOURCES
 	src/resources/fs/posix_file_system.c)
 set(ABYSSAL_RESOURCE_LOADER_SOURCES
 	src/resources/loader/font/loader_font.c
@@ -234,7 +236,8 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	# 017/018/020: portable core only; 019 adds the library-backed loaders.
 	set(ABYSSAL_RESOURCE_TEST_SOURCES
 		src/core/return_codes.c
-		${ABYSSAL_RESOURCE_CORE_SOURCES})
+		${ABYSSAL_RESOURCE_CORE_SOURCES}
+		${ABYSSAL_RESOURCE_FS_SOURCES})
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/017_test_resource_registry.c")
 		add_executable(abyssal_engine_resource_registry_tests
 			tst/017_test_resource_registry.c ${ABYSSAL_RESOURCE_TEST_SOURCES})

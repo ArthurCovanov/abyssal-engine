@@ -2,11 +2,14 @@ ENGINE_ODIR	= obj/abyssal_engine
 
 MANAGERS_OBJS = $(ENGINE_ODIR)/threads_manager.o
 # Resource manager. Portable core (no external library, no thread): registry, manager, placeholders,
-# text / data / shader loaders, reference stdio file system.
+# text / data / shader loaders.
 RESOURCES_CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
                  $(ENGINE_ODIR)/resource_deps.o $(ENGINE_ODIR)/resource_placeholders.o \
                  $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o \
-                 $(ENGINE_ODIR)/loader_shader.o $(ENGINE_ODIR)/spirv_module.o $(ENGINE_ODIR)/posix_file_system.o
+                 $(ENGINE_ODIR)/loader_shader.o $(ENGINE_ODIR)/spirv_module.o
+# Reference stdio file system: NOT in the library (the engine does no file IO); compiled into the
+# tests and available to hosts / tools that add the file to their own build.
+RESOURCES_FS_OBJS = $(ENGINE_ODIR)/posix_file_system.o
 # Library-backed loaders (Phase 3, CPU side): font (FreeType), image (libpng), audio (vorbisfile) + builtin registration
 RESOURCES_LOADER_OBJS = $(ENGINE_ODIR)/loader_font.o $(ENGINE_ODIR)/loader_image.o $(ENGINE_ODIR)/loader_audio.o \
                  $(ENGINE_ODIR)/resource_builtin_loaders.o

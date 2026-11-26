@@ -118,7 +118,7 @@ RES_MANAGER_TEST	= $(TST_TDIR)/resource_manager_tests
 RES_LOADERS_TEST	= $(TST_TDIR)/resource_loaders_tests
 RES_POSIX_FS_TEST	= $(TST_TDIR)/resource_posix_fs_tests
 RES_TESTS	= $(RES_REGISTRY_TEST) $(RES_MANAGER_TEST) $(RES_LOADERS_TEST) $(RES_POSIX_FS_TEST)
-RES_MODULE_OBJS	= $(ENGINE_ODIR)/return_codes.o $(RESOURCES_CORE_OBJS)
+RES_MODULE_OBJS	= $(ENGINE_ODIR)/return_codes.o $(RESOURCES_CORE_OBJS) $(RESOURCES_FS_OBJS)
 
 $(UNIT_ODIR)/017_test_resource_registry.o: $(TST_SDIR)/017_test_resource_registry.c $(TST_SDIR)/resource_test_helpers.h
 	mkdir -p $(UNIT_ODIR)

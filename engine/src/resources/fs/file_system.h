@@ -6,9 +6,9 @@
  *          or a test provides this vtable. Paths given to the callbacks are
  *          already normalised by the asset registry ('/' separators, no
  *          '..', no leading './'). Interface only, no .c file.
- *          Implementations planned: PC (wrapper of the desktop platform
- *          file reader), Android (android_assets_read), in-memory (tests),
- *          pack files later.
+ *          Implementations: fs/posix_file_system (reference stdio +
+ *          dirent, PC hosts / tests / tools; not in the library), in-memory
+ *          (tests). Planned: Android (android_assets_read), pack files.
  *
  * @par Français
  *          Interface d'accès aux fichiers du gestionnaire de ressources. Le

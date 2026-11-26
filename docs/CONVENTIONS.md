@@ -115,12 +115,17 @@ engine/src/
 │   ├── renderer.h
 │   ├── vulkan/       vulkan_renderer (pipeline from app SPIR-V)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
-└── resources/        resource manager (internal, Phase 2 synchronous core); png.{c,h} = legacy, not built
+└── resources/        resource manager (internal, synchronous; Phase 3 CPU loaders)
     ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)
-    ├── fs/                file_system.h (file access vtable, host-implemented)
+    ├── fs/                file_system.h (file access vtable), posix_file_system (reference stdio + dirent impl)
     ├── registry/          asset_registry (declare/lookup, manifest, DEV scan)
     ├── manager/           resource_manager (+ resource_cache, resource_deps, resource_manager_internal.h)
-    ├── loader/            resource_loader.h, loader_text, loader_data, loader_font
+    ├── loader/            resource_loader.h (vtable + payloads), loader_text, loader_data (portable)
+    │   ├── shader/        loader_shader, spirv_module (portable, no library)
+    │   ├── font/          loader_font (FreeType)
+    │   ├── png/           loader_image (libpng)
+    │   ├── ogg/           loader_audio (vorbisfile)
+    │   └── builtin/       resource_builtin_loaders (registers the six built-in loaders)
     └── placeholder/       resource_placeholders (per-type placeholder table)
 platform/glfw/
 ├── src/
