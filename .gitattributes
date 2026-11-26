@@ -1,6 +1,17 @@
-# Own sources: LF line endings (UTF-8)
+# Own files: UTF-8, LF line endings (see skill utf8-lf-files)
+# Sources
 *.c    text eol=lf
 *.h    text eol=lf
 *.cpp  text eol=lf
 *.hpp  text eol=lf
 *.sh   text eol=lf
+# Documents
+*.md   text eol=lf
+*.txt  text eol=lf
+# Build files
+CMakeLists.txt text eol=lf
+*.cmake        text eol=lf
+Makefile*      text eol=lf
+*.mk           text eol=lf
+# Windows batch files need CRLF for cmd.exe
+*.bat  text eol=crlf
