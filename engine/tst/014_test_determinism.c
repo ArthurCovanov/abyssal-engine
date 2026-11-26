@@ -36,9 +36,7 @@
 #define DET_STEPS           1200u
 #define DET_MAX_EV_PER_STEP 4u
 
-static int failures = 0;
-
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } } while(0)
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /** Event log: events of step k are ev[k][0..n[k]-1]. */
 typedef struct event_log
@@ -152,7 +150,7 @@ static void build_log(event_log* log, uint64_t seed)
 /* Engine helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-static abyssal_engine* create_engine(const abyssal_engine_host* host, void** block_out)
+static abyssal_engine* create_engine(const abyssal_engine_host* host, void** block_out, int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
@@ -184,7 +182,7 @@ static void zero_host(abyssal_engine_host* host)
 /* ------------------------------------------------------------------ */
 
 /** Step API: two engines, identical log, hash and extract equal after every step. */
-static void test_step_replay_identical(const event_log* log)
+static void test_step_replay_identical(const event_log* log, int* failures)
 {
 	abyssal_engine_host host;
 	void *block_a = NULL, *block_b = NULL;
@@ -196,8 +194,8 @@ static void test_step_replay_identical(const event_log* log)
 	uint32_t hash_changes = 0;
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a);
-	b = create_engine(&host, &block_b);
+	a = create_engine(&host, &block_a, failures);
+	b = create_engine(&host, &block_b, failures);
 	ext_size = abyssal_engine_render_extract_size(a);
 	CHECK(ext_size > 0 && ext_size == abyssal_engine_render_extract_size(b), "extract size equal");
 	ext_a = malloc(ext_size);
@@ -246,7 +244,7 @@ static void test_step_replay_identical(const event_log* log)
 }
 
 /** A log differing by one event (one extra wheel delta) gives a different final hash. */
-static void test_one_event_difference(const event_log* log)
+static void test_one_event_difference(const event_log* log, int* failures)
 {
 	event_log mutated = *log;
 	abyssal_engine_host host;
@@ -267,8 +265,8 @@ static void test_one_event_difference(const event_log* log)
 	CHECK(found, "log contains a wheel event to mutate");
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a);
-	m = create_engine(&host, &block_m);
+	a = create_engine(&host, &block_a, failures);
+	m = create_engine(&host, &block_m, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
 		abyssal_engine_step(a, log->ev[k], log->n[k], NULL);
@@ -286,7 +284,7 @@ static void test_one_event_difference(const event_log* log)
  * Frame API replay: now_k = k * step + jitter_k with the same jitter in both runs,
  * the log batched per frame (frame k receives the events of step k).
  */
-static void test_frame_replay_identical(const event_log* log)
+static void test_frame_replay_identical(const event_log* log, int* failures)
 {
 	abyssal_engine_host host;
 	void *block_a = NULL, *block_b = NULL;
@@ -301,8 +299,8 @@ static void test_frame_replay_identical(const event_log* log)
 		now[k] = (uint64_t)k * DET_STEP_NS + (uint64_t)rng_u32(&jitter_rng, (uint32_t)(DET_STEP_NS / 4u));
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a);
-	b = create_engine(&host, &block_b);
+	a = create_engine(&host, &block_a, failures);
+	b = create_engine(&host, &block_b, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
 		abyssal_engine_frame_stats sa, sb;
@@ -344,17 +342,27 @@ static void test_frame_replay_identical(const event_log* log)
 
 int main(void)
 {
-	static event_log log;
+	int failure_count = 0;
+	int* failures = &failure_count;
+	event_log* log = malloc(sizeof *log);
+
 	printf("Abyssal Engine determinism (replay) tests\n");
-	build_log(&log, 0xABCDEF0123456789ull);
-	test_step_replay_identical(&log);
-	test_one_event_difference(&log);
-	test_frame_replay_identical(&log);
-	if(0 != failures)
+	if(NULL == log)
 	{
-		printf("%d failure(s)\n", failures);
+		fprintf(stderr, "malloc event_log failed\n");
+		return 1;
+	}
+	build_log(log, 0xABCDEF0123456789ull);
+	test_step_replay_identical(log, failures);
+	test_one_event_difference(log, failures);
+	test_frame_replay_identical(log, failures);
+	if(0 != failure_count)
+	{
+		printf("%d failure(s)\n", failure_count);
+		free(log);
 		return 1;
 	}
 	printf("All determinism tests passed\n");
+	free(log);
 	return 0;
 }
