@@ -621,10 +621,16 @@ static void test_pipeline_layout_limits(int* failures)
 	CHECK(PIPELINE_LAYOUT_CHECK_OK == pipeline_layout_check_limits(&desc, &limits), "vertex 4 uniforms with resources limit 4 -> OK (no colour attachment)");
 	bindings_b[0].count = 2; /* reset */
 
-	/* 6. Huge counts (0xFFFFFFFF in two bindings) do not overflow (expect DEVICE_LIMIT, not OK) */
+	/* 6. Huge counts (0xFFFFFFFF in two bindings) do not overflow: with every limit at
+	      0xFFFFFFFF a 32-bit sum (wrapping to 0xFFFFFFFE / 0) would pass; 64-bit sums do not */
 	bindings_a[0].count = 0xFFFFFFFF;
 	bindings_b[0].count = 0xFFFFFFFF;
-	limits.max_per_stage_resources = 1000;
+	for(type = 0; type < ABYSSAL_DESCRIPTOR_TYPE_COUNT; type++)
+	{
+		limits.max_per_stage_descriptors[type] = 0xFFFFFFFFu;
+		limits.max_per_layout_descriptors[type] = 0xFFFFFFFFu;
+	}
+	limits.max_per_stage_resources = 0xFFFFFFFFu;
 	CHECK(PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT == pipeline_layout_check_limits(&desc, &limits), "huge counts 0xFFFFFFFF do not overflow, returns DEVICE_LIMIT");
 
 	printf("  ok pipeline_layout_check_limits\n");
