@@ -43,6 +43,20 @@ function(abyssal_import_local_lib name include_subdir)
 	if(TARGET abyssal::${name})
 		return()
 	endif()
+
+
+# --- Graphics descriptions: 024 Vulkan vertex input translation (pure, Vulkan headers only, no GPU) ---
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/024_test_vulkan_vertex_input.c")
+	add_executable(abyssal_engine_vulkan_vertex_input_tests
+		tst/024_test_vulkan_vertex_input.c
+		src/rendering/vulkan/vulkan_vertex_input.c
+		src/rendering/description/vertex_input_description.c)
+		target_include_directories(abyssal_engine_vulkan_vertex_input_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_vulkan_vertex_input_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		target_link_libraries(abyssal_engine_vulkan_vertex_input_tests PRIVATE PkgConfig::ABYSSAL_VULKAN)
+		add_test(NAME abyssal_engine_vulkan_vertex_input_tests COMMAND abyssal_engine_vulkan_vertex_input_tests)
+endif()
 	find_library(ABYSSAL_${name}_LIBRARY
 		NAMES lib${name}.a ${name}
 		PATHS "${ABYSSAL_LOCAL_PREFIX}/lib"

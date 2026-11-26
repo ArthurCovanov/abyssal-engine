@@ -152,7 +152,20 @@ $(RES_POSIX_FS_TEST): $(UNIT_ODIR)/020_test_posix_file_system.o $(RES_MODULE_OBJ
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) check_glfw_free check_frame_alloc
+
+# --- Graphics descriptions: 024 Vulkan vertex input translation (pure, Vulkan headers only, no GPU) ---
+VULKAN_VERTEX_INPUT_TEST	= $(TST_TDIR)/vulkan_vertex_input_tests
+
+$(UNIT_ODIR)/024_test_vulkan_vertex_input.o: $(TST_SDIR)/024_test_vulkan_vertex_input.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(VULKAN_VERTEX_INPUT_TEST): $(UNIT_ODIR)/024_test_vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vertex_input_description.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(VULKAN_VERTEX_INPUT_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
