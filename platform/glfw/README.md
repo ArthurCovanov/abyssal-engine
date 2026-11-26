@@ -28,6 +28,10 @@ At run time `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads ea
 `abyssal_engine_shader_desc`; the array goes to `abyssal_engine_config.shaders` /
 `shader_count`, and create copies descriptions, words and entry points into the
 engine block (free with `abyssal_platform_glfw_free_shaders(shaders, count)`).
+The pipeline layout of the shaders is plain data: the caller fills
+`abyssal_engine_config.pipeline_layout` (or `abyssal_platform_glfw_app.pipeline_layout`
+for `abyssal_platform_glfw_main`), and create copies it. The demo declares one VERTEX push
+constant range of 8 bytes (`angle`, `aspect` of `triangle.vert`) and no descriptor set.
 
 ## Public API
 

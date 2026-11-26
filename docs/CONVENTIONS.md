@@ -108,15 +108,16 @@ Source trees (headers beside sources):
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
 ├── core/             engine_core, timing, threads_manager, return_codes + *_exceptions.h
-│                     (incl. engine_exceptions.h)
+│                     (incl. engine_exceptions.h, graphics_description_exceptions.h: aggregated last)
 ├── events/           event_queue (pending input)
 ├── simulation/       sim_state, render_extract
 ├── memory/           arena (linear arena over the host block)
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
-│   ├── description/  shader_description (pure validation of the app shader descriptions)
-│   ├── vulkan/       vulkan_renderer (pipeline from the app shader descriptions), vulkan_shader (modules + stages)
+│   ├── description/  shader_description, pipeline_layout_description (pure validation of the app descriptions)
+│   ├── vulkan/       vulkan_renderer (pipeline from the app descriptions), vulkan_shader (modules + stages),
+│   │                 vulkan_pipeline_layout (set layouts + pipeline layout)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
 └── resources/        resource manager (internal, synchronous; Phase 3 CPU loaders)
     ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)
@@ -214,10 +215,10 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 |---|---|
 | Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
 | Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
-| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) |
+| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) and the app-described `pipeline_layout` (API v5) |
 | PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
 | Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
-| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default) |
+| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); `abyssal_engine_config.pipeline_layout` must declare every push constant block and descriptor binding the shaders use (not checked by the engine: SPIR-V is not reflected) |
 
 ### How the tool is found (PC)
 

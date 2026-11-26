@@ -6,8 +6,9 @@ library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
 window toolkit dependency and does **no file IO**. The application owns the
 shader code (one shader description per SPIR-V module: stage, code, entry point,
-in `abyssal_engine_config.shaders`); the engine owns the graphics pipeline built
-from them (API version 4). The GTK launcher is a
+in `abyssal_engine_config.shaders`) and describes their pipeline layout (push
+constant ranges, descriptor set layouts, in `abyssal_engine_config.pipeline_layout`);
+the engine owns the graphics pipeline built from them (API version 5). The GTK launcher is a
 separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
@@ -119,10 +120,11 @@ rejects → `GRAPHICS_SHADER_EXCEPTION`) → `abyssal_engine_destroy` before
 platform shutdown. GPU list: `abyssal_engine_list_gpus` /
 `abyssal_platform_glfw_print_gpus`.
 
-The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constants
-`{angle, aspect}`, …) is documented in `engine.h` and summarised in
+The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constant
+values `{angle, aspect}`, …) is documented in `engine.h` and summarised in
 [docs/engine-contract.md](docs/engine-contract.md) §8.3; the shader description
-rules are in §8.2 and the remaining limitations of this intermediate state in §8.5.
+rules are in §8.2, the pipeline layout rules in §8.6 and the remaining limitations
+of this intermediate state in §8.5.
 
 Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or
 `-lstdc++`): `Libs.private` needs the C++ runtime for the static library. At run
