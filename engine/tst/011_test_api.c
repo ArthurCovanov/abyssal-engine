@@ -32,6 +32,7 @@
 
 #include "api/engine.h"
 #include "core/engine_core.h" /* white box: the shader copy of test_shader_copy */
+#include "shader_test_module.h"
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
@@ -330,8 +331,14 @@ static void test_status_strings(int* failures)
 	printf("  ok status strings, version, event size (version %s)\n", abyssal_engine_version());
 }
 
-/* Fake SPIR-V: magic, version, generator, bound, schema. Never given to Vulkan here. */
-static const uint32_t k_spv[8] = { 0x07230203u, 0x00010000u, 0, 8, 0, 0, 0, 0 };
+/* Minimal SPIR-V: header (magic, version, generator, bound, schema) + OpEntryPoint
+   Vertex "main" + OpEntryPoint Fragment "main" ("main" = 0x6e69616d, then NUL word).
+   Never given to Vulkan here. */
+static const uint32_t k_spv[15] = {
+	0x07230203u, 0x00010000u, 0, 8, 0,
+	0x0005000Fu, 0, 1, 0x6e69616du, 0,
+	0x0005000Fu, 4, 2, 0x6e69616du, 0
+};
 
 typedef struct surface_ctx
 {
@@ -421,22 +428,28 @@ static int inside_block(const void* p, size_t size, const void* base, size_t blo
 /** create copies descriptions, words and entry points into the block (white box: core/engine_core.h). */
 static void test_shader_copy(int* failures)
 {
-	uint32_t vert_words[8];
-	uint32_t frag_words[8];
+	uint32_t vert_words[16];
+	uint32_t frag_words[16];
+	uint32_t vert_saved[16];
+	uint32_t frag_saved[16];
 	char vert_entry[ABYSSAL_SHADER_ENTRY_POINT_MAX];
 	char frag_entry[ABYSSAL_SHADER_ENTRY_POINT_MAX];
 	abyssal_engine_shader_desc shaders[2];
 	abyssal_engine_config config;
 	abyssal_engine_host host;
+	const shader_test_entry vert_ep = { SHADER_TEST_MODEL_VERTEX, "vs_main" };
+	const shader_test_entry frag_ep = { SHADER_TEST_MODEL_FRAGMENT, "fs_main" };
 	memset(&host, 0, sizeof(host));
-	memcpy(vert_words, k_spv, sizeof(vert_words));
-	memcpy(frag_words, k_spv, sizeof(frag_words));
-	frag_words[3] = 9; /* distinguishes the two modules */
+	size_t vert_size = shader_test_module(vert_words, 16, &vert_ep, 1);
+	size_t frag_size = shader_test_module(frag_words, 16, &frag_ep, 1);
+	CHECK(0 != vert_size && 0 != frag_size, "build vs_main / fs_main test modules");
+	memcpy(vert_saved, vert_words, sizeof(vert_saved));
+	memcpy(frag_saved, frag_words, sizeof(frag_saved));
 	snprintf(vert_entry, sizeof(vert_entry), "%s", "vs_main");
 	snprintf(frag_entry, sizeof(frag_entry), "%s", "fs_main");
 	/* Any order is accepted (FRAGMENT first here) and kept by the copy */
-	shaders[0] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, frag_words, sizeof(frag_words), frag_entry);
-	shaders[1] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, vert_words, sizeof(vert_words), vert_entry);
+	shaders[0] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, frag_words, frag_size, frag_entry);
+	shaders[1] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, vert_words, vert_size, vert_entry);
 	config_with_shaders(&config, shaders, 2);
 
 	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
@@ -464,12 +477,14 @@ static void test_shader_copy(int* failures)
 		{
 			CHECK(ABYSSAL_SHADER_STAGE_FRAGMENT == copy->shaders[0].stage
 			      && ABYSSAL_SHADER_STAGE_VERTEX == copy->shaders[1].stage, "copy keeps stages and order");
-			CHECK(sizeof(k_spv) == copy->shaders[0].size_bytes && sizeof(k_spv) == copy->shaders[1].size_bytes,
+			CHECK(frag_size == copy->shaders[0].size_bytes && vert_size == copy->shaders[1].size_bytes,
 			      "copy keeps sizes");
-			CHECK(inside_block(copy->shaders[0].code, sizeof(k_spv), block, req.size)
-			      && inside_block(copy->shaders[1].code, sizeof(k_spv), block, req.size), "copied words inside the block");
-			CHECK(ABYSSAL_SPIRV_MAGIC == copy->shaders[0].code[0] && 9 == copy->shaders[0].code[3]
-			      && ABYSSAL_SPIRV_MAGIC == copy->shaders[1].code[0] && 8 == copy->shaders[1].code[3],
+			CHECK(inside_block(copy->shaders[0].code, frag_size, block, req.size)
+			      && inside_block(copy->shaders[1].code, vert_size, block, req.size), "copied words inside the block");
+			CHECK(inside_block(copy->shaders[0].code, frag_size, block, req.size)
+			      && inside_block(copy->shaders[1].code, vert_size, block, req.size)
+			      && 0 == memcmp(copy->shaders[0].code, frag_saved, frag_size)
+			      && 0 == memcmp(copy->shaders[1].code, vert_saved, vert_size),
 			      "copied words intact after the source was overwritten");
 			CHECK(inside_block(copy->shaders[0].entry_point, sizeof("fs_main"), block, req.size)
 			      && inside_block(copy->shaders[1].entry_point, sizeof("vs_main"), block, req.size),
@@ -499,17 +514,21 @@ static void test_shader_descriptions(int* failures)
 	CHECK(req_valid.size >= req_none.size + 2 * (sizeof(abyssal_engine_shader_desc) + sizeof(k_spv) + sizeof("main")),
 	      "query_memory with shaders grows by descriptions + words + entry points");
 	CHECK(req_valid.alignment == req_none.alignment, "query_memory alignment unchanged by shaders");
+	uint32_t long_words[24];
+	const shader_test_entry long_ep = { SHADER_TEST_MODEL_VERTEX, "a_much_longer_entry_point_name" };
+	size_t long_size = shader_test_module(long_words, 24, &long_ep, 1);
 	abyssal_engine_shader_desc long_entry[2];
 	valid_pair(long_entry);
-	long_entry[0].entry_point = "a_much_longer_entry_point_name";
+	long_entry[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, long_words, long_size, long_ep.name);
 	config_with_shaders(&valid, long_entry, 2);
-	CHECK(abyssal_engine_query_memory(&valid).size >= req_valid.size, "query_memory follows the entry point length");
+	CHECK(0 != long_size && abyssal_engine_query_memory(&valid).size > req_valid.size,
+	      "query_memory follows the module size and the entry point length");
 
 	/* b) copy into the block */
 	test_shader_copy(failures);
 
 	/* c) invalid sets, one rule each (the pure rules are covered in depth by 021) */
-	uint32_t bad_magic[8];
+	uint32_t bad_magic[15];
 	memcpy(bad_magic, k_spv, sizeof(bad_magic));
 	bad_magic[0] = 0x12345678u;
 	abyssal_engine_shader_desc set[ABYSSAL_ENGINE_MAX_SHADERS + 1];
@@ -539,6 +558,9 @@ static void test_shader_descriptions(int* failures)
 	valid_pair(set);
 	set[0].entry_point = too_long;
 	expect_shaders_rejected("vertex entry point too long", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
+	valid_pair(set);
+	set[0].entry_point = "vs_main";
+	expect_shaders_rejected("vertex entry point not declared by the module", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);
 	valid_pair(set);
 	set[1].stage = (abyssal_engine_shader_stage)ABYSSAL_SHADER_STAGE_COUNT;
 	expect_shaders_rejected("unknown stage", set, 2, GRAPHICS_SHADER_EXCEPTION, failures);

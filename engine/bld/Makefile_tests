@@ -68,9 +68,9 @@ $(CORE_UNIT_TEST): $(CORE_UNIT_OBJS)
 # Public library API tests (link the static library, no window, no GLFW)
 API_TEST	= $(TST_TDIR)/api_tests
 
-$(UNIT_ODIR)/011_test_api.o: $(TST_SDIR)/011_test_api.c
+$(UNIT_ODIR)/011_test_api.o: $(TST_SDIR)/011_test_api.c $(TST_SDIR)/shader_test_module.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(IDIR)/api
 
 $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
@@ -155,9 +155,9 @@ $(RES_POSIX_FS_TEST): $(UNIT_ODIR)/020_test_posix_file_system.o $(RES_MODULE_OBJ
 # --- Graphics descriptions: 021 shader descriptions (pure validator, no Vulkan) ---
 SHADER_DESC_TEST	= $(TST_TDIR)/shader_description_tests
 
-$(UNIT_ODIR)/021_test_shader_description.o: $(TST_SDIR)/021_test_shader_description.c
+$(UNIT_ODIR)/021_test_shader_description.o: $(TST_SDIR)/021_test_shader_description.c $(TST_SDIR)/shader_test_module.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(SHADER_DESC_TEST): $(UNIT_ODIR)/021_test_shader_description.o $(RENDERING_DESC_OBJS)
 	mkdir -p $(TST_TDIR)

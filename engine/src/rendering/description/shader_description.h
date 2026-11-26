@@ -38,6 +38,7 @@ typedef enum
 	SHADER_CHECK_DUPLICATE_STAGE,   /**< Same stage twice. */
 	SHADER_CHECK_BAD_CODE,          /**< SPIR-V code NULL, too small, size % 4, wrong magic. */
 	SHADER_CHECK_BAD_ENTRY_POINT,   /**< Entry point NULL, empty or too long. */
+	SHADER_CHECK_ENTRY_POINT_NOT_FOUND, /**< No OpEntryPoint of that name for the stage (or malformed module). */
 	SHADER_CHECK_MISSING_STAGE      /**< Graphics set without VERTEX or FRAGMENT. */
 } shader_check;
 
@@ -49,7 +50,8 @@ typedef enum
  *
  * @param[in] desc  Description, not NULL.
  * @return  SHADER_CHECK_OK or the first broken rule (stage, then code, then
- *          entry point).
+ *          entry point name, then its OpEntryPoint in the module for the
+ *          execution model of the stage).
  */
 shader_check shader_desc_check(const abyssal_engine_shader_desc* desc);
 

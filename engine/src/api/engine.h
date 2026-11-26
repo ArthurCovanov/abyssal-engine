@@ -143,8 +143,10 @@ typedef enum abyssal_engine_shader_stage
  *   - stage < ABYSSAL_SHADER_STAGE_COUNT and supported (see above);
  *   - code != NULL, size_bytes >= ABYSSAL_SPIRV_MIN_SIZE, size_bytes % 4 == 0,
  *     code[0] == ABYSSAL_SPIRV_MAGIC (host byte order);
- *   - entry_point != NULL, not empty, shorter than ABYSSAL_SHADER_ENTRY_POINT_MAX
- *     (no default: the name must match the OpEntryPoint of the module).
+ *   - entry_point != NULL, not empty, shorter than ABYSSAL_SHADER_ENTRY_POINT_MAX,
+ *     and declared by an OpEntryPoint of the module for the execution model of
+ *     the stage (no default name; checked at create because a wrong name is
+ *     invalid usage the driver may not survive).
  */
 typedef struct abyssal_engine_shader_desc
 {
@@ -397,8 +399,8 @@ typedef struct abyssal_engine_frame_stats
  * (a declared stage the engine cannot build yet), GRAPHICS_SHADER_EXCEPTION
  * (any other shader set rule: shaders NULL with shader_count > 0, too many,
  * unknown or repeated stage, invalid SPIR-V, missing / empty / too long entry
- * point, VERTEX or FRAGMENT missing, or no shaders with host.vk_create_surface
- * set),
+ * point or one the module does not declare for the stage, VERTEX or FRAGMENT
+ * missing, or no shaders with host.vk_create_surface set),
  * INVALID_PARAMETER_EXCEPTION (api_version, max_pending_events > 65536,
  * extension count without names), ENGINE_MEMORY_EXCEPTION (block missing /
  * too small / misaligned).
