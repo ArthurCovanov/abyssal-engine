@@ -37,7 +37,7 @@
 /* Allocation interception (ld --wrap)                                 */
 /* ------------------------------------------------------------------ */
 
-/* Accepted exception X3 (docs/audit-globals-goto.md): ld --wrap interposers have the libc signature and no user pointer, so the counters must be file-scope. Test-only, never linked into the engine. */
+/* Accepted exception X3 (docs/audit-globals-and-jumps.md): ld --wrap interposers have the libc signature and no user pointer, so the counters must be file-scope. Test-only, never linked into the engine. */
 static volatile int g_counting = 0;
 static unsigned long g_malloc_calls = 0;
 static unsigned long g_calloc_calls = 0;
