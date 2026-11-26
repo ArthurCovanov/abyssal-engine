@@ -47,6 +47,9 @@ extern "C"
 {
 #endif
 
+/** Largest loader user block copied by the manager (resource_loader.user_size). / Taille max copiée. */
+#define RES_LOADER_USER_COPY_MAX 64u
+
 /** Opaque loader context (owned by the manager). / Contexte de loader opaque (possédé par le gestionnaire). */
 typedef struct resource_loader_ctx resource_loader_ctx;
 
@@ -61,6 +64,16 @@ typedef struct resource_loader
 	resource_type type; /**< Handled type (unique per manager). / Type géré (unique par gestionnaire). */
 	const char* name;   /**< Diagnostic name (static string). / Nom de diagnostic (chaîne statique). */
 	void* user;         /**< Passed back to every callback. / Rendu à chaque callback. */
+	/**
+	 * 0: user is passed as is (the caller keeps what it points to alive
+	 * until shutdown). 1..RES_LOADER_USER_COPY_MAX: at registration the
+	 * manager copies user_size bytes of *user into storage owned by the
+	 * loader slot and passes that copy to every callback, so *user may be
+	 * short-lived (e.g. resource_loader_limits on the stack).
+	 * 0 : user transmis tel quel ; > 0 : le gestionnaire copie user_size
+	 * octets de *user à l'enregistrement et passe cette copie.
+	 */
+	size_t user_size;
 
 	/** Required. bytes -> *cpu_out (non-NULL on success). / Requis. octets -> *cpu_out. */
 	AbyssalReturnCode (*decode)(void* user, resource_loader_ctx* ctx, const void* bytes, size_t size, void** cpu_out);
@@ -169,6 +182,8 @@ typedef struct resource_font
 #define RES_IMAGE_MAX_BYTES_DEFAULT ((size_t)256u * 1024u * 1024u)
 /** Default largest decoded PCM size in bytes (256 MiB). / Taille PCM décodée max par défaut. */
 #define RES_AUDIO_MAX_BYTES_DEFAULT ((size_t)256u * 1024u * 1024u)
+/** Default largest font file in bytes (64 MiB). / Taille max par défaut d'un fichier de police. */
+#define RES_FONT_MAX_BYTES_DEFAULT ((size_t)64u * 1024u * 1024u)
 /** Largest accepted audio channel count (mono, stereo). / Nombre de canaux audio max. */
 #define RES_AUDIO_MAX_CHANNELS 2u
 
@@ -231,14 +246,16 @@ typedef struct resource_shader
 /**
  * @brief   Limits of the built-in decoders, given as the loader user
  *          pointer. NULL or a 0 field = default (zero-initialise the struct
- *          to get every default). The struct is read at each decode, so it
- *          must outlive the manager when given.
+ *          to get every default). The image / audio / font constructors set
+ *          user_size = sizeof(resource_loader_limits): the manager copies
+ *          the values at registration, so the struct may be short-lived
+ *          (a stack variable is fine).
  *
  * @par Français
  *          Limites des décodeurs intégrés, passées comme pointeur
- *          utilisateur du loader. NULL ou champ à 0 = valeur par défaut
- *          (struct mise à zéro = tous les défauts). Doit survivre au
- *          gestionnaire.
+ *          utilisateur du loader. NULL ou champ à 0 = valeur par défaut. Le
+ *          gestionnaire copie les valeurs à l'enregistrement : la struct
+ *          peut être temporaire.
  */
 typedef struct resource_loader_limits
 {
@@ -251,6 +268,7 @@ typedef struct resource_loader_limits
 	size_t audio_reserve_bytes;   /**< Largest FIRST PCM reservation (0 = 64 x the compressed size): bounds
 	                                   what a forged length hint can reserve; longer streams grow by
 	                                   doubling up to audio_max_bytes. / Première réservation PCM max. */
+	size_t font_max_bytes;        /**< Largest font file, checked before FreeType (0 = RES_FONT_MAX_BYTES_DEFAULT). */
 } resource_loader_limits;
 
 /**
@@ -277,7 +295,9 @@ void resource_loader_data(resource_loader* out);
  *          (FT_New_Memory_Face) or decode fails with RESOURCE_DECODE_EXCEPTION;
  *          the metadata is copied and the face and FreeType library are closed
  *          at once; the payload keeps the file bytes. A zero-byte file fails
- *          with EMPTY_DATAS_EXCEPTION. Placeholder: zero-length blob with
+ *          with EMPTY_DATAS_EXCEPTION, a file above limits->font_max_bytes
+ *          (default 64 MiB; limits NULL = defaults, copied at registration)
+ *          with RESOURCE_DECODE_EXCEPTION before FreeType is called. Placeholder: zero-length blob with
  *          is_placeholder = 1 (no embedded font file).
  *
  * @par Français
@@ -287,14 +307,13 @@ void resource_loader_data(resource_loader* out);
  *          charge utile garde les octets. Placeholder : blob vide marqué
  *          is_placeholder (pas de police embarquée).
  */
-void resource_loader_font(resource_loader* out);
+void resource_loader_font(resource_loader* out, const resource_loader_limits* limits);
 
 /**
  * @brief   Fill out with the built-in RES_IMAGE loader (loader/png/loader_image.c,
  *          needs libpng): PNG from memory -> RGBA8 (16-bit stripped, palette
  *          and gray expanded, tRNS -> alpha, opaque alpha added). limits
- *          (NULL = defaults, kept as the loader user pointer: must outlive
- *          the manager) bounds width and height (image_max_dimension) and
+ *          (NULL = defaults; copied at registration, see user_size) bounds width and height (image_max_dimension) and
  *          the decoded size width * height * 4 (image_max_bytes): both are
  *          checked on the IHDR header before any allocation, so a tiny
  *          crafted file cannot request a huge buffer. Errors: corrupt /
@@ -304,8 +323,8 @@ void resource_loader_font(resource_loader* out);
  *
  * @par Français
  *          Remplit out avec le loader RES_IMAGE intégré (libpng) : PNG en
- *          mémoire -> RGBA8. limits (NULL = défauts, doit survivre au
- *          gestionnaire) borne largeur, hauteur et taille décodée (vérifiées
+ *          mémoire -> RGBA8. limits (NULL = défauts, copiées à
+ *          l'enregistrement) borne largeur, hauteur et taille décodée (vérifiées
  *          sur l'en-tête avant allocation). Données corrompues ou limite
  *          dépassée -> RESOURCE_DECODE_EXCEPTION. Placeholder :
  *          damier 8x8 magenta / noir.

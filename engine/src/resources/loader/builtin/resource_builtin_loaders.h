@@ -41,10 +41,11 @@ extern "C"
  *          placeholders. S'arrête à la première erreur.
  *
  * @param[in] manager  Manager (required).
- * @param[in] limits   Decoder limits, NULL = defaults. Kept as the image /
- *                     audio loader user pointer: when given, it must stay
- *                     valid until resource_manager_shutdown (caller-owned,
- *                     no copy, no global).
+ * @param[in] limits   Decoder limits, NULL = defaults. The values are
+ *                     copied into the manager's loader slots at
+ *                     registration (resource_loader.user_size), so the
+ *                     struct may be a short-lived local; changing it later
+ *                     has no effect.
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, or the error of
  *          resource_manager_register_loader (duplicate type ->
  *          INVALID_PARAMETER_EXCEPTION, placeholder allocation failure...).

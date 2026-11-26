@@ -1151,6 +1151,8 @@ static void test_font(const char* root, int* failures, int* skipped)
 	resource_handle again;
 	const resource_font* font;
 	uint32_t warnings_before;
+	resource_loader_limits limits;
+	size_t allocs_before;
 	CHECK(fixture_open(&f, 0, 0), "start");
 	mem_fs_add(&f.files, "fonts/garbage.ttf", garbage, sizeof(garbage));
 	mem_fs_add(&f.files, "fonts/empty.ttf", garbage, 0u);
@@ -1196,7 +1198,88 @@ static void test_font(const char* root, int* failures, int* skipped)
 	resource_release(f.rm, h);
 	CHECK(1u == resource_unload_unused(f.rm), "font unloaded from the cache");
 	fixture_close(&f, failures);
+
+	/* font_max_bytes: exactly the file size loads, one byte less fails before FreeType */
+	memset(&limits, 0, sizeof(limits));
+	limits.font_max_bytes = ttf_size;
+	CHECK(fixture_open_limits(&f, &limits), "start with font_max_bytes = file size");
+	mem_fs_add(&f.files, "fonts/ui.ttf", ttf, ttf_size);
+	CHECK(RETURN_SUCCESS == request_sync(&f, RES_FONT, "fonts/ui.ttf", &h), "font exactly at font_max_bytes loads");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+	limits.font_max_bytes = ttf_size - 1u;
+	CHECK(fixture_open_limits(&f, &limits), "start with font_max_bytes = file size - 1");
+	mem_fs_add(&f.files, "fonts/ui.ttf", ttf, ttf_size);
+	allocs_before = f.alloc.allocs;
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_FONT, "fonts/ui.ttf", &h), "font over font_max_bytes -> decode error");
+	CHECK(allocs_before == f.alloc.allocs, "font over the limit: no allocation of ours");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
 	free(ttf);
+}
+
+/** Register the builtin loaders with limits that live only in this frame, then scribble over them. */
+static AbyssalReturnCode register_with_temporary_limits(resource_manager* rm)
+{
+	resource_loader_limits limits;
+	AbyssalReturnCode code;
+	memset(&limits, 0, sizeof(limits));
+	limits.image_max_bytes = 64u;
+	code = resource_register_builtin_loaders(rm, &limits);
+	memset(&limits, 0xFF, sizeof(limits)); /* the manager must have copied the values */
+	return code;
+}
+
+static void test_limits_copy(int* failures)
+{
+	static const unsigned char rows[5 * 4 * 4] = {0};
+	resource_manager_config config;
+	resource_manager* rm = NULL;
+	test_alloc alloc;
+	mem_fs files;
+	png_spec spec;
+	png_blob small;
+	png_blob over;
+	resource_loader loader;
+	resource_handle h;
+	int dummy = 0;
+	memset(&spec, 0, sizeof(spec));
+	spec.width = 4; spec.height = 4; spec.color_type = PNG_COLOR_TYPE_RGBA; spec.bit_depth = 8;
+	spec.rows = rows; spec.row_bytes = 16;
+	CHECK(png_build(&spec, &small), "build 4x4");
+	spec.width = 5; spec.row_bytes = 20;
+	CHECK(png_build(&spec, &over), "build 5x4");
+	mem_fs_init(&files);
+	mem_fs_add(&files, "a.png", small.bytes, small.size);
+	mem_fs_add(&files, "b.png", over.bytes, over.size);
+	test_alloc_init(&alloc);
+	resource_manager_config_init(&config);
+	config.fs = mem_fs_vtable(&files);
+	config.allocator = test_alloc_allocator(&alloc);
+	config.max_resources = 8;
+	CHECK(RETURN_SUCCESS == resource_manager_init(&config, &rm), "init");
+	if(NULL != rm)
+	{
+		CHECK(RETURN_SUCCESS == register_with_temporary_limits(rm), "register with a short-lived limits struct");
+		h = resource_request(rm, RES_IMAGE, "a.png", RES_SYNC);
+		CHECK(RES_LOADED == resource_state_of(rm, h), "64-byte image within the copied limit loads");
+		resource_release(rm, h);
+		h = resource_request(rm, RES_IMAGE, "b.png", RES_SYNC);
+		CHECK(RES_FAILED == resource_state_of(rm, h), "80-byte image refused: the limit copied at registration still holds");
+		resource_release(rm, h);
+		resource_loader_data(&loader);
+		loader.type = RES_USER_BASE;
+		loader.user = &dummy;
+		loader.user_size = RES_LOADER_USER_COPY_MAX + 1u;
+		CHECK(INVALID_PARAMETER_EXCEPTION == resource_manager_register_loader(rm, &loader), "user_size above the copy limit refused");
+		loader.user = NULL;
+		loader.user_size = 4u;
+		CHECK(INVALID_PARAMETER_EXCEPTION == resource_manager_register_loader(rm, &loader), "user_size with a NULL user refused");
+		resource_manager_shutdown(rm);
+	}
+	CHECK(0u == alloc.live && 0u == alloc.bad_frees, "allocator balance zero");
+	free(small.bytes);
+	free(over.bytes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1311,9 +1394,11 @@ int main(int argc, char** argv)
 	test_shader(&failures);
 	printf("  ok shader SPIR-V check, byte swap, placeholder\n");
 	test_font(root, &failures, &skipped);
-	printf("  ok font FreeType validation, metadata, placeholder\n");
+	printf("  ok font FreeType validation, metadata, placeholder, font_max_bytes\n");
 	test_end_to_end(root, &failures, &skipped);
 	printf("  ok end to end through resource_register_builtin_loaders\n");
+	test_limits_copy(&failures);
+	printf("  ok limits copied at registration (short-lived struct), user_size checks\n");
 	if(0 != skipped)
 	{
 		const char* require = getenv("ABYSSAL_REQUIRE_FIXTURES");

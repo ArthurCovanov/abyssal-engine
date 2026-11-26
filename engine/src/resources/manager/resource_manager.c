@@ -753,7 +753,8 @@ AbyssalReturnCode resource_manager_register_loader(resource_manager* manager, co
 		return NULL_POINTER_EXCEPTION;
 	}
 	if(RES_NONE == loader->type || NULL == loader->decode || NULL == loader->destroy
-		|| (NULL != loader->finalize && NULL == loader->destroy_cpu))
+		|| (NULL != loader->finalize && NULL == loader->destroy_cpu)
+		|| loader->user_size > RES_LOADER_USER_COPY_MAX || (0u != loader->user_size && NULL == loader->user))
 	{
 		resource_manager_set_error(manager, INVALID_PARAMETER_EXCEPTION, RES_LOG_ERROR, "loader for type %u incomplete",
 			(unsigned)loader->type);
@@ -774,6 +775,13 @@ AbyssalReturnCode resource_manager_register_loader(resource_manager* manager, co
 	slot = &manager->loaders[manager->loader_count];
 	memset(slot, 0, sizeof(*slot));
 	slot->loader = *loader;
+	if(0u != loader->user_size)
+	{
+		/* the callbacks get the manager-owned copy: the caller's block may be short-lived */
+		memcpy(slot->user_copy.bytes, loader->user, loader->user_size);
+		slot->loader.user = slot->user_copy.bytes;
+	}
+	loader = &slot->loader;
 	if(NULL != loader->make_placeholder)
 	{
 		resource_loader_ctx ctx;

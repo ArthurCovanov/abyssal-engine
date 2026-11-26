@@ -14,6 +14,8 @@
  *          alive for the whole life of the face. Glyph cache / atlas: not in
  *          this phase. FreeType allocates with its own malloc (not through
  *          the manager allocator) and frees everything in FT_Done_FreeType.
+ *          A file above limits->font_max_bytes (default 64 MiB) is refused
+ *          before FreeType is called.
  *
  *          Placeholder: zero-length blob flagged is_placeholder = 1: no font
  *          file is embedded in the engine, so a consumer must check
@@ -149,9 +151,11 @@ static AbyssalReturnCode loader_font_build(resource_loader_ctx* ctx, const void*
 static AbyssalReturnCode loader_font_decode(void* user, resource_loader_ctx* ctx, const void* bytes, size_t size,
 	void** cpu_out)
 {
+	const resource_loader_limits* limits = (const resource_loader_limits*)user;
+	size_t max_bytes = (NULL == limits || 0u == limits->font_max_bytes) ? RES_FONT_MAX_BYTES_DEFAULT
+		: limits->font_max_bytes;
 	font_metadata meta;
 	AbyssalReturnCode code;
-	(void)user;
 	if(NULL == cpu_out || (NULL == bytes && size > 0u))
 	{
 		return NULL_POINTER_EXCEPTION;
@@ -159,6 +163,10 @@ static AbyssalReturnCode loader_font_decode(void* user, resource_loader_ctx* ctx
 	if(0u == size)
 	{
 		return EMPTY_DATAS_EXCEPTION;
+	}
+	if(size > max_bytes)
+	{
+		return RESOURCE_DECODE_EXCEPTION; /* checked before FreeType and before any allocation */
 	}
 	memset(&meta, 0, sizeof(meta));
 	code = font_validate(bytes, size, &meta);
@@ -185,7 +193,7 @@ static AbyssalReturnCode loader_font_placeholder(void* user, resource_loader_ctx
 	return loader_font_build(ctx, NULL, 0, NULL, payload_out);
 }
 
-void resource_loader_font(resource_loader* out)
+void resource_loader_font(resource_loader* out, const resource_loader_limits* limits)
 {
 	if(NULL == out)
 	{
@@ -194,6 +202,8 @@ void resource_loader_font(resource_loader* out)
 	memset(out, 0, sizeof(*out));
 	out->type = RES_FONT;
 	out->name = "font";
+	out->user = (void*)limits;
+	out->user_size = (NULL != limits) ? sizeof(*limits) : 0u; /* copied by the manager at registration */
 	out->decode = loader_font_decode;
 	out->destroy_cpu = loader_font_destroy;
 	out->destroy = loader_font_destroy;

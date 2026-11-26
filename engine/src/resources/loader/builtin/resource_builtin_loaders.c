@@ -3,19 +3,22 @@
  * @brief   INTERNAL: registration of every built-in loader (needs libpng, vorbisfile, FreeType).
  *
  * @details Fills each loader vtable with its constructor and registers it
- *          through resource_manager_register_loader (which copies the vtable
- *          and builds the placeholder). The only state is the caller-owned
- *          limits pointer stored as the image / audio loader user pointer.
+ *          through resource_manager_register_loader (which copies the vtable,
+ *          copies the limits values into the loader slot because the
+ *          constructors set user_size, and builds the placeholder). No state
+ *          is kept here; the caller's limits struct may be short-lived.
  *
  * @par Français
  *          Enregistre chaque loader intégré via
- *          resource_manager_register_loader. Seul état : le pointeur de
- *          limites de l'appelant, gardé comme pointeur utilisateur.
+ *          resource_manager_register_loader, qui copie les limites dans le
+ *          slot du loader : la struct de l'appelant peut être temporaire.
  *
  * @note    Abyssal Engine
  */
 
 #include "resources/loader/builtin/resource_builtin_loaders.h"
+
+_Static_assert(sizeof(resource_loader_limits) <= RES_LOADER_USER_COPY_MAX, "limits fit the loader slot copy");
 
 /** Fill out with the loader at index (0..5); 0 when index is past the end. */
 static int builtin_loader_at(uint32_t index, const resource_loader_limits* limits, resource_loader* out)
@@ -29,7 +32,7 @@ static int builtin_loader_at(uint32_t index, const resource_loader_limits* limit
 		resource_loader_data(out);
 		return 1;
 	case 2u:
-		resource_loader_font(out);
+		resource_loader_font(out, limits);
 		return 1;
 	case 3u:
 		resource_loader_image(out, limits);

@@ -92,6 +92,12 @@ typedef struct resource_list
 typedef struct resource_loader_slot
 {
 	resource_loader loader;
+	/** Copy of *loader.user when loader.user_size > 0 (loader.user then points here; slots never move). */
+	union
+	{
+		max_align_t align;
+		unsigned char bytes[RES_LOADER_USER_COPY_MAX];
+	} user_copy;
 } resource_loader_slot;
 
 /**

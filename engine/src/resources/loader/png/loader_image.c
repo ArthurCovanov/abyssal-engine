@@ -332,6 +332,7 @@ void resource_loader_image(resource_loader* out, const resource_loader_limits* l
 	out->type = RES_IMAGE;
 	out->name = "image";
 	out->user = (void*)limits;
+	out->user_size = (NULL != limits) ? sizeof(*limits) : 0u; /* copied by the manager at registration */
 	out->decode = loader_image_decode;
 	out->destroy_cpu = loader_image_destroy;
 	out->destroy = loader_image_destroy;
