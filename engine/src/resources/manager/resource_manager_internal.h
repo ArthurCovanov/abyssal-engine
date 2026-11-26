@@ -94,14 +94,28 @@ typedef struct resource_loader_slot
 	resource_loader loader;
 } resource_loader_slot;
 
+/**
+ * Dependencies reported by one decode (~4 KB). Not on the stack: the manager
+ * owns RES_MAX_DEPTH + 1 of them, one per processing depth, allocated once at
+ * init. A decode at depth d fills list d; its children are processed at d + 1,
+ * so a list is never reused while still being read.
+ */
+typedef struct resource_dep_list
+{
+	uint32_t count;
+	resource_type types[RES_MAX_DEPS];
+	char paths[RES_MAX_DEPS][RES_PATH_MAX];
+} resource_dep_list;
+
+/** Number of dependency lists (processing depths 0..RES_MAX_DEPTH). */
+#define RES_DEP_LIST_COUNT (RES_MAX_DEPTH + 1u)
+
+/** Loader context: small, lives on the stack of every callback site. */
 struct resource_loader_ctx
 {
 	resource_manager* manager;
 	const char* path;
-	int accepts_dependencies;
-	uint32_t dep_count;
-	resource_type dep_types[RES_MAX_DEPS];
-	char dep_paths[RES_MAX_DEPS][RES_PATH_MAX];
+	resource_dep_list* deps;   /**< Non-NULL only during decode (accepts dependencies). */
 	size_t cpu_bytes;
 	size_t gpu_bytes;
 };
@@ -117,6 +131,7 @@ struct resource_manager
 	uint32_t index_mask;
 	resource_entry* entries;
 	uint32_t* path_index;
+	resource_dep_list* dep_lists; /**< RES_DEP_LIST_COUNT lists, one per processing depth. */
 	uint32_t free_head;
 	resource_list queue;
 	resource_list lru;
@@ -197,12 +212,12 @@ void resource_deps_release(resource_manager* manager, resource_entry* entry);
 
 /**
  * Request every dependency of entry index (registry-declared ids, then the
- * ones reported by decode in ctx) and record the references. *cycle_code is
+ * ones reported by decode in the list `reported`) and record the references. *cycle_code is
  * set when one of THIS entry's edges closes a cycle or exceeds the depth;
  * *dep_code holds the first failed dependency's error; failed_path names it.
  * Résout les dépendances de l'entrée index.
  */
-void resource_deps_resolve(resource_manager* manager, uint32_t index, const resource_loader_ctx* ctx, uint32_t depth,
+void resource_deps_resolve(resource_manager* manager, uint32_t index, const resource_dep_list* reported, uint32_t depth,
 	AbyssalReturnCode* cycle_code, AbyssalReturnCode* dep_code, char* failed_path, size_t failed_cap);
 
 #endif /* _INC_RESOURCE_MANAGER_INTERNAL_H_ */

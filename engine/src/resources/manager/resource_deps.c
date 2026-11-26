@@ -107,7 +107,7 @@ static AbyssalReturnCode deps_add_edge(resource_manager* manager, uint32_t paren
 	return RETURN_SUCCESS;
 }
 
-void resource_deps_resolve(resource_manager* manager, uint32_t index, const resource_loader_ctx* ctx, uint32_t depth,
+void resource_deps_resolve(resource_manager* manager, uint32_t index, const resource_dep_list* reported, uint32_t depth,
 	AbyssalReturnCode* cycle_code, AbyssalReturnCode* dep_code, char* failed_path, size_t failed_cap)
 {
 	const resource_entry* entry = &manager->entries[index];
@@ -149,13 +149,13 @@ void resource_deps_resolve(resource_manager* manager, uint32_t index, const reso
 			snprintf(failed_path, failed_cap, "%s", dep->path);
 		}
 	}
-	for(i = 0; i < ctx->dep_count && RETURN_SUCCESS == *cycle_code; i++)
+	for(i = 0; i < reported->count && RETURN_SUCCESS == *cycle_code; i++)
 	{
-		code = deps_add_edge(manager, index, ctx->dep_types[i], ctx->dep_paths[i], depth, &child_error);
+		code = deps_add_edge(manager, index, reported->types[i], reported->paths[i], depth, &child_error);
 		if(RESOURCE_DEPENDENCY_CYCLE_EXCEPTION == code)
 		{
 			*cycle_code = code;
-			snprintf(failed_path, failed_cap, "%s", ctx->dep_paths[i]);
+			snprintf(failed_path, failed_cap, "%s", reported->paths[i]);
 			continue;
 		}
 		if(RETURN_SUCCESS == code)
@@ -165,7 +165,7 @@ void resource_deps_resolve(resource_manager* manager, uint32_t index, const reso
 		if(RETURN_SUCCESS != code && RETURN_SUCCESS == *dep_code)
 		{
 			*dep_code = code;
-			snprintf(failed_path, failed_cap, "%s", ctx->dep_paths[i]);
+			snprintf(failed_path, failed_cap, "%s", reported->paths[i]);
 		}
 	}
 }
@@ -177,20 +177,20 @@ AbyssalReturnCode resource_loader_add_dependency(resource_loader_ctx* ctx, resou
 	{
 		return NULL_POINTER_EXCEPTION;
 	}
-	if(!ctx->accepts_dependencies)
+	if(NULL == ctx->deps)
 	{
 		return RESOURCE_NOT_READY_EXCEPTION;
 	}
-	if(ctx->dep_count >= RES_MAX_DEPS)
+	if(ctx->deps->count >= RES_MAX_DEPS)
 	{
 		return RESOURCE_TABLE_FULL_EXCEPTION;
 	}
-	code = asset_path_normalize(path, ctx->dep_paths[ctx->dep_count], RES_PATH_MAX);
+	code = asset_path_normalize(path, ctx->deps->paths[ctx->deps->count], RES_PATH_MAX);
 	if(RETURN_SUCCESS != code)
 	{
 		return code;
 	}
-	ctx->dep_types[ctx->dep_count] = type;
-	ctx->dep_count++;
+	ctx->deps->types[ctx->deps->count] = type;
+	ctx->deps->count++;
 	return RETURN_SUCCESS;
 }

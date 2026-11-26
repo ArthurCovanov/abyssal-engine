@@ -73,6 +73,7 @@ typedef struct fake_loader_state
 	const char* fail_decode_keep_cpu_path;     /**< decode sets *cpu_out then fails. */
 	const char* fail_finalize_same_path;       /**< finalize sets *payload_out = cpu then fails. */
 	const char* fail_finalize_payload_path;    /**< finalize builds a payload then fails. */
+	AbyssalReturnCode finalize_add_dep_code;   /**< resource_loader_add_dependency result seen in finalize. */
 	size_t cpu_bytes;
 	size_t gpu_bytes;
 	const fake_dep* deps;
@@ -143,6 +144,7 @@ static AbyssalReturnCode fake_finalize(void* user, resource_loader_ctx* ctx, voi
 	fake_loader_state* state = (fake_loader_state*)user;
 	const fake_payload* source = (const fake_payload*)cpu;
 	state->finalize_calls++;
+	state->finalize_add_dep_code = resource_loader_add_dependency(ctx, FAKE_TYPE, "late.fake");
 	if(NULL != state->fail_finalize_path && 0 == strcmp(source->path, state->fail_finalize_path))
 	{
 		return GRAPHICS_INIT_EXCEPTION;
@@ -441,6 +443,7 @@ static void test_failed_decode(int* failures)
 	CHECK(RES_LOADED == resource_state_of(f.rm, h) && 2u == f.fake.destroy_cpu_calls && 2u == f.fake.finalize_calls,
 		"finalize success: cpu object destroyed, payload kept");
 	CHECK(0 == ((const fake_payload*)resource_get(f.rm, h))->is_cpu, "payload is the finalized object");
+	CHECK(RESOURCE_NOT_READY_EXCEPTION == f.fake.finalize_add_dep_code, "add_dependency outside decode refused (no list)");
 	fixture_close(&f, failures);
 }
 

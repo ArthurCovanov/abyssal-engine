@@ -598,6 +598,17 @@ Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (un
   built-in ids or `>= RES_USER_BASE`; manifest fields must not start/end with a space; NUL bytes
   and lines over `RES_PATH_MAX + 512` bytes are refused; DEV scan extensions are case-insensitive.
 
+- Stack use (m9): the dependency paths reported by decode (16 x 256 bytes) no longer live in the
+  `resource_loader_ctx` on the stack but in `RES_MAX_DEPTH + 1` lists owned by the manager
+  (allocated once in the init block, ~37 KB, one per processing depth; a decode at depth d fills
+  list d, its children run at d + 1). `sizeof(resource_loader_ctx)` 4200 -> 40 bytes on 64-bit (lists: 37476 bytes),
+  `_Static_assert` <= 64. Measured with `gcc -fstack-usage` (x86_64, -O0 / -O2): `manager_process`
+  8816 / 8864 -> 512 / 560 bytes; one dependency level (`manager_process` + `resource_deps_resolve`
+  + `deps_add_edge` + `resource_manager_request_entry`) ~9.3 KB -> ~1 KB, so the worst chain
+  (depth 0..8, 9 levels, plus ~1 KB of logging leaf) went from ~85 KB to ~10 KB plus the loader's
+  own frames. Cascaded destroys: `resource_cache_entry_destroy` 4272 -> 112/128 bytes per level.
+  Callers on small stacks (Android / worker threads) should still keep >= 64 KB for the manager.
+
 ### Not done in Phase 2
 
 - Worker threads, `resource_queue.c`, mutex, and the "simultaneous requests" test (deferred with D2).

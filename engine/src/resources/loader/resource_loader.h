@@ -8,8 +8,10 @@
  *          payload, the step where GPU/audio objects will be created in
  *          Phase 3; it runs on the thread that calls resource_manager_update).
  *          Every callback receives a resource_loader_ctx that gives the
- *          manager's allocator, the logical path, and (decode / finalize /
- *          make_placeholder only) dependency and memory reporting.
+ *          manager's allocator, the logical path, memory reporting (decode /
+ *          finalize / make_placeholder) and dependency reporting (decode only:
+ *          elsewhere resource_loader_add_dependency returns
+ *          RESOURCE_NOT_READY_EXCEPTION).
  *          Loader callbacks must not call the resource manager API.
  *
  *          Ownership: the bytes given to decode belong to the manager. A

@@ -37,6 +37,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The loader context sits on the stack of every callback site, including the
+ * bounded recursion of dependency processing and cascaded destroys: keep it
+ * small (the dependency paths live in manager->dep_lists). */
+_Static_assert(sizeof(resource_loader_ctx) <= 64u, "resource_loader_ctx must stay small (stack use per depth level)");
+
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
@@ -142,8 +147,7 @@ void resource_manager_ctx_init(resource_loader_ctx* ctx, resource_manager* manag
 {
 	ctx->manager = manager;
 	ctx->path = path;
-	ctx->accepts_dependencies = 0;
-	ctx->dep_count = 0;
+	ctx->deps = NULL;
 	ctx->cpu_bytes = 0;
 	ctx->gpu_bytes = 0;
 }
@@ -305,6 +309,7 @@ static void manager_process(resource_manager* manager, uint32_t index, uint32_t 
 	resource_entry* entry = &manager->entries[index];
 	resource_loader_slot* slot;
 	resource_loader_ctx ctx;
+	resource_dep_list* reported;
 	void* bytes = NULL;
 	void* cpu = NULL;
 	void* payload = NULL;
@@ -336,12 +341,14 @@ static void manager_process(resource_manager* manager, uint32_t index, uint32_t 
 		return;
 	}
 
-	/* 2. decode */
+	/* 2. decode (dependencies collected in the list of this depth, not on the stack) */
+	reported = &manager->dep_lists[depth];
+	reported->count = 0;
 	resource_manager_ctx_init(&ctx, manager, entry->path);
-	ctx.accepts_dependencies = 1;
+	ctx.deps = reported;
 	code = slot->loader.decode(slot->loader.user, &ctx, bytes, size, &cpu);
 	manager->fs.free_data(manager->fs.user, bytes);
-	ctx.accepts_dependencies = 0;
+	ctx.deps = NULL;
 	if(RETURN_SUCCESS != code || NULL == cpu)
 	{
 		/* a loader may leave *cpu_out set on error: the manager owns it and discards it */
@@ -352,7 +359,7 @@ static void manager_process(resource_manager* manager, uint32_t index, uint32_t 
 	}
 
 	/* 3. dependencies: declared in the registry, then reported by decode (resource_deps.c) */
-	resource_deps_resolve(manager, index, &ctx, depth, &cycle_code, &dep_code, failed_path, sizeof(failed_path));
+	resource_deps_resolve(manager, index, reported, depth, &cycle_code, &dep_code, failed_path, sizeof(failed_path));
 	if(RETURN_SUCCESS != cycle_code)
 	{
 		manager_discard_cpu(manager, slot, entry->path, cpu);
@@ -598,7 +605,7 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	resource_allocator allocator;
 	asset_registry_config registry_config;
 	uint32_t capacity, index_size = 1, i;
-	size_t head_size, table_size, index_bytes, total;
+	size_t head_size, table_size, index_bytes, dep_bytes, total;
 	unsigned char* block;
 	AbyssalReturnCode code;
 	if(NULL == config || NULL == out)
@@ -629,7 +636,8 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	head_size = manager_align(sizeof(resource_manager));
 	table_size = manager_align(sizeof(resource_entry) * capacity);
 	index_bytes = manager_align(sizeof(uint32_t) * index_size);
-	total = head_size + table_size + index_bytes;
+	dep_bytes = manager_align(sizeof(resource_dep_list) * RES_DEP_LIST_COUNT);
+	total = head_size + table_size + index_bytes + dep_bytes;
 	block = (unsigned char*)allocator.alloc(allocator.user, total);
 	if(NULL == block)
 	{
@@ -645,6 +653,7 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	manager->index_mask = index_size - 1u;
 	manager->entries = (resource_entry*)(block + head_size);
 	manager->path_index = (uint32_t*)(block + head_size + table_size);
+	manager->dep_lists = (resource_dep_list*)(block + head_size + table_size + index_bytes);
 	manager->queue.head = manager->queue.tail = RES_INDEX_NONE;
 	manager->lru.head = manager->lru.tail = RES_INDEX_NONE;
 	manager->cache_ttl_ns = config->cache_ttl_ns;
