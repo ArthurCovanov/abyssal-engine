@@ -12,12 +12,17 @@
  *          make_placeholder only) dependency and memory reporting.
  *          Loader callbacks must not call the resource manager API.
  *
- *          Ownership: the bytes given to decode belong to the manager. After
- *          finalize (success or failure) the manager destroys the cpu object
- *          with destroy_cpu, unless finalize returned it as the payload.
+ *          Ownership: the bytes given to decode belong to the manager. A
+ *          loader may leave *cpu_out set when decode returns an error: the
+ *          manager then discards that object (below), so the loader must not
+ *          free it itself. After finalize the manager destroys the cpu object
+ *          with destroy_cpu, unless a successful finalize returned it as the
+ *          payload; on a finalize error the cpu object is always given to
+ *          destroy_cpu (also when the loader set *payload_out = cpu), and a
+ *          distinct non-NULL *payload_out is given to destroy.
  *          With finalize == NULL the cpu object IS the payload: a discarded
- *          decode result (cycle, failed dependency in strict mode) is then
- *          given to destroy, and destroy_cpu is never called.
+ *          decode result (decode error, cycle, failed dependency in strict
+ *          mode) is then given to destroy, and destroy_cpu is never called.
  *
  * @par Français
  *          Interface de loader par type. decode (CPU pur : octets -> objet
@@ -162,11 +167,14 @@ void resource_loader_data(resource_loader* out);
 
 /**
  * @brief   Fill out with the built-in RES_FONT loader (loader/loader_font.c):
- *          keeps the file bytes as is. Placeholder: zero-length blob with
- *          is_placeholder = 1 (no embedded font file).
+ *          keeps the file bytes as is. A zero-byte font file fails decode with
+ *          EMPTY_DATAS_EXCEPTION (the entry is FAILED, get returns the
+ *          placeholder). Placeholder: zero-length blob with is_placeholder = 1
+ *          (no embedded font file).
  *
  * @par Français
- *          Remplit out avec le loader RES_FONT intégré (octets bruts).
+ *          Remplit out avec le loader RES_FONT intégré (octets bruts). Un
+ *          fichier de police vide échoue avec EMPTY_DATAS_EXCEPTION.
  *          Placeholder : blob vide marqué is_placeholder (pas de police embarquée).
  */
 void resource_loader_font(resource_loader* out);

@@ -344,6 +344,8 @@ static void manager_process(resource_manager* manager, uint32_t index, uint32_t 
 	ctx.accepts_dependencies = 0;
 	if(RETURN_SUCCESS != code || NULL == cpu)
 	{
+		/* a loader may leave *cpu_out set on error: the manager owns it and discards it */
+		manager_discard_cpu(manager, slot, entry->path, cpu);
 		manager_entry_fail(manager, entry, (RETURN_SUCCESS != code) ? code : RESOURCE_DECODE_EXCEPTION,
 			"decode failed (loader %s)", (NULL != slot->loader.name) ? slot->loader.name : "?");
 		return;
@@ -377,21 +379,24 @@ static void manager_process(resource_manager* manager, uint32_t index, uint32_t 
 	{
 		payload = NULL;
 		code = slot->loader.finalize(slot->loader.user, &ctx, cpu, &payload);
-		if(payload != cpu)
-		{
-			manager_discard_cpu(manager, slot, entry->path, cpu);
-		}
 		if(RETURN_SUCCESS != code || NULL == payload)
 		{
-			if(RETURN_SUCCESS != code && NULL != payload && payload != cpu)
+			/* failure: a distinct payload left by the loader is destroyed, the cpu object is
+			 * always discarded with destroy_cpu (also when the loader set payload == cpu) */
+			if(NULL != payload && payload != cpu)
 			{
 				resource_loader_ctx destroy_ctx;
 				resource_manager_ctx_init(&destroy_ctx, manager, entry->path);
 				slot->loader.destroy(slot->loader.user, &destroy_ctx, payload);
 			}
+			manager_discard_cpu(manager, slot, entry->path, cpu);
 			manager_entry_fail(manager, entry, (RETURN_SUCCESS != code) ? code : RESOURCE_DECODE_EXCEPTION,
 				"finalize failed (loader %s)", (NULL != slot->loader.name) ? slot->loader.name : "?");
 			return;
+		}
+		if(payload != cpu)
+		{
+			manager_discard_cpu(manager, slot, entry->path, cpu);
 		}
 	}
 

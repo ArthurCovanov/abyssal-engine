@@ -14,8 +14,13 @@
  *          the parent FAILS. A child that failed for its own reason only
  *          degrades the parent (or fails it when
  *          dependency_failure_fails_parent is set). References are released
- *          when the parent is actually unloaded (decision D4); the cascade
- *          goes through the LRU, not through recursion over LOADED entries.
+ *          when the parent is actually unloaded (decision D4). The cascade is
+ *          a bounded recursion: resource_cache_entry_destroy ->
+ *          resource_deps_release -> resource_cache_ref_dropped, which sends a
+ *          LOADED child to the LRU (no recursion) but destroys a FAILED or
+ *          never processed child at once (and that child may hold edges of
+ *          its own); the depth is bounded by the dependency depth, i.e.
+ *          <= RES_MAX_DEPTH + 1 nested destroys.
  *
  * @par Français
  *          Dépendances : demandées après le décodage du parent (RES_SYNC,
@@ -89,6 +94,8 @@ static AbyssalReturnCode deps_add_edge(resource_manager* manager, uint32_t paren
 	{
 		if(resource_handle_equal(parent->deps[i], handle))
 		{
+			/* duplicate edge: give back the reference the request just took. The existing edge
+			 * still holds one, so the count stays >= 1 and resource_cache_ref_dropped is not needed. */
 			child->refcount--;
 			*child_error = (RES_FAILED == child->state) ? child->error.code : RETURN_SUCCESS;
 			return RETURN_SUCCESS;

@@ -70,6 +70,9 @@ typedef struct fake_loader_state
 	int with_finalize;
 	const char* fail_decode_path;
 	const char* fail_finalize_path;
+	const char* fail_decode_keep_cpu_path;     /**< decode sets *cpu_out then fails. */
+	const char* fail_finalize_same_path;       /**< finalize sets *payload_out = cpu then fails. */
+	const char* fail_finalize_payload_path;    /**< finalize builds a payload then fails. */
 	size_t cpu_bytes;
 	size_t gpu_bytes;
 	const fake_dep* deps;
@@ -110,6 +113,11 @@ static AbyssalReturnCode fake_decode(void* user, resource_loader_ctx* ctx, const
 	{
 		return RESOURCE_DECODE_EXCEPTION;
 	}
+	if(NULL != state->fail_decode_keep_cpu_path && 0 == strcmp(path, state->fail_decode_keep_cpu_path))
+	{
+		*cpu_out = fake_new(ctx, path, state->with_finalize, 0);
+		return RESOURCE_DECODE_EXCEPTION;
+	}
 	for(i = 0; i < state->dep_count; i++)
 	{
 		if(0 == strcmp(state->deps[i].parent, path))
@@ -137,6 +145,16 @@ static AbyssalReturnCode fake_finalize(void* user, resource_loader_ctx* ctx, voi
 	state->finalize_calls++;
 	if(NULL != state->fail_finalize_path && 0 == strcmp(source->path, state->fail_finalize_path))
 	{
+		return GRAPHICS_INIT_EXCEPTION;
+	}
+	if(NULL != state->fail_finalize_same_path && 0 == strcmp(source->path, state->fail_finalize_same_path))
+	{
+		*payload_out = cpu;
+		return GRAPHICS_INIT_EXCEPTION;
+	}
+	if(NULL != state->fail_finalize_payload_path && 0 == strcmp(source->path, state->fail_finalize_payload_path))
+	{
+		*payload_out = fake_new(ctx, source->path, 0, 0);
 		return GRAPHICS_INIT_EXCEPTION;
 	}
 	*payload_out = fake_new(ctx, source->path, 0, 0);
@@ -400,6 +418,8 @@ static void test_failed_decode(int* failures)
 	CHECK(RES_FAILED == resource_state_of(f.rm, h), "decode failure -> FAILED");
 	resource_error(f.rm, h, &info, NULL, 0);
 	CHECK(RESOURCE_DECODE_EXCEPTION == info.code, "decoder error kept");
+	CHECK(f.log.counts[RES_LOG_ERROR] >= 1u && NULL != strstr(f.log.last_error, "x.fake")
+		&& NULL != strstr(f.log.last_error, "FAILED"), "decode failure logged as ERROR with the path");
 	again = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
 	CHECK(resource_handle_equal(h, again) && 1u == f.fake.decode_calls, "FAILED held: same handle, no automatic retry");
 	resource_manager_stats(f.rm, &stats);
@@ -525,7 +545,10 @@ static void test_shutdown_with_live_resources(int* failures)
 	CHECK(4u == f.fake.destroy_calls, "4 fake payloads destroyed exactly once (x, y, z, p)");
 	CHECK(4u == f.fake.destroy_cpu_calls, "cpu objects of the 4 finalized loads destroyed");
 	CHECK(4u == f.fake.decode_calls, "queued request never decoded");
-	CHECK(warnings_before + 4u == f.log.counts[RES_LOG_WARNING], "one leak warning per referenced non-permanent resource (x, y, q, a.txt)");
+	CHECK(warnings_before + 4u == f.log.counts[RES_LOG_WARNING],
+		"one leak warning per leaked entry, not per reference (x, y held twice, q, a.txt)");
+	CHECK(NULL != strstr(f.log.last_warning, "a.txt") && NULL != strstr(f.log.last_warning, "(1 reference(s))"),
+		"leak warning names the entry and its reference count");
 	CHECK(0u == f.alloc.live && 0u == f.alloc.bad_frees, "allocator balance zero");
 	CHECK(0u == f.files.outstanding && 1u == f.fake.placeholder_destroyed && 0u == f.fake.bad_destroys, "fs buffers and placeholder");
 }
@@ -533,7 +556,7 @@ static void test_shutdown_with_live_resources(int* failures)
 static void test_limits_and_policies(int* failures)
 {
 	rm_fixture f;
-	resource_handle h;
+	resource_handle h, by_path;
 	AbyssalReturnInfo info;
 	char detail[RES_ERROR_DETAIL_MAX];
 	resource_stats stats;
@@ -564,7 +587,8 @@ static void test_limits_and_policies(int* failures)
 	CHECK(RETURN_SUCCESS == asset_registry_declare(resource_manager_registry(f.rm), 0, RES_TEXT, "a.txt", NULL, 0), "declare a.txt");
 	id = asset_id_from_path("a.txt");
 	h = resource_request_id(f.rm, id, RES_SYNC);
-	CHECK(RES_LOADED == resource_state_of(f.rm, h) && resource_handle_equal(h, resource_request(f.rm, RES_NONE, "a.txt", 0)),
+	by_path = resource_request(f.rm, RES_NONE, "a.txt", 0);
+	CHECK(RES_LOADED == resource_state_of(f.rm, h) && resource_handle_equal(h, by_path),
 		"request by id == request by path (RES_NONE = declared type)");
 	h = resource_request_id(f.rm, 12345u, 0);
 	resource_manager_last_error(f.rm, &info, NULL, 0);
@@ -801,6 +825,158 @@ static void test_font(int* failures)
 	fixture_close(&f, failures);
 }
 
+static void test_error_path_ownership(int* failures)
+{
+	rm_fixture f;
+	resource_handle h;
+	AbyssalReturnInfo info;
+
+	/* decode fails but leaves *cpu_out set, no finalize: discarded with destroy */
+	fixture_prepare(&f);
+	f.fake.fail_decode_keep_cpu_path = "x.fake";
+	CHECK(fixture_start(&f), "start");
+	h = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	resource_error(f.rm, h, &info, NULL, 0);
+	CHECK(RES_FAILED == resource_state_of(f.rm, h) && RESOURCE_DECODE_EXCEPTION == info.code, "decode error with cpu set -> FAILED");
+	CHECK(1u == f.fake.destroy_calls && 0u == f.fake.destroy_cpu_calls, "cpu object left by a failed decode destroyed (no finalize: destroy)");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+
+	/* same with a finalizing loader: discarded with destroy_cpu */
+	fixture_prepare(&f);
+	f.fake.with_finalize = 1;
+	f.fake.fail_decode_keep_cpu_path = "x.fake";
+	CHECK(fixture_start(&f), "start finalize");
+	h = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	CHECK(RES_FAILED == resource_state_of(f.rm, h), "decode error with cpu set (finalizing loader) -> FAILED");
+	CHECK(1u == f.fake.destroy_cpu_calls && 0u == f.fake.destroy_calls && 0u == f.fake.finalize_calls,
+		"cpu object left by a failed decode destroyed with destroy_cpu, finalize skipped");
+	CHECK(0u == f.fake.bad_destroys, "no bad destroy");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+
+	/* finalize fails after setting payload == cpu: cpu destroyed once with destroy_cpu */
+	fixture_prepare(&f);
+	f.fake.with_finalize = 1;
+	f.fake.fail_finalize_same_path = "y.fake";
+	f.fake.fail_finalize_payload_path = "z.fake";
+	CHECK(fixture_start(&f), "start finalize errors");
+	h = resource_request(f.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	resource_error(f.rm, h, &info, NULL, 0);
+	CHECK(RES_FAILED == resource_state_of(f.rm, h) && GRAPHICS_INIT_EXCEPTION == info.code, "finalize error with payload == cpu -> FAILED");
+	CHECK(1u == f.fake.destroy_cpu_calls && 0u == f.fake.destroy_calls, "payload == cpu on error: destroyed once with destroy_cpu");
+	resource_release(f.rm, h);
+	/* finalize fails after building a distinct payload: payload destroyed, cpu destroyed */
+	h = resource_request(f.rm, FAKE_TYPE, "z.fake", RES_SYNC);
+	CHECK(RES_FAILED == resource_state_of(f.rm, h), "finalize error with a distinct payload -> FAILED");
+	CHECK(2u == f.fake.destroy_cpu_calls && 1u == f.fake.destroy_calls, "distinct payload destroyed, cpu object destroyed");
+	resource_release(f.rm, h);
+	CHECK(0u == f.fake.bad_destroys, "no double / foreign destroy");
+	fixture_close(&f, failures);
+}
+
+static void test_release_clock(int* failures)
+{
+	rm_fixture f;
+	resource_handle h;
+
+	/* release after a later update: stamped with that update's now_ns, not the real release time */
+	fixture_prepare(&f);
+	CHECK(fixture_start(&f), "start");
+	h = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	resource_manager_update(f.rm, 10000);
+	/* the host releases "at t = 10900" but has not called update since t = 10000 */
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, h), "release between two updates");
+	resource_manager_update(f.rm, 10000 + 1000 - 1);
+	CHECK(RES_LOADED == resource_state_of(f.rm, h), "stamp = last update (10000): ttl-1 after it, still cached");
+	resource_manager_update(f.rm, 10000 + 1000);
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, h) && 1u == f.fake.destroy_calls,
+		"aged from the last update (10000), not from the real release (10900): unloaded at 11000");
+	fixture_close(&f, failures);
+
+	/* release before any update: stamped with time 0 */
+	fixture_prepare(&f);
+	CHECK(fixture_start(&f), "start");
+	h = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, h), "release with no prior update");
+	resource_manager_update(f.rm, 1000 - 1);
+	CHECK(RES_LOADED == resource_state_of(f.rm, h), "stamp 0: still cached at ttl-1");
+	resource_manager_update(f.rm, 1000);
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, h), "stamp 0: unloaded at ttl");
+	fixture_close(&f, failures);
+
+	/* consequence: with a late first update, an entry released before it expires at once */
+	fixture_prepare(&f);
+	CHECK(fixture_start(&f), "start");
+	h = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	resource_release(f.rm, h);
+	resource_manager_update(f.rm, 5000000);
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, h), "stamp 0 + first update at 5 ms: expired on that update");
+	fixture_close(&f, failures);
+}
+
+static void test_wrong_manager_handle(int* failures)
+{
+	rm_fixture a, b;
+	resource_handle from_a, in_b;
+	fixture_prepare(&a);
+	fixture_prepare(&b);
+	CHECK(fixture_start(&a) && fixture_start(&b), "start two managers");
+	from_a = resource_request(a.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == resource_retain(b.rm, from_a), "handle of A on an empty B refused");
+	CHECK(RES_UNLOADED == resource_state_of(b.rm, from_a) && NULL == resource_get(b.rm, from_a), "B queries of A's handle");
+	/* recycle B's slot 0 so its generation differs from A's handle */
+	in_b = resource_request(b.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	resource_release(b.rm, in_b);
+	resource_unload_unused(b.rm);
+	in_b = resource_request(b.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	CHECK(in_b.index == from_a.index && in_b.generation != from_a.generation, "B reuses the slot with a new generation");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == resource_release(b.rm, from_a), "handle of A refused by B (generation differs)");
+	CHECK(1u == resource_refcount(a.rm, from_a) && 1u == resource_refcount(b.rm, in_b), "counts untouched");
+	resource_release(a.rm, from_a);
+	resource_release(b.rm, in_b);
+	fixture_close(&a, failures);
+	fixture_close(&b, failures);
+}
+
+static void test_undeclared_dependency_id(int* failures)
+{
+	static const asset_id deps[2] = {1u, 99u};
+	rm_fixture f;
+	resource_handle p;
+	AbyssalReturnInfo info;
+	asset_registry* registry;
+
+	fixture_prepare(&f);
+	f.config.mode = ASSET_MODE_PROD;
+	CHECK(fixture_start(&f), "start");
+	registry = resource_manager_registry(f.rm);
+	CHECK(RETURN_SUCCESS == asset_registry_declare(registry, 1u, FAKE_TYPE, "c1.fake", NULL, 0)
+		&& RETURN_SUCCESS == asset_registry_declare(registry, 3u, FAKE_TYPE, "p.fake", deps, 2), "declare parent with id 99 undeclared");
+	p = resource_request_id(f.rm, 3u, RES_SYNC);
+	CHECK(RES_LOADED == resource_state_of(f.rm, p) && resource_is_degraded(f.rm, p), "undeclared dependency id: parent degraded");
+	CHECK(NULL != strstr(f.log.last_warning, "id 0x00000063"),
+		"warning names the undeclared id");
+	resource_release(f.rm, p);
+	CHECK(2u == resource_unload_unused(f.rm), "parent and its declared dependency unloaded");
+	fixture_close(&f, failures);
+
+	fixture_prepare(&f);
+	f.config.mode = ASSET_MODE_PROD;
+	f.config.dependency_failure_fails_parent = 1;
+	CHECK(fixture_start(&f), "start strict");
+	registry = resource_manager_registry(f.rm);
+	asset_registry_declare(registry, 1u, FAKE_TYPE, "c1.fake", NULL, 0);
+	asset_registry_declare(registry, 3u, FAKE_TYPE, "p.fake", deps, 2);
+	p = resource_request_id(f.rm, 3u, RES_SYNC);
+	resource_error(f.rm, p, &info, NULL, 0);
+	CHECK(RES_FAILED == resource_state_of(f.rm, p) && RESOURCE_UNDECLARED_EXCEPTION == info.code,
+		"strict: undeclared dependency id fails the parent");
+	resource_release(f.rm, p);
+	resource_unload_unused(f.rm);
+	fixture_close(&f, failures);
+}
+
 static void test_init_errors(int* failures)
 {
 	resource_manager_config config;
@@ -873,6 +1049,14 @@ int main(void)
 	printf("  ok font resource (raw bytes, refcount, missing -> placeholder)\n");
 	test_init_errors(&failures);
 	printf("  ok init / loader registration errors\n");
+	test_error_path_ownership(&failures);
+	printf("  ok decode / finalize error paths free what the loader left\n");
+	test_release_clock(&failures);
+	printf("  ok release stamped with the last update clock (0 before any update)\n");
+	test_wrong_manager_handle(&failures);
+	printf("  ok handle of another manager\n");
+	test_undeclared_dependency_id(&failures);
+	printf("  ok dependency on an undeclared id (degraded / strict)\n");
 	if(0 != failures)
 	{
 		printf("%d resource manager test check(s) FAILED\n", failures);

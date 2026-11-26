@@ -15,6 +15,17 @@
  *          fixed), payloads through the injectable allocator. Handles are
  *          {index, generation}; {0,0} is never valid and a handle kept after
  *          its slot was recycled is rejected (RESOURCE_INVALID_HANDLE_EXCEPTION).
+ *          Handles do not record their manager: giving a handle to another
+ *          manager is a caller error, rejected only when that manager's slot
+ *          is free or has another generation.
+ *
+ *          Cache clock: the manager has no clock of its own. It keeps the
+ *          now_ns of the last resource_manager_update and stamps a release
+ *          (reference count reaching 0) with that value, not with the real
+ *          release time; before the first update the value is 0. A host that
+ *          calls update(now_ns) once per frame therefore ages a released
+ *          entry from the start of the frame of the release (error <= one
+ *          frame: the entry may leave the cache up to one frame early).
  *
  *          Lifetime of resource_get: the pointer is valid while the caller
  *          holds a reference; never keep it across resource_release.
@@ -70,7 +81,7 @@ typedef struct resource_manager_config
 	uint32_t max_resources;            /**< Slot count (0 = 1024). / Nombre de slots. */
 	uint32_t max_assets;               /**< Registry capacity (0 = 1024). / Capacité du registre. */
 	asset_registry_mode mode;          /**< DEV (auto-declare) or PROD. */
-	uint64_t cache_ttl_ns;             /**< Unreferenced LOADED entries live this long. / Durée de vie en cache. */
+	uint64_t cache_ttl_ns;             /**< Unreferenced LOADED entries live this long, counted from the last update() before the release. / Durée de vie en cache, depuis le dernier update() avant la libération. */
 	size_t cpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
 	size_t gpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
 	uint32_t max_loads_per_update;     /**< Requests processed per update (0 = 8). / Requêtes traitées par update. */
@@ -136,12 +147,15 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 
 /**
  * @brief   Destroy every payload (once), placeholder and table, log one
- *          WARNING per leaked external reference, then free the manager.
+ *          WARNING per leaked entry (non-permanent entry still holding
+ *          references other than its parents' dependency references; the
+ *          message gives that reference count), then free the manager.
  *          NULL accepted.
  *
  * @par Français
  *          Détruit chaque charge utile (une fois), les placeholders et les
- *          tables ; un WARNING par référence externe non rendue. NULL accepté.
+ *          tables ; un WARNING par entrée non rendue (avec son nombre de
+ *          références externes). NULL accepté.
  */
 void resource_manager_shutdown(resource_manager* manager);
 
@@ -198,11 +212,14 @@ AbyssalReturnCode resource_retain(resource_manager* manager, resource_handle han
 /**
  * @brief   -1 reference. At 0 a LOADED entry enters the cache (freed later
  *          by update / unload_unused), a FAILED or not yet processed entry
- *          is freed. Never decrements below 0.
+ *          is freed. Never decrements below 0. The cache entry is stamped
+ *          with the now_ns of the last resource_manager_update (0 if none
+ *          yet), not with the time of this call (see the cache clock above).
  *
  * @par Français
- *          -1 référence. À 0, une entrée LOADED entre dans le cache ; une
- *          entrée FAILED ou non traitée est libérée. Jamais sous 0.
+ *          -1 référence. À 0, une entrée LOADED entre dans le cache (datée du
+ *          now_ns du dernier update, 0 si aucun) ; une entrée FAILED ou non
+ *          traitée est libérée. Jamais sous 0.
  *
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION,
  *          RESOURCE_REFCOUNT_EXCEPTION (count already 0: double release).
@@ -266,16 +283,23 @@ AbyssalReturnCode resource_manager_last_error(const resource_manager* manager, A
 	char* detail, size_t detail_cap);
 
 /**
- * @brief   Per-frame work: process up to max_loads_per_update pending
- *          requests (with their dependency trees), then unload cached entries
- *          whose ttl expired (now - release >= ttl) and, while a byte budget
- *          is exceeded, the oldest cached entries; at most
- *          max_unloads_per_update unloads.
+ * @brief   Per-frame work: record now_ns as the cache clock, process up to
+ *          max_loads_per_update pending requests (with their dependency
+ *          trees), then unload cached entries whose ttl expired
+ *          (now - release stamp >= ttl) and, while a byte budget is
+ *          exceeded, the oldest cached entries; at most
+ *          max_unloads_per_update unloads. Exception to that bound: an
+ *          unload drops its dependency references, and a dependency that
+ *          was FAILED or never processed (no payload) is freed at once
+ *          without being counted; a LOADED dependency enters the cache and
+ *          is counted when it is evicted later.
  *
  * @par Français
- *          Travail par frame : traite jusqu'à max_loads_per_update requêtes,
- *          puis décharge les entrées expirées et, si un budget est dépassé,
- *          les plus anciennes du cache (borné).
+ *          Travail par frame : mémorise now_ns (horloge du cache), traite
+ *          jusqu'à max_loads_per_update requêtes, puis décharge les entrées
+ *          expirées et, si un budget est dépassé, les plus anciennes du cache
+ *          (borné ; les dépendances FAILED libérées en cascade, sans charge
+ *          utile, ne sont pas comptées).
  */
 void resource_manager_update(resource_manager* manager, uint64_t now_ns);
 
