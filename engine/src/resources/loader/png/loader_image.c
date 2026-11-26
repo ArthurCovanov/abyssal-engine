@@ -15,7 +15,8 @@
  *          pointer to a png_decode_state owned by the caller, so nothing it
  *          needs after a longjmp is a modified local. The output is allocated
  *          only after the header was validated (dimensions within
- *          limits->image_max_dimension, width * height * 4 without overflow)
+ *          limits->image_max_dimension, width * height * 4 without overflow
+ *          and not above limits->image_max_bytes, default 256 MiB)
  *          and is recorded in the state at once: on any later libpng error
  *          the caller frees it. libpng's own structures are freed by
  *          png_destroy_read_struct on every path. libpng allocates with its
@@ -58,6 +59,7 @@ typedef struct png_decode_state
 	png_memory_reader reader;
 	resource_loader_ctx* ctx;
 	uint32_t max_dimension;
+	size_t max_bytes;       /**< Largest width * height * 4. */
 	resource_image* image;  /**< Output, set as soon as allocated; freed by the caller on error. */
 	size_t image_bytes;     /**< Size of the output allocation. */
 	AbyssalReturnCode code; /**< Error to return after a longjmp. */
@@ -84,6 +86,16 @@ static void png_memory_warning(png_structp png, png_const_charp message)
 {
 	(void)png;
 	(void)message;
+}
+
+static size_t loader_image_max_bytes(const void* user)
+{
+	const resource_loader_limits* limits = (const resource_loader_limits*)user;
+	if(NULL == limits || 0u == limits->image_max_bytes)
+	{
+		return RES_IMAGE_MAX_BYTES_DEFAULT;
+	}
+	return limits->image_max_bytes;
 }
 
 static uint32_t loader_image_max_dimension(const void* user)
@@ -193,6 +205,11 @@ static AbyssalReturnCode png_decode_run(png_structp png, png_infop info, png_dec
 	{
 		return RESOURCE_DECODE_EXCEPTION;
 	}
+	/* the header alone must not be able to ask for more than the byte budget (no allocation yet) */
+	if((size_t)width > state->max_bytes / RES_IMAGE_CHANNELS / (size_t)height)
+	{
+		return RESOURCE_DECODE_EXCEPTION;
+	}
 	png_decode_set_transforms(png, info);
 	passes = png_set_interlace_handling(png);
 	png_read_update_info(png, info);
@@ -239,6 +256,7 @@ static AbyssalReturnCode loader_image_decode(void* user, resource_loader_ctx* ct
 	state.reader.size = size;
 	state.ctx = ctx;
 	state.max_dimension = loader_image_max_dimension(user);
+	state.max_bytes = loader_image_max_bytes(user);
 	state.code = RESOURCE_DECODE_EXCEPTION;
 	png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &state, png_memory_error, png_memory_warning);
 	if(NULL == png)

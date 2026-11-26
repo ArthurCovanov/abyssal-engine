@@ -213,14 +213,17 @@ typedef struct loader_fixture
 	resource_manager* rm;
 } loader_fixture;
 
-static int fixture_open(loader_fixture* f, uint32_t image_max, size_t audio_max)
+/** Open a manager with every built-in loader; limits NULL = defaults (copied into the fixture). */
+static int fixture_open_limits(loader_fixture* f, const resource_loader_limits* limits)
 {
 	memset(f, 0, sizeof(*f));
 	mem_fs_init(&f->files);
 	test_alloc_init(&f->alloc);
 	test_log_init(&f->log);
-	f->limits.image_max_dimension = image_max;
-	f->limits.audio_max_bytes = audio_max;
+	if(NULL != limits)
+	{
+		f->limits = *limits;
+	}
 	resource_manager_config_init(&f->config);
 	f->config.fs = mem_fs_vtable(&f->files);
 	f->config.allocator = test_alloc_allocator(&f->alloc);
@@ -233,6 +236,15 @@ static int fixture_open(loader_fixture* f, uint32_t image_max, size_t audio_max)
 		return 0;
 	}
 	return RETURN_SUCCESS == resource_register_builtin_loaders(f->rm, &f->limits);
+}
+
+static int fixture_open(loader_fixture* f, uint32_t image_max, size_t audio_max)
+{
+	resource_loader_limits limits;
+	memset(&limits, 0, sizeof(limits));
+	limits.image_max_dimension = image_max;
+	limits.audio_max_bytes = audio_max;
+	return fixture_open_limits(f, &limits);
 }
 
 static void fixture_close(loader_fixture* f, int* failures)
@@ -517,6 +529,74 @@ static void test_png_errors(int* failures)
 	free(corrupt);
 	free(good.bytes);
 	free(wide.bytes);
+}
+
+/** Copy of src (size bytes) with the IHDR set to width x height and its CRC recomputed (malloc'd). */
+static unsigned char* png_patch_ihdr(const png_blob* src, uint32_t width, uint32_t height)
+{
+	unsigned char* out = (unsigned char*)malloc(src->size);
+	if(NULL == out)
+	{
+		return NULL;
+	}
+	memcpy(out, src->bytes, src->size);
+	put_be32(out + 16, width);
+	put_be32(out + 20, height);
+	put_be32(out + 29, test_crc32(out + 12, 17));
+	return out;
+}
+
+static void test_png_byte_budget(int* failures)
+{
+	unsigned char rows[5 * 4 * 4];
+	resource_loader_limits limits;
+	loader_fixture f;
+	png_spec spec;
+	png_blob small;
+	png_blob over;
+	unsigned char* giant = NULL;
+	resource_handle h;
+	size_t allocs_before;
+	size_t live_before;
+	memset(rows, 0x33, sizeof(rows));
+	memset(&spec, 0, sizeof(spec));
+	spec.width = 4; spec.height = 4; spec.color_type = PNG_COLOR_TYPE_RGBA; spec.bit_depth = 8;
+	spec.rows = rows; spec.row_bytes = 16;
+	CHECK(png_build(&spec, &small), "build 4x4");
+	spec.width = 5; spec.row_bytes = 20;
+	CHECK(png_build(&spec, &over), "build 5x4");
+	/* 16384 x 16384: within the default dimension limit, 1 GiB of RGBA8 > default 256 MiB budget */
+	giant = png_patch_ihdr(&small, 16384u, 16384u);
+	CHECK(NULL != giant, "fixture memory");
+
+	CHECK(fixture_open_limits(&f, NULL), "start with default limits");
+	if(NULL != giant)
+	{
+		mem_fs_add(&f.files, "giant.png", giant, small.size);
+	}
+	allocs_before = f.alloc.allocs;
+	live_before = f.alloc.live;
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "giant.png", &h),
+		"IHDR 16384 x 16384 (valid CRC) over the 256 MiB default budget -> decode error");
+	CHECK(allocs_before == f.alloc.allocs && live_before == f.alloc.live, "over-budget header: zero allocation of ours");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+
+	memset(&limits, 0, sizeof(limits));
+	limits.image_max_bytes = 64u; /* exactly 4 x 4 x 4 */
+	CHECK(fixture_open_limits(&f, &limits), "start with image_max_bytes 64");
+	mem_fs_add(&f.files, "at_limit.png", small.bytes, small.size);
+	mem_fs_add(&f.files, "over_limit.png", over.bytes, over.size);
+	CHECK(RETURN_SUCCESS == request_sync(&f, RES_IMAGE, "at_limit.png", &h), "4 x 4 x 4 = 64 bytes exactly at the budget loads");
+	resource_release(f.rm, h);
+	allocs_before = f.alloc.allocs;
+	CHECK(RESOURCE_DECODE_EXCEPTION == request_sync(&f, RES_IMAGE, "over_limit.png", &h), "5 x 4 x 4 = 80 bytes over the budget fails");
+	CHECK(allocs_before == f.alloc.allocs, "over budget: no allocation");
+	resource_release(f.rm, h);
+	fixture_close(&f, failures);
+	free(giant);
+	free(small.bytes);
+	free(over.bytes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -829,6 +909,8 @@ int main(int argc, char** argv)
 	printf("  ok png Adam7\n");
 	test_png_errors(&failures);
 	printf("  ok png errors (truncated, corrupt, not png, over limit, huge IHDR) + placeholder\n");
+	test_png_byte_budget(&failures);
+	printf("  ok png byte budget (1 GiB header refused before allocating, exactly-at-limit)\n");
 	test_ogg(root, &failures);
 	printf("  ok ogg vorbis decode, errors, limit, placeholder\n");
 	test_shader(&failures);

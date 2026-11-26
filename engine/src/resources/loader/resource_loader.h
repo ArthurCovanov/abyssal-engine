@@ -165,6 +165,8 @@ typedef struct resource_font
 #define RES_IMAGE_CHANNELS 4u
 /** Default largest accepted image width / height. / Largeur / hauteur max par défaut. */
 #define RES_IMAGE_MAX_DIMENSION_DEFAULT 16384u
+/** Default largest decoded image (width * height * 4) in bytes (256 MiB). / Taille max par défaut d'une image décodée. */
+#define RES_IMAGE_MAX_BYTES_DEFAULT ((size_t)256u * 1024u * 1024u)
 /** Default largest decoded PCM size in bytes (256 MiB). / Taille PCM décodée max par défaut. */
 #define RES_AUDIO_MAX_BYTES_DEFAULT ((size_t)256u * 1024u * 1024u)
 /** Largest accepted audio channel count (mono, stereo). / Nombre de canaux audio max. */
@@ -241,6 +243,9 @@ typedef struct resource_shader
 typedef struct resource_loader_limits
 {
 	uint32_t image_max_dimension; /**< Largest width / height (0 = RES_IMAGE_MAX_DIMENSION_DEFAULT). */
+	size_t image_max_bytes;       /**< Largest decoded pixels, width * height * 4, checked from the
+	                                   header before allocating (0 = RES_IMAGE_MAX_BYTES_DEFAULT). /
+	                                   Pixels décodés max, vérifié sur l'en-tête avant allocation. */
 	size_t audio_max_bytes;       /**< Largest decoded PCM (0 = RES_AUDIO_MAX_BYTES_DEFAULT). */
 } resource_loader_limits;
 
@@ -285,16 +290,20 @@ void resource_loader_font(resource_loader* out);
  *          needs libpng): PNG from memory -> RGBA8 (16-bit stripped, palette
  *          and gray expanded, tRNS -> alpha, opaque alpha added). limits
  *          (NULL = defaults, kept as the loader user pointer: must outlive
- *          the manager) bounds width and height. Errors: corrupt / truncated
- *          data or a dimension of 0 or above the limit ->
- *          RESOURCE_DECODE_EXCEPTION. Placeholder: 8x8 magenta / black
+ *          the manager) bounds width and height (image_max_dimension) and
+ *          the decoded size width * height * 4 (image_max_bytes): both are
+ *          checked on the IHDR header before any allocation, so a tiny
+ *          crafted file cannot request a huge buffer. Errors: corrupt /
+ *          truncated data, a dimension of 0 or above the limit, or a size
+ *          above image_max_bytes -> RESOURCE_DECODE_EXCEPTION. Placeholder: 8x8 magenta / black
  *          checkerboard (one pixel per cell).
  *
  * @par Français
  *          Remplit out avec le loader RES_IMAGE intégré (libpng) : PNG en
  *          mémoire -> RGBA8. limits (NULL = défauts, doit survivre au
- *          gestionnaire) borne largeur et hauteur. Données corrompues ou
- *          dimension hors limite -> RESOURCE_DECODE_EXCEPTION. Placeholder :
+ *          gestionnaire) borne largeur, hauteur et taille décodée (vérifiées
+ *          sur l'en-tête avant allocation). Données corrompues ou limite
+ *          dépassée -> RESOURCE_DECODE_EXCEPTION. Placeholder :
  *          damier 8x8 magenta / noir.
  */
 void resource_loader_image(resource_loader* out, const resource_loader_limits* limits);
