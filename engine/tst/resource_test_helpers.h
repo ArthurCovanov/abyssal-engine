@@ -166,20 +166,6 @@ static inline void mem_fs_add_text(mem_fs* fs, const char* path, const char* tex
 	}
 }
 
-static inline int mem_fs_exists(void* user, const char* path)
-{
-	mem_fs* fs = (mem_fs*)user;
-	uint32_t i;
-	for(i = 0; i < fs->count; i++)
-	{
-		if(0 == strcmp(fs->files[i].path, path))
-		{
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static inline AbyssalReturnCode mem_fs_read_all(void* user, const char* path, void** data, size_t* size)
 {
 	mem_fs* fs = (mem_fs*)user;
@@ -237,7 +223,6 @@ static inline file_system mem_fs_vtable(mem_fs* fs)
 {
 	file_system vtable;
 	vtable.user = fs;
-	vtable.exists = mem_fs_exists;
 	vtable.read_all = mem_fs_read_all;
 	vtable.free_data = mem_fs_free_data;
 	vtable.list = mem_fs_list;

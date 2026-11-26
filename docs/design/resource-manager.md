@@ -517,7 +517,7 @@ Tests: `tst/017_test_resource_registry.c`, `tst/018_test_resource_manager.c` (ma
 | File | Content |
 |---|---|
 | `resources/resource_types.h` | `asset_id`, `resource_type` + `RES_*` types, `resource_state` (`RES_UNLOADED/LOADING/LOADED/FAILED`), flags `RES_SYNC/RES_PERMANENT/RES_NO_FALLBACK`, `resource_allocator`, `resource_log_fn`, limits (`RES_PATH_MAX` 256, `RES_MAX_DEPS` 16, `RES_MAX_DEPTH` 8, `RES_MAX_LOADERS` 16) |
-| `resources/fs/file_system.h` | `file_system` vtable: `exists` (opt), `read_all`, `free_data`, `list` (opt) |
+| `resources/fs/file_system.h` | `file_system` vtable: `read_all`, `free_data`, `list` (opt). The proposed `exists` was dropped (never used: a missing file is reported by `read_all` as `FILE_NOT_FOUND_EXCEPTION`) |
 | `resources/registry/asset_registry.{h,c}` | asset table + path/id indexes, DEV/PROD policy, manifest, DEV scan |
 | `resources/manager/resource_manager.{h,c}` | lifetime, slots, path index, pipeline, requests, queries, stats |
 | `resources/manager/resource_cache.c` | queue/LRU lists, reference drop, unload, ttl/budget eviction, `resource_unload_unused` |

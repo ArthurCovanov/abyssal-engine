@@ -47,9 +47,6 @@ typedef struct file_system
 {
 	void* user; /**< Passed back to every callback. / Rendu à chaque callback. */
 
-	/** Optional: 1 if path exists, 0 otherwise. / Optionnel : 1 si le chemin existe. */
-	int (*exists)(void* user, const char* path);
-
 	/**
 	 * Required: read the whole file. On success *data / *size are set and
 	 * *data must later be given to free_data. A missing file returns
