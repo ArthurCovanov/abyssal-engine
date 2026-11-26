@@ -806,30 +806,6 @@ AbyssalReturnCode resource_manager_register_loader(resource_manager* manager, co
 	return RETURN_SUCCESS;
 }
 
-AbyssalReturnCode resource_manager_register_builtin_loaders(resource_manager* manager)
-{
-	resource_loader loader;
-	AbyssalReturnCode code;
-	if(NULL == manager)
-	{
-		return NULL_POINTER_EXCEPTION;
-	}
-	resource_loader_text(&loader);
-	code = resource_manager_register_loader(manager, &loader);
-	if(RETURN_SUCCESS != code)
-	{
-		return code;
-	}
-	resource_loader_data(&loader);
-	code = resource_manager_register_loader(manager, &loader);
-	if(RETURN_SUCCESS != code)
-	{
-		return code;
-	}
-	resource_loader_font(&loader);
-	return resource_manager_register_loader(manager, &loader);
-}
-
 asset_registry* resource_manager_registry(resource_manager* manager)
 {
 	return (NULL == manager) ? NULL : manager->registry;
@@ -985,6 +961,33 @@ const resource_font* resource_get_font(const resource_manager* manager, resource
 		return NULL;
 	}
 	return (const resource_font*)resource_get(manager, handle);
+}
+
+const resource_image* resource_get_image(const resource_manager* manager, resource_handle handle)
+{
+	if(RES_IMAGE != resource_type_of(manager, handle))
+	{
+		return NULL;
+	}
+	return (const resource_image*)resource_get(manager, handle);
+}
+
+const resource_audio_pcm* resource_get_audio(const resource_manager* manager, resource_handle handle)
+{
+	if(RES_AUDIO != resource_type_of(manager, handle))
+	{
+		return NULL;
+	}
+	return (const resource_audio_pcm*)resource_get(manager, handle);
+}
+
+const resource_shader* resource_get_shader(const resource_manager* manager, resource_handle handle)
+{
+	if(RES_SHADER != resource_type_of(manager, handle))
+	{
+		return NULL;
+	}
+	return (const resource_shader*)resource_get(manager, handle);
 }
 
 resource_type resource_type_of(const resource_manager* manager, resource_handle handle)

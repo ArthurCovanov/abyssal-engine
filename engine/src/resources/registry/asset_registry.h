@@ -223,9 +223,11 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
 	uint32_t* error_line);
 
 /**
- * @brief   DEV scan: declare every file below root reported by fs->list
- *          whose extension is known, ASCII case-insensitive (.txt -> RES_TEXT,
- *          .bin/.dat -> RES_DATA, .ttf/.otf -> RES_FONT; .TTF matches too).
+ * @brief   DEV scan: declare every file below root reported by fs->list,
+ *          typed by extension, ASCII case-insensitive (.TTF matches too):
+ *          .txt/.json/.ini -> RES_TEXT, .ttf/.otf -> RES_FONT, .png ->
+ *          RES_IMAGE, .ogg -> RES_AUDIO, .spv -> RES_SHADER, .bin/.dat and
+ *          any other file (no extension included) -> RES_DATA.
  *          Files already declared are kept. A file that cannot be declared
  *          on its own (invalid or too long path, id collision: declare
  *          returns INVALID_PARAMETER_EXCEPTION) is skipped with one WARNING
@@ -233,7 +235,8 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
  *          the scan and is returned (files declared before stay declared).
  *
  * @par Français
- *          Scan DEV : déclare chaque fichier connu sous root via fs->list.
+ *          Scan DEV : déclare chaque fichier sous root via fs->list, typé
+ *          par extension (inconnue -> RES_DATA).
  *          Un fichier non déclarable est ignoré (WARNING) ; registre plein ou
  *          erreur de list : arrêt.
  *

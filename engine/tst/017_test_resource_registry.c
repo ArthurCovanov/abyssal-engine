@@ -299,11 +299,17 @@ static void test_scan_dev(int* failures)
 	mem_fs_add_text(&files, "res/fonts/ui.ttf", "f");
 	mem_fs_add_text(&files, "res/fonts/title.otf", "g");
 	mem_fs_add_text(&files, "res/fonts/BIG.TTF", "h");
+	mem_fs_add_text(&files, "res/cfg/a.json", "{}");
+	mem_fs_add_text(&files, "res/cfg/b.ini", "[x]");
+	mem_fs_add_text(&files, "res/audio/s.ogg", "o");
+	mem_fs_add_text(&files, "res/shaders/t.spv", "s");
+	mem_fs_add_text(&files, "res/misc.xyz", "m");
+	mem_fs_add_text(&files, "res/README", "r");
 	fs = mem_fs_vtable(&files);
 	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 16), "registry create");
 	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_TEXT, "res/a.txt", NULL, 0), "pre-declared kept");
 	CHECK(RETURN_SUCCESS == asset_registry_scan_dev(fixture.registry, &fs, "res", NULL), "scan dev");
-	CHECK(5u == asset_registry_count(fixture.registry), "scan declared known extensions under root");
+	CHECK(12u == asset_registry_count(fixture.registry), "scan declared every file under root");
 	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/fonts/BIG.TTF")
 		&& RES_FONT == asset_registry_find_path(fixture.registry, "res/fonts/BIG.TTF")->type, "scan extension match is case-insensitive");
 	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/fonts/ui.ttf")
@@ -311,7 +317,14 @@ static void test_scan_dev(int* failures)
 		&& RES_FONT == asset_registry_find_path(fixture.registry, "res/fonts/title.otf")->type, "scan .ttf/.otf -> font");
 	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/sub/b.bin")
 		&& RES_DATA == asset_registry_find_path(fixture.registry, "res/sub/b.bin")->type, "scan .bin -> data");
-	CHECK(NULL == asset_registry_find_path(fixture.registry, "res/c.png"), "scan skips unknown extension");
+	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/c.png")
+		&& RES_IMAGE == asset_registry_find_path(fixture.registry, "res/c.png")->type, "scan .png -> image");
+	CHECK(RES_TEXT == asset_registry_find_path(fixture.registry, "res/cfg/a.json")->type
+		&& RES_TEXT == asset_registry_find_path(fixture.registry, "res/cfg/b.ini")->type, "scan .json/.ini -> text");
+	CHECK(RES_AUDIO == asset_registry_find_path(fixture.registry, "res/audio/s.ogg")->type, "scan .ogg -> audio");
+	CHECK(RES_SHADER == asset_registry_find_path(fixture.registry, "res/shaders/t.spv")->type, "scan .spv -> shader");
+	CHECK(RES_DATA == asset_registry_find_path(fixture.registry, "res/misc.xyz")->type
+		&& RES_DATA == asset_registry_find_path(fixture.registry, "res/README")->type, "scan unknown / no extension -> data");
 	CHECK(NULL == asset_registry_find_path(fixture.registry, "other/d.txt"), "scan stays under root");
 	fs.list = NULL;
 	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_scan_dev(fixture.registry, &fs, "res", NULL), "scan without list");

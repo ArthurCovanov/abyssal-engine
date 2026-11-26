@@ -1,10 +1,19 @@
 ENGINE_ODIR	= obj/abyssal_engine
 
 MANAGERS_OBJS = $(ENGINE_ODIR)/threads_manager.o
-# Resource manager (Phase 2 core: registry, manager, placeholders, text/data/font loaders; no IO, no thread)
-RESOURCES_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o $(ENGINE_ODIR)/resource_deps.o \
-                 $(ENGINE_ODIR)/resource_placeholders.o \
-                 $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o $(ENGINE_ODIR)/loader_font.o
+# Resource manager. Portable core (no external library, no thread): registry, manager, placeholders,
+# text / data / shader loaders, reference stdio file system.
+RESOURCES_CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
+                 $(ENGINE_ODIR)/resource_deps.o $(ENGINE_ODIR)/resource_placeholders.o \
+                 $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o \
+                 $(ENGINE_ODIR)/loader_shader.o $(ENGINE_ODIR)/spirv_module.o $(ENGINE_ODIR)/posix_file_system.o
+# Library-backed loaders (Phase 3, CPU side): font (FreeType), image (libpng), audio (vorbisfile) + builtin registration
+RESOURCES_LOADER_OBJS = $(ENGINE_ODIR)/loader_font.o $(ENGINE_ODIR)/loader_image.o $(ENGINE_ODIR)/loader_audio.o \
+                 $(ENGINE_ODIR)/resource_builtin_loaders.o
+RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
+# Headers of the decoder libraries (already linked by PKGCLIBS)
+PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
+PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/gpu_selection.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/timing.o
 SIM_OBJS      = $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
@@ -69,7 +78,31 @@ $(ENGINE_ODIR)/loader_data.o: $(SDIR)/resources/loader/loader_data.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ENGINE_ODIR)/loader_font.o: $(SDIR)/resources/loader/loader_font.c
+$(ENGINE_ODIR)/loader_shader.o: $(SDIR)/resources/loader/shader/loader_shader.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/spirv_module.o: $(SDIR)/resources/loader/shader/spirv_module.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/posix_file_system.o: $(SDIR)/resources/fs/posix_file_system.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/loader_font.o: $(SDIR)/resources/loader/font/loader_font.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+
+$(ENGINE_ODIR)/loader_image.o: $(SDIR)/resources/loader/png/loader_image.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+
+$(ENGINE_ODIR)/loader_audio.o: $(SDIR)/resources/loader/ogg/loader_audio.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+
+$(ENGINE_ODIR)/resource_builtin_loaders.o: $(SDIR)/resources/loader/builtin/resource_builtin_loaders.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

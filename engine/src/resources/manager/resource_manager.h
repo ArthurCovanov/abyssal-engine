@@ -172,9 +172,6 @@ void resource_manager_shutdown(resource_manager* manager);
  */
 AbyssalReturnCode resource_manager_register_loader(resource_manager* manager, const resource_loader* loader);
 
-/** Register the built-in RES_TEXT, RES_DATA and RES_FONT loaders. / Enregistre les loaders RES_TEXT, RES_DATA et RES_FONT. */
-AbyssalReturnCode resource_manager_register_builtin_loaders(resource_manager* manager);
-
 /** Registry of the manager (declare assets, load a manifest). / Registre du gestionnaire. */
 asset_registry* resource_manager_registry(resource_manager* manager);
 
@@ -256,6 +253,15 @@ const resource_data* resource_get_data(const resource_manager* manager, resource
 
 /** resource_get checked against RES_FONT (NULL on mismatch); on FAILED the placeholder has is_placeholder = 1. / resource_get vérifié RES_FONT. */
 const resource_font* resource_get_font(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_IMAGE (NULL on mismatch); valid while a reference is held. / resource_get vérifié RES_IMAGE. */
+const resource_image* resource_get_image(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_AUDIO (NULL on mismatch); valid while a reference is held. / resource_get vérifié RES_AUDIO. */
+const resource_audio_pcm* resource_get_audio(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_SHADER (NULL on mismatch); valid while a reference is held. / resource_get vérifié RES_SHADER. */
+const resource_shader* resource_get_shader(const resource_manager* manager, resource_handle handle);
 
 /** Type of a handle (RES_NONE if invalid). / Type d'un handle. */
 resource_type resource_type_of(const resource_manager* manager, resource_handle handle);

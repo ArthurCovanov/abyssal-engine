@@ -71,6 +71,27 @@ set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
 	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
 
 # ---------------------------------------------------------------------------
+# Resource manager sources (RESOURCES_CORE_OBJS / RESOURCES_LOADER_OBJS of bld/Makefile_engine).
+# Core: portable, no external library. Loaders: FreeType, libpng, vorbisfile.
+# ---------------------------------------------------------------------------
+set(ABYSSAL_RESOURCE_CORE_SOURCES
+	src/resources/registry/asset_registry.c
+	src/resources/manager/resource_manager.c
+	src/resources/manager/resource_cache.c
+	src/resources/manager/resource_deps.c
+	src/resources/placeholder/resource_placeholders.c
+	src/resources/loader/loader_text.c
+	src/resources/loader/loader_data.c
+	src/resources/loader/shader/loader_shader.c
+	src/resources/loader/shader/spirv_module.c
+	src/resources/fs/posix_file_system.c)
+set(ABYSSAL_RESOURCE_LOADER_SOURCES
+	src/resources/loader/font/loader_font.c
+	src/resources/loader/png/loader_image.c
+	src/resources/loader/ogg/loader_audio.c
+	src/resources/loader/builtin/resource_builtin_loaders.c)
+
+# ---------------------------------------------------------------------------
 # abyssal_engine (static library): LIB_OBJS of the Makefile
 # ---------------------------------------------------------------------------
 set(ABYSSAL_ENGINE_SOURCES
@@ -83,14 +104,8 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/simulation/render_extract.c
 	src/api/engine.c
 	src/core/threads_manager.c
-	src/resources/registry/asset_registry.c
-	src/resources/manager/resource_manager.c
-	src/resources/manager/resource_cache.c
-	src/resources/manager/resource_deps.c
-	src/resources/placeholder/resource_placeholders.c
-	src/resources/loader/loader_text.c
-	src/resources/loader/loader_data.c
-	src/resources/loader/loader_font.c
+	${ABYSSAL_RESOURCE_CORE_SOURCES}
+	${ABYSSAL_RESOURCE_LOADER_SOURCES}
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
 	src/rendering/gpu/gpu_selection.c)
@@ -215,17 +230,11 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	endif()
 	# --- end B3 block ---
 
-	# --- Resource manager (Phase 2, synchronous): registry 017, manager 018 ---
+	# --- Resource manager (synchronous): registry 017, manager 018, loaders 019, posix fs 020 ---
+	# 017/018/020: portable core only; 019 adds the library-backed loaders.
 	set(ABYSSAL_RESOURCE_TEST_SOURCES
 		src/core/return_codes.c
-		src/resources/registry/asset_registry.c
-		src/resources/manager/resource_manager.c
-		src/resources/manager/resource_cache.c
-		src/resources/manager/resource_deps.c
-		src/resources/placeholder/resource_placeholders.c
-		src/resources/loader/loader_text.c
-		src/resources/loader/loader_data.c
-		src/resources/loader/loader_font.c)
+		${ABYSSAL_RESOURCE_CORE_SOURCES})
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/017_test_resource_registry.c")
 		add_executable(abyssal_engine_resource_registry_tests
 			tst/017_test_resource_registry.c ${ABYSSAL_RESOURCE_TEST_SOURCES})
@@ -241,6 +250,26 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_compile_options(abyssal_engine_resource_manager_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_resource_manager_tests COMMAND abyssal_engine_resource_manager_tests)
+	endif()
+	# 019/020 read fixtures relative to engine/: run them there (same as make unit_tests)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/019_test_resource_loaders.c")
+		add_executable(abyssal_engine_resource_loaders_tests
+			tst/019_test_resource_loaders.c ${ABYSSAL_RESOURCE_TEST_SOURCES} ${ABYSSAL_RESOURCE_LOADER_SOURCES})
+		target_include_directories(abyssal_engine_resource_loaders_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_libraries(abyssal_engine_resource_loaders_tests PRIVATE PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
+		target_compile_options(abyssal_engine_resource_loaders_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_resource_loaders_tests COMMAND abyssal_engine_resource_loaders_tests .
+			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_posix_file_system.c")
+		add_executable(abyssal_engine_resource_posix_fs_tests
+			tst/020_test_posix_file_system.c ${ABYSSAL_RESOURCE_TEST_SOURCES})
+		target_include_directories(abyssal_engine_resource_posix_fs_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_compile_options(abyssal_engine_resource_posix_fs_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_resource_posix_fs_tests COMMAND abyssal_engine_resource_posix_fs_tests .
+			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)

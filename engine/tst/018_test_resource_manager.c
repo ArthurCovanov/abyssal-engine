@@ -37,8 +37,6 @@
 
 #define FAKE_TYPE ((resource_type)RES_USER_BASE)
 #define FAKE_MAGIC 0xFA4Eu
-/** 11-byte fake font file: TrueType sfnt version 0x00010000 then a tag (embedded NULs). */
-#define FAKE_TTF "\000\001\000\000" "FAKETTF"
 
 /* ------------------------------------------------------------------ */
 /* Fake loader                                                         */
@@ -243,7 +241,6 @@ static void fixture_prepare(rm_fixture* f)
 	mem_fs_add_text(&f->files, "c1.fake", "c1");
 	mem_fs_add_text(&f->files, "c2.fake", "c2");
 	mem_fs_add_text(&f->files, "s.fake", "s");
-	mem_fs_add(&f->files, "fonts/ui.ttf", FAKE_TTF, sizeof(FAKE_TTF) - 1u);
 	resource_manager_config_init(&f->config);
 	f->config.fs = mem_fs_vtable(&f->files);
 	f->config.allocator = test_alloc_allocator(&f->alloc);
@@ -251,6 +248,19 @@ static void fixture_prepare(rm_fixture* f)
 	f->config.log_user = &f->log;
 	f->config.max_resources = 64;
 	f->config.cache_ttl_ns = 1000;
+}
+
+/** Register the portable text and data loaders (the library-backed ones are tested by 019). */
+static int register_core_loaders(resource_manager* rm)
+{
+	resource_loader loader;
+	resource_loader_text(&loader);
+	if(RETURN_SUCCESS != resource_manager_register_loader(rm, &loader))
+	{
+		return 0;
+	}
+	resource_loader_data(&loader);
+	return RETURN_SUCCESS == resource_manager_register_loader(rm, &loader);
 }
 
 /** Create the manager, register text/data and the fake loader (with placeholder). */
@@ -261,7 +271,7 @@ static int fixture_start(rm_fixture* f)
 	{
 		return 0;
 	}
-	if(RETURN_SUCCESS != resource_manager_register_builtin_loaders(f->rm))
+	if(!register_core_loaders(f->rm))
 	{
 		return 0;
 	}
@@ -313,7 +323,7 @@ static void test_load_one(int* failures)
 	CHECK(RES_TEXT == resource_type_of(f.rm, h) && 1u == resource_refcount(f.rm, h), "type and refcount 1");
 	resource_manager_stats(f.rm, &stats);
 	CHECK(1u == stats.loaded && 0u == stats.loading && 1u == stats.references && stats.cpu_bytes > 5u
-		&& 1u == stats.loads_completed && 4u == stats.placeholders, "stats after one load (4 placeholders: text, data, font, fake)");
+		&& 1u == stats.loads_completed && 3u == stats.placeholders, "stats after one load (3 placeholders: text, data, fake)");
 	h = resource_request(f.rm, RES_DATA, "b.bin", RES_SYNC);
 	data = resource_get_data(f.rm, h);
 	CHECK(NULL != data && 3u == data->size && 3u == data->bytes[2], "RES_SYNC data load completes in the request");
@@ -799,35 +809,6 @@ static void test_manifest_dependencies(int* failures)
 	fixture_close(&f, failures);
 }
 
-static void test_font(int* failures)
-{
-	rm_fixture f;
-	resource_handle h, again, missing;
-	const resource_font* font;
-	AbyssalReturnInfo info;
-	fixture_prepare(&f);
-	CHECK(fixture_start(&f), "start");
-	h = resource_request(f.rm, RES_FONT, "fonts/ui.ttf", 0);
-	again = resource_request(f.rm, RES_FONT, "fonts/ui.ttf", 0);
-	resource_manager_update(f.rm, 0);
-	font = resource_get_font(f.rm, h);
-	CHECK(resource_handle_equal(h, again) && 2u == resource_refcount(f.rm, h) && 1u == f.files.reads, "font: one read, refcount 2");
-	CHECK(NULL != font && 11u == font->size && 0 == font->is_placeholder && 0 == memcmp(font->bytes + 4, "FAKETTF", 7),
-		"font payload keeps the raw file bytes");
-	CHECK(NULL == resource_get_text(f.rm, h), "font is not text");
-	resource_release(f.rm, again);
-	CHECK(1u == resource_refcount(f.rm, h) && RES_LOADED == resource_state_of(f.rm, h), "font release -> 1");
-	missing = resource_request(f.rm, RES_FONT, "fonts/missing.otf", RES_SYNC);
-	resource_error(f.rm, missing, &info, NULL, 0);
-	CHECK(RES_FAILED == resource_state_of(f.rm, missing) && FILE_NOT_FOUND_EXCEPTION == info.code, "missing font FAILED");
-	font = resource_get_font(f.rm, missing);
-	CHECK(NULL != font && 1 == font->is_placeholder && 0u == font->size, "missing font -> zero-length placeholder flagged");
-	resource_release(f.rm, h);
-	resource_release(f.rm, missing);
-	CHECK(1u == resource_unload_unused(f.rm), "font unloaded from the cache");
-	fixture_close(&f, failures);
-}
-
 static void test_error_path_ownership(int* failures)
 {
 	rm_fixture f;
@@ -1076,7 +1057,7 @@ static void test_init_errors(int* failures)
 	memset(&loader, 0, sizeof(loader));
 	loader.type = RES_TEXT;
 	CHECK(INVALID_PARAMETER_EXCEPTION == resource_manager_register_loader(rm, &loader), "loader without decode refused");
-	CHECK(RETURN_SUCCESS == resource_manager_register_builtin_loaders(rm), "builtin loaders");
+	CHECK(register_core_loaders(rm), "text and data loaders");
 	resource_loader_text(&loader);
 	CHECK(INVALID_PARAMETER_EXCEPTION == resource_manager_register_loader(rm, &loader), "duplicate type refused");
 	resource_manager_shutdown(rm);
@@ -1119,8 +1100,6 @@ int main(void)
 	printf("  ok failed dependency (degraded / strict)\n");
 	test_manifest_dependencies(&failures);
 	printf("  ok manifest dependencies\n");
-	test_font(&failures);
-	printf("  ok font resource (raw bytes, refcount, missing -> placeholder)\n");
 	test_init_errors(&failures);
 	printf("  ok init / loader registration errors\n");
 	test_error_path_ownership(&failures);

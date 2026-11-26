@@ -131,23 +131,118 @@ typedef struct resource_data
 	unsigned char bytes[]; /**< File content. / Contenu du fichier. */
 } resource_data;
 
+/** Size of the font name buffers, NUL included. / Taille des noms de police, NUL compris. */
+#define RES_FONT_NAME_MAX 64u
+
 /**
  * @brief   Payload of RES_FONT: the raw TTF/OTF file, kept alive as long as
  *          the resource is loaded (FreeType's FT_New_Memory_Face reads from
- *          the caller's buffer and requires it to outlive the face). No
- *          FreeType call in Phase 2.
+ *          the caller's buffer and requires it to outlive the face), plus
+ *          the metadata read by FreeType when the file was validated at
+ *          decode (the face is closed right after: no FreeType object lives
+ *          in the payload). Glyph cache / atlas: GPU phase.
  *
  * @par Français
  *          Charge utile de RES_FONT : le fichier TTF/OTF brut, conservé tant
- *          que la ressource est chargée (FT_New_Memory_Face exige que le
- *          tampon survive à la face). Aucun appel FreeType en phase 2.
+ *          que la ressource est chargée, et les métadonnées lues par FreeType
+ *          lors de la validation au décodage (face refermée aussitôt).
+ *          Cache de glyphes / atlas : phase GPU.
  */
 typedef struct resource_font
 {
 	size_t size;           /**< Bytes (0 for the placeholder). / Octets (0 pour le placeholder). */
-	int is_placeholder;    /**< 1 for the built-in placeholder. / 1 pour le placeholder intégré. */
+	int is_placeholder;    /**< 1 for the built-in placeholder: no font, consumers must check it. / 1 pour le placeholder : pas de police. */
+	int is_scalable;       /**< 1 for an outline (scalable) face. / 1 pour une face vectorielle. */
+	uint32_t num_faces;    /**< Faces in the file (>= 1, 0 for the placeholder). / Faces du fichier. */
+	uint32_t num_glyphs;   /**< Glyphs of face 0. / Glyphes de la face 0. */
+	uint32_t units_per_em; /**< Design units per EM of face 0 (0 for bitmap fonts). / Unités par EM. */
+	char family_name[RES_FONT_NAME_MAX]; /**< Face 0 family ("" if none), truncated. / Famille de la face 0. */
+	char style_name[RES_FONT_NAME_MAX];  /**< Face 0 style ("" if none), truncated. / Style de la face 0. */
 	unsigned char bytes[]; /**< Font file content. / Contenu du fichier de police. */
 } resource_font;
+
+/** RGBA8 channel count of every resource_image. / Nombre de canaux RGBA8 de toute resource_image. */
+#define RES_IMAGE_CHANNELS 4u
+/** Default largest accepted image width / height. / Largeur / hauteur max par défaut. */
+#define RES_IMAGE_MAX_DIMENSION_DEFAULT 16384u
+/** Default largest decoded PCM size in bytes (256 MiB). / Taille PCM décodée max par défaut. */
+#define RES_AUDIO_MAX_BYTES_DEFAULT ((size_t)256u * 1024u * 1024u)
+/** Largest accepted audio channel count (mono, stereo). / Nombre de canaux audio max. */
+#define RES_AUDIO_MAX_CHANNELS 2u
+
+/**
+ * @brief   Payload of RES_IMAGE: CPU pixels, always RGBA8, rows top to
+ *          bottom, no padding (row stride = width * 4). One allocation:
+ *          pixels points just after the header.
+ *
+ * @par Français
+ *          Charge utile de RES_IMAGE : pixels CPU, toujours RGBA8, lignes de
+ *          haut en bas, sans remplissage. Une seule allocation.
+ */
+typedef struct resource_image
+{
+	uint32_t width;        /**< Pixels. / Pixels. */
+	uint32_t height;       /**< Pixels. / Pixels. */
+	uint32_t channels;     /**< Always RES_IMAGE_CHANNELS (4). / Toujours 4. */
+	int is_placeholder;    /**< 1 for the 8x8 checkerboard. / 1 pour le damier 8x8. */
+	size_t size;           /**< width * height * 4 bytes. / Octets des pixels. */
+	unsigned char* pixels; /**< RGBA8 bytes. / Octets RGBA8. */
+} resource_image;
+
+/**
+ * @brief   Payload of RES_AUDIO: whole decoded stream, interleaved signed
+ *          16-bit PCM in host byte order (left, right for stereo). One
+ *          allocation: samples points just after the header.
+ *
+ * @par Français
+ *          Charge utile de RES_AUDIO : flux entier décodé, PCM 16 bits signé
+ *          entrelacé, ordre d'octets de l'hôte. Une seule allocation.
+ */
+typedef struct resource_audio_pcm
+{
+	uint32_t channels;     /**< 1 or 2. / 1 ou 2. */
+	uint32_t sample_rate;  /**< Hz. */
+	uint64_t frames;       /**< Samples per channel. / Échantillons par canal. */
+	int is_placeholder;    /**< 1 for the one-frame silence. / 1 pour le silence d'une trame. */
+	size_t size;           /**< frames * channels * 2 bytes. / Octets des échantillons. */
+	int16_t* samples;      /**< frames * channels samples. / Échantillons. */
+} resource_audio_pcm;
+
+/**
+ * @brief   Payload of RES_SHADER: a validated SPIR-V module in host byte
+ *          order (a byte-swapped module is swapped back at decode), stored in
+ *          uint32_t words (aligned). size_bytes = word_count * 4.
+ *
+ * @par Français
+ *          Charge utile de RES_SHADER : module SPIR-V validé, dans l'ordre
+ *          d'octets de l'hôte (un module inversé est remis à l'endroit),
+ *          stocké en mots uint32_t alignés.
+ */
+typedef struct resource_shader
+{
+	size_t size_bytes;     /**< Bytes (multiple of 4, >= 20). / Octets (multiple de 4, >= 20). */
+	size_t word_count;     /**< size_bytes / 4. */
+	int is_placeholder;    /**< 1 for the embedded fallback module. / 1 pour le module de secours. */
+	uint32_t words[];      /**< words[0] == RES_SPIRV_MAGIC. */
+} resource_shader;
+
+/**
+ * @brief   Limits of the built-in decoders, given as the loader user
+ *          pointer. NULL or a 0 field = default (zero-initialise the struct
+ *          to get every default). The struct is read at each decode, so it
+ *          must outlive the manager when given.
+ *
+ * @par Français
+ *          Limites des décodeurs intégrés, passées comme pointeur
+ *          utilisateur du loader. NULL ou champ à 0 = valeur par défaut
+ *          (struct mise à zéro = tous les défauts). Doit survivre au
+ *          gestionnaire.
+ */
+typedef struct resource_loader_limits
+{
+	uint32_t image_max_dimension; /**< Largest width / height (0 = RES_IMAGE_MAX_DIMENSION_DEFAULT). */
+	size_t audio_max_bytes;       /**< Largest decoded PCM (0 = RES_AUDIO_MAX_BYTES_DEFAULT). */
+} resource_loader_limits;
 
 /**
  * @brief   Fill out with the built-in RES_TEXT loader (loaders/loader_text.c).
@@ -168,18 +263,74 @@ void resource_loader_text(resource_loader* out);
 void resource_loader_data(resource_loader* out);
 
 /**
- * @brief   Fill out with the built-in RES_FONT loader (loader/loader_font.c):
- *          keeps the file bytes as is. A zero-byte font file fails decode with
- *          EMPTY_DATAS_EXCEPTION (the entry is FAILED, get returns the
- *          placeholder). Placeholder: zero-length blob with is_placeholder = 1
- *          (no embedded font file).
+ * @brief   Fill out with the built-in RES_FONT loader (loader/font/loader_font.c,
+ *          needs FreeType): FreeType must open face 0 of the file from memory
+ *          (FT_New_Memory_Face) or decode fails with RESOURCE_DECODE_EXCEPTION;
+ *          the metadata is copied and the face and FreeType library are closed
+ *          at once; the payload keeps the file bytes. A zero-byte file fails
+ *          with EMPTY_DATAS_EXCEPTION. Placeholder: zero-length blob with
+ *          is_placeholder = 1 (no embedded font file).
  *
  * @par Français
- *          Remplit out avec le loader RES_FONT intégré (octets bruts). Un
- *          fichier de police vide échoue avec EMPTY_DATAS_EXCEPTION.
- *          Placeholder : blob vide marqué is_placeholder (pas de police embarquée).
+ *          Remplit out avec le loader RES_FONT intégré (FreeType) : la face 0
+ *          doit s'ouvrir depuis la mémoire, sinon RESOURCE_DECODE_EXCEPTION ;
+ *          métadonnées copiées, face et bibliothèque fermées aussitôt ; la
+ *          charge utile garde les octets. Placeholder : blob vide marqué
+ *          is_placeholder (pas de police embarquée).
  */
 void resource_loader_font(resource_loader* out);
+
+/**
+ * @brief   Fill out with the built-in RES_IMAGE loader (loader/png/loader_image.c,
+ *          needs libpng): PNG from memory -> RGBA8 (16-bit stripped, palette
+ *          and gray expanded, tRNS -> alpha, opaque alpha added). limits
+ *          (NULL = defaults, kept as the loader user pointer: must outlive
+ *          the manager) bounds width and height. Errors: corrupt / truncated
+ *          data or a dimension of 0 or above the limit ->
+ *          RESOURCE_DECODE_EXCEPTION. Placeholder: 8x8 magenta / black
+ *          checkerboard (one pixel per cell).
+ *
+ * @par Français
+ *          Remplit out avec le loader RES_IMAGE intégré (libpng) : PNG en
+ *          mémoire -> RGBA8. limits (NULL = défauts, doit survivre au
+ *          gestionnaire) borne largeur et hauteur. Données corrompues ou
+ *          dimension hors limite -> RESOURCE_DECODE_EXCEPTION. Placeholder :
+ *          damier 8x8 magenta / noir.
+ */
+void resource_loader_image(resource_loader* out, const resource_loader_limits* limits);
+
+/**
+ * @brief   Fill out with the built-in RES_AUDIO loader (loader/ogg/loader_audio.c,
+ *          needs vorbisfile): whole Ogg Vorbis stream from memory ->
+ *          interleaved 16-bit PCM. 1 or 2 channels only (more ->
+ *          RESOURCE_DECODE_EXCEPTION, like the OpenAL formats the engine
+ *          uses); every chained link must keep the channel count and rate.
+ *          The decoded size is bounded by limits->audio_max_bytes. Errors:
+ *          not Ogg Vorbis / corrupt -> RESOURCE_DECODE_EXCEPTION, over the
+ *          limit -> RESOURCE_DECODE_EXCEPTION. Placeholder: one frame of
+ *          silence, mono, 44100 Hz.
+ *
+ * @par Français
+ *          Remplit out avec le loader RES_AUDIO intégré (vorbisfile) : flux
+ *          Ogg Vorbis entier -> PCM 16 bits entrelacé. 1 ou 2 canaux
+ *          seulement. Taille bornée par limits->audio_max_bytes. Placeholder :
+ *          une trame de silence, mono, 44100 Hz.
+ */
+void resource_loader_audio(resource_loader* out, const resource_loader_limits* limits);
+
+/**
+ * @brief   Fill out with the built-in RES_SHADER loader (loader/shader/loader_shader.c,
+ *          no external library): validates the SPIR-V header (spirv_module_check)
+ *          and copies the words into aligned memory, swapped to host order if
+ *          needed. Errors: RESOURCE_DECODE_EXCEPTION. Placeholder: embedded
+ *          minimal fragment shader module (passes the same check).
+ *
+ * @par Français
+ *          Remplit out avec le loader RES_SHADER intégré (aucune bibliothèque) :
+ *          valide l'en-tête SPIR-V et copie les mots en mémoire alignée.
+ *          Placeholder : petit module fragment embarqué.
+ */
+void resource_loader_shader(resource_loader* out);
 
 #ifdef __cplusplus
 }

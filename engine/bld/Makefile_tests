@@ -110,12 +110,15 @@ $(FRAME_ALLOC_TEST): $(UNIT_ODIR)/016_test_frame_alloc.o $(LDIR)/libabyssal_engi
 
 # --- end B3 block ---------------------------------------------------------
 
-# --- Resource manager (Phase 2, synchronous): 017 registry, 018 manager ---
-# Linked against the module objects only (no Vulkan/OpenAL), like core_tests.
+# --- Resource manager (synchronous): 017 registry, 018 manager, 019 loaders, 020 posix fs ---
+# Linked against the module objects only (no Vulkan/OpenAL), like core_tests. 017/018/020 use the
+# portable core only; 019 adds the library-backed loaders (libpng, vorbisfile, FreeType).
 RES_REGISTRY_TEST	= $(TST_TDIR)/resource_registry_tests
 RES_MANAGER_TEST	= $(TST_TDIR)/resource_manager_tests
-RES_TESTS	= $(RES_REGISTRY_TEST) $(RES_MANAGER_TEST)
-RES_MODULE_OBJS	= $(ENGINE_ODIR)/return_codes.o $(RESOURCES_OBJS)
+RES_LOADERS_TEST	= $(TST_TDIR)/resource_loaders_tests
+RES_POSIX_FS_TEST	= $(TST_TDIR)/resource_posix_fs_tests
+RES_TESTS	= $(RES_REGISTRY_TEST) $(RES_MANAGER_TEST) $(RES_LOADERS_TEST) $(RES_POSIX_FS_TEST)
+RES_MODULE_OBJS	= $(ENGINE_ODIR)/return_codes.o $(RESOURCES_CORE_OBJS)
 
 $(UNIT_ODIR)/017_test_resource_registry.o: $(TST_SDIR)/017_test_resource_registry.c $(TST_SDIR)/resource_test_helpers.h
 	mkdir -p $(UNIT_ODIR)
@@ -133,6 +136,22 @@ $(RES_MANAGER_TEST): $(UNIT_ODIR)/018_test_resource_manager.o $(RES_MODULE_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+$(UNIT_ODIR)/019_test_resource_loaders.o: $(TST_SDIR)/019_test_resource_loaders.c $(TST_SDIR)/resource_test_helpers.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR) $(PKGCCFLAGS_RESOURCES)
+
+$(RES_LOADERS_TEST): $(UNIT_ODIR)/019_test_resource_loaders.o $(RES_MODULE_OBJS) $(RESOURCES_LOADER_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^ $(PKGCLIBS_RESOURCES)
+
+$(UNIT_ODIR)/020_test_posix_file_system.o: $(TST_SDIR)/020_test_posix_file_system.c $(TST_SDIR)/resource_test_helpers.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(RES_POSIX_FS_TEST): $(UNIT_ODIR)/020_test_posix_file_system.o $(RES_MODULE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
@@ -141,9 +160,11 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(DET_TEST)
 	$(HEADLESS_TEST)
 	$(FRAME_ALLOC_TEST)
-	# Resource manager (017-018)
+	# Resource manager (017-020); 019/020 read fixtures relative to engine/ (the make directory)
 	$(RES_REGISTRY_TEST)
 	$(RES_MANAGER_TEST)
+	$(RES_LOADERS_TEST) .
+	$(RES_POSIX_FS_TEST) .
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)

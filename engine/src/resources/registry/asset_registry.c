@@ -54,11 +54,16 @@ typedef struct asset_extension_type
 
 static const asset_extension_type ASSET_EXTENSION_TYPES[] =
 {
-	{".txt", RES_TEXT},
-	{".bin", RES_DATA},
-	{".dat", RES_DATA},
-	{".ttf", RES_FONT},
-	{".otf", RES_FONT}
+	{".txt",  RES_TEXT},
+	{".json", RES_TEXT},
+	{".ini",  RES_TEXT},
+	{".bin",  RES_DATA},
+	{".dat",  RES_DATA},
+	{".ttf",  RES_FONT},
+	{".otf",  RES_FONT},
+	{".png",  RES_IMAGE},
+	{".ogg",  RES_AUDIO},
+	{".spv",  RES_SHADER}
 };
 
 /** Type name table of the manifest. / Table des noms de types du manifeste. */
@@ -821,7 +826,7 @@ static resource_type registry_type_from_extension(const char* path)
 			return ASSET_EXTENSION_TYPES[i].type;
 		}
 	}
-	return RES_NONE;
+	return RES_DATA; /* any other file is a raw blob */
 }
 
 static int registry_scan_visit(void* visit_user, const char* path)
