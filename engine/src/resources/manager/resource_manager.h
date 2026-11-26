@@ -1,0 +1,300 @@
+/**
+ * @file    resource_manager.h
+ * @brief   INTERNAL: resource manager (handles, refcount, cache, dependencies).
+ *
+ * @details Standalone object owned by the host, updated beside
+ *          abyssal_engine_frame with the same clock (resource_manager_update).
+ *          Synchronous mode only (Phase 2, decision D2): the pipeline
+ *          read -> decode -> dependencies -> finalize -> publish runs inline
+ *          inside resource_manager_update (bounded number of requests per
+ *          call) or inside the request itself with RES_SYNC. Single thread:
+ *          every function must be called from the thread that owns the
+ *          manager. No engine.h change, not installed, not app-visible.
+ *
+ *          Memory: one slot table + path index allocated at init (capacity
+ *          fixed), payloads through the injectable allocator. Handles are
+ *          {index, generation}; {0,0} is never valid and a handle kept after
+ *          its slot was recycled is rejected (RESOURCE_INVALID_HANDLE_EXCEPTION).
+ *
+ *          Lifetime of resource_get: the pointer is valid while the caller
+ *          holds a reference; never keep it across resource_release.
+ *
+ * @par Français
+ *          Gestionnaire de ressources autonome possédé par l'hôte, mis à
+ *          jour à côté de abyssal_engine_frame avec la même horloge. Mode
+ *          synchrone uniquement (phase 2) : le pipeline lecture -> décodage
+ *          -> dépendances -> finalisation -> publication s'exécute dans
+ *          update (nombre borné par appel) ou dans la requête avec RES_SYNC.
+ *          Mono-thread. Handles {index, génération} ; {0,0} jamais valide.
+ *
+ * @note    Abyssal Engine
+ */
+
+#ifndef _INC_RESOURCE_MANAGER_H_
+#define _INC_RESOURCE_MANAGER_H_
+
+#include "resources/registry/asset_registry.h"
+#include "resources/fs/file_system.h"
+#include "resources/loader/resource_loader.h"
+#include "resources/resource_types.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+/**
+ * @brief   Resource handle. {0,0} is invalid; compare with resource_handle_equal.
+ *
+ * @par Français
+ *          Handle de ressource. {0,0} est invalide.
+ */
+typedef struct resource_handle
+{
+	uint32_t index;      /**< Slot index. / Index du slot. */
+	uint32_t generation; /**< Slot generation (>= 1 when valid). / Génération du slot (>= 1 si valide). */
+} resource_handle;
+
+/**
+ * @brief   Creation parameters (start from resource_manager_config_init).
+ *
+ * @par Français
+ *          Paramètres de création (partir de resource_manager_config_init).
+ */
+typedef struct resource_manager_config
+{
+	file_system fs;                    /**< Required read_all + free_data. / read_all + free_data requis. */
+	resource_allocator allocator;      /**< alloc NULL = malloc/free. */
+	resource_log_fn log;               /**< NULL = silent. / NULL = muet. */
+	void* log_user;                    /**< User pointer of log. */
+	uint32_t max_resources;            /**< Slot count (0 = 1024). / Nombre de slots. */
+	uint32_t max_assets;               /**< Registry capacity (0 = 1024). / Capacité du registre. */
+	asset_registry_mode mode;          /**< DEV (auto-declare) or PROD. */
+	uint64_t cache_ttl_ns;             /**< Unreferenced LOADED entries live this long. / Durée de vie en cache. */
+	size_t cpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
+	size_t gpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
+	uint32_t max_loads_per_update;     /**< Requests processed per update (0 = 8). / Requêtes traitées par update. */
+	uint32_t max_unloads_per_update;   /**< Unloads per update (0 = 16). / Déchargements par update. */
+	int dependency_failure_fails_parent; /**< 0: degraded parent (default), 1: parent FAILED. */
+} resource_manager_config;
+
+/**
+ * @brief   Counters returned by resource_manager_stats.
+ *
+ * @par Français
+ *          Compteurs rendus par resource_manager_stats.
+ */
+typedef struct resource_stats
+{
+	uint32_t loaded;            /**< Entries LOADED (in use or cached). */
+	uint32_t loading;           /**< Entries LOADING. */
+	uint32_t failed;            /**< Entries FAILED. */
+	uint32_t unused;            /**< LOADED with 0 references (cache / LRU). */
+	uint32_t permanent;         /**< Permanent entries. */
+	uint32_t degraded;          /**< LOADED with at least one failed dependency. */
+	uint32_t placeholders;      /**< Placeholders built by loaders. */
+	uint64_t references;        /**< Sum of reference counts (dependency references included). */
+	size_t cpu_bytes;           /**< CPU bytes of LOADED entries. */
+	size_t gpu_bytes;           /**< GPU bytes of LOADED entries. */
+	size_t unused_cpu_bytes;    /**< Part of cpu_bytes in the cache. */
+	size_t unused_gpu_bytes;    /**< Part of gpu_bytes in the cache. */
+	size_t peak_cpu_bytes;      /**< Highest cpu_bytes seen. */
+	size_t peak_gpu_bytes;      /**< Highest gpu_bytes seen. */
+	size_t placeholder_cpu_bytes; /**< Placeholders (not in cpu_bytes, never evicted). */
+	size_t placeholder_gpu_bytes;
+	uint64_t loads_completed;   /**< Total LOADED transitions. */
+	uint64_t loads_failed;      /**< Total FAILED transitions. */
+	uint64_t unloads;           /**< Total payload unloads. */
+} resource_stats;
+
+/** Opaque manager. / Gestionnaire opaque. */
+typedef struct resource_manager resource_manager;
+
+/** The invalid handle {0,0}. / Le handle invalide {0,0}. */
+resource_handle resource_handle_invalid(void);
+
+/** 1 if a and b are the same handle. / 1 si a et b sont le même handle. */
+int resource_handle_equal(resource_handle a, resource_handle b);
+
+/** 1 if h is not {.., 0} (says nothing about staleness). / 1 si la génération est non nulle. */
+int resource_handle_is_set(resource_handle h);
+
+/** Defaults: 1024 slots/assets, DEV, ttl 0, unlimited budgets, malloc. / Valeurs par défaut. */
+void resource_manager_config_init(resource_manager_config* config);
+
+/**
+ * @brief   Create a manager: allocates the slot table, path index and the
+ *          asset registry once.
+ *
+ * @par Français
+ *          Crée un gestionnaire : table de slots, index et registre alloués une fois.
+ *
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION (config/out/fs callbacks),
+ *          INVALID_PARAMETER_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION.
+ */
+AbyssalReturnCode resource_manager_init(const resource_manager_config* config, resource_manager** out);
+
+/**
+ * @brief   Destroy every payload (once), placeholder and table, log one
+ *          WARNING per leaked external reference, then free the manager.
+ *          NULL accepted.
+ *
+ * @par Français
+ *          Détruit chaque charge utile (une fois), les placeholders et les
+ *          tables ; un WARNING par référence externe non rendue. NULL accepté.
+ */
+void resource_manager_shutdown(resource_manager* manager);
+
+/**
+ * @brief   Register a loader (copied). Builds its placeholder when
+ *          make_placeholder is set.
+ *
+ * @par Français
+ *          Enregistre un loader (copié) et construit son placeholder.
+ *
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION
+ *          (type RES_NONE, missing decode/destroy, duplicate type),
+ *          RESOURCE_TABLE_FULL_EXCEPTION, or the make_placeholder error.
+ */
+AbyssalReturnCode resource_manager_register_loader(resource_manager* manager, const resource_loader* loader);
+
+/** Register the built-in RES_TEXT, RES_DATA and RES_FONT loaders. / Enregistre les loaders RES_TEXT, RES_DATA et RES_FONT. */
+AbyssalReturnCode resource_manager_register_builtin_loaders(resource_manager* manager);
+
+/** Registry of the manager (declare assets, load a manifest). / Registre du gestionnaire. */
+asset_registry* resource_manager_registry(resource_manager* manager);
+
+/**
+ * @brief   Request a resource by logical path; +1 reference. The same path
+ *          always yields the same handle while the entry lives (no duplicate
+ *          load). Without RES_SYNC the state may be LOADING until the next
+ *          resource_manager_update. A FAILED entry is returned as is (no
+ *          automatic retry).
+ *
+ * @par Français
+ *          Demande une ressource par chemin logique ; +1 référence. Même
+ *          chemin -> même handle (pas de double chargement). Sans RES_SYNC,
+ *          l'état peut rester LOADING jusqu'au prochain update.
+ *
+ * @param[in] type   Expected type (RES_NONE = declared type).
+ * @param[in] path   Logical path.
+ * @param[in] flags  RES_SYNC | RES_PERMANENT | RES_NO_FALLBACK.
+ * @return  Handle, or the invalid handle (see resource_manager_last_error):
+ *          RESOURCE_UNDECLARED_EXCEPTION, RESOURCE_TYPE_EXCEPTION,
+ *          RESOURCE_TABLE_FULL_EXCEPTION, INVALID_PARAMETER_EXCEPTION, ...
+ */
+resource_handle resource_request(resource_manager* manager, resource_type type, const char* path, uint32_t flags);
+
+/** Request a declared asset by id; +1 reference. / Demande un asset déclaré par id. */
+resource_handle resource_request_id(resource_manager* manager, asset_id id, uint32_t flags);
+
+/**
+ * @brief   +1 reference.
+ *
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION.
+ */
+AbyssalReturnCode resource_retain(resource_manager* manager, resource_handle handle);
+
+/**
+ * @brief   -1 reference. At 0 a LOADED entry enters the cache (freed later
+ *          by update / unload_unused), a FAILED or not yet processed entry
+ *          is freed. Never decrements below 0.
+ *
+ * @par Français
+ *          -1 référence. À 0, une entrée LOADED entre dans le cache ; une
+ *          entrée FAILED ou non traitée est libérée. Jamais sous 0.
+ *
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION,
+ *          RESOURCE_REFCOUNT_EXCEPTION (count already 0: double release).
+ */
+AbyssalReturnCode resource_release(resource_manager* manager, resource_handle handle);
+
+/** State of a handle (RES_UNLOADED for an invalid / stale handle). / État d'un handle. */
+resource_state resource_state_of(const resource_manager* manager, resource_handle handle);
+
+/** 1 if LOADED. / 1 si LOADED. */
+int resource_is_ready(const resource_manager* manager, resource_handle handle);
+
+/**
+ * @brief   Payload of a LOADED entry; the type placeholder for a FAILED
+ *          entry (unless RES_NO_FALLBACK, or no placeholder); else NULL.
+ *
+ * @par Français
+ *          Charge utile si LOADED ; placeholder du type si FAILED ; sinon NULL.
+ */
+const void* resource_get(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_TEXT (NULL on mismatch). / resource_get vérifié RES_TEXT. */
+const resource_text* resource_get_text(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_DATA (NULL on mismatch). / resource_get vérifié RES_DATA. */
+const resource_data* resource_get_data(const resource_manager* manager, resource_handle handle);
+
+/** resource_get checked against RES_FONT (NULL on mismatch); on FAILED the placeholder has is_placeholder = 1. / resource_get vérifié RES_FONT. */
+const resource_font* resource_get_font(const resource_manager* manager, resource_handle handle);
+
+/** Type of a handle (RES_NONE if invalid). / Type d'un handle. */
+resource_type resource_type_of(const resource_manager* manager, resource_handle handle);
+
+/** Current reference count (0 if invalid). / Nombre de références courant. */
+uint32_t resource_refcount(const resource_manager* manager, resource_handle handle);
+
+/** 1 if LOADED with a failed dependency. / 1 si LOADED avec une dépendance en échec. */
+int resource_is_degraded(const resource_manager* manager, resource_handle handle);
+
+/**
+ * @brief   Error kept by a FAILED entry (info->code RETURN_SUCCESS otherwise).
+ *
+ * @par Français
+ *          Erreur conservée par une entrée FAILED.
+ *
+ * @param[out] info    Optional.
+ * @param[out] detail  Optional text "path: reason".
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION.
+ */
+AbyssalReturnCode resource_error(const resource_manager* manager, resource_handle handle, AbyssalReturnInfo* info,
+	char* detail, size_t detail_cap);
+
+/**
+ * @brief   Error of the last failed API call (invalid handle returned, error
+ *          status). Same out parameters as resource_error.
+ *
+ * @par Français
+ *          Erreur du dernier appel en échec.
+ */
+AbyssalReturnCode resource_manager_last_error(const resource_manager* manager, AbyssalReturnInfo* info,
+	char* detail, size_t detail_cap);
+
+/**
+ * @brief   Per-frame work: process up to max_loads_per_update pending
+ *          requests (with their dependency trees), then unload cached entries
+ *          whose ttl expired (now - release >= ttl) and, while a byte budget
+ *          is exceeded, the oldest cached entries; at most
+ *          max_unloads_per_update unloads.
+ *
+ * @par Français
+ *          Travail par frame : traite jusqu'à max_loads_per_update requêtes,
+ *          puis décharge les entrées expirées et, si un budget est dépassé,
+ *          les plus anciennes du cache (borné).
+ */
+void resource_manager_update(resource_manager* manager, uint64_t now_ns);
+
+/**
+ * @brief   Unload every cached (unreferenced, non-permanent, LOADED) entry
+ *          now, ignoring the ttl, including dependencies released on the way.
+ *
+ * @par Français
+ *          Décharge immédiatement toutes les entrées du cache.
+ *
+ * @return  Number of entries unloaded. / Nombre d'entrées déchargées.
+ */
+size_t resource_unload_unused(resource_manager* manager);
+
+/** Fill stats (zeroed for a NULL manager). / Remplit stats. */
+void resource_manager_stats(const resource_manager* manager, resource_stats* stats);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* _INC_RESOURCE_MANAGER_H_ */

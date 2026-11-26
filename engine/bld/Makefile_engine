@@ -1,13 +1,17 @@
 ENGINE_ODIR	= obj/abyssal_engine
 
-MANAGERS_OBJS = $(ENGINE_ODIR)/resources_manager.o $(ENGINE_ODIR)/threads_manager.o
+MANAGERS_OBJS = $(ENGINE_ODIR)/threads_manager.o
+# Resource manager (Phase 2 core: registry, manager, placeholders, text/data/font loaders; no IO, no thread)
+RESOURCES_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o $(ENGINE_ODIR)/resource_deps.o \
+                 $(ENGINE_ODIR)/resource_placeholders.o \
+                 $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o $(ENGINE_ODIR)/loader_font.o
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/gpu_selection.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/timing.o
 SIM_OBJS      = $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(ENGINES_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(ENGINES_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -37,9 +41,37 @@ $(ENGINE_ODIR)/arena.o: $(SDIR)/memory/arena.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ENGINE_ODIR)/resources_manager.o: $(SDIR)/resources/resources_manager.c
+$(ENGINE_ODIR)/asset_registry.o: $(SDIR)/resources/registry/asset_registry.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/resource_manager.o: $(SDIR)/resources/manager/resource_manager.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/resource_cache.o: $(SDIR)/resources/manager/resource_cache.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/resource_deps.o: $(SDIR)/resources/manager/resource_deps.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/resource_placeholders.o: $(SDIR)/resources/placeholder/resource_placeholders.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/loader_text.o: $(SDIR)/resources/loader/loader_text.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/loader_data.o: $(SDIR)/resources/loader/loader_data.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/loader_font.o: $(SDIR)/resources/loader/loader_font.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)

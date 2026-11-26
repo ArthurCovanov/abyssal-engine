@@ -2,7 +2,7 @@
 #
 # Targets:
 #   abyssal_engine        static library (same sources and per-file flags as bld/Makefile_engine)
-#   abyssal_engine_unit_tests, abyssal_engine_api_tests  (ctest)
+#   abyssal_engine_unit_tests, abyssal_engine_api_tests, ..._resource_*_tests  (ctest)
 # The demo executable (bin/main) is defined by ../platform/glfw/CMakeLists.txt.
 #
 # The library is platform independent: no GLFW header, flag or link. The PC
@@ -83,7 +83,14 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/simulation/render_extract.c
 	src/api/engine.c
 	src/core/threads_manager.c
-	src/resources/resources_manager.c
+	src/resources/registry/asset_registry.c
+	src/resources/manager/resource_manager.c
+	src/resources/manager/resource_cache.c
+	src/resources/manager/resource_deps.c
+	src/resources/placeholder/resource_placeholders.c
+	src/resources/loader/loader_text.c
+	src/resources/loader/loader_data.c
+	src/resources/loader/loader_font.c
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
 	src/rendering/gpu/gpu_selection.c)
@@ -120,6 +127,7 @@ install(FILES
 	src/core/audio_exceptions.h
 	src/core/graphic_exceptions.h
 	src/core/engine_exceptions.h
+	src/core/resources_exceptions.h
 	DESTINATION include/abyssal_engine/core)
 # Drop the obsolete public header name and the old share/ shader tree if a
 # previous install left them behind.
@@ -206,6 +214,34 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_frame_alloc_tests COMMAND abyssal_engine_frame_alloc_tests)
 	endif()
 	# --- end B3 block ---
+
+	# --- Resource manager (Phase 2, synchronous): registry 017, manager 018 ---
+	set(ABYSSAL_RESOURCE_TEST_SOURCES
+		src/core/return_codes.c
+		src/resources/registry/asset_registry.c
+		src/resources/manager/resource_manager.c
+		src/resources/manager/resource_cache.c
+		src/resources/manager/resource_deps.c
+		src/resources/placeholder/resource_placeholders.c
+		src/resources/loader/loader_text.c
+		src/resources/loader/loader_data.c
+		src/resources/loader/loader_font.c)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/017_test_resource_registry.c")
+		add_executable(abyssal_engine_resource_registry_tests
+			tst/017_test_resource_registry.c ${ABYSSAL_RESOURCE_TEST_SOURCES})
+		target_include_directories(abyssal_engine_resource_registry_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_compile_options(abyssal_engine_resource_registry_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_resource_registry_tests COMMAND abyssal_engine_resource_registry_tests)
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/018_test_resource_manager.c")
+		add_executable(abyssal_engine_resource_manager_tests
+			tst/018_test_resource_manager.c ${ABYSSAL_RESOURCE_TEST_SOURCES})
+		target_include_directories(abyssal_engine_resource_manager_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_compile_options(abyssal_engine_resource_manager_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_resource_manager_tests COMMAND abyssal_engine_resource_manager_tests)
+	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
