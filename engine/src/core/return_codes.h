@@ -5,7 +5,7 @@
  * @details Aggregates BASIC_RETURNS / BASIC_EXCEPTIONS with X-macro lists from
  *          managers, layers, audio, graphics and engine exception headers into a
  *          single AbyssalReturnCode enum (new rows are only appended at the end,
- *          ENGINE_EXCEPTIONS last). Helpers build and print AbyssalReturnInfo
+ *          ENGINE_EXCEPTIONS then RESOURCES_EXCEPTIONS last). Helpers build and print AbyssalReturnInfo
  *          {code, message, file, line}.
  *
  * @par Français
@@ -26,6 +26,7 @@
 #include "core/audio_exceptions.h"
 #include "core/graphic_exceptions.h"
 #include "core/engine_exceptions.h"
+#include "core/resources_exceptions.h"
 
 /** Basic success/error numeric returns. / Retours numériques de base. */
 #define BASIC_RETURNS \
@@ -58,6 +59,7 @@ typedef enum
 		AUDIO_EXCEPTIONS
 		GRAPHICS_EXCEPTIONS
 		ENGINE_EXCEPTIONS
+		RESOURCES_EXCEPTIONS
 	#undef EXCEPTION
 } AbyssalReturnCode;
 

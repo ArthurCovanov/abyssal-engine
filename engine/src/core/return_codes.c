@@ -39,6 +39,7 @@ const char* abyssalReturnCodeToString(const AbyssalReturnCode code)
 			AUDIO_EXCEPTIONS
 			GRAPHICS_EXCEPTIONS
 			ENGINE_EXCEPTIONS
+			RESOURCES_EXCEPTIONS
 		#undef EXCEPTION
 		default: return "Unknown error code";
 	}
