@@ -174,7 +174,18 @@ $(PIPELINE_LAYOUT_DESC_TEST): $(UNIT_ODIR)/022_test_pipeline_layout_description.
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) check_glfw_free check_frame_alloc
+# --- Graphics descriptions: 023 vertex input descriptions (pure validator, no Vulkan) ---
+VERTEX_INPUT_DESC_TEST	= $(TST_TDIR)/vertex_input_description_tests
+
+$(UNIT_ODIR)/023_test_vertex_input_description.o: $(TST_SDIR)/023_test_vertex_input_description.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(VERTEX_INPUT_DESC_TEST): $(UNIT_ODIR)/023_test_vertex_input_description.o $(RENDERING_DESC_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -187,9 +198,10 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(RES_MANAGER_TEST)
 	$(RES_LOADERS_TEST) .
 	$(RES_POSIX_FS_TEST) .
-	# Graphics descriptions (021-022)
+	# Graphics descriptions (021-023)
 	$(SHADER_DESC_TEST)
 	$(PIPELINE_LAYOUT_DESC_TEST)
+	$(VERTEX_INPUT_DESC_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -209,7 +221,7 @@ clean_tests:
 	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST)
 	rm -f $(B3_TESTS)
 	rm -f $(RES_TESTS)
-	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST)
+	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
