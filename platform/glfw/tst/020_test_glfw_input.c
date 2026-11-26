@@ -20,9 +20,8 @@
 
 #include "input/glfw_input.h"
 
-
-
-#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); *failures++; } } while(0)
+/* Every function using CHECK has an `int* failures` parameter (counter owned by main). */
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /* Stub: glfw_input.c timestamps events through this symbol (no GLFW timer here). */
 uint64_t abyssal_platform_glfw_now_ns(void)
@@ -152,7 +151,7 @@ static void expect_hid(int glfw_key, uint32_t expected, const char* name, int* f
 	{
 		fprintf(stderr, "  FAIL key %s: got 0x%02X expected 0x%02X (%s:%d)\n", name,
 		        glfw_input_key_to_hid(glfw_key), expected, __FILE__, __LINE__);
-		*failures++;
+		(*failures)++;
 	}
 }
 
@@ -207,7 +206,7 @@ static void test_key_codes_distinct(int* failures)
 			if (code[j] == code[k])
 			{
 				fprintf(stderr, "  FAIL GLFW keys %d and %d share HID 0x%02X\n", j, k, code[k]);
-				*failures++;
+				(*failures)++;
 			}
 		}
 	}
@@ -307,6 +306,7 @@ int main(void)
 {
 	int failure_count = 0;
 	int* failures = &failure_count;
+
 	test_layout(failures);
 	test_ring_order(failures);
 	test_ring_overflow(failures);
@@ -319,7 +319,7 @@ int main(void)
 
 	if (0 != failure_count)
 	{
-		fprintf(stderr, "%d glfw_input test failure(s)\\n", failure_count);
+		fprintf(stderr, "%d glfw_input test failure(s)\n", failure_count);
 		return 1;
 	}
 	printf("All glfw_input tests passed\n");
