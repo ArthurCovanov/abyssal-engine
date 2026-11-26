@@ -1,3 +1,23 @@
+> **STATUS: historical design draft (stage B1).** Superseded by
+> [`docs/architecture.md`](../../architecture.md) and
+> [`engine/src/api/engine.h`](../../../engine/src/api/engine.h) (API **v3**).
+> Do not treat this file as the current contract.
+>
+> **Known differences from the code as implemented:**
+>
+> - **API version**: draft assumed `ABYSSAL_ENGINE_API_VERSION` **2**; the public header is **3**.
+> - **`resources_dir` removed**: draft `abyssal_engine_config.resources_dir` (shaders as `<dir>/shaders/<name>.spv`) is gone. Config carries in-memory **`shaders`** (`abyssal_engine_shaders` / `abyssal_engine_shader_blob`).
+> - **`host.read_file` removed**: the engine does **no file IO**. The host loads SPIR-V before create (PC: `abyssal_platform_glfw_load_shaders` / `abyssal_platform_glfw_read_file`; Android: `android_assets.c` + `AAssetManager`) and passes blobs in `config.shaders`.
+> - **Shader ownership**: apps (and the platform demo) own tracked GLSL and build-time `.spv`; the engine owns only the **pipeline** built from copied SPIR-V words. No engine `rendering/shaders/`, no `share/abyssal_engine` data install, no GLSL compiler in the engine.
+> - **When shaders are consumed**: create **copies** blob words into the host memory block; the GPU pipeline is built from those copies at the first `ABYSSAL_EV_SURFACE_CREATED` (draft: load via `read_file` at surface create).
+> - **`GRAPHICS_SHADER_EXCEPTION`**: appended at the end of `ENGINE_EXCEPTIONS` in `core/engine_exceptions.h` for missing/invalid SPIR-V or driver reject (draft exception table lacked it).
+> - **Public header path** (draft intent kept): `engine/src/api/engine.h` installed as `<prefix>/include/abyssal_engine/engine.h` (plus `core/return_codes.h` and `core/*_exceptions.h`).
+> - **Android = Vulkan, not EGL**: nested `platform/android` drives the same `engine.h` API (`android_bridge.c`, `android_surface.c` = `vkCreateAndroidSurfaceKHR`, `android_input.c`, `android_assets.c`); Kotlin is a thin `GameActivity` host only.
+> - **Internal layout names**: memory carving is `memory/arena.{c,h}` (not draft `memory/memory_layout`); no separate `events/input_state` module — input state lives in `simulation/sim_state`.
+> - **Platform API surface**: beyond the draft, PC exposes `load_shaders`/`free_shaders`, `read_file`/`free_file`, `run`, and `main(app)` with app-owned shader paths.
+> - **`stats.has_surface`**: implemented as the renderer’s **swapchain-ready** flag (0 after `SURFACE_CREATED(0,0)` even if a surface object exists), not merely “a surface is attached”.
+> - Authoritative docs: [`docs/architecture.md`](../../architecture.md), [`docs/engine-contract.md`](../../engine-contract.md) §8, [`docs/CONVENTIONS.md`](../../CONVENTIONS.md) (SPIR-V policy + coding rules).
+
 # Phase B1 — Migration map (stages B2 to B5)
 
 Old element -> new home. "mv" = `git mv`, code unchanged except includes.

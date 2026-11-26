@@ -1,3 +1,19 @@
+> **STATUS: historical design draft (stage B1).** Snapshot of the **pre-phase-B** tree and the B1 split plan. Superseded by
+> [`docs/architecture.md`](../../architecture.md) and
+> [`engine/src/api/engine.h`](../../../engine/src/api/engine.h) (API **v3**).
+> Do not treat this file as a description of the current code.
+>
+> **Known differences from the code as implemented (post B2–B5 + shaders-to-app):**
+>
+> - The call graph here (`abyssal_engine_main` / `create`+`run`, window layer **inside** `libabyssal_engine`, GLFW in the engine) is gone. The engine is a passive frame API; `platform/glfw` owns the window, loop, INI/CLI, and file helpers.
+> - **API version 3**: no `resources_dir`, no engine-side shader path, no `host.read_file`. Host supplies **`config.shaders`** blobs; create copies them; pipeline from copies at first `SURFACE_CREATED`.
+> - **Shaders owned by apps / platform demo** (GLSL tracked, `.spv` generated at build with **glslangValidator** / Android **glslc**); engine installs **no** shader data.
+> - **`GRAPHICS_SHADER_EXCEPTION`** exists for invalid/missing SPIR-V (not in the B1 draft exception list alone as the sole shader path — see current `engine_exceptions.h`).
+> - Public header is `engine/src/api/engine.h` → `abyssal_engine/engine.h` (old `engine_api.h` / create-run API removed).
+> - **Android** is a nested Vulkan host of the same API (not the JNI/EGL fork described as “out of scope” here); see `platform/android/README.md` and architecture §4.1.
+> - Renderer lifecycle, fixed timestep, events, headless tests, and GLFW-free gate match [`docs/architecture.md`](../../architecture.md), not the “static triangle / no resize” baseline above.
+> - Authoritative docs: [`docs/architecture.md`](../../architecture.md), [`docs/engine-contract.md`](../../engine-contract.md), [`docs/CONVENTIONS.md`](../../CONVENTIONS.md).
+
 # Phase B1 — Audit of the current engine (platform / engine / renderer split)
 
 Baseline: `abyssal-engine` @ `f335fe5` (branch `agent/iago/phase-b`), nested repos

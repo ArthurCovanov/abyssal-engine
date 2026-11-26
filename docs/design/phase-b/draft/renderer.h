@@ -1,3 +1,19 @@
+/*
+ * STATUS: historical design draft (stage B1). Not built.
+ * Superseded by docs/architecture.md and engine/src/api/engine.h (API v3).
+ * Known differences from the code as implemented:
+ *   - API version is 3 (this draft is 2 where versioned).
+ *   - resources_dir removed; config.shaders (SPIR-V blobs) added.
+ *   - host.read_file removed; engine does no file IO (host loads shaders).
+ *   - create copies shader words into the memory block; pipeline at first
+ *     ABYSSAL_EV_SURFACE_CREATED; GRAPHICS_SHADER_EXCEPTION on bad SPIR-V.
+ *   - Shaders owned by apps/platform demo (build-time .spv); engine owns pipeline.
+ *   - Public header: engine/src/api/engine.h -> abyssal_engine/engine.h.
+ *   - Android host is Vulkan (not EGL), same engine.h API.
+ *   - memory/arena (not memory_layout); input state in simulation/sim_state.
+ * See docs/architecture.md, docs/engine-contract.md §8, docs/CONVENTIONS.md.
+ */
+
 /**
  * @file    renderer.h
  * @brief   DRAFT (phase B1, not built) — INTERNAL renderer boundary.
