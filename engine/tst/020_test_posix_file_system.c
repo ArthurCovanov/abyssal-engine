@@ -24,6 +24,16 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define TEST_MKDIR(path) _mkdir(path)
+#define TEST_RMDIR(path) _rmdir(path)
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define TEST_MKDIR(path) mkdir(path, 0755)
+#define TEST_RMDIR(path) rmdir(path)
+#endif
 
 #include "resources/fs/posix_file_system.h"
 #include "resources/manager/resource_manager.h"
@@ -101,6 +111,134 @@ static void test_read(const char* root, int* failures)
 	CHECK(NULL_POINTER_EXCEPTION == fs.read_all(fs.user, NULL, &data, &size), "NULL path refused");
 }
 
+static void test_unsafe_paths(const char* root, int* failures)
+{
+	static const char* const unsafe[] =
+	{
+		"../tst/resource_test_helpers.h",
+		"tst/../tst/resource_test_helpers.h",
+		"tst/..",
+		"..",
+		"/etc/hosts",
+		"C:/Windows/win.ini",
+		"tst\\resource_test_helpers.h",
+		"tst/file:stream"
+	};
+	posix_file_system disk;
+	file_system fs;
+	list_probe probe;
+	void* data = NULL;
+	size_t size = 0;
+	size_t i;
+	CHECK(RETURN_SUCCESS == posix_file_system_init(&disk, root), "init");
+	fs = posix_file_system_vtable(&disk);
+	for(i = 0; i < sizeof(unsafe) / sizeof(unsafe[0]); i++)
+	{
+		CHECK(INVALID_PARAMETER_EXCEPTION == fs.read_all(fs.user, unsafe[i], &data, &size) && NULL == data,
+			"unsafe logical path refused by read_all ('..', absolute, drive letter, backslash, ':')");
+	}
+	memset(&probe, 0, sizeof(probe));
+	CHECK(INVALID_PARAMETER_EXCEPTION == fs.list(fs.user, "..", list_visit, &probe) && 0u == probe.count, "list of '..' refused");
+	CHECK(INVALID_PARAMETER_EXCEPTION == fs.list(fs.user, "/", list_visit, &probe), "list of '/' refused");
+	CHECK(RETURN_SUCCESS == fs.read_all(fs.user, "tst/./resource_test_helpers.h", &data, &size) && NULL != data,
+		"'.' segment and '...'-like names stay allowed");
+	fs.free_data(fs.user, data);
+	CHECK(0u == disk.outstanding, "no buffer left");
+}
+
+/** Build tst/out/pfs_depth/d/d/... (levels deep), a file at each level from 1. 1 on success. */
+static int depth_tree_build(char* path, size_t capacity, uint32_t levels)
+{
+	uint32_t level;
+	FILE* file;
+	TEST_MKDIR("tst/out");
+	snprintf(path, capacity, "tst/out/pfs_depth");
+	TEST_MKDIR(path);
+	for(level = 1; level <= levels; level++)
+	{
+		char file_path[512];
+		size_t length = strlen(path);
+		if(length + 3u >= capacity)
+		{
+			return 0;
+		}
+		memcpy(path + length, "/d", 3u);
+		TEST_MKDIR(path);
+		snprintf(file_path, sizeof(file_path), "%s/f.txt", path);
+		file = fopen(file_path, "wb");
+		if(NULL == file)
+		{
+			return 0;
+		}
+		fputs("x", file);
+		fclose(file);
+	}
+	return 1;
+}
+
+/** Remove the tree of depth_tree_build (deepest first). */
+static void depth_tree_remove(char* path, uint32_t levels)
+{
+	uint32_t level;
+	for(level = levels; level >= 1u; level--)
+	{
+		char file_path[512];
+		snprintf(file_path, sizeof(file_path), "%s/f.txt", path);
+		remove(file_path);
+		TEST_RMDIR(path);
+		path[strlen(path) - 2u] = '\0';
+	}
+	TEST_RMDIR(path);
+}
+
+typedef struct depth_probe
+{
+	uint32_t count;
+	uint32_t deepest; /**< Most '/' separators seen in a reported path. */
+} depth_probe;
+
+static int depth_visit(void* user, const char* path)
+{
+	depth_probe* probe = (depth_probe*)user;
+	uint32_t slashes = 0;
+	const char* c;
+	for(c = path; '\0' != *c; c++)
+	{
+		slashes += ('/' == *c) ? 1u : 0u;
+	}
+	probe->count++;
+	if(slashes > probe->deepest)
+	{
+		probe->deepest = slashes;
+	}
+	return 0;
+}
+
+static void test_depth_limit(int* failures)
+{
+	const uint32_t levels = POSIX_FS_MAX_DEPTH + 3u;
+	char path[512];
+	posix_file_system disk;
+	file_system fs;
+	depth_probe probe;
+	int built;
+	CHECK(RETURN_SUCCESS == posix_file_system_init(&disk, "tst/out"), "init on tst/out");
+	built = depth_tree_build(path, sizeof(path), levels);
+	CHECK(built, "build a directory tree deeper than POSIX_FS_MAX_DEPTH");
+	if(built)
+	{
+		fs = posix_file_system_vtable(&disk);
+		memset(&probe, 0, sizeof(probe));
+		CHECK(RETURN_SUCCESS == fs.list(fs.user, "pfs_depth", depth_visit, &probe), "list deep tree");
+		/* "pfs_depth/d/f.txt" is level 1 (2 slashes); directories nested deeper than POSIX_FS_MAX_DEPTH are not entered */
+		CHECK(POSIX_FS_MAX_DEPTH == probe.count && POSIX_FS_MAX_DEPTH + 1u == probe.deepest,
+			"walk stops below POSIX_FS_MAX_DEPTH nested directories");
+		printf("    depth tree: %u levels built, %u files listed (deepest path has %u separators)\n", (unsigned)levels,
+			(unsigned)probe.count, (unsigned)probe.deepest);
+		depth_tree_remove(path, levels);
+	}
+}
+
 static void test_list(const char* root, int* failures)
 {
 	posix_file_system disk;
@@ -173,6 +311,10 @@ int main(int argc, char** argv)
 	printf("  ok read_all / free_data\n");
 	test_list(root, &failures);
 	printf("  ok list\n");
+	test_unsafe_paths(root, &failures);
+	printf("  ok unsafe logical paths refused\n");
+	test_depth_limit(&failures);
+	printf("  ok directory depth limit\n");
 	test_scan_and_load(root, &failures);
 	printf("  ok DEV scan extension mapping + text load through the manager\n");
 	if(0 != failures)

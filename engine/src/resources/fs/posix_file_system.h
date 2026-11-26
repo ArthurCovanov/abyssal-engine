@@ -16,6 +16,14 @@
  *          Android reads its APK assets with AAssetManager and needs its own
  *          implementation.
  *
+ *          Logical paths are checked before use: a leading '/', a '..'
+ *          segment, a '\\' or a ':' (drive letter) gives
+ *          INVALID_PARAMETER_EXCEPTION (defence in depth, the registry
+ *          normalises paths already); the root itself may be any directory.
+ *          Errors: a missing file and also an I/O failure (seek, tell, short
+ *          read) return FILE_NOT_FOUND_EXCEPTION, because return_codes has
+ *          no I/O error code (not appended this round).
+ *
  *          An empty file is read as size 0 with a non-NULL buffer (unlike
  *          the desktop platform's whole-file reader, which refuses empty files): the
  *          loader decides (an empty text is valid, an empty font is not).

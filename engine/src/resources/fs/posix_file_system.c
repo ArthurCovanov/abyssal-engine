@@ -38,13 +38,43 @@ typedef struct posix_fs_walk
 	int stopped;                   /**< The visitor asked to stop. */
 } posix_fs_walk;
 
-/** full = root [+ '/'] + path. 0 when it does not fit. */
+/**
+ * 1 when path is a safe logical path: relative, '/' separated, no '..'
+ * segment, no '\\' and no ':' (drive letter, Windows stream). The registry
+ * already normalises paths; this is defence in depth so the file system can
+ * never leave its root, whoever calls it.
+ */
+static int posix_fs_path_safe(const char* path)
+{
+	const char* segment = path;
+	if('/' == path[0] || NULL != strchr(path, '\\') || NULL != strchr(path, ':'))
+	{
+		return 0;
+	}
+	while('\0' != *segment)
+	{
+		const char* end = strchr(segment, '/');
+		size_t length = (NULL == end) ? strlen(segment) : (size_t)(end - segment);
+		if(2u == length && '.' == segment[0] && '.' == segment[1])
+		{
+			return 0;
+		}
+		segment += length;
+		if('/' == *segment)
+		{
+			segment++;
+		}
+	}
+	return 1;
+}
+
+/** full = root [+ '/'] + path. 0 when path is unsafe or does not fit. */
 static int posix_fs_join(const posix_file_system* fs, const char* path, char* full, size_t capacity)
 {
 	size_t root_length = strlen(fs->root);
 	size_t path_length = strlen(path);
 	size_t sep = (0u != root_length && 0u != path_length) ? 1u : 0u;
-	if(root_length + sep + path_length + 1u > capacity)
+	if(!posix_fs_path_safe(path) || root_length + sep + path_length + 2u > capacity)
 	{
 		return 0;
 	}
@@ -84,6 +114,8 @@ static AbyssalReturnCode posix_fs_read_all(void* user, const char* path, void** 
 	{
 		return FILE_NOT_FOUND_EXCEPTION;
 	}
+	/* seek / tell / short read errors are also reported as FILE_NOT_FOUND_EXCEPTION: no I/O error code
+	 * exists in return_codes (none appended this round) */
 	if(0 != fseek(file, 0, SEEK_END) || 0 > (length = ftell(file)) || 0 != fseek(file, 0, SEEK_SET))
 	{
 		fclose(file);

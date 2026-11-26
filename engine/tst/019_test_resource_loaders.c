@@ -272,17 +272,38 @@ static AbyssalReturnCode request_sync(loader_fixture* f, resource_type type, con
 	return (AbyssalReturnCode)info.code;
 }
 
-/** Read a whole file with the reference posix fs (root "" = path as given). */
+/**
+ * Read a whole file with the reference posix fs. root may be "" (current
+ * directory); path may contain directories, they are moved into the root
+ * because the fs only accepts relative logical paths without '..' or ':'.
+ */
 static int read_fixture(const char* root, const char* path, void** data, size_t* size)
 {
 	posix_file_system disk;
 	file_system fs;
-	if(RETURN_SUCCESS != posix_file_system_init(&disk, root))
+	char dir[POSIX_FS_PATH_MAX];
+	const char* name = strrchr(path, '/');
+	if(NULL == name)
+	{
+		snprintf(dir, sizeof(dir), "%s", root);
+		name = path;
+	}
+	else if('\0' == root[0])
+	{
+		snprintf(dir, sizeof(dir), "%.*s", (int)(name - path), path);
+		name++;
+	}
+	else
+	{
+		snprintf(dir, sizeof(dir), "%s/%.*s", root, (int)(name - path), path);
+		name++;
+	}
+	if(RETURN_SUCCESS != posix_file_system_init(&disk, dir))
 	{
 		return 0;
 	}
 	fs = posix_file_system_vtable(&disk);
-	return RETURN_SUCCESS == fs.read_all(fs.user, path, data, size);
+	return RETURN_SUCCESS == fs.read_all(fs.user, name, data, size);
 }
 
 /* ------------------------------------------------------------------ */
