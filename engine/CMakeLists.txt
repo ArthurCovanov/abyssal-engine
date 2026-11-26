@@ -291,6 +291,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_shader_description_tests COMMAND abyssal_engine_shader_description_tests)
 	endif()
 
+	# --- Graphics descriptions: pipeline layout descriptions 022 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/022_test_pipeline_layout_description.c")
+		add_executable(abyssal_engine_pipeline_layout_description_tests
+			tst/022_test_pipeline_layout_description.c
+			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/shader_description.c)
+		target_include_directories(abyssal_engine_pipeline_layout_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_pipeline_layout_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_pipeline_layout_description_tests COMMAND abyssal_engine_pipeline_layout_description_tests)
+	endif()
+
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
