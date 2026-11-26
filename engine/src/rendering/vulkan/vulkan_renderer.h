@@ -34,6 +34,7 @@
 #include "rendering/gpu/gpu_selection.h"
 #include "rendering/renderer.h"
 #include "rendering/vulkan/vulkan_pipeline_layout.h"
+#include "rendering/vulkan/vulkan_vertex_input.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -121,6 +122,7 @@ typedef struct
 	uint32_t shaderCount;             /**< Number of descriptions in shaders. */
 	const abyssal_engine_pipeline_layout_desc* pipelineLayoutDesc; /**< App pipeline layout in the engine block, not owned / layout de l'application dans le bloc moteur. */
 	VkShaderStageFlags enginePushStages; /**< Stages named by the engine push of RendererPushConstants; 0 = no push. */
+	const abyssal_engine_vertex_input_desc* vertexInputDesc; /**< App vertex input in the engine block, not owned / entrées vertex de l'application dans le bloc moteur. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */

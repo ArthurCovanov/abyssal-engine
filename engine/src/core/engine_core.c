@@ -5,7 +5,7 @@
  *
  * @details abyssal_engine_create carves the host block (engine struct,
  *          renderer state, SimState, two RenderExtracts, pending events,
- *          strings, shader set, pipeline layout) without allocating and without any Vulkan call. GPU
+ *          strings, shader set, pipeline layout, vertex input) without allocating and without any Vulkan call. GPU
  *          objects are created when the platform reports
  *          ABYSSAL_EV_SURFACE_CREATED and released on SURFACE_DESTROYED or
  *          in destroy.
@@ -117,6 +117,22 @@ static abyssal_engine_pipeline_layout_desc arena_pipeline_layout(engine_arena* a
 	return out;
 }
 
+/**
+ * Reserve a copy of a validated vertex input (bindings, attributes) and fill
+ * it when carving. Both pointers of the returned description point into the
+ * block: the pipeline is rebuilt from it after the host freed its arrays.
+ * Empty arrays -> NULL.
+ */
+static abyssal_engine_vertex_input_desc arena_vertex_input(engine_arena* arena, const abyssal_engine_vertex_input_desc* vertex_input)
+{
+	abyssal_engine_vertex_input_desc out = *vertex_input;
+	out.bindings = (const abyssal_engine_vertex_binding_desc*)arena_copy(arena, vertex_input->bindings,
+		(size_t)vertex_input->binding_count * sizeof(abyssal_engine_vertex_binding_desc), _Alignof(abyssal_engine_vertex_binding_desc));
+	out.attributes = (const abyssal_engine_vertex_attribute_desc*)arena_copy(arena, vertex_input->attributes,
+		(size_t)vertex_input->attribute_count * sizeof(abyssal_engine_vertex_attribute_desc), _Alignof(abyssal_engine_vertex_attribute_desc));
+	return out;
+}
+
 void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...)
 {
 	char message[512];
@@ -158,7 +174,8 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
 		|| SHADER_CHECK_OK != shader_set_check(config->shaders, config->shader_count)
-		|| PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_desc_check(&(config->pipeline_layout)))
+		|| PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_desc_check(&(config->pipeline_layout))
+		|| VERTEX_INPUT_CHECK_OK != vertex_input_desc_check(&(config->vertex_input)))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
@@ -178,6 +195,9 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	// Pipeline layout copied once: its Vulkan objects are built from it with the device
 	// Pipeline layout copié une fois : ses objets Vulkan sont construits avec le device
 	abyssal_engine_pipeline_layout_desc pipeline_layout = arena_pipeline_layout(&arena, &(config->pipeline_layout));
+	// Vertex input copied once: the pipeline is rebuilt from it like from the shader set
+	// Entrées vertex copiées une fois : le pipeline est reconstruit à partir d'elles
+	abyssal_engine_vertex_input_desc vertex_input = arena_vertex_input(&arena, &(config->vertex_input));
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -188,6 +208,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config.settings.gpu = gpu;
 	engine->config.shaders = shaders;
 	engine->config.pipeline_layout = pipeline_layout;
+	engine->config.vertex_input = vertex_input;
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -229,6 +250,7 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	desc.shader_count = engine->config.shader_count;
 	desc.pipeline_layout = &(engine->config.pipeline_layout);
 	desc.engine_push_stages = pipeline_layout_engine_push_stages(&(engine->config.pipeline_layout));
+	desc.vertex_input = &(engine->config.vertex_input);
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;

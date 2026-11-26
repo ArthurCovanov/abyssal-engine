@@ -21,6 +21,7 @@
  *            abyssal_platform_glfw_load_shaders(files, count, shaders);
  *            ecfg.shaders = shaders; ecfg.shader_count = count;
  *            ecfg.pipeline_layout = layout;             // app-described push ranges / set layouts
+ *            ecfg.vertex_input = vertex_input;          // app-described vertex bindings / attributes (zero = none)
  *            req = abyssal_engine_query_memory(&ecfg);
  *            memory.base = malloc(req.size); memory.size = req.size;
  *            abyssal_engine_create(&host, &ecfg, &memory, &engine);
@@ -198,6 +199,7 @@ typedef struct abyssal_platform_glfw_app
 	const abyssal_platform_glfw_shader_file* shaders; /**< Compiled SPIR-V files, paths relative to <game>/ (parent of bin/). */
 	uint32_t shader_count;             /**< 1..ABYSSAL_ENGINE_MAX_SHADERS. */
 	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Pipeline layout of the shaders (engine.h), passed as is in the engine config; zero = empty layout. */
+	abyssal_engine_vertex_input_desc vertex_input; /**< Vertex input of the vertex shader (engine.h), passed as is in the engine config; zero = none (gl_VertexIndex). */
 } abyssal_platform_glfw_app;
 
 /** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,

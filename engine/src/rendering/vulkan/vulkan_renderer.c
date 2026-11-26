@@ -26,6 +26,7 @@
 #include "rendering/vulkan/vulkan_renderer.h"
 #include "rendering/vulkan/vulkan_pipeline_layout.h"
 #include "rendering/vulkan/vulkan_shader.h"
+#include "rendering/vulkan/vulkan_vertex_input.h"
 #include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
@@ -1540,6 +1541,9 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 /** createPipelineLayout step code: layout above the descriptor limits of the picked GPU. */
 #define PIPELINE_LAYOUT_LIMIT_FAILURE 24
 
+/** checkVertexInputLimits step code: vertex input above the limits of the picked GPU. */
+#define VERTEX_INPUT_LIMIT_FAILURE 25
+
 _Static_assert(sizeof(RendererPushConstants) == PIPELINE_LAYOUT_ENGINE_PUSH_BYTES,
                "engine push constants must match the bytes covered by the layout check");
 
@@ -1555,6 +1559,8 @@ static AbyssalReturnCode stepFailureStatus(int code)
 		return GRAPHICS_SHADER_EXCEPTION;
 	if(PIPELINE_LAYOUT_LIMIT_FAILURE == code)
 		return GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION;
+	if(VERTEX_INPUT_LIMIT_FAILURE == code)
+		return GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION;
 	return GRAPHICS_INIT_EXCEPTION;
 }
 
@@ -1563,9 +1569,11 @@ static AbyssalReturnCode stepFailureStatus(int code)
  *
  * @details	The engine owns the pipeline (modules, fixed-function state,
  *		layout described by the application, render pass); the application
- *		owns the shader set (stage, SPIR-V, entry point per description),
- *		validated and copied into the engine block at abyssal_engine_create;
- *		one stage per description (rendering/vulkan/vulkan_shader.c).
+ *		owns the shader set (stage, SPIR-V, entry point per description)
+ *		and the vertex input, validated and copied into the engine block at
+ *		abyssal_engine_create; one stage per description
+ *		(rendering/vulkan/vulkan_shader.c), vertex input translated by
+ *		rendering/vulkan/vulkan_vertex_input.c (empty = gl_VertexIndex only).
  *		Fixed state = shader set contract of engine.h.
  *		No file IO, no allocation by the engine (driver objects only).
  *
@@ -1593,10 +1601,9 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	if(!vulkan_shader_stages_create(vulkanDatas->logicalDevice, vulkanDatas->shaders, shaderCount, shaderModules, shaderStages))
 		return PIPELINE_SHADER_FAILURE;
 
-	VkPipelineVertexInputStateCreateInfo vertexInputInfo = { };
-	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-	vertexInputInfo.vertexBindingDescriptionCount = 0;
-	vertexInputInfo.vertexAttributeDescriptionCount = 0;
+	vulkan_vertex_input vertexInput;
+	vulkan_vertex_input_translate(vulkanDatas->vertexInputDesc, &vertexInput);
+	VkPipelineVertexInputStateCreateInfo vertexInputInfo = vulkan_vertex_input_state(&vertexInput);
 
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly = { };
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -1849,7 +1856,12 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 		                   0, sizeof(push), &push);
 	}
 
-	vkCmdDraw(cmd, 3, 1, 0, 0);
+	// Intermediate state: no vertex buffer is bound yet, so a pipeline that reads
+	// vertex attributes is not drawn (reading unbound buffers is undefined)
+	// État intermédiaire : aucun vertex buffer n'est lié, un pipeline qui lit des
+	// attributs n'est donc pas dessiné (lire des buffers non liés est indéfini)
+	if(0 == vulkanDatas->vertexInputDesc->attribute_count)
+		vkCmdDraw(cmd, 3, 1, 0, 0);
 	vkCmdEndRenderPass(cmd);
 
 	if(vkEndCommandBuffer(cmd) != VK_SUCCESS)
@@ -1974,6 +1986,30 @@ static int createPipelineLayout(VulkanDatas *vulkanDatas)
 	}
 	if(!vulkan_pipeline_layout_create(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayoutDesc, &(vulkanDatas->pipelineLayout)))
 		return 17;
+	return 0;
+}
+
+/**
+ * @brief	Check the application vertex input against the limits of the
+ *		picked GPU (device level, once, before any pipeline is built).
+ *
+ * @par Français
+ *		Contrôle les entrées vertex de l'application contre les limites du
+ *		GPU choisi (niveau device, avant toute construction de pipeline).
+ *
+ * @return	0 on success; VERTEX_INPUT_LIMIT_FAILURE (25) above the GPU limits.
+ */
+static int checkVertexInputLimits(VulkanDatas *vulkanDatas)
+{
+	VkPhysicalDeviceProperties properties;
+	vertex_input_limits limits;
+	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
+	vulkan_vertex_input_limits(&(properties.limits), &limits);
+	if(VERTEX_INPUT_CHECK_OK != vertex_input_check_limits(vulkanDatas->vertexInputDesc, &limits))
+	{
+		fprintf(stderr, "vertex input exceeds the vertex input limits of %s!\n", properties.deviceName);
+		return VERTEX_INPUT_LIMIT_FAILURE;
+	}
 	return 0;
 }
 
@@ -2178,6 +2214,8 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		return code;
 	if(0 != (code = createPipelineLayout(vulkanDatas)))
 		return code;
+	if(0 != (code = checkVertexInputLimits(vulkanDatas)))
+		return code;
 	return 0;
 }
 
@@ -2233,6 +2271,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.shaderCount = desc->shader_count;
 	r->vk.pipelineLayoutDesc = desc->pipeline_layout;
 	r->vk.enginePushStages = vulkan_shader_stage_flags(desc->engine_push_stages);
+	r->vk.vertexInputDesc = desc->vertex_input;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 

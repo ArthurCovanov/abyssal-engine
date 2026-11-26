@@ -1,7 +1,7 @@
 /**
  * @file    graphics_description_exceptions.h
  * @brief   X-macro exception list of the application graphics descriptions
- *          (shader stages, pipeline layout).
+ *          (shader stages, pipeline layout, vertex input).
  *
  * @details Aggregated by core/return_codes.h LAST, after RESOURCES_EXCEPTIONS,
  *          so every existing AbyssalReturnCode keeps its numeric value. New
@@ -9,7 +9,7 @@
  *
  * @par Français
  *          Liste X-macro des exceptions des descriptions graphiques fournies
- *          par l'application (étages de shaders, pipeline layout), agrégée en
+ *          par l'application (étages de shaders, pipeline layout, entrées vertex), agrégée en
  *          dernier par return_codes.h : les valeurs existantes ne bougent pas ;
  *          on n'ajoute qu'en fin de table.
  *
@@ -23,6 +23,8 @@
 #define GRAPHICS_DESCRIPTION_EXCEPTIONS \
 	EXCEPTION(GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION, "Shader stage declared but not supported by the engine yet") \
 	EXCEPTION(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,          "Pipeline layout description invalid (push constant range, descriptor set layout or binding)") \
-	EXCEPTION(GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION,    "Pipeline layout exceeds the descriptor limits of the graphics device")
+	EXCEPTION(GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION,    "Pipeline layout exceeds the descriptor limits of the graphics device") \
+	EXCEPTION(GRAPHICS_VERTEX_INPUT_EXCEPTION,             "Vertex input description invalid (vertex buffer binding or vertex attribute)") \
+	EXCEPTION(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,       "Vertex input exceeds the vertex input limits of the graphics device")
 
 #endif /* GRAPHICS_DESCRIPTION_EXCEPTIONS_H */

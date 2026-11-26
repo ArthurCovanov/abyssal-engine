@@ -32,6 +32,9 @@ The pipeline layout of the shaders is plain data: the caller fills
 `abyssal_engine_config.pipeline_layout` (or `abyssal_platform_glfw_app.pipeline_layout`
 for `abyssal_platform_glfw_main`), and create copies it. The demo declares one VERTEX push
 constant range of 8 bytes (`angle`, `aspect` of `triangle.vert`) and no descriptor set.
+The vertex input is plain data too (`abyssal_engine_config.vertex_input` /
+`abyssal_platform_glfw_app.vertex_input`: vertex buffer bindings + attributes, engine API v6);
+the demo leaves it zero (no vertex input: `triangle.vert` uses `gl_VertexIndex`).
 
 ## Public API
 

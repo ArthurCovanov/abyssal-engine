@@ -48,8 +48,9 @@ extern "C"
  *  2 = frame API with resources_dir/read_file, 3 = shaders supplied by the app,
  *  4 = generic shader descriptions: stage + SPIR-V + entry point array,
  *  5 = pipeline layout described by the app: push constant ranges + descriptor
- *  set layouts). */
-#define ABYSSAL_ENGINE_API_VERSION 5
+ *  set layouts, 6 = vertex input described by the app: vertex buffer bindings
+ *  + vertex attributes). */
+#define ABYSSAL_ENGINE_API_VERSION 6
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -170,14 +171,19 @@ typedef struct abyssal_engine_shader_desc
  * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
  *
  * INTERFACE CONTRACT of the graphics pipeline (intermediate state: the
- * vertex input, states, draw call and push-constant values are still fixed
- * by the engine; later API versions make them describable):
+ * states, draw call and push-constant values are still fixed by the engine;
+ * later API versions make them describable):
  *   - entry points: those given in the descriptions;
  *   - pipeline layout: the one described in abyssal_engine_config.pipeline_layout
  *     (see "Pipeline layout" below);
- *   - no vertex buffer, no vertex attribute: the vertex shader produces the
- *     positions from gl_VertexIndex; the engine draws 3 vertices, 1 instance,
- *     topology TRIANGLE_LIST, once per rendered frame (one triangle);
+ *   - vertex input: the one described in abyssal_engine_config.vertex_input
+ *     (see "Vertex input" below). The engine binds no vertex buffer yet:
+ *     with NO attribute (empty vertex input, the default) the vertex shader
+ *     produces the positions from gl_VertexIndex and the engine draws 3
+ *     vertices, 1 instance, topology TRIANGLE_LIST, once per rendered frame
+ *     (one triangle); with at least one attribute the pipeline is built with
+ *     that vertex input but the engine records NO draw (the render pass only
+ *     clears), since reading unbound vertex buffers is undefined;
  *   - push-constant VALUES: when the layout has a range with the VERTEX stage
  *     covering bytes [0, 8), the engine pushes before the draw
  *       layout(push_constant) uniform Push { float angle; float aspect; };
@@ -285,6 +291,104 @@ typedef struct abyssal_engine_pipeline_layout_desc
 	uint32_t set_layout_count;
 } abyssal_engine_pipeline_layout_desc;
 
+/* ------------------------------------------------------------------ */
+/* Vertex input (described by the application)                         */
+/* ------------------------------------------------------------------ */
+
+/** Binding indices are < this, hence at most this many vertex buffer
+ *  bindings (16 = the maxVertexInputBindings every Vulkan device supports). */
+#define ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS 16u
+
+/** Attribute locations are < this, hence at most this many vertex attributes
+ *  (16 = the maxVertexInputAttributes every Vulkan device supports). */
+#define ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES 16u
+
+/**
+ * Format of one vertex attribute in its vertex buffer (GLSL input type in
+ * parentheses). Every format below is one Vulkan requires for vertex buffers
+ * on every device, so no device query is needed.
+ */
+typedef enum abyssal_engine_vertex_format
+{
+	ABYSSAL_VERTEX_FORMAT_FLOAT32 = 0,   /**< 1 x 32-bit float, 4 bytes (float). */
+	ABYSSAL_VERTEX_FORMAT_FLOAT32X2,     /**< 2 x 32-bit float, 8 bytes (vec2). */
+	ABYSSAL_VERTEX_FORMAT_FLOAT32X3,     /**< 3 x 32-bit float, 12 bytes (vec3). */
+	ABYSSAL_VERTEX_FORMAT_FLOAT32X4,     /**< 4 x 32-bit float, 16 bytes (vec4). */
+	ABYSSAL_VERTEX_FORMAT_UINT32,        /**< 1 x 32-bit unsigned int, 4 bytes (uint). */
+	ABYSSAL_VERTEX_FORMAT_UINT32X2,      /**< 2 x 32-bit unsigned int, 8 bytes (uvec2). */
+	ABYSSAL_VERTEX_FORMAT_UINT32X3,      /**< 3 x 32-bit unsigned int, 12 bytes (uvec3). */
+	ABYSSAL_VERTEX_FORMAT_UINT32X4,      /**< 4 x 32-bit unsigned int, 16 bytes (uvec4). */
+	ABYSSAL_VERTEX_FORMAT_SINT32,        /**< 1 x 32-bit signed int, 4 bytes (int). */
+	ABYSSAL_VERTEX_FORMAT_SINT32X2,      /**< 2 x 32-bit signed int, 8 bytes (ivec2). */
+	ABYSSAL_VERTEX_FORMAT_SINT32X3,      /**< 3 x 32-bit signed int, 12 bytes (ivec3). */
+	ABYSSAL_VERTEX_FORMAT_SINT32X4,      /**< 4 x 32-bit signed int, 16 bytes (ivec4). */
+	ABYSSAL_VERTEX_FORMAT_UNORM8X4,      /**< 4 x 8-bit unsigned normalized to [0, 1], 4 bytes (vec4), e.g. an RGBA colour. */
+	ABYSSAL_VERTEX_FORMAT_COUNT          /**< Number of formats, not a format. */
+} abyssal_engine_vertex_format;
+
+/** How often a vertex buffer binding advances to its next element. */
+typedef enum abyssal_engine_vertex_input_rate
+{
+	ABYSSAL_VERTEX_INPUT_RATE_VERTEX = 0,  /**< One element per vertex. */
+	ABYSSAL_VERTEX_INPUT_RATE_INSTANCE,    /**< One element per instance. */
+	ABYSSAL_VERTEX_INPUT_RATE_COUNT        /**< Number of rates, not a rate. */
+} abyssal_engine_vertex_input_rate;
+
+/** One vertex buffer binding: elements of stride bytes read at input_rate. */
+typedef struct abyssal_engine_vertex_binding_desc
+{
+	uint32_t binding;                             /**< < ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS, unique. */
+	uint32_t stride;                              /**< Bytes between two consecutive elements. */
+	abyssal_engine_vertex_input_rate input_rate;  /**< Per vertex or per instance. */
+} abyssal_engine_vertex_binding_desc;
+
+/** One vertex attribute (GLSL `layout(location = l) in ...`) read from a binding. */
+typedef struct abyssal_engine_vertex_attribute_desc
+{
+	uint32_t location;                    /**< < ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES, unique. */
+	uint32_t binding;                     /**< A binding of the same vertex input. */
+	abyssal_engine_vertex_format format;  /**< Format of the attribute in the buffer. */
+	uint32_t offset;                      /**< Byte offset inside an element of the binding. */
+} abyssal_engine_vertex_attribute_desc;
+
+/**
+ * Vertex input of the graphics pipeline: how the vertex shader inputs are
+ * read from vertex buffers. The application describes its own vertex layout
+ * (positions, normals, UVs, colours, per-instance data...); the engine knows
+ * no vertex structure. The engine validates it at abyssal_engine_create,
+ * COPIES it (arrays included) into its memory block (the host may free its
+ * arrays after create) and translates it to Vulkan
+ * (VkPipelineVertexInputStateCreateInfo) when the pipeline is built.
+ * All zero (config_init) = empty vertex input: no binding, no attribute, the
+ * vertex shader uses gl_VertexIndex / gl_InstanceIndex only.
+ *
+ * Valid vertex input (GRAPHICS_VERTEX_INPUT_EXCEPTION otherwise):
+ *   - arrays not NULL when their count is > 0;
+ *   - binding_count <= ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS; each binding:
+ *     binding < ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS and unique,
+ *     input_rate < ABYSSAL_VERTEX_INPUT_RATE_COUNT;
+ *   - attribute_count <= ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES; each attribute:
+ *     location < ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES and unique,
+ *     format < ABYSSAL_VERTEX_FORMAT_COUNT, binding = the binding number of
+ *     one of bindings (so attributes without bindings are rejected),
+ *     offset + size of the format <= stride of that binding.
+ * A binding no attribute reads is allowed. Strides above the
+ * maxVertexInputBindingStride or offsets above the maxVertexInputAttributeOffset
+ * of the picked GPU (and, on a non-conformant driver, bindings or locations
+ * above its maxVertexInputBindings / maxVertexInputAttributes) fail the first
+ * SURFACE_CREATED with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION.
+ * Matching the vertex shader inputs (locations, GLSL types) is the
+ * application's responsibility: the engine does not read the SPIR-V
+ * interface (the Vulkan validation layer reports mismatches with --debug).
+ */
+typedef struct abyssal_engine_vertex_input_desc
+{
+	const abyssal_engine_vertex_binding_desc* bindings;
+	uint32_t binding_count;
+	const abyssal_engine_vertex_attribute_desc* attributes;
+	uint32_t attribute_count;
+} abyssal_engine_vertex_input_desc;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
@@ -292,13 +396,14 @@ typedef struct abyssal_engine_config
 	const abyssal_engine_shader_desc* shaders; /**< shader_count descriptions, copied at create (see above). */
 	uint32_t shader_count;             /**< 0 = no shaders (headless host only). */
 	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Layout of the graphics pipeline, copied at create; zero = empty. */
+	abyssal_engine_vertex_input_desc vertex_input; /**< Vertex input of the graphics pipeline, copied at create; zero = none (gl_VertexIndex). */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings and shaders
- *  NULL, shader_count 0, empty pipeline layout). */
+ *  NULL, shader_count 0, empty pipeline layout, empty vertex input). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -320,12 +425,13 @@ typedef struct abyssal_engine_memory
 
 /** Pure function: no allocation, no OS or Vulkan call. The size includes the
  *  copies of the strings, of the shader descriptions (array, SPIR-V words,
- *  entry point names) and of the pipeline layout (ranges, set layouts,
- *  bindings). size = 0 when config is invalid (NULL, api_version,
- *  max_pending_events, invalid shader set: any rule of the shader set above
- *  except the headless-only rule of shader_count == 0, checked by create;
- *  invalid pipeline layout: any rule of the layout above except the GPU
- *  limits, checked at the first SURFACE_CREATED). */
+ *  entry point names), of the pipeline layout (ranges, set layouts,
+ *  bindings) and of the vertex input (bindings, attributes). size = 0 when
+ *  config is invalid (NULL, api_version, max_pending_events, invalid shader
+ *  set: any rule of the shader set above except the headless-only rule of
+ *  shader_count == 0, checked by create; invalid pipeline layout or vertex
+ *  input: any rule of the layout / vertex input above except the GPU limits,
+ *  checked at the first SURFACE_CREATED). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -494,12 +600,14 @@ typedef struct abyssal_engine_frame_stats
 
 /**
  * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings, the shader descriptions and the pipeline layout into
- * memory, which must satisfy abyssal_engine_query_memory(config). On success
- * *out points inside memory->base. The GPU pipeline layout and pipeline are
- * built from the copies at the first ABYSSAL_EV_SURFACE_CREATED (a shader
- * module the driver rejects fails that frame with GRAPHICS_SHADER_EXCEPTION,
- * a layout above the GPU limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION).
+ * the settings strings, the shader descriptions, the pipeline layout and the
+ * vertex input into memory, which must satisfy
+ * abyssal_engine_query_memory(config). On success *out points inside
+ * memory->base. The GPU pipeline layout and pipeline are built from the
+ * copies at the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver
+ * rejects fails that frame with GRAPHICS_SHADER_EXCEPTION, a layout above the
+ * GPU limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, a vertex input
+ * above them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION).
  * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
  * (a declared stage the engine cannot build yet, in a shader description or
  * in a stage mask of the layout), GRAPHICS_SHADER_EXCEPTION
@@ -508,7 +616,8 @@ typedef struct abyssal_engine_frame_stats
  * point or one the module does not declare for the stage, VERTEX or FRAGMENT
  * missing, or no shaders with host.vk_create_surface set),
  * GRAPHICS_PIPELINE_LAYOUT_EXCEPTION (any other pipeline layout rule, checked
- * after the shader set), INVALID_PARAMETER_EXCEPTION (api_version,
+ * after the shader set), GRAPHICS_VERTEX_INPUT_EXCEPTION (any vertex input
+ * rule, checked after the pipeline layout), INVALID_PARAMETER_EXCEPTION (api_version,
  * max_pending_events > 65536, extension count without names),
  * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */

@@ -49,5 +49,7 @@ int main(int argc, char** argv)
 	app.shader_count = (uint32_t)(sizeof(shaders) / sizeof(shaders[0]));
 	app.pipeline_layout.push_constant_ranges = push_ranges;
 	app.pipeline_layout.push_constant_range_count = (uint32_t)(sizeof(push_ranges) / sizeof(push_ranges[0]));
+	// app.vertex_input stays zero: triangle.vert reads no vertex attribute (gl_VertexIndex only)
+	// app.vertex_input reste à zéro : triangle.vert ne lit aucun attribut (gl_VertexIndex seulement)
 	return abyssal_platform_glfw_main(argc, argv, &app);
 }

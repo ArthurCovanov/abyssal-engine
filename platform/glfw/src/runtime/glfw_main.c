@@ -468,6 +468,7 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	ecfg.shaders = shaders;
 	ecfg.shader_count = shader_count;
 	ecfg.pipeline_layout = app->pipeline_layout;
+	ecfg.vertex_input = app->vertex_input;
 
 	abyssal_platform_glfw_config_init(&pcfg);
 	pcfg.title = (NULL != app->title) ? app->title : "Abyssal Engine demo";

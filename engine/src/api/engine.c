@@ -87,6 +87,11 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	abyssal_engine_status layout_status = pipeline_layout_check_status(pipeline_layout_desc_check(&(config->pipeline_layout)));
 	if(RETURN_SUCCESS != layout_status)
 		return layout_status;
+	// Vertex input: structural rules (GPU limits are checked with the device)
+	// Vertex input : règles structurelles (limites du GPU contrôlées avec le device)
+	abyssal_engine_status vertex_input_status = vertex_input_check_status(vertex_input_desc_check(&(config->vertex_input)));
+	if(RETURN_SUCCESS != vertex_input_status)
+		return vertex_input_status;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;
