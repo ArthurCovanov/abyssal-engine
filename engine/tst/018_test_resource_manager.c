@@ -980,6 +980,77 @@ static void test_undeclared_dependency_id(int* failures)
 	fixture_close(&f, failures);
 }
 
+static void test_budget_exceeded_by_in_use(int* failures)
+{
+	rm_fixture f;
+	resource_handle x, y, z, p;
+	resource_stats stats;
+	fixture_prepare(&f);
+	f.config.cpu_budget_bytes = 100;
+	f.config.cache_ttl_ns = 1000000;
+	f.fake.cpu_bytes = 80;
+	CHECK(fixture_start(&f), "start");
+	x = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	y = resource_request(f.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	z = resource_request(f.rm, FAKE_TYPE, "z.fake", RES_SYNC);
+	p = resource_request(f.rm, FAKE_TYPE, "p.fake", RES_SYNC);
+	resource_release(f.rm, z);
+	resource_release(f.rm, p);
+	resource_manager_update(f.rm, 10);
+	resource_manager_stats(f.rm, &stats);
+	CHECK(0u == f.fake.destroy_calls && 2u == stats.unused && 320u == stats.cpu_bytes && 160u == stats.unused_cpu_bytes,
+		"in-use bytes (160) alone exceed the budget (100): cache kept, no flush");
+	resource_release(f.rm, x);
+	resource_manager_update(f.rm, 20);
+	resource_manager_stats(f.rm, &stats);
+	CHECK(3u == f.fake.destroy_calls && 80u == stats.cpu_bytes && 0u == stats.unused,
+		"in-use back under the budget: oldest cached entries evicted until under (z, p, x)");
+	CHECK(RES_LOADED == resource_state_of(f.rm, y) && RES_UNLOADED == resource_state_of(f.rm, z), "referenced entry kept");
+	z = resource_request(f.rm, FAKE_TYPE, "z.fake", RES_SYNC);
+	resource_release(f.rm, z);
+	resource_request(f.rm, FAKE_TYPE, "p.fake", RES_SYNC); /* in use: 160 > 100 again */
+	resource_manager_update(f.rm, 30);
+	CHECK(RES_LOADED == resource_state_of(f.rm, z), "budget not reachable: cached z kept");
+	resource_manager_update(f.rm, 30 + 1000000);
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, z) && 4u == f.fake.destroy_calls, "ttl still unloads it");
+	fixture_close(&f, failures);
+}
+
+static void test_permanent_entries(int* failures)
+{
+	rm_fixture f;
+	resource_handle kept, failed, again, other;
+	AbyssalReturnInfo info;
+	char detail[RES_ERROR_DETAIL_MAX];
+	resource_stats stats;
+	uint32_t reads;
+	fixture_prepare(&f);
+	f.config.cpu_budget_bytes = 100;
+	f.config.cache_ttl_ns = 0;
+	f.fake.cpu_bytes = 80;
+	f.fake.fail_decode_path = "y.fake";
+	CHECK(fixture_start(&f), "start");
+	kept = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC | RES_PERMANENT);
+	failed = resource_request(f.rm, FAKE_TYPE, "y.fake", RES_SYNC | RES_PERMANENT);
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, kept) && RETURN_SUCCESS == resource_release(f.rm, failed), "release both to 0");
+	CHECK(0u == resource_unload_unused(f.rm), "unload_unused skips permanent entries");
+	other = resource_request(f.rm, FAKE_TYPE, "z.fake", RES_SYNC);
+	resource_release(f.rm, other);
+	resource_manager_update(f.rm, 50); /* ttl 0 and 160 > 100: everything evictable goes */
+	CHECK(RES_LOADED == resource_state_of(f.rm, kept) && NULL != resource_get(f.rm, kept), "permanent LOADED survives ttl and budget pressure");
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, other), "non-permanent cached entry evicted");
+	CHECK(RES_FAILED == resource_state_of(f.rm, failed), "permanent FAILED entry kept at 0 references");
+	CHECK(RETURN_SUCCESS == resource_error(f.rm, failed, &info, detail, sizeof(detail)) && RESOURCE_DECODE_EXCEPTION == info.code
+		&& NULL != strstr(detail, "y.fake"), "permanent FAILED entry keeps its error info");
+	reads = f.files.reads;
+	again = resource_request(f.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	CHECK(resource_handle_equal(failed, again) && reads == f.files.reads, "request of the permanent FAILED entry: same handle, no retry");
+	resource_release(f.rm, again);
+	resource_manager_stats(f.rm, &stats);
+	CHECK(2u == stats.permanent && 0u == stats.references, "2 permanent entries hold their slots until shutdown");
+	fixture_close(&f, failures);
+}
+
 static void test_init_errors(int* failures)
 {
 	resource_manager_config config;
@@ -1060,6 +1131,10 @@ int main(void)
 	printf("  ok handle of another manager\n");
 	test_undeclared_dependency_id(&failures);
 	printf("  ok dependency on an undeclared id (degraded / strict)\n");
+	test_budget_exceeded_by_in_use(&failures);
+	printf("  ok budget exceeded by in-use bytes keeps the cache\n");
+	test_permanent_entries(&failures);
+	printf("  ok permanent entries (LOADED and FAILED) are never released\n");
 	if(0 != failures)
 	{
 		printf("%d resource manager test check(s) FAILED\n", failures);

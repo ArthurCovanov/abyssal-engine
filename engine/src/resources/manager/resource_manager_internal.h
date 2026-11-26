@@ -144,6 +144,8 @@ struct resource_manager
 	size_t gpu_budget_bytes;
 	size_t cpu_bytes;
 	size_t gpu_bytes;
+	size_t unused_cpu_bytes;   /**< Part of cpu_bytes held by LRU entries (kept by the LRU helpers). */
+	size_t unused_gpu_bytes;   /**< Part of gpu_bytes held by LRU entries. */
 	size_t peak_cpu_bytes;
 	size_t peak_gpu_bytes;
 	uint32_t max_loads_per_update;
@@ -193,6 +195,9 @@ void resource_list_push_back(resource_manager* manager, resource_list* list, uin
 
 /** Unlink index from list. / Retire index de la liste. */
 void resource_list_remove(resource_manager* manager, resource_list* list, uint32_t index);
+
+/** Take index out of the LRU if it is there (keeps the unused byte totals). / Retire index de la LRU s'il y est. */
+void resource_cache_lru_remove(resource_manager* manager, uint32_t index);
 
 /** Destroy the payload (if any), drop dependencies and free the slot. / Détruit et libère une entrée. */
 void resource_cache_entry_destroy(resource_manager* manager, uint32_t index);

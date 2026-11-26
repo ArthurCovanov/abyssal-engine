@@ -65,21 +65,52 @@ void resource_list_remove(resource_manager* manager, resource_list* list, uint32
 	list->count--;
 }
 
+/** One byte dimension: over its budget, and can evicting cached entries bring it back under? */
+static int cache_dimension_evictable(size_t budget, size_t total, size_t unused)
+{
+	return (0u != budget && total > budget && total - unused <= budget) ? 1 : 0;
+}
+
+/**
+ * 1 when a byte budget is exceeded AND evicting cached entries can meet it.
+ * When the referenced (in-use) bytes alone exceed a budget, eviction cannot
+ * meet it: the cache is then kept (it is still emptied by the ttl), since
+ * flushing it would only turn later requests into reloads without reaching
+ * the target (decision m7).
+ */
 static int cache_over_budget(const resource_manager* manager)
 {
-	return ((0u != manager->cpu_budget_bytes && manager->cpu_bytes > manager->cpu_budget_bytes)
-		|| (0u != manager->gpu_budget_bytes && manager->gpu_bytes > manager->gpu_budget_bytes)) ? 1 : 0;
+	return (cache_dimension_evictable(manager->cpu_budget_bytes, manager->cpu_bytes, manager->unused_cpu_bytes)
+		|| cache_dimension_evictable(manager->gpu_budget_bytes, manager->gpu_bytes, manager->unused_gpu_bytes)) ? 1 : 0;
+}
+
+static void cache_lru_add(resource_manager* manager, uint32_t index)
+{
+	resource_entry* entry = &manager->entries[index];
+	entry->in_lru = 1;
+	resource_list_push_back(manager, &manager->lru, index);
+	manager->unused_cpu_bytes += entry->cpu_bytes;
+	manager->unused_gpu_bytes += entry->gpu_bytes;
+}
+
+void resource_cache_lru_remove(resource_manager* manager, uint32_t index)
+{
+	resource_entry* entry = &manager->entries[index];
+	if(!entry->in_lru)
+	{
+		return;
+	}
+	resource_list_remove(manager, &manager->lru, index);
+	entry->in_lru = 0;
+	manager->unused_cpu_bytes -= entry->cpu_bytes;
+	manager->unused_gpu_bytes -= entry->gpu_bytes;
 }
 
 /** Destroy the payload (if any), drop dependencies and free the slot. */
 void resource_cache_entry_destroy(resource_manager* manager, uint32_t index)
 {
 	resource_entry* entry = &manager->entries[index];
-	if(entry->in_lru)
-	{
-		resource_list_remove(manager, &manager->lru, index);
-		entry->in_lru = 0;
-	}
+	resource_cache_lru_remove(manager, index);
 	if(RES_STAGE_QUEUED == entry->stage)
 	{
 		resource_list_remove(manager, &manager->queue, index);
@@ -113,8 +144,7 @@ void resource_cache_ref_dropped(resource_manager* manager, uint32_t index)
 	if(RES_LOADED == entry->state)
 	{
 		entry->last_release_ns = manager->now_ns;
-		entry->in_lru = 1;
-		resource_list_push_back(manager, &manager->lru, index);
+		cache_lru_add(manager, index);
 		return;
 	}
 	resource_cache_entry_destroy(manager, index);

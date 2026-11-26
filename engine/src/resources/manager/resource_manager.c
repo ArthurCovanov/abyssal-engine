@@ -476,11 +476,7 @@ AbyssalReturnCode resource_manager_request_entry(resource_manager* manager, reso
 			return RESOURCE_REFCOUNT_EXCEPTION;
 		}
 		entry->refcount++;
-		if(entry->in_lru)
-		{
-			resource_list_remove(manager, &manager->lru, index);
-			entry->in_lru = 0;
-		}
+		resource_cache_lru_remove(manager, index);
 		if(flags & RES_PERMANENT)
 		{
 			entry->permanent = 1;
@@ -899,11 +895,7 @@ AbyssalReturnCode resource_retain(resource_manager* manager, resource_handle han
 		return RESOURCE_REFCOUNT_EXCEPTION;
 	}
 	entry->refcount++;
-	if(entry->in_lru)
-	{
-		resource_list_remove(manager, &manager->lru, handle.index);
-		entry->in_lru = 0;
-	}
+	resource_cache_lru_remove(manager, handle.index);
 	return RETURN_SUCCESS;
 }
 

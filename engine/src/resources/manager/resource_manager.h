@@ -192,7 +192,14 @@ asset_registry* resource_manager_registry(resource_manager* manager);
  *
  * @param[in] type   Expected type (RES_NONE = declared type).
  * @param[in] path   Logical path.
- * @param[in] flags  RES_SYNC | RES_PERMANENT | RES_NO_FALLBACK.
+ * @param[in] flags  RES_SYNC | RES_PERMANENT | RES_NO_FALLBACK. RES_PERMANENT
+ *                   (sticky once set on an entry) keeps the entry and its
+ *                   slot until shutdown whatever its reference count: never
+ *                   in the cache, so neither the ttl, the budget nor
+ *                   resource_unload_unused release it. This includes a
+ *                   permanent FAILED entry, which keeps its error (and is
+ *                   not retried) until shutdown; shutdown does not report
+ *                   permanent entries as leaks.
  * @return  Handle, or the invalid handle (see resource_manager_last_error):
  *          RESOURCE_UNDECLARED_EXCEPTION, RESOURCE_TYPE_EXCEPTION,
  *          RESOURCE_TABLE_FULL_EXCEPTION, INVALID_PARAMETER_EXCEPTION, ...
@@ -287,7 +294,11 @@ AbyssalReturnCode resource_manager_last_error(const resource_manager* manager, A
  *          max_loads_per_update pending requests (with their dependency
  *          trees), then unload cached entries whose ttl expired
  *          (now - release stamp >= ttl) and, while a byte budget is
- *          exceeded, the oldest cached entries; at most
+ *          exceeded, the oldest cached entries. Budget eviction only runs
+ *          when it can succeed: if the referenced (in-use) bytes alone
+ *          exceed a budget, the cache is kept (flushing it would not reach
+ *          the budget and would only turn later requests into reloads); it
+ *          is then emptied by the ttl or resource_unload_unused. At most
  *          max_unloads_per_update unloads. Exception to that bound: an
  *          unload drops its dependency references, and a dependency that
  *          was FAILED or never processed (no payload) is freed at once
@@ -299,7 +310,8 @@ AbyssalReturnCode resource_manager_last_error(const resource_manager* manager, A
  *          jusqu'à max_loads_per_update requêtes, puis décharge les entrées
  *          expirées et, si un budget est dépassé, les plus anciennes du cache
  *          (borné ; les dépendances FAILED libérées en cascade, sans charge
- *          utile, ne sont pas comptées).
+ *          utile, ne sont pas comptées). Si les octets en usage dépassent
+ *          seuls le budget, le cache est conservé (seul le ttl le vide).
  */
 void resource_manager_update(resource_manager* manager, uint64_t now_ns);
 

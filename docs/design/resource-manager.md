@@ -598,6 +598,16 @@ Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (un
   built-in ids or `>= RES_USER_BASE`; manifest fields must not start/end with a space; NUL bytes
   and lines over `RES_PATH_MAX + 512` bytes are refused; DEV scan extensions are case-insensitive.
 
+- Budget eviction (m7): eviction only runs while it can bring a dimension back under its budget
+  (`total - unused <= budget`, unused = bytes of cached entries, kept incrementally by the LRU
+  helpers). When in-use bytes alone exceed the budget the cache is kept: flushing cannot reach the
+  budget and only converts future hits into reloads; the ttl and `resource_unload_unused` still
+  empty it.
+- Permanent entries (m8, behaviour kept): `RES_PERMANENT` is sticky; such an entry never enters the
+  cache, so the ttl, budget eviction and `resource_unload_unused` never release it, even at 0
+  references, and it keeps its slot until shutdown (not reported as a leak). A permanent FAILED
+  entry keeps its error and is not retried. Not a bug: "permanent" is the caller's request to pin
+  the slot; a host wanting a retry must not use the flag for optional assets.
 - Stack use (m9): the dependency paths reported by decode (16 x 256 bytes) no longer live in the
   `resource_loader_ctx` on the stack but in `RES_MAX_DEPTH + 1` lists owned by the manager
   (allocated once in the init block, ~37 KB, one per processing depth; a decode at depth d fills
