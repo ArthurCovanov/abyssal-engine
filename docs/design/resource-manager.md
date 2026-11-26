@@ -581,6 +581,23 @@ Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (un
     Placeholder = zero-length blob with `is_placeholder = 1`: no font file is embedded in the
     engine, so a consumer must treat it as "no font".
 
+### Documented behaviour (review fix round)
+
+- Cache clock: a release is stamped with the `now_ns` of the last `resource_manager_update`
+  (0 before the first update), not with the real release time. With one `update(now_ns)` per
+  frame an entry leaves the cache at most one frame early. No API change (no clock in `release`).
+- Loader error paths: an object left in `*cpu_out` by a failing decode, or returned as
+  `*payload_out == cpu` by a failing finalize, is owned and discarded by the manager
+  (`destroy_cpu` with finalize, `destroy` without).
+- Shutdown logs one WARNING per leaked entry (with its external reference count), not per reference.
+- `max_unloads_per_update` counts payload unloads; a FAILED / never processed dependency freed by
+  a parent's unload (cascade, recursion depth <= `RES_MAX_DEPTH` + 1) is not counted.
+- Handles do not record their manager: a handle given to another manager is rejected only when
+  that slot is free there or has another generation.
+- Registry: identical redeclare must repeat the same dependency list; manifest numeric types are
+  built-in ids or `>= RES_USER_BASE`; manifest fields must not start/end with a space; NUL bytes
+  and lines over `RES_PATH_MAX + 512` bytes are refused; DEV scan extensions are case-insensitive.
+
 ### Not done in Phase 2
 
 - Worker threads, `resource_queue.c`, mutex, and the "simultaneous requests" test (deferred with D2).
