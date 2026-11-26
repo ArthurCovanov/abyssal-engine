@@ -12,7 +12,8 @@ document can start, configure and query the engine. The optional library form
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
 > *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_main`. En
 > bibliothèque (section 8) : API frame (`query_memory` / `create` / `frame` /
-> `destroy`), API version 3 (shaders fournis par l'app).
+> `destroy`), API version 4 (shaders fournis par l'app sous forme de
+> descriptions génériques : étage, SPIR-V, point d'entrée).
 
 ## 1. Runtime layout
 
@@ -196,23 +197,25 @@ with the same hexadecimal formatting as `--list-gpus`.
 
 Games and hosts link `libabyssal_engine` (`<abyssal_engine/engine.h>`) instead of
 relying only on `bin/main.exe`. The library is **passive**: no window, no main
-loop, no clock, **no file IO**. The host supplies settings, **SPIR-V blobs**,
-memory and one `abyssal_engine_frame` call per displayed frame.
+loop, no clock, **no file IO**. The host supplies settings, **shader
+descriptions** (stage + SPIR-V + entry point), memory and one
+`abyssal_engine_frame` call per displayed frame.
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **3**. Bumped from 2 when
-`resources_dir` and `host.read_file` were removed and `config.shaders` was added
-(app supplies SPIR-V; engine owns the pipeline). `abyssal_engine_config.api_version`
-must match.
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **4**. History: 3 removed
+`resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
+pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
+struct by an array of generic `abyssal_engine_shader_desc`.
+`abyssal_engine_config.api_version` must match (checked first by create).
 
-### 8.1 Config and host fields (API v3)
+### 8.1 Config and host fields (API v4)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (3). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (4). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
-| `shaders` | `abyssal_engine_shaders { vertex, fragment }` of `abyssal_engine_shader_blob { const uint32_t* code; size_t size_bytes; }`. |
+| `shaders`, `shader_count` | Array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }` and its length (0 = no shaders, headless only). |
 | `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
@@ -224,40 +227,58 @@ platform concern, not an engine config field.
 `vk_instance_extension_count`, `vk_create_surface`. There is **no** `read_file`
 (removed in API v3). File loading lives in the platform
 (`abyssal_platform_glfw_read_file` / `load_shaders`) or, on Android, in the
-Android platform via `AAssetManager` → the same blobs.
+Android platform via `AAssetManager` → the same descriptions.
 
-### 8.2 Shader blobs at create
+### 8.2 Shader descriptions at create
+
+Stages (`abyssal_engine_shader_stage`): `ABYSSAL_SHADER_STAGE_VERTEX`, `_FRAGMENT`,
+`_COMPUTE`, `_GEOMETRY`, `_TESSELLATION_CONTROL`, `_TESSELLATION_EVALUATION`
+(`ABYSSAL_SHADER_STAGE_COUNT` = 6). All are declared; only VERTEX and FRAGMENT
+are supported today.
 
 Validation at `abyssal_engine_create` (and reflected in `query_memory` size = 0
-when invalid):
+when invalid, except the headless-only rule which needs the host):
 
-* each blob: `code != NULL`, `size_bytes >= 20`, `size_bytes % 4 == 0`,
-  first word == SPIR-V magic `0x07230203` (`ABYSSAL_SPIRV_MAGIC`);
-* both stages valid, or both empty; empty allowed **only** for a headless host
-  (`vk_create_surface == NULL`);
-* only one stage, or empty shaders with a surface host →
-  `GRAPHICS_SHADER_EXCEPTION`.
+* `shader_count == 0` = no shaders, allowed **only** for a headless host
+  (`vk_create_surface == NULL`), else `GRAPHICS_SHADER_EXCEPTION`;
+* `shaders == NULL` with `shader_count > 0`, or
+  `shader_count > ABYSSAL_ENGINE_MAX_SHADERS` (6) → `GRAPHICS_SHADER_EXCEPTION`;
+* each description: `stage < ABYSSAL_SHADER_STAGE_COUNT`; `code != NULL`,
+  `size_bytes >= 20`, `size_bytes % 4 == 0`, first word == SPIR-V magic
+  `0x07230203` (`ABYSSAL_SPIRV_MAGIC`, host byte order); `entry_point` not NULL,
+  not empty, shorter than `ABYSSAL_SHADER_ENTRY_POINT_MAX` (64 bytes with the NUL;
+  there is **no** default entry point) and declared by an `OpEntryPoint` of the
+  module for the execution model of the stage (the engine walks the instruction
+  stream once; a malformed stream counts as "not declared") → otherwise
+  `GRAPHICS_SHADER_EXCEPTION`;
+* a declared stage the engine cannot build yet (COMPUTE, GEOMETRY,
+  TESSELLATION_*) → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`;
+* each stage at most once, and both VERTEX and FRAGMENT present (graphics
+  pipeline) → otherwise `GRAPHICS_SHADER_EXCEPTION`. Array order is free.
 
-On success, create **copies** the SPIR-V words into the engine memory block
-(`query_memory` accounts for them). The host may free its buffers immediately
-after create (`abyssal_platform_glfw_free_shaders` on PC).
+On success, create **copies** the description array, the SPIR-V words and the
+entry point strings into the engine memory block (`query_memory` accounts for
+them); every pointer of the copy points into the block. The host may free all
+its buffers immediately after create (`abyssal_platform_glfw_free_shaders` on PC,
+`android_assets_free_shaders` on Android).
 
 The GPU pipeline (`VkShaderModule`, layout, render pass, pipeline) is built from
 those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. A module the driver
 rejects fails that frame with `GRAPHICS_SHADER_EXCEPTION` (engine stays usable;
 a later surface create can retry).
 
-`GRAPHICS_SHADER_EXCEPTION` is a new status code appended at the end of
-`ENGINE_EXCEPTIONS` in `core/engine_exceptions.h` ("Shader code missing or not
-valid SPIR-V"). Existing numeric codes are unchanged.
+`GRAPHICS_SHADER_EXCEPTION` (API v3) and
+`GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4) are appended at the end of
+`ENGINE_EXCEPTIONS` in `core/engine_exceptions.h`. Existing numeric codes are
+unchanged.
 
-### 8.3 v0 shader interface contract
+### 8.3 Graphics pipeline interface contract
 
-The engine builds **one** fixed pipeline shape (not a material system). Apps must
-match this contract; the canonical text is the `v0 SHADER INTERFACE CONTRACT`
-comment in `engine/src/api/engine.h`. Summary:
+The engine still builds **one** fixed pipeline shape (not a material system).
+Apps must match this contract; the canonical text is the "INTERFACE CONTRACT of
+the graphics pipeline" comment in `engine/src/api/engine.h`. Summary:
 
-* entry point `"main"` in both stages;
+* entry points: those given in the shader descriptions;
 * no vertex buffer / attributes: vertex shader uses `gl_VertexIndex`; engine
   draws 3 vertices, 1 instance, `TRIANGLE_LIST`, once per rendered frame
   (one triangle);
@@ -276,14 +297,18 @@ Typical PC sequence with `libabyssal_platform_glfw`:
 1. **Settings**: `abyssal_platform_glfw_load_settings` (defaults < INI < CLI) fills
    `abyssal_engine_settings`; then `abyssal_engine_config_init` and copy settings
    into `abyssal_engine_config` (timestep knobs, ...).
-2. **Shaders**: `abyssal_platform_glfw_load_shaders(vert_path, frag_path, &config.shaders)`
-   (paths relative to `<game>/`, e.g. `res/shaders/triangle.vert.spv`).
+2. **Shaders**: `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads one
+   `abyssal_platform_glfw_shader_file { stage, path, entry_point }` per SPIR-V file
+   into `abyssal_engine_shader_desc shaders[count]` (paths relative to `<game>/`,
+   e.g. `res/shaders/triangle.vert.spv`); then `config.shaders = shaders`,
+   `config.shader_count = count`.
 3. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
    host allocates one block → `abyssal_engine_memory { base, size }`.
 4. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
    only; no Vulkan call, no allocation, no file IO; copies settings strings and
-   shader words. Host callbacks (`present`, `log`, `vk_create_surface`, instance
-   extensions) are copied by value. Then `abyssal_platform_glfw_free_shaders`.
+   shader descriptions. Host callbacks (`present`, `log`, `vk_create_surface`,
+   instance extensions) are copied by value. Then
+   `abyssal_platform_glfw_free_shaders(shaders, count)`.
 5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
    `abyssal_engine_frame(engine, now_ns, events, count, &stats)`. The engine
    processes surface lifecycle (`ABYSSAL_EV_SURFACE_*`), quit, input; advances
@@ -293,8 +318,8 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    exists, then `abyssal_platform_glfw_shutdown`, then free the host memory block.
 
 Or, for a self-contained executable: pass
-`abyssal_platform_glfw_app { title, vertex_shader_path, fragment_shader_path }`
-to `abyssal_platform_glfw_main(argc, argv, &app)`.
+`abyssal_platform_glfw_app { title, shaders, shader_count }` (array of
+`abyssal_platform_glfw_shader_file`) to `abyssal_platform_glfw_main(argc, argv, &app)`.
 
 GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 `abyssal_platform_glfw_print_gpus` (PC `--list-gpus` formatting, section 5).
@@ -306,6 +331,25 @@ GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
   app / `abyssal_platform_glfw_main` concern.
 * Config keys (section 3) and engine-facing command-line options (section 4) are
   unchanged; PC-only flags are listed under "PC runtime options".
+
+### 8.5 Graphics API: intermediate state (Mission 0003, phase 1)
+
+Phase 1 made the shader **description** generic; the rest of the pipeline is
+still fixed by the engine. Remaining limitations, to be lifted by later phases:
+
+* one graphics pipeline per engine, built at the first surface and rebuilt from
+  the copied descriptions when the swapchain format changes;
+* pipeline layout fixed: one 8-byte vertex push-constant range, no descriptor set;
+* push-constant **values** (simulation angle, aspect) and the draw call
+  (3 vertices, 1 instance) are produced by the engine, not the app;
+* no vertex input, fixed topology / rasterizer / blend / multisample state, one
+  colour attachment (the swapchain image);
+* COMPUTE, GEOMETRY and TESSELLATION stages are declared but rejected
+  (`GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`): no compute pipeline, and the
+  geometry/tessellation device features are not enabled;
+* SPIR-V checks stop at the header and the `OpEntryPoint` declarations: the
+  interface (push constants, outputs) is not checked against the contract above;
+  a mismatch shows up only at pipeline creation or as validation-layer errors.
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).

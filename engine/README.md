@@ -9,20 +9,21 @@ The engine is a passive library (`libabyssal_engine`) driven frame by frame by a
 host. The PC host is `platform/glfw`; an Android host is not in this tree. The engine
 has no window, no main loop, no engine thread, no clock, no platform dependency and
 **no file IO**. The host passes a monotonic `now_ns`, a batch of normalized events,
-and (at create) the application’s SPIR-V blobs. The app owns the shader **code**;
-the engine owns the **pipeline** built from those blobs (API version 3).
+and (at create) the application’s shader descriptions (stage + SPIR-V + entry point).
+The app owns the shader **code**; the engine owns the **pipeline** built from those
+descriptions (API version 4).
 
 ## Frame API summary (verified against `src/api/engine.h`)
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **3**.
+`ABYSSAL_ENGINE_API_VERSION` is **4**.
 
 | Function | Purpose |
 |---|---|
-| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `shaders` left empty (headless only unless filled by the host). |
-| `abyssal_engine_query_memory(config)` | Pure: returns the block `size` and `alignment`, including room for settings strings and **SPIR-V word copies**. No allocation, no OS or Vulkan call. Size 0 if the config/shaders are invalid. |
-| `abyssal_engine_create(host, config, memory, out)` | Carves the host-provided block. No allocation, no Vulkan call, **no file IO**. Validates and **copies** `config.shaders` into the block (host may free its buffers immediately after). Pipeline objects are built later from those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid SPIR-V / missing stages with a surface host → `GRAPHICS_SHADER_EXCEPTION`. |
+| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `shaders` NULL / `shader_count` 0 (headless only unless filled by the host). |
+| `abyssal_engine_query_memory(config)` | Pure: returns the block `size` and `alignment`, including room for settings strings and the **shader description copies** (array, SPIR-V words, entry points). No allocation, no OS or Vulkan call. Size 0 if the config/shaders are invalid. |
+| `abyssal_engine_create(host, config, memory, out)` | Carves the host-provided block. No allocation, no Vulkan call, **no file IO**. Validates and **copies** `config.shaders` into the block (host may free its buffers immediately after). Pipeline objects are built later from those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid description / missing stage / no shaders with a surface host → `GRAPHICS_SHADER_EXCEPTION`; declared but unsupported stage → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`. |
 | `abyssal_engine_frame(engine, now_ns, events, event_count, stats)` | One frame: surface, quit and input events; fixed timestep (0..`max_steps_per_frame` steps); one render with `alpha`; `host.present` if a frame was rendered. `stats` may be NULL. Zero allocation on the normal path. |
 | `abyssal_engine_step(engine, events, event_count, extract_out)` | Processes events, runs exactly one simulation step, copies the render extract (may be NULL). Deterministic for the same binary, machine and call sequence. |
 | `abyssal_engine_render(engine, previous, current, alpha)` | Renders `previous`/`current` interpolated with `alpha`. No-op without a surface or when minimized. |
@@ -34,22 +35,27 @@ The public API is `engine/src/api/engine.h`, installed as
 | `abyssal_engine_version()` | Library version string, `"1.0.0"`. |
 | `abyssal_engine_render_extract_size(engine)` | Size of one render extract, for allocating buffers used with `step`/`render`. |
 
-**Shaders (API v3):** `config.shaders` holds vertex + fragment `abyssal_engine_shader_blob`
-(`code`, `size_bytes`). Valid blob: non-NULL, ≥ 20 bytes, multiple of 4, SPIR-V magic
-`0x07230203`. Both stages or none; none only for headless. Canonical pipeline shape:
-`v0 SHADER INTERFACE CONTRACT` in `engine.h` (no vertex buffers, `gl_VertexIndex`,
+**Shaders (API v4):** `config.shaders` points to `shader_count` `abyssal_engine_shader_desc`
+(`stage`, `code`, `size_bytes`, `entry_point`). Stages: VERTEX, FRAGMENT, COMPUTE, GEOMETRY,
+TESSELLATION_CONTROL, TESSELLATION_EVALUATION; only VERTEX and FRAGMENT are supported, the
+others are rejected (`GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`). Valid code: non-NULL,
+≥ 20 bytes, multiple of 4, SPIR-V magic `0x07230203`; entry point mandatory (< 64 bytes) and declared by an `OpEntryPoint` of the module for that stage.
+Each stage once, VERTEX + FRAGMENT required; `shader_count` 0 only for headless. Rules in
+detail: [docs/engine-contract.md §8.2](../docs/engine-contract.md). Canonical pipeline shape:
+"INTERFACE CONTRACT of the graphics pipeline" in `engine.h` (no vertex buffers, `gl_VertexIndex`,
 3 vertices / one triangle, push constants `{float angle; float aspect;}`, one colour
 attachment, dynamic viewport/scissor, cull back / front face clockwise). A module
-rejected by the driver at surface create → `GRAPHICS_SHADER_EXCEPTION`.
+rejected by the driver at surface create → `GRAPHICS_SHADER_EXCEPTION`. Intermediate state
+and remaining limitations: [docs/engine-contract.md §8.5](../docs/engine-contract.md).
 
 **Threading:** every function of an engine instance must be called from the same thread
 (the host thread that delivers the surface events and owns the graphics context).
 
 **Headless:** a host with no Vulkan bridge (`vk_create_surface` NULL) gets
-`INVALID_PARAMETER_EXCEPTION` from `SURFACE_CREATED`; `present` stays NULL; frames only simulate (`rendered = 0`). Empty shaders are allowed only in that mode.
+`INVALID_PARAMETER_EXCEPTION` from `SURFACE_CREATED`; `present` stays NULL; frames only simulate (`rendered = 0`). No shaders (`shader_count` 0) is allowed only in that mode.
 
 **Memory:** the whole engine state (struct, renderer state, sim state, two render extracts,
-pending events, config strings, **copied shader words**) lives in one block provided by the host. On the normal frame
+pending events, config strings, **copied shader descriptions**) lives in one block provided by the host. On the normal frame
 path there is no allocation. Allocations happen only in the renderer's init, create, resize,
 destroy and OUT_OF_DATE/SUBOPTIMAL recreation paths.
 
@@ -75,18 +81,22 @@ int main(void)
     abyssal_platform_glfw* platform = NULL;
     abyssal_platform_glfw_run_options run = { 0 };
     abyssal_engine_status st;
+    const abyssal_platform_glfw_shader_file files[] = {
+        { ABYSSAL_SHADER_STAGE_VERTEX, "res/shaders/triangle.vert.spv", "main" },
+        { ABYSSAL_SHADER_STAGE_FRAGMENT, "res/shaders/base.frag.spv", "main" }
+    };
+    abyssal_engine_shader_desc shaders[2];
 
     st = abyssal_platform_glfw_load_settings(NULL, 0, NULL, &settings);  /* defaults < etc/config.ini */
     if(RETURN_SUCCESS != st)
         return 1;
     abyssal_engine_config_init(&config);
     config.settings = settings;
-    st = abyssal_platform_glfw_load_shaders(
-        "res/shaders/triangle.vert.spv",
-        "res/shaders/base.frag.spv",
-        &config.shaders);
+    st = abyssal_platform_glfw_load_shaders(files, 2, shaders);   /* one description per file */
     if(RETURN_SUCCESS != st)
         return 1;
+    config.shaders = shaders;
+    config.shader_count = 2;
 
     abyssal_platform_glfw_config_init(&pcfg);
     st = abyssal_platform_glfw_init(&pcfg, &platform);   /* window; first poll = SURFACE_CREATED */
@@ -98,7 +108,7 @@ int main(void)
     memory.base = malloc(req.size);
     memory.size = req.size;
     st = abyssal_engine_create(&host, &config, &memory, &engine);
-    abyssal_platform_glfw_free_shaders(&config.shaders); /* engine kept a copy */
+    abyssal_platform_glfw_free_shaders(shaders, 2);      /* engine kept a copy */
     if(RETURN_SUCCESS == st)
     {
         st = abyssal_platform_glfw_run(platform, engine, &run, NULL);  /* max_frames 0 = until quit */
@@ -116,7 +126,8 @@ int main(void)
 call a present function after the frame: the engine presents.
 
 For the bundled demo, prefer `abyssal_platform_glfw_main(argc, argv, &app)` with
-shader paths in `abyssal_platform_glfw_app`. Building that demo needs
+a shader file table (`abyssal_platform_glfw_shader_file`: stage, path, entry point) in
+`abyssal_platform_glfw_app`. Building that demo needs
 **glslangValidator** (`mingw-w64-ucrt-x86_64-glslang` on MSYS2) to compile
 `platform/glfw/demo/shaders/*` into `platform/glfw/res/shaders/*.spv`.
 Policy: [docs/CONVENTIONS.md §6](../docs/CONVENTIONS.md#6-spir-v-build-policy-canonical)  (`.spv` generated, not committed). Coding rules: [§7](../docs/CONVENTIONS.md#7-coding-rules).

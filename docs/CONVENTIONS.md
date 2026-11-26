@@ -42,7 +42,8 @@ to compile app and platform-demo GLSL to SPIR-V.
 Dependency rules: `engine` depends on no platform; `platform/*` depend on
 `engine`; `launcher` depends on neither and talks to the engine only through
 `docs/engine-contract.md` (config file + command line). Shader **code** belongs
-to the app (or platform demo); the engine only consumes SPIR-V blobs at create.
+to the app (or platform demo); the engine only consumes shader descriptions
+(stage + SPIR-V + entry point) at create.
 
 ## 2. Git repositories
 
@@ -97,7 +98,8 @@ Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
 
 Rationale: one source of truth (GLSL); no stale committed `.spv` in the engine.
 The host loads SPIR-V (PC: `abyssal_platform_glfw_load_shaders`; Android:
-`AAssetManager`) and passes blobs in `abyssal_engine_config.shaders`.
+`AAssetManager`) and passes one `abyssal_engine_shader_desc` per SPIR-V module
+in `abyssal_engine_config.shaders` / `shader_count`.
 See §6 for the full SPIR-V build policy (tools, missing-tool behaviour, gitignore).
 
 Source trees (headers beside sources):
@@ -113,7 +115,8 @@ engine/src/
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
-│   ├── vulkan/       vulkan_renderer (pipeline from app SPIR-V)
+│   ├── description/  shader_description (pure validation of the app shader descriptions)
+│   ├── vulkan/       vulkan_renderer (pipeline from the app shader descriptions), vulkan_shader (modules + stages)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
 └── resources/        resource manager (internal, synchronous; Phase 3 CPU loaders)
     ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)
@@ -133,7 +136,7 @@ platform/glfw/
 │   ├── window/       glfw_window, glfw_surface
 │   ├── input/        glfw_input
 │   ├── config/       config + cli (INI/CLI -> abyssal_engine_settings)
-│   ├── resources/    file_loader (read_file, load_shaders)
+│   ├── resources/    file_loader (read_file, load_shaders: N files -> shader descriptions)
 │   └── runtime/      glfw_main (abyssal_platform_glfw_main)
 ├── demo/
 │   ├── main.c        generic demo entry point
@@ -144,7 +147,7 @@ platform/android/src/   (nested repo; Vulkan host of the same engine.h API)
 ├── android_bridge.c      android_main, lifecycle -> engine events, frame loop
 ├── android_surface.c/.h  VK_KHR_surface + android_surface, vkCreateAndroidSurfaceKHR
 ├── android_input.c/.h    key/pointer -> abyssal_engine_event (unit-tested on PC)
-├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> config.shaders
+├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> shader descriptions -> config.shaders
 └── android_stdio.c/.h    Debug: stdout/stderr -> logcat
 launcher/src/
 ├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
@@ -211,10 +214,10 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 |---|---|
 | Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
 | Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
-| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` blobs only (API v3) |
+| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) |
 | PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
 | Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
-| Interface | App shaders must match the `v0 SHADER INTERFACE CONTRACT` in `engine/src/api/engine.h` |
+| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default) |
 
 ### How the tool is found (PC)
 
@@ -236,7 +239,7 @@ Examples: `platform/glfw/demo/shaders/triangle.vert` → `platform/glfw/res/shad
 
 Gitignore: `platform/glfw/res/shaders/` in this repo; apps use `**/*.spv`. Do not force-add generated SPIR-V.
 
-At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) into `config.shaders`; `abyssal_engine_create` **copies** them into the engine memory block.
+At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.shaders` / `shader_count`); `abyssal_engine_create` **copies** descriptions, words and entry points into the engine memory block.
 
 ### Cross-links
 

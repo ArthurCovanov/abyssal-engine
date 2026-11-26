@@ -23,8 +23,11 @@ Generated `.spv` are gitignored (`platform/glfw/res/shaders/`) and **must not**
 be committed. Canonical policy, missing-tool behaviour, and Android `glslc`
 notes: [docs/CONVENTIONS.md §6](../../docs/CONVENTIONS.md#6-spir-v-build-policy-canonical).
 
-At run time `abyssal_platform_glfw_load_shaders` reads the `.spv` files into
-`abyssal_engine_config.shaders`; create copies the words into the engine block.
+At run time `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads each
+`abyssal_platform_glfw_shader_file` (stage, `.spv` path, entry point) into one
+`abyssal_engine_shader_desc`; the array goes to `abyssal_engine_config.shaders` /
+`shader_count`, and create copies descriptions, words and entry points into the
+engine block (free with `abyssal_platform_glfw_free_shaders(shaders, count)`).
 
 ## Public API
 
