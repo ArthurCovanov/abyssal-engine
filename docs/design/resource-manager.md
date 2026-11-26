@@ -529,7 +529,7 @@ Tests: `tst/017_test_resource_registry.c`, `tst/018_test_resource_manager.c` (ma
 | `core/resources_exceptions.h` | the 8 `RESOURCE_*_EXCEPTION` codes, appended after `ENGINE_EXCEPTIONS` |
 
 Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (unreferenced stubs).
-`png.{h,c}` untouched (still broken, still not built; PNG loader is Phase 3).
+`png.{h,c}` untouched (still broken, still not built; PNG loader is Phase 3; removed in Phase 3, §14).
 
 ### Final function names
 
@@ -636,3 +636,124 @@ Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (un
 - Install: the Makefile installs `core/*_exceptions.h` by wildcard, so `resources_exceptions.h`
   is installed because the installed `return_codes.h` includes it. CMake install lists it
   explicitly. No `resources/` header is installed.
+
+## 14. Phase 3 status (CPU-side loaders)
+
+Branch `agent/devl/resource-manager-loaders` (from `agent/iago/resource-manager`). User decisions for
+this round: still **no threads** (async loading deferred), **no GPU/OpenAL object creation** (no
+`finalize` touching Vulkan or OpenAL), **no new dependency** (libpng, vorbisfile/vorbis/ogg and FreeType
+were already linked by the engine: `PKGCLIBS` of `engine/Makefile`, CMake `ABYSSAL_AUDIO` /
+`ABYSSAL_IMAGE`), **no model loader** (format undecided).
+
+### Loaders and payloads
+
+All payload structs live in `loader/resource_loader.h` (no library header needed to read them).
+No loader has a `finalize`: the decode result is the payload.
+
+| Type | File (library) | Payload | Decode | Placeholder (permanent) |
+|---|---|---|---|---|
+| `RES_TEXT` | `loader/loader_text.c` (none) | `resource_text` | copy + NUL | `"<missing text>"` |
+| `RES_DATA` | `loader/loader_data.c` (none) | `resource_data` | raw copy | zero-length blob |
+| `RES_SHADER` | `loader/shader/loader_shader.c`, `spirv_module.{h,c}` (none) | `resource_shader {size_bytes, word_count, is_placeholder, uint32_t words[]}` | `spirv_module_check`: size >= 20, multiple of 4, magic `0x07230203` in host order or byte-swapped (a swapped module is converted to host order); words copied into the aligned flexible array. The rule mirrors `engine_shaders_valid` without including `core/engine_core.h` (019 asserts the constants equal `ABYSSAL_SPIRV_MAGIC` / `ABYSSAL_SPIRV_MIN_SIZE`) | embedded 88-word fragment module (opaque magenta), generated with glslangValidator 16.6.0 (MSYS2 ucrt64) from the GLSL quoted in the file header, checked with `spirv-val`; passes the same check |
+| `RES_FONT` | `loader/font/loader_font.c` (FreeType) | `resource_font {size, is_placeholder, is_scalable, num_faces, num_glyphs, units_per_em, family_name[64], style_name[64], bytes[]}` | `FT_Init_FreeType` per decode (no global, no loader state), `FT_New_Memory_Face` on face 0, metadata copied into fixed buffers, `FT_Done_Face` + `FT_Done_FreeType` at once; the file bytes are kept for the future glyph renderer. Garbage -> `RESOURCE_DECODE_EXCEPTION`, empty -> `EMPTY_DATAS_EXCEPTION` | zero-length blob, `is_placeholder = 1`: **consumers must check `is_placeholder`** (no font is embedded) |
+| `RES_IMAGE` | `loader/png/loader_image.c` (libpng) | `resource_image {width, height, channels = 4, is_placeholder, size, pixels}` (one block, pixels after the header) | PNG from memory (`png_set_read_fn`), always RGBA8: strip 16, palette -> RGB, gray 1/2/4 -> 8, gray -> RGB, tRNS -> alpha, opaque alpha added; Adam7 handled. Dimensions 0 or above `image_max_dimension` (default 16384, also given to `png_set_user_limits`) and a `w * h * 4` overflow are refused before allocating | 8x8 magenta / black checkerboard, one pixel per cell, computed at runtime |
+| `RES_AUDIO` | `loader/ogg/loader_audio.c` (vorbisfile) | `resource_audio_pcm {channels, sample_rate, frames, is_placeholder, size, samples}` (one block) | `ov_open_callbacks` over a memory cursor (read / seek / tell, no close, no `fopen`), whole stream to interleaved signed 16-bit host-order PCM (the `ov_read` loop of `audio_engine.c load_ogg`, which is **not** modified). 1 or 2 channels only (the engine's OpenAL mono16 / stereo16 formats); every chained link must keep channels and rate. Buffer sized from `ov_pcm_total`, grown by doubling if needed (alloc + copy + free: the allocator has no realloc), bounded by `audio_max_bytes` (default 256 MiB) | one frame of silence, mono, 44100 Hz |
+
+Memory estimate: each loader reports the size of its single allocation (header + data), e.g.
+`sizeof(resource_image) + w*h*4` for an image, through `resource_loader_set_memory`.
+
+Errors: every corrupt / truncated / unsupported input returns `RESOURCE_DECODE_EXCEPTION`, so the
+entry is FAILED with that code and `resource_get` returns the type placeholder.
+libpng `setjmp`: isolated in `png_decode_run`, whose state is a caller-owned struct reached by pointer
+(nothing it needs after a `longjmp` is a modified local); the output is allocated only after the
+header is validated and recorded in that struct, and the caller frees it on any error. No `goto`. The
+test proves both paths (header errors allocate nothing; a cut IDAT allocates, then frees).
+libpng, vorbisfile and FreeType allocate their own state with `malloc` (not through the manager
+allocator) and free it before `decode` returns; only manager allocations are counted by the tests.
+
+Limits: `resource_loader_limits {image_max_dimension, audio_max_bytes}` (0 = default) is passed as the
+image / audio loader `user` pointer. It is caller-owned (no global, no copy) and must outlive the
+manager when given; NULL selects the defaults.
+
+### Registration, getters, DEV scan
+
+- `resource_register_builtin_loaders(manager, limits)` (`loader/builtin/`) registers text, data, font,
+  image, audio, shader with their placeholders. It **replaces** the Phase 2
+  `resource_manager_register_builtin_loaders(manager)`: the manager core no longer references any
+  loader, so it stays free of libpng / vorbis / FreeType. A second call fails with
+  `INVALID_PARAMETER_EXCEPTION` (duplicate types).
+- Typed getters: `resource_get_text`, `resource_get_data`, `resource_get_font`, `resource_get_image`,
+  `resource_get_audio`, `resource_get_shader`: type-checked (NULL on mismatch), return the FAILED
+  placeholder of the same type, valid while the caller holds a reference.
+- DEV scan extension map (ASCII case-insensitive): `.txt .json .ini` -> text, `.ttf .otf` -> font,
+  `.png` -> image, `.ogg` -> audio, `.spv` -> shader, `.bin .dat` and **any other file** (no extension
+  included) -> data. Phase 2 skipped unknown extensions; now every file under the root is declared.
+  Manifest type names unchanged: `data text image texture audio model shader font`.
+
+### File system choice (PC)
+
+The `file_system` vtable (`fs/file_system.h`) is engine-internal and not installed, and the resource
+manager itself is not app-visible yet. Implementing it in `platform/glfw` would make the platform
+include engine-internal headers (or push the vtable into the public API before the module has a public
+facade): a new coupling from the platform to engine internals. The least-coupled option is the
+engine-side reference adapter `fs/posix_file_system.{h,c}`: plain stdio (`fopen` / `fseek` / `ftell` /
+`fread`) plus `<dirent.h>` + `stat` for the recursive `list` (provided by the MSYS2 UCRT64 / MinGW-w64
+runtime, glibc and bionic; no new library), state in a caller-owned `posix_file_system {root,
+outstanding}` struct, no global. It is **not compiled into `libabyssal_engine`**, which keeps the
+invariant "the engine library does no file IO": the tests build it, and a PC host or tool adds the file
+to its own build (the platform can reuse it as is once the resource manager has a public facade;
+`abyssal_platform_glfw_read_file` stays the app-visible reader). No platform file was changed.
+Differences with the platform reader: an empty file is read as size 0 with a non-NULL buffer (the
+loader decides), and nothing is printed on `stderr`.
+
+### Android
+
+The Android engine CMake (nested repo, not edited) needs, to use the module:
+- portable core, no extra library: `registry/asset_registry.c`, `manager/resource_{manager,cache,deps}.c`,
+  `placeholder/resource_placeholders.c`, `loader/loader_{text,data}.c`,
+  `loader/shader/{loader_shader,spirv_module}.c`;
+- optional, each with its library: `loader/png/loader_image.c` (libpng), `loader/ogg/loader_audio.c`
+  (libvorbisfile + libvorbis + libogg), `loader/font/loader_font.c` (FreeType),
+  `loader/builtin/resource_builtin_loaders.c` (needs all three; without them, register the wanted
+  loaders one by one with `resource_manager_register_loader`);
+- a `file_system` over `AAssetManager` (`android_assets_read`) instead of `posix_file_system.c`
+  (APK assets are not files).
+
+### Tests
+
+- `tst/019_test_resource_loaders.c` (make `unit_tests`, ctest `abyssal_engine_resource_loaders_tests`,
+  run from `engine/`): PNG fixtures written in memory with libpng's write API (RGBA, RGB, gray 8 / 1 bit,
+  gray+alpha, palette + tRNS, 16 bit, Adam7 == non-interlaced); errors (half file, IDAT CRC + IEND cut,
+  signature only, corrupt IDAT, not a PNG, width over the limit, IHDR patched to 100000 x 1 with a valid
+  CRC) -> `RESOURCE_DECODE_EXCEPTION`, no manager allocation left; OGG from the tracked fixture
+  `res/audio/sounds/WEAPSwrd_Epee (ID 0129)_LS.ogg` (1 ch, 44100 Hz, 47232 frames; skipped with a
+  message if the file is missing), truncated / garbage streams and the byte limit fail; SPIR-V
+  placeholder validity, byte-swapped module, bad magic, size 22, 16 bytes; font: garbage, empty, and a
+  real TrueType file (`ABYSSAL_TEST_FONT`, then `../../libs/vulkan_utils/res/fonts/BD_Cartoon_Shout.ttf`,
+  `C:/Windows/Fonts/arial.ttf`, DejaVu; skipped with a message if none); end to end through
+  `resource_register_builtin_loaders` (6 placeholders, same handle / refcount, typed getter mismatch,
+  FAILED -> placeholder of the right type, ttl expiry unloads every payload, allocator balance zero).
+- `tst/020_test_posix_file_system.c` (`abyssal_engine_resource_posix_fs_tests`): init, read_all /
+  free_data, missing file / directory, recursive list with `/` paths, visitor stop, DEV scan of `res/`
+  (.ogg -> audio, .png -> image, unknown -> data), text loaded through a manager on this fs.
+- 017 updated for the new extension map; 018 registers text + data itself and its raw-bytes font test
+  moved to 019 (a fake TTF no longer passes FreeType validation). Engine ctest: 12 tests (10 before).
+
+### Deviations from the brief / earlier sections
+
+1. `resources/png.{h,c}` deleted (`git rm`), superseded by `loader/png/loader_image.c` (§2 said "kept,
+   header fixed").
+2. `resource_manager_register_builtin_loaders` removed (replaced, see above); the font loader moved to
+   `loader/font/` and now needs FreeType.
+3. Audio accepts 1 or 2 channels only; images are always converted to RGBA8 (no 1/2/3-channel
+   payloads).
+4. The posix file system lives in `engine/src/resources/fs/` but outside the library (tests / hosts
+   compile it); no platform/glfw file system and no platform test were added.
+
+### Still deferred
+
+Worker threads / async loading and the simultaneous-request tests (D2); GPU texture / shader module
+creation and the OpenAL buffer (`finalize`, renderer upload API, D7); model loader (format to be chosen
+by the user); font glyph cache / atlas (GPU phase); hot reload (`resource_reload`); Android
+`file_system` over AAssetManager and the Android CMake file list; a public (prefixed) facade if the
+module becomes app-visible.
