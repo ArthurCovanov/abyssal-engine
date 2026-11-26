@@ -1,0 +1,322 @@
+/**
+ * @file    017_test_resource_registry.c
+ * @brief   Unit tests of the asset registry (resources/asset_registry.c).
+ *
+ * @details Plain C, no window, no GPU. Covers path normalisation, id
+ *          derivation, declare / find by path and by id, collision and
+ *          capacity rejection, the undeclared policy (DEV auto-declare with
+ *          one warning, PROD refusal), the line-based manifest (good file,
+ *          every malformed-line kind, atomic syntax pass, read through the
+ *          file system), the DEV scan and the allocator balance.
+ *
+ * @par Français
+ *          Tests unitaires du registre d'assets : normalisation, ids,
+ *          déclaration / recherche, collisions, politique non-déclarée
+ *          DEV/PROD, manifeste (valide et lignes malformées), scan DEV,
+ *          équilibre de l'allocateur.
+ *
+ * @note    Abyssal Engine
+ */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "resources/registry/asset_registry.h"
+#include "resource_test_helpers.h"
+
+/** Registry + counters of one test (no globals). */
+typedef struct registry_fixture
+{
+	test_alloc alloc;
+	test_log log;
+	asset_registry* registry;
+} registry_fixture;
+
+static int fixture_open(registry_fixture* fixture, asset_registry_mode mode, uint32_t capacity)
+{
+	asset_registry_config config;
+	test_alloc_init(&fixture->alloc);
+	test_log_init(&fixture->log);
+	asset_registry_config_init(&config);
+	config.mode = mode;
+	config.capacity = capacity;
+	config.allocator = test_alloc_allocator(&fixture->alloc);
+	config.log = test_log_sink;
+	config.log_user = &fixture->log;
+	fixture->registry = NULL;
+	return RETURN_SUCCESS == asset_registry_create(&config, &fixture->registry);
+}
+
+static void fixture_close(registry_fixture* fixture, int* failures)
+{
+	asset_registry_destroy(fixture->registry);
+	fixture->registry = NULL;
+	CHECK(0 == fixture->alloc.live, "registry allocator balance is zero");
+	CHECK(0 == fixture->alloc.bad_frees, "registry no double free");
+}
+
+static void test_normalize(int* failures)
+{
+	char out[RES_PATH_MAX];
+	char tiny[8];
+	char longest[RES_PATH_MAX + 8];
+	CHECK(RETURN_SUCCESS == asset_path_normalize("a\\b//./c.txt", out, sizeof(out)), "normalize mixed separators");
+	CHECK(0 == strcmp(out, "a/b/c.txt"), "normalize result a/b/c.txt");
+	CHECK(RETURN_SUCCESS == asset_path_normalize("./x/", out, sizeof(out)) && 0 == strcmp(out, "x"), "normalize ./x/");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("../x", out, sizeof(out)), "normalize refuses ..");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("a/../x", out, sizeof(out)), "normalize refuses inner ..");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("/abs", out, sizeof(out)), "normalize refuses /abs");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("C:/x", out, sizeof(out)), "normalize refuses drive");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("", out, sizeof(out)), "normalize refuses empty");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("./", out, sizeof(out)), "normalize refuses ./");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize("abcdefgh", tiny, sizeof(tiny)), "normalize refuses too long");
+	CHECK(RETURN_SUCCESS == asset_path_normalize("abcdefg", tiny, sizeof(tiny)), "normalize accepts cap-1");
+	memset(longest, 'a', sizeof(longest) - 1u);
+	longest[sizeof(longest) - 1u] = '\0';
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_path_normalize(longest, out, sizeof(out)), "normalize refuses > RES_PATH_MAX");
+	CHECK(NULL_POINTER_EXCEPTION == asset_path_normalize(NULL, out, sizeof(out)), "normalize NULL path");
+}
+
+static void test_ids_and_types(int* failures)
+{
+	CHECK(asset_id_from_path("a/b.txt") == asset_id_from_path("a/b.txt"), "id deterministic");
+	CHECK(asset_id_from_path("a/b.txt") != asset_id_from_path("a/c.txt"), "id differs per path");
+	CHECK(0u != asset_id_from_path("x"), "id never 0");
+	CHECK(RES_TEXT == asset_type_from_name("text"), "type name text");
+	CHECK(RES_SHADER == asset_type_from_name("shader"), "type name shader");
+	CHECK(RES_FONT == asset_type_from_name("font"), "type name font");
+	CHECK(0x100u == asset_type_from_name("0x100"), "type number hex");
+	CHECK(42u == asset_type_from_name("42"), "type number decimal");
+	CHECK(RES_NONE == asset_type_from_name("textures"), "type unknown name");
+	CHECK(RES_NONE == asset_type_from_name(""), "type empty");
+}
+
+static void test_declare_find(int* failures)
+{
+	registry_fixture fixture;
+	const asset_info* info;
+	asset_id deps[2] = {11u, 12u};
+	asset_id too_many[RES_MAX_DEPS + 1u];
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 4), "registry create");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_TEXT, "dir\\hello.txt", NULL, 0), "declare derived id");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 77u, RES_DATA, "blob.bin", deps, 2), "declare explicit id + deps");
+	info = asset_registry_find_path(fixture.registry, "dir/hello.txt");
+	CHECK(NULL != info && RES_TEXT == info->type && info->id == asset_id_from_path("dir/hello.txt"), "find by path");
+	CHECK(info == asset_registry_find_path(fixture.registry, "./dir//hello.txt"), "find by unnormalised path");
+	info = asset_registry_find_id(fixture.registry, 77u);
+	CHECK(NULL != info && 0 == strcmp(info->path, "blob.bin") && 2u == info->dep_count && 12u == info->deps[1], "find by id");
+	CHECK(NULL == asset_registry_find_id(fixture.registry, 78u), "unknown id");
+	CHECK(NULL == asset_registry_find_path(fixture.registry, "nope.txt"), "unknown path");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 77u, RES_DATA, "blob.bin", NULL, 0), "identical redeclare accepted");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_declare(fixture.registry, 77u, RES_TEXT, "blob.bin", NULL, 0), "same path other type rejected");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_declare(fixture.registry, 77u, RES_DATA, "other.bin", NULL, 0), "id collision rejected");
+	CHECK(NULL != strstr(fixture.log.last_error, "collides"), "id collision logged");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_declare(fixture.registry, 0, RES_NONE, "n.bin", NULL, 0), "type NONE rejected");
+	memset(too_many, 0, sizeof(too_many));
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_declare(fixture.registry, 0, RES_DATA, "m.bin", too_many, RES_MAX_DEPS + 1u), "too many deps rejected");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_declare(fixture.registry, 0, RES_DATA, "../m.bin", NULL, 0), "bad path rejected");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_DATA, "3.bin", NULL, 0), "declare 3rd");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_DATA, "4.bin", NULL, 0), "declare 4th");
+	CHECK(RESOURCE_TABLE_FULL_EXCEPTION == asset_registry_declare(fixture.registry, 0, RES_DATA, "5.bin", NULL, 0), "capacity full");
+	CHECK(4u == asset_registry_count(fixture.registry), "count 4");
+	CHECK(NULL_POINTER_EXCEPTION == asset_registry_declare(NULL, 0, RES_DATA, "x.bin", NULL, 0), "declare NULL registry");
+	fixture_close(&fixture, failures);
+}
+
+static void test_undeclared_policy(int* failures)
+{
+	registry_fixture fixture;
+	const asset_info* info = NULL;
+	uint32_t warnings;
+	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 16), "registry create dev");
+	CHECK(RETURN_SUCCESS == asset_registry_resolve(fixture.registry, RES_TEXT, "new/file.txt", &info), "dev resolve undeclared");
+	CHECK(NULL != info && (info->flags & ASSET_FLAG_AUTO_DECLARED) && RES_TEXT == info->type, "dev auto-declared flag");
+	CHECK(1u == fixture.log.counts[RES_LOG_WARNING] && NULL != strstr(fixture.log.last_warning, "new/file.txt"), "dev one warning with path");
+	warnings = fixture.log.counts[RES_LOG_WARNING];
+	CHECK(RETURN_SUCCESS == asset_registry_resolve(fixture.registry, RES_TEXT, "new/file.txt", &info), "dev resolve again");
+	CHECK(warnings == fixture.log.counts[RES_LOG_WARNING], "dev warning logged once");
+	CHECK(RETURN_SUCCESS == asset_registry_resolve(fixture.registry, RES_NONE, "new/file.txt", &info), "resolve RES_NONE takes declared type");
+	CHECK(RESOURCE_TYPE_EXCEPTION == asset_registry_resolve(fixture.registry, RES_DATA, "new/file.txt", &info), "type mismatch");
+	CHECK(RESOURCE_UNDECLARED_EXCEPTION == asset_registry_resolve(fixture.registry, RES_NONE, "other.txt", &info), "dev untyped undeclared refused");
+	CHECK(ASSET_MODE_DEV == asset_registry_get_mode(fixture.registry), "mode dev");
+	fixture_close(&fixture, failures);
+
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 16), "registry create prod");
+	CHECK(RESOURCE_UNDECLARED_EXCEPTION == asset_registry_resolve(fixture.registry, RES_TEXT, "new/file.txt", &info), "prod undeclared refused");
+	CHECK(0u == asset_registry_count(fixture.registry), "prod nothing declared");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_TEXT, "new/file.txt", NULL, 0), "prod declare");
+	CHECK(RETURN_SUCCESS == asset_registry_resolve(fixture.registry, RES_TEXT, "new/file.txt", &info), "prod declared resolves");
+	fixture_close(&fixture, failures);
+}
+
+static void test_manifest_good(int* failures)
+{
+	static const char manifest[] =
+		"# generated\r\n"
+		"\r\n"
+		"abyssal-manifest 1\r\n"
+		"# id\ttype\tpath\tdeps\r\n"
+		"0x10\ttext\tui/title.txt\r\n"
+		"17\tdata\tlevels/one.bin\t0x10\r\n"
+		"18\tmodel\tmodels/ship.mdl\t16,17\n"
+		"0\t256\tuser/thing.usr\t\n"
+		"19\tfont\tfonts/ui.ttf\n"
+		"   \n";
+	registry_fixture fixture;
+	const asset_info* info;
+	uint32_t line = 99;
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 16), "registry create");
+	CHECK(RETURN_SUCCESS == asset_registry_parse_manifest(fixture.registry, manifest, sizeof(manifest) - 1u, &line), "manifest parses");
+	CHECK(0u == line, "manifest no error line");
+	CHECK(5u == asset_registry_count(fixture.registry), "manifest 5 assets");
+	CHECK(NULL != asset_registry_find_id(fixture.registry, 19u) && RES_FONT == asset_registry_find_id(fixture.registry, 19u)->type, "manifest font type");
+	info = asset_registry_find_id(fixture.registry, 0x10u);
+	CHECK(NULL != info && RES_TEXT == info->type && 0 == strcmp(info->path, "ui/title.txt"), "manifest hex id entry");
+	info = asset_registry_find_id(fixture.registry, 18u);
+	CHECK(NULL != info && RES_MODEL == info->type && 2u == info->dep_count && 16u == info->deps[0] && 17u == info->deps[1], "manifest deps list");
+	info = asset_registry_find_path(fixture.registry, "user/thing.usr");
+	CHECK(NULL != info && 256u == info->type && info->id == asset_id_from_path("user/thing.usr") && 0u == info->dep_count, "manifest id 0 derived, numeric type, empty deps");
+	fixture_close(&fixture, failures);
+}
+
+/** One malformed manifest: expected code and error line, nothing declared. */
+static void check_bad_manifest(const char* text, AbyssalReturnCode expected, uint32_t expected_line, const char* what,
+	int* failures)
+{
+	registry_fixture fixture;
+	uint32_t line = 0;
+	char message[160];
+	AbyssalReturnCode code;
+	if(!fixture_open(&fixture, ASSET_MODE_PROD, 16))
+	{
+		CHECK(0, "registry create");
+		return;
+	}
+	code = asset_registry_parse_manifest(fixture.registry, text, strlen(text), &line);
+	snprintf(message, sizeof(message), "bad manifest (%s): code %d line %u", what, (int)code, (unsigned)line);
+	CHECK(expected == code && expected_line == line, message);
+	snprintf(message, sizeof(message), "bad manifest (%s): nothing declared", what);
+	CHECK(0u == asset_registry_count(fixture.registry), message);
+	fixture_close(&fixture, failures);
+}
+
+static void test_manifest_malformed(int* failures)
+{
+	check_bad_manifest("", EMPTY_DATAS_EXCEPTION, 0, "empty", failures);
+	check_bad_manifest("# only a comment\n", EMPTY_DATAS_EXCEPTION, 1, "no header", failures);
+	check_bad_manifest("abyssal-manifest 2\n1\ttext\ta.txt\n", INVALID_PARAMETER_EXCEPTION, 1, "wrong header", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\ta.txt\nzz\ttext\tb.txt\n", INVALID_PARAMETER_EXCEPTION, 3, "bad id", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\tpicture\ta.txt\n", INVALID_PARAMETER_EXCEPTION, 2, "bad type", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\n", INVALID_PARAMETER_EXCEPTION, 2, "two fields", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\ta.txt\t2\textra\n", INVALID_PARAMETER_EXCEPTION, 2, "five fields", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\t../a.txt\n", INVALID_PARAMETER_EXCEPTION, 2, "bad path", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\ta.txt\t2,0\n", INVALID_PARAMETER_EXCEPTION, 2, "dep id 0", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\ta.txt\t2,,3\n", INVALID_PARAMETER_EXCEPTION, 2, "empty dep", failures);
+	check_bad_manifest("abyssal-manifest 1\n1\ttext\ta.txt\t1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17\n",
+		INVALID_PARAMETER_EXCEPTION, 2, "17 deps", failures);
+	check_bad_manifest("abyssal-manifest 1\n0x1FFFFFFFF\ttext\ta.txt\n", INVALID_PARAMETER_EXCEPTION, 2, "id overflow", failures);
+}
+
+static void test_manifest_collision_and_fs(int* failures)
+{
+	static const char collide[] = "abyssal-manifest 1\n5\ttext\ta.txt\n5\ttext\tb.txt\n";
+	registry_fixture fixture;
+	mem_fs files;
+	file_system fs;
+	uint32_t line = 0;
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 16), "registry create");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_parse_manifest(fixture.registry, collide, sizeof(collide) - 1u, &line), "manifest id collision");
+	CHECK(3u == line && 1u == asset_registry_count(fixture.registry), "collision line 3, first line kept");
+	fixture_close(&fixture, failures);
+
+	mem_fs_init(&files);
+	mem_fs_add_text(&files, "data/manifest.txt", "abyssal-manifest 1\n1\ttext\ta.txt\n2\tdata\tb.bin\t1\n");
+	fs = mem_fs_vtable(&files);
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 16), "registry create");
+	CHECK(RETURN_SUCCESS == asset_registry_load_manifest(fixture.registry, &fs, "data/manifest.txt", &line), "load manifest through fs");
+	CHECK(2u == asset_registry_count(fixture.registry), "loaded manifest 2 assets");
+	CHECK(FILE_NOT_FOUND_EXCEPTION == asset_registry_load_manifest(fixture.registry, &fs, "missing.txt", &line), "missing manifest");
+	CHECK(NULL != strstr(fixture.log.last_error, "missing.txt"), "missing manifest logged with path");
+	CHECK(0u == files.outstanding, "manifest buffers freed");
+	fixture_close(&fixture, failures);
+}
+
+static void test_scan_dev(int* failures)
+{
+	registry_fixture fixture;
+	mem_fs files;
+	file_system fs;
+	mem_fs_init(&files);
+	mem_fs_add_text(&files, "res/a.txt", "a");
+	mem_fs_add_text(&files, "res/sub/b.bin", "b");
+	mem_fs_add_text(&files, "res/c.png", "c");
+	mem_fs_add_text(&files, "other/d.txt", "d");
+	mem_fs_add_text(&files, "res/fonts/ui.ttf", "f");
+	mem_fs_add_text(&files, "res/fonts/title.otf", "g");
+	fs = mem_fs_vtable(&files);
+	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 16), "registry create");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_TEXT, "res/a.txt", NULL, 0), "pre-declared kept");
+	CHECK(RETURN_SUCCESS == asset_registry_scan_dev(fixture.registry, &fs, "res"), "scan dev");
+	CHECK(4u == asset_registry_count(fixture.registry), "scan declared known extensions under root");
+	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/fonts/ui.ttf")
+		&& RES_FONT == asset_registry_find_path(fixture.registry, "res/fonts/ui.ttf")->type
+		&& RES_FONT == asset_registry_find_path(fixture.registry, "res/fonts/title.otf")->type, "scan .ttf/.otf -> font");
+	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/sub/b.bin")
+		&& RES_DATA == asset_registry_find_path(fixture.registry, "res/sub/b.bin")->type, "scan .bin -> data");
+	CHECK(NULL == asset_registry_find_path(fixture.registry, "res/c.png"), "scan skips unknown extension");
+	CHECK(NULL == asset_registry_find_path(fixture.registry, "other/d.txt"), "scan stays under root");
+	fs.list = NULL;
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_scan_dev(fixture.registry, &fs, "res"), "scan without list");
+	fixture_close(&fixture, failures);
+}
+
+static void test_create_errors(int* failures)
+{
+	asset_registry_config config;
+	asset_registry* registry = (asset_registry*)&config;
+	test_alloc alloc;
+	CHECK(NULL_POINTER_EXCEPTION == asset_registry_create(NULL, &registry), "create NULL config");
+	asset_registry_config_init(&config);
+	CHECK(NULL_POINTER_EXCEPTION == asset_registry_create(&config, NULL), "create NULL out");
+	config.capacity = 0xFFFFFFFFu;
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_create(&config, &registry) && NULL == registry, "create huge capacity");
+	asset_registry_config_init(&config);
+	test_alloc_init(&alloc);
+	alloc.fail_after = 0;
+	config.allocator = test_alloc_allocator(&alloc);
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == asset_registry_create(&config, &registry), "create allocation failure");
+	asset_registry_destroy(NULL);
+	CHECK(0u == asset_registry_count(NULL) && NULL == asset_registry_find_id(NULL, 1u)
+		&& NULL == asset_registry_find_path(NULL, "a"), "NULL registry queries");
+}
+
+int main(void)
+{
+	int failures = 0;
+	printf("Abyssal Engine resource registry tests\n");
+	test_normalize(&failures);
+	printf("  ok path normalisation\n");
+	test_ids_and_types(&failures);
+	printf("  ok ids and type names\n");
+	test_declare_find(&failures);
+	printf("  ok declare / find by path and id / collisions / capacity\n");
+	test_undeclared_policy(&failures);
+	printf("  ok undeclared policy DEV vs PROD\n");
+	test_manifest_good(&failures);
+	printf("  ok manifest parse\n");
+	test_manifest_malformed(&failures);
+	printf("  ok malformed manifest lines\n");
+	test_manifest_collision_and_fs(&failures);
+	printf("  ok manifest collision and file system read\n");
+	test_scan_dev(&failures);
+	printf("  ok DEV scan\n");
+	test_create_errors(&failures);
+	printf("  ok create errors\n");
+	if(0 != failures)
+	{
+		printf("%d resource registry test check(s) FAILED\n", failures);
+		return 1;
+	}
+	printf("All resource registry tests passed\n");
+	return 0;
+}

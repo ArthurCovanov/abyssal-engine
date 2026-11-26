@@ -110,7 +110,30 @@ $(FRAME_ALLOC_TEST): $(UNIT_ODIR)/016_test_frame_alloc.o $(LDIR)/libabyssal_engi
 
 # --- end B3 block ---------------------------------------------------------
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) check_glfw_free check_frame_alloc
+# --- Resource manager (Phase 2, synchronous): 017 registry, 018 manager ---
+# Linked against the module objects only (no Vulkan/OpenAL), like core_tests.
+RES_REGISTRY_TEST	= $(TST_TDIR)/resource_registry_tests
+RES_MANAGER_TEST	= $(TST_TDIR)/resource_manager_tests
+RES_TESTS	= $(RES_REGISTRY_TEST) $(RES_MANAGER_TEST)
+RES_MODULE_OBJS	= $(ENGINE_ODIR)/return_codes.o $(RESOURCES_OBJS)
+
+$(UNIT_ODIR)/017_test_resource_registry.o: $(TST_SDIR)/017_test_resource_registry.c $(TST_SDIR)/resource_test_helpers.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(UNIT_ODIR)/018_test_resource_manager.o: $(TST_SDIR)/018_test_resource_manager.c $(TST_SDIR)/resource_test_helpers.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(RES_REGISTRY_TEST): $(UNIT_ODIR)/017_test_resource_registry.o $(RES_MODULE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+$(RES_MANAGER_TEST): $(UNIT_ODIR)/018_test_resource_manager.o $(RES_MODULE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -118,6 +141,9 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) check_glfw_fr
 	$(DET_TEST)
 	$(HEADLESS_TEST)
 	$(FRAME_ALLOC_TEST)
+	# Resource manager (017-018)
+	$(RES_REGISTRY_TEST)
+	$(RES_MANAGER_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -136,6 +162,7 @@ clean_tests:
 	rm -rf $(UNIT_ODIR) tst/out
 	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST)
 	rm -f $(B3_TESTS)
+	rm -f $(RES_TESTS)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
