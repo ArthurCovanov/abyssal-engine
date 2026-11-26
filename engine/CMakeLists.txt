@@ -316,6 +316,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_vertex_input_description_tests COMMAND abyssal_engine_vertex_input_description_tests)
 	endif()
 
+	# --- Graphics descriptions: Vulkan vertex input translation 024 (Vulkan headers only, no GPU) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/024_test_vulkan_vertex_input.c")
+		add_executable(abyssal_engine_vulkan_vertex_input_tests
+			tst/024_test_vulkan_vertex_input.c
+			src/rendering/vulkan/vulkan_vertex_input.c
+			src/rendering/description/vertex_input_description.c)
+		target_include_directories(abyssal_engine_vulkan_vertex_input_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" ${ABYSSAL_VULKAN_INCLUDE_DIRS})
+		target_compile_options(abyssal_engine_vulkan_vertex_input_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vulkan_vertex_input_tests COMMAND abyssal_engine_vulkan_vertex_input_tests)
+	endif()
+
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")

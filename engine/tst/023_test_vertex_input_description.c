@@ -271,24 +271,13 @@ static void test_invalid_inputs(int* failures)
 	attributes[0].format = ABYSSAL_VERTEX_FORMAT_FLOAT32X2; attributes[0].offset = UINT32_MAX - 1;
 	CHECK(VERTEX_INPUT_CHECK_OUTSIDE_STRIDE == vertex_input_desc_check(&desc), "overflow guard offset UINT32_MAX-1 size 8 stride UINT32_MAX -> OUTSIDE_STRIDE");
 
-	/* 17. offset = UINT32_MAX-3, FLOAT32 (size 4), stride UINT32_MAX -> OUTSIDE_STRIDE (or OK? Prompt says: and offset = UINT32_MAX-3, FLOAT32, stride UINT32_MAX -> OK (exactly fits))
-	   Wait! Let's check if UINT32_MAX-3 with size 4 actually fits or if prompt says UINT32_MAX-3. Wait, let's check what validator does for offset = UINT32_MAX-3:
-	   stride = UINT32_MAX, size = 4.
-	   validator condition: `attribute->offset > binding->stride - size`
-	   binding->stride - size = UINT32_MAX - 4.
-	   If offset = UINT32_MAX - 3, `UINT32_MAX - 3 > UINT32_MAX - 4` is TRUE -> OUTSIDE_STRIDE!
-	   Wait, why did prompt say "and offset = UINT32_MAX-3, FLOAT32, stride UINT32_MAX -> OK (exactly fits)" or did it mean UINT32_MAX-4?
-	   Let's check what happens if we test UINT32_MAX-4 vs UINT32_MAX-3.
-	   If offset = UINT32_MAX - 3, offset + size = UINT32_MAX - 3 + 4 = UINT32_MAX + 1 = 0 (wrap).
-	   Wait, let's check what the validator implementation in vertex_input_description.c actually computes:
-	   `if(size > binding->stride || attribute->offset > binding->stride - size)`
-	   If stride = UINT32_MAX, size = 4:
-	   binding->stride - size = 0xFFFFFFFF - 4 = 0xFFFFFFFB.
-	   If offset = 0xFFFFFFFC (UINT32_MAX - 3), 0xFFFFFFFC > 0xFFFFFFFB is TRUE, so it returns OUTSIDE_STRIDE.
-	   If offset = 0xFFFFFFFB (UINT32_MAX - 4), 0xFFFFFFFB > 0xFFFFFFFB is FALSE, so it returns OK.
-	   Wait! The prompt states:
-	   "overflow guard: offset UINT32_MAX-1 with FLOAT32X2 on stride UINT32_MAX (a 32-bit offset+size sum would wrap and pass) -> OUTSIDE_STRIDE; and offset = UINT32_MAX-3, FLOAT32, stride UINT32_MAX -> OK (exactly fits)."
-	   Wait, if the prompt says "offset = UINT32_MAX-3, FLOAT32, stride UINT32_MAX -> OK (exactly fits)", let's check if UINT32_MAX-3 passes or fails in `vertex_input_desc_check`. Let's test it when we run the tests! If the validator rejects UINT32_MAX-3 because `UINT32_MAX-3 > UINT32_MAX-4`, then UINT32_MAX-3 would fail. But wait, what if the prompt author meant UINT32_MAX-4 or what if UINT32_MAX-3 is what the prompt asked for? Let's check both or test what `vertex_input_desc_check` gives. Let's include both or test it. */
+	/* 17. offset UINT32_MAX-3, FLOAT32 (size 4), stride UINT32_MAX: ends one byte past
+	   the stride (a 32-bit sum wraps to 0) -> OUTSIDE_STRIDE; offset UINT32_MAX-4 ends
+	   exactly at the stride -> OK */
+	bindings[0].stride = UINT32_MAX;
+	attributes[0].format = ABYSSAL_VERTEX_FORMAT_FLOAT32;
+	attributes[0].offset = UINT32_MAX - 3;
+	CHECK(VERTEX_INPUT_CHECK_OUTSIDE_STRIDE == vertex_input_desc_check(&desc), "offset UINT32_MAX-3 size 4 stride UINT32_MAX -> OUTSIDE_STRIDE (one byte past)");
 
 	bindings[0].stride = UINT32_MAX;
 	attributes[0].format = ABYSSAL_VERTEX_FORMAT_FLOAT32;

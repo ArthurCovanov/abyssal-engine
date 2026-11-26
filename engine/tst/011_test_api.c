@@ -81,6 +81,9 @@ static void test_config_init(int* failures)
 	CHECK(NULL == config.pipeline_layout.push_constant_ranges && 0 == config.pipeline_layout.push_constant_range_count
 	      && NULL == config.pipeline_layout.set_layouts && 0 == config.pipeline_layout.set_layout_count,
 	      "config_init pipeline layout empty");
+	CHECK(NULL == config.vertex_input.bindings && 0 == config.vertex_input.binding_count
+	      && NULL == config.vertex_input.attributes && 0 == config.vertex_input.attribute_count,
+	      "config_init vertex input empty");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
@@ -810,6 +813,207 @@ static void test_pipeline_layout(int* failures)
 	       req_empty.size, req_layout.size);
 }
 
+/** Interleaved per-vertex binding (position, normal, colour) + per-instance binding (offset). */
+typedef struct vertex_input_fixture
+{
+	abyssal_engine_vertex_binding_desc bindings[2];
+	abyssal_engine_vertex_attribute_desc attributes[4];
+	abyssal_engine_vertex_input_desc vertex_input;
+} vertex_input_fixture;
+
+static void vertex_input_fixture_init(vertex_input_fixture* f)
+{
+	memset(f, 0, sizeof(*f));
+	f->bindings[0].binding = 0;
+	f->bindings[0].stride = 28;
+	f->bindings[0].input_rate = ABYSSAL_VERTEX_INPUT_RATE_VERTEX;
+	f->bindings[1].binding = 4;
+	f->bindings[1].stride = 8;
+	f->bindings[1].input_rate = ABYSSAL_VERTEX_INPUT_RATE_INSTANCE;
+	f->attributes[0].location = 0;
+	f->attributes[0].binding = 0;
+	f->attributes[0].format = ABYSSAL_VERTEX_FORMAT_FLOAT32X3;
+	f->attributes[0].offset = 0;
+	f->attributes[1].location = 1;
+	f->attributes[1].binding = 0;
+	f->attributes[1].format = ABYSSAL_VERTEX_FORMAT_FLOAT32X3;
+	f->attributes[1].offset = 12;
+	f->attributes[2].location = 2;
+	f->attributes[2].binding = 0;
+	f->attributes[2].format = ABYSSAL_VERTEX_FORMAT_UNORM8X4;
+	f->attributes[2].offset = 24;
+	f->attributes[3].location = 5;
+	f->attributes[3].binding = 4;
+	f->attributes[3].format = ABYSSAL_VERTEX_FORMAT_FLOAT32X2;
+	f->attributes[3].offset = 0;
+	f->vertex_input.bindings = f->bindings;
+	f->vertex_input.binding_count = 2;
+	f->vertex_input.attributes = f->attributes;
+	f->vertex_input.attribute_count = 4;
+}
+
+/** An invalid vertex input (valid shaders, empty layout): query_memory size 0 and create returns expected. */
+static void expect_vertex_input_rejected(const char* what, const abyssal_engine_vertex_input_desc* vertex_input,
+                                         abyssal_engine_status expected, int* failures)
+{
+	char msg[160];
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.vertex_input = *vertex_input;
+
+	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
+	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc vertex input rejection block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = (abyssal_engine*)1;
+	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
+	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	snprintf(msg, sizeof(msg), "out NULL after %s", what);
+	CHECK(NULL == engine, msg);
+	free(block);
+}
+
+/** create copies the bindings and the attributes into the block (white box). */
+static void test_vertex_input_copy(int* failures)
+{
+	vertex_input_fixture f;
+	vertex_input_fixture saved;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	vertex_input_fixture_init(&f);
+	vertex_input_fixture_init(&saved);
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.vertex_input = f.vertex_input;
+
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc vertex input copy block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	      "create with two vertex bindings + four attributes");
+
+	/* The host frees / reuses its arrays right after create */
+	memset(&f, 0xEE, sizeof(f));
+
+	if(NULL != engine)
+	{
+		const abyssal_engine_vertex_input_desc* copy = &(engine->config.vertex_input);
+		CHECK(2 == copy->binding_count && 4 == copy->attribute_count, "copy keeps the vertex input counts");
+		CHECK(inside_block(copy->bindings, sizeof(saved.bindings), block, req.size)
+		      && 0 == memcmp(copy->bindings, saved.bindings, sizeof(saved.bindings)),
+		      "copied vertex bindings inside the block and intact");
+		CHECK(inside_block(copy->attributes, sizeof(saved.attributes), block, req.size)
+		      && 0 == memcmp(copy->attributes, saved.attributes, sizeof(saved.attributes)),
+		      "copied vertex attributes inside the block and intact");
+	}
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after vertex input sources overwritten");
+	destroy_headless(engine, block);
+}
+
+static void test_vertex_input(int* failures)
+{
+	/* a) query_memory grows by the bindings and the attributes; empty = today's size */
+	vertex_input_fixture f;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
+	vertex_input_fixture_init(&f);
+	config.vertex_input = f.vertex_input;
+	abyssal_engine_memory_req req_input = abyssal_engine_query_memory(&config);
+	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
+	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
+	CHECK(0 != req_empty.size && req_input.size + (req_empty.alignment - 1u) >= req_empty.size + sizeof(f.bindings) + sizeof(f.attributes),
+	      "query_memory with a vertex input grows by bindings + attributes");
+	CHECK(req_input.alignment == req_empty.alignment, "query_memory alignment unchanged by the vertex input");
+	f.vertex_input.attribute_count = 0;
+	f.vertex_input.attributes = NULL;
+	config.vertex_input = f.vertex_input;
+	size_t req_bindings_only = abyssal_engine_query_memory(&config).size;
+	CHECK(req_bindings_only < req_input.size && req_bindings_only > req_empty.size,
+	      "query_memory follows the attribute count (bindings without attributes accepted)");
+
+	/* b) copy into the block */
+	test_vertex_input_copy(failures);
+
+	/* c) invalid vertex inputs, one rule family each (the pure rules are covered in depth by 023) */
+	vertex_input_fixture_init(&f);
+	f.vertex_input.bindings = NULL;
+	expect_vertex_input_rejected("bindings NULL with count 2", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.vertex_input.binding_count = 0;
+	f.vertex_input.bindings = NULL;
+	expect_vertex_input_rejected("attributes without bindings", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.bindings[1].binding = 0;
+	expect_vertex_input_rejected("binding 0 twice", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.attributes[3].location = 1;
+	expect_vertex_input_rejected("location 1 twice", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.attributes[2].format = ABYSSAL_VERTEX_FORMAT_COUNT;
+	expect_vertex_input_rejected("unknown vertex format", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.bindings[1].input_rate = ABYSSAL_VERTEX_INPUT_RATE_COUNT;
+	expect_vertex_input_rejected("unknown input rate", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.attributes[3].binding = 7;
+	expect_vertex_input_rejected("attribute on an undeclared binding", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.attributes[2].offset = 25;
+	expect_vertex_input_rejected("attribute past the stride (25 + 4 > 28)", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+	vertex_input_fixture_init(&f);
+	f.vertex_input.attribute_count = ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES + 1u;
+	expect_vertex_input_rejected("attribute count above ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES", &(f.vertex_input), GRAPHICS_VERTEX_INPUT_EXCEPTION, failures);
+
+	/* d) the pipeline layout is checked first */
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config both_bad;
+	layout_fixture lf;
+	valid_pair(pair);
+	config_with_shaders(&both_bad, pair, 2);
+	layout_fixture_init(&lf);
+	lf.ranges[0].size = 0;
+	both_bad.pipeline_layout = lf.layout;
+	vertex_input_fixture_init(&f);
+	f.bindings[1].binding = 0;
+	both_bad.vertex_input = f.vertex_input;
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc vertex input order block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = NULL;
+	CHECK(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	      "invalid layout + invalid vertex input -> GRAPHICS_PIPELINE_LAYOUT_EXCEPTION first");
+	free(block);
+
+	/* e) new codes: known strings, appended after every older code */
+	const char* input_str = abyssal_engine_status_string(GRAPHICS_VERTEX_INPUT_EXCEPTION);
+	const char* limit_str = abyssal_engine_status_string(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION);
+	CHECK(0 != strcmp(input_str, "Unknown error code") && 0 != strcmp(limit_str, "Unknown error code")
+	      && 0 != strcmp(input_str, limit_str), "vertex input status strings known and distinct");
+	CHECK(GRAPHICS_VERTEX_INPUT_EXCEPTION == GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION + 1
+	      && GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == GRAPHICS_VERTEX_INPUT_EXCEPTION + 1,
+	      "vertex input codes appended after the pipeline layout codes");
+
+	printf("  ok vertex input (query_memory %zu -> %zu, validation, copy, status order)\n",
+	       req_empty.size, req_input.size);
+}
+
 static void test_list_gpus_arguments(int* failures)
 {
 	size_t count = 0;
@@ -835,6 +1039,7 @@ int main(void)
 	test_status_strings(failures);
 	test_shader_descriptions(failures);
 	test_pipeline_layout(failures);
+	test_vertex_input(failures);
 	test_list_gpus_arguments(failures);
 	if(0 != failure_count)
 	{
