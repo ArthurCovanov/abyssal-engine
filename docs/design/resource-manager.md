@@ -608,6 +608,11 @@ Removed: `resources/resources_manager.{h,c}`, `resources/resources_loader.h` (un
   references, and it keeps its slot until shutdown (not reported as a leak). A permanent FAILED
   entry keeps its error and is not retried. Not a bug: "permanent" is the caller's request to pin
   the slot; a host wanting a retry must not use the flag for optional assets.
+- DEV scan (r6): `asset_registry_scan_dev(reg, fs, root, &skipped)` skips a file that cannot be
+  declared on its own (invalid / too long path, id collision -> `INVALID_PARAMETER_EXCEPTION`) with
+  one WARNING and continues; `skipped` (optional) gives the count and the call still returns
+  `RETURN_SUCCESS`. A full registry (`RESOURCE_TABLE_FULL_EXCEPTION`) or an `fs->list` error stops
+  the scan and is returned; files declared before stay declared.
 - Stack use (m9): the dependency paths reported by decode (16 x 256 bytes) no longer live in the
   `resource_loader_ctx` on the stack but in `RES_MAX_DEPTH + 1` lists owned by the manager
   (allocated once in the init block, ~37 KB, one per processing depth; a decode at depth d fills

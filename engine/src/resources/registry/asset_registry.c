@@ -789,7 +789,8 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
 typedef struct registry_scan_state
 {
 	asset_registry* registry;
-	AbyssalReturnCode code;
+	AbyssalReturnCode code;   /**< Hard error that stopped the walk. */
+	uint32_t skipped;         /**< Files refused by declare and skipped. */
 } registry_scan_state;
 
 /** ASCII case-insensitive equality (extensions are ASCII; no locale dependency). */
@@ -827,6 +828,7 @@ static int registry_scan_visit(void* visit_user, const char* path)
 {
 	registry_scan_state* state = (registry_scan_state*)visit_user;
 	resource_type type;
+	AbyssalReturnCode code;
 	if(NULL == path)
 	{
 		return 0;
@@ -836,14 +838,27 @@ static int registry_scan_visit(void* visit_user, const char* path)
 	{
 		return 0;
 	}
-	state->code = asset_registry_declare(state->registry, 0, type, path, NULL, 0);
-	return (RETURN_SUCCESS != state->code) ? 1 : 0;
+	code = asset_registry_declare(state->registry, 0, type, path, NULL, 0);
+	if(INVALID_PARAMETER_EXCEPTION == code)
+	{
+		/* this file only (bad / too long path, id collision): skip it, keep scanning */
+		state->skipped++;
+		registry_log(state->registry, RES_LOG_WARNING, "DEV scan: '%s' skipped (cannot be declared)", path);
+		return 0;
+	}
+	state->code = code;
+	return (RETURN_SUCCESS != code) ? 1 : 0;
 }
 
-AbyssalReturnCode asset_registry_scan_dev(asset_registry* registry, const file_system* fs, const char* root)
+AbyssalReturnCode asset_registry_scan_dev(asset_registry* registry, const file_system* fs, const char* root,
+	uint32_t* skipped)
 {
 	registry_scan_state state;
 	AbyssalReturnCode code;
+	if(NULL != skipped)
+	{
+		*skipped = 0;
+	}
 	if(NULL == registry || NULL == fs || NULL == root)
 	{
 		return NULL_POINTER_EXCEPTION;
@@ -854,7 +869,12 @@ AbyssalReturnCode asset_registry_scan_dev(asset_registry* registry, const file_s
 	}
 	state.registry = registry;
 	state.code = RETURN_SUCCESS;
+	state.skipped = 0;
 	code = fs->list(fs->user, root, registry_scan_visit, &state);
+	if(NULL != skipped)
+	{
+		*skipped = state.skipped;
+	}
 	if(RETURN_SUCCESS != state.code)
 	{
 		return state.code;

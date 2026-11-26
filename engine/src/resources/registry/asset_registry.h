@@ -226,15 +226,24 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
  * @brief   DEV scan: declare every file below root reported by fs->list
  *          whose extension is known, ASCII case-insensitive (.txt -> RES_TEXT,
  *          .bin/.dat -> RES_DATA, .ttf/.otf -> RES_FONT; .TTF matches too).
- *          Files already declared are kept.
+ *          Files already declared are kept. A file that cannot be declared
+ *          on its own (invalid or too long path, id collision: declare
+ *          returns INVALID_PARAMETER_EXCEPTION) is skipped with one WARNING
+ *          and the scan goes on; a full registry or a fs->list error stops
+ *          the scan and is returned (files declared before stay declared).
  *
  * @par Français
  *          Scan DEV : déclare chaque fichier connu sous root via fs->list.
+ *          Un fichier non déclarable est ignoré (WARNING) ; registre plein ou
+ *          erreur de list : arrêt.
  *
- * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION
- *          (fs->list missing), or the first declare/list error.
+ * @param[out] skipped  Optional: number of skipped files. / Optionnel : fichiers ignorés.
+ * @return  RETURN_SUCCESS (even with skipped files), NULL_POINTER_EXCEPTION,
+ *          INVALID_PARAMETER_EXCEPTION (fs->list missing),
+ *          RESOURCE_TABLE_FULL_EXCEPTION, or the fs->list error.
  */
-AbyssalReturnCode asset_registry_scan_dev(asset_registry* registry, const file_system* fs, const char* root);
+AbyssalReturnCode asset_registry_scan_dev(asset_registry* registry, const file_system* fs, const char* root,
+	uint32_t* skipped);
 
 /** Number of declared assets. / Nombre d'assets déclarés. */
 uint32_t asset_registry_count(const asset_registry* registry);

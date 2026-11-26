@@ -302,7 +302,7 @@ static void test_scan_dev(int* failures)
 	fs = mem_fs_vtable(&files);
 	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 16), "registry create");
 	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_TEXT, "res/a.txt", NULL, 0), "pre-declared kept");
-	CHECK(RETURN_SUCCESS == asset_registry_scan_dev(fixture.registry, &fs, "res"), "scan dev");
+	CHECK(RETURN_SUCCESS == asset_registry_scan_dev(fixture.registry, &fs, "res", NULL), "scan dev");
 	CHECK(5u == asset_registry_count(fixture.registry), "scan declared known extensions under root");
 	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/fonts/BIG.TTF")
 		&& RES_FONT == asset_registry_find_path(fixture.registry, "res/fonts/BIG.TTF")->type, "scan extension match is case-insensitive");
@@ -314,7 +314,41 @@ static void test_scan_dev(int* failures)
 	CHECK(NULL == asset_registry_find_path(fixture.registry, "res/c.png"), "scan skips unknown extension");
 	CHECK(NULL == asset_registry_find_path(fixture.registry, "other/d.txt"), "scan stays under root");
 	fs.list = NULL;
-	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_scan_dev(fixture.registry, &fs, "res"), "scan without list");
+	CHECK(INVALID_PARAMETER_EXCEPTION == asset_registry_scan_dev(fixture.registry, &fs, "res", NULL), "scan without list");
+	fixture_close(&fixture, failures);
+}
+
+static void test_scan_dev_skips(int* failures)
+{
+	registry_fixture fixture;
+	mem_fs files;
+	file_system fs;
+	char long_path[RES_PATH_MAX + 32];
+	uint32_t skipped = 99;
+	size_t used;
+	used = (size_t)snprintf(long_path, sizeof(long_path), "res/");
+	memset(long_path + used, 'l', sizeof(long_path) - used - 5u);
+	memcpy(long_path + sizeof(long_path) - 5u, ".txt", 5u);
+	mem_fs_init(&files);
+	mem_fs_add_text(&files, "res/a.txt", "a");
+	mem_fs_add_text(&files, "res/c.txt", "c");      /* its derived id is taken below: collision */
+	mem_fs_add_text(&files, long_path, "l");        /* longer than RES_PATH_MAX: invalid */
+	mem_fs_add_text(&files, "res/z.bin", "z");
+	fs = mem_fs_vtable(&files);
+	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 16), "registry create");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, asset_id_from_path("res/c.txt"), RES_DATA, "other/taken.bin", NULL, 0),
+		"pre-declare an asset holding res/c.txt's id");
+	CHECK(RETURN_SUCCESS == asset_registry_scan_dev(fixture.registry, &fs, "res", &skipped), "scan goes on past bad files");
+	CHECK(2u == skipped && 3u == asset_registry_count(fixture.registry), "2 files skipped, the 2 valid ones declared");
+	CHECK(NULL != asset_registry_find_path(fixture.registry, "res/z.bin") && NULL == asset_registry_find_path(fixture.registry, "res/c.txt"),
+		"file after the bad ones declared, colliding one not");
+	CHECK(2u == fixture.log.counts[RES_LOG_WARNING] && NULL != strstr(fixture.log.last_warning, "skipped"), "one WARNING per skipped file");
+	fixture_close(&fixture, failures);
+
+	/* a full registry is a hard error: the scan stops */
+	CHECK(fixture_open(&fixture, ASSET_MODE_DEV, 1), "registry create capacity 1");
+	CHECK(RESOURCE_TABLE_FULL_EXCEPTION == asset_registry_scan_dev(fixture.registry, &fs, "res", &skipped)
+		&& 0u == skipped && 1u == asset_registry_count(fixture.registry), "registry full stops the scan");
 	fixture_close(&fixture, failures);
 }
 
@@ -360,6 +394,8 @@ int main(void)
 	printf("  ok manifest collision and file system read\n");
 	test_scan_dev(&failures);
 	printf("  ok DEV scan\n");
+	test_scan_dev_skips(&failures);
+	printf("  ok DEV scan skips undeclarable files, stops when full\n");
 	test_create_errors(&failures);
 	printf("  ok create errors\n");
 	if(0 != failures)
