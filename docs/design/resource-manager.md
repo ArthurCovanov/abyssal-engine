@@ -656,8 +656,8 @@ No loader has a `finalize`: the decode result is the payload.
 | `RES_DATA` | `loader/loader_data.c` (none) | `resource_data` | raw copy | zero-length blob |
 | `RES_SHADER` | `loader/shader/loader_shader.c`, `spirv_module.{h,c}` (none) | `resource_shader {size_bytes, word_count, is_placeholder, uint32_t words[]}` | `spirv_module_check`: size >= 20, multiple of 4, magic `0x07230203` in host order or byte-swapped (a swapped module is converted to host order); words copied into the aligned flexible array. The rule mirrors `engine_shaders_valid` without including `core/engine_core.h` (019 asserts the constants equal `ABYSSAL_SPIRV_MAGIC` / `ABYSSAL_SPIRV_MIN_SIZE`) | embedded 88-word fragment module (opaque magenta), generated with glslangValidator 16.6.0 (MSYS2 ucrt64) from the GLSL quoted in the file header, checked with `spirv-val`; passes the same check |
 | `RES_FONT` | `loader/font/loader_font.c` (FreeType) | `resource_font {size, is_placeholder, is_scalable, num_faces, num_glyphs, units_per_em, family_name[64], style_name[64], bytes[]}` | `FT_Init_FreeType` per decode (no global, no loader state), `FT_New_Memory_Face` on face 0, metadata copied into fixed buffers, `FT_Done_Face` + `FT_Done_FreeType` at once; the file bytes are kept for the future glyph renderer. Garbage -> `RESOURCE_DECODE_EXCEPTION`, empty -> `EMPTY_DATAS_EXCEPTION` | zero-length blob, `is_placeholder = 1`: **consumers must check `is_placeholder`** (no font is embedded) |
-| `RES_IMAGE` | `loader/png/loader_image.c` (libpng) | `resource_image {width, height, channels = 4, is_placeholder, size, pixels}` (one block, pixels after the header) | PNG from memory (`png_set_read_fn`), always RGBA8: strip 16, palette -> RGB, gray 1/2/4 -> 8, gray -> RGB, tRNS -> alpha, opaque alpha added; Adam7 handled. Dimensions 0 or above `image_max_dimension` (default 16384, also given to `png_set_user_limits`) and a `w * h * 4` overflow are refused before allocating | 8x8 magenta / black checkerboard, one pixel per cell, computed at runtime |
-| `RES_AUDIO` | `loader/ogg/loader_audio.c` (vorbisfile) | `resource_audio_pcm {channels, sample_rate, frames, is_placeholder, size, samples}` (one block) | `ov_open_callbacks` over a memory cursor (read / seek / tell, no close, no `fopen`), whole stream to interleaved signed 16-bit host-order PCM (the `ov_read` loop of `audio_engine.c load_ogg`, which is **not** modified). 1 or 2 channels only (the engine's OpenAL mono16 / stereo16 formats); every chained link must keep channels and rate. Buffer sized from `ov_pcm_total`, grown by doubling if needed (alloc + copy + free: the allocator has no realloc), bounded by `audio_max_bytes` (default 256 MiB) | one frame of silence, mono, 44100 Hz |
+| `RES_IMAGE` | `loader/png/loader_image.c` (libpng) | `resource_image {width, height, channels = 4, is_placeholder, size, pixels}` (one block, pixels after the header) | PNG from memory (`png_set_read_fn`), always RGBA8: strip 16, palette -> RGB, gray 1/2/4 -> 8, gray -> RGB, tRNS -> alpha, opaque alpha added; Adam7 handled. Dimensions 0 or above `image_max_dimension` (default 16384, also given to `png_set_user_limits`), a `w * h * 4` overflow or a size above `image_max_bytes` are refused before allocating | 8x8 magenta / black checkerboard, one pixel per cell, computed at runtime |
+| `RES_AUDIO` | `loader/ogg/loader_audio.c` (vorbisfile) | `resource_audio_pcm {channels, sample_rate, frames, is_placeholder, size, samples}` (one block) | `ov_open_callbacks` over a memory cursor (read / seek / tell, no close, no `fopen`), whole stream to interleaved signed 16-bit host-order PCM (the `ov_read` loop of `audio_engine.c load_ogg`, which is **not** modified). 1 or 2 channels only (the engine's OpenAL mono16 / stereo16 formats); every chained link must keep channels and rate. Buffer sized from `ov_pcm_total` (capped, see Hardening), grown by doubling if needed (alloc + copy + free: the allocator has no realloc), bounded by `audio_max_bytes` (default 256 MiB) | one frame of silence, mono, 44100 Hz |
 
 Memory estimate: each loader reports the size of its single allocation (header + data), e.g.
 `sizeof(resource_image) + w*h*4` for an image, through `resource_loader_set_memory`.
@@ -671,9 +671,17 @@ test proves both paths (header errors allocate nothing; a cut IDAT allocates, th
 libpng, vorbisfile and FreeType allocate their own state with `malloc` (not through the manager
 allocator) and free it before `decode` returns; only manager allocations are counted by the tests.
 
-Limits: `resource_loader_limits {image_max_dimension, audio_max_bytes}` (0 = default) is passed as the
-image / audio loader `user` pointer. It is caller-owned (no global, no copy) and must outlive the
-manager when given; NULL selects the defaults.
+Limits: `resource_loader_limits` (0 = default, NULL = all defaults) is passed as the image / audio /
+font loader `user` pointer. Since the hardening round (below) the manager **copies** it at
+registration, so a short-lived struct is safe.
+
+| Field | Default | Checked |
+|---|---|---|
+| `image_max_dimension` | 16384 | IHDR width / height (also `png_set_user_limits`), before allocating |
+| `image_max_bytes` | 256 MiB (`RES_IMAGE_MAX_BYTES_DEFAULT`) | IHDR `w * h * 4`, before allocating |
+| `audio_max_bytes` | 256 MiB (`RES_AUDIO_MAX_BYTES_DEFAULT`) | claimed length (fails before decoding) and every buffer growth |
+| `audio_reserve_bytes` | 64 x compressed input size | size of the FIRST PCM reservation |
+| `font_max_bytes` | 64 MiB (`RES_FONT_MAX_BYTES_DEFAULT`) | file size, before FreeType |
 
 ### Registration, getters, DEV scan
 
@@ -738,6 +746,47 @@ The Android engine CMake (nested repo, not edited) needs, to use the module:
   (.ogg -> audio, .png -> image, unknown -> data), text loaded through a manager on this fs.
 - 017 updated for the new extension map; 018 registers text + data itself and its raw-bytes font test
   moved to 019 (a fake TTF no longer passes FreeType validation). Engine ctest: 12 tests (10 before).
+
+### Hardening (fix round 3, branch `agent/devl/resource-manager-hardening`)
+
+1. **PNG byte budget**: `image_max_bytes` bounds `w * h * 4` read from the IHDR before the output is
+   allocated: a 16384 x 16384 header (valid CRC, 1 GiB) fails with `RESOURCE_DECODE_EXCEPTION` and zero
+   allocation of ours (019).
+2. **OGG first reservation**: `ov_pcm_total` comes from the last page's granule, which a file can forge.
+   A claimed PCM size above `audio_max_bytes` fails at once (the former `max_bytes + 1` sentinel, which
+   wrapped to 0 with `SIZE_MAX`, is gone); otherwise the first reservation is
+   `min(claim, audio_reserve_bytes or 64 x input size)`, at least one frame; longer real streams grow by
+   doubling up to `audio_max_bytes`. Inputs above `LONG_MAX` bytes are refused (vorbisfile tell/seek use
+   `long`, 32-bit on Windows). Tests (019, forged pages built from the real fixture with recomputed Ogg
+   CRCs): a 33 KB file claiming 50 000 000 frames reserves exactly the cap (2 140 904 bytes) and decodes
+   the real samples (vorbisfile then skips its end trim: 47552 frames instead of 47232); a 2^40-frame
+   claim fails without reservation with the default limit and stays capped with
+   `audio_max_bytes = SIZE_MAX`; `audio_reserve_bytes = 2` exercises the growth path (same samples);
+   `audio_max_bytes` = PCM size loads, one frame less fails; a header patched to 3 channels (vorbisfile
+   opens it, checked directly) is refused; a two-link chain (second link with another serial) decodes
+   both links, and links with different rates fail.
+   Not testable: the growth path reaching `audio_max_bytes` (vorbisfile trims a stream at its claimed end,
+   so the output never exceeds a claim that passed the limit; the check stays as defence in depth), and
+   the `LONG_MAX` guard (needs a > 2 GiB buffer).
+3. **Font**: `font_max_bytes` checked before FreeType. FreeType loads tables lazily and opened arial.ttf
+   cut in half: TTF / OTF / TTC files are now also checked structurally (every table directory entry
+   inside the file). Tested: 1 KB and half of a real TTF fail; arial.ttf, segoeui.ttf, cambria.ttc and
+   an .otf load (the last three run manually with `ABYSSAL_TEST_FONT`).
+4. **Limits lifetime**: chosen fix = copy. `resource_loader.user_size` (0 = previous behaviour): when
+   set, `resource_manager_register_loader` copies `user_size` bytes (max `RES_LOADER_USER_COPY_MAX` = 64)
+   into storage inside the manager's loader slot (slots never move, no allocation, no global) and passes
+   the copy to every callback. The image / audio / font constructors set it. Tested by registering with
+   a stack struct overwritten with 0xFF before the call returns.
+5. **posix file system**: logical paths with a leading `/`, a `..` segment, `\` or `:` (drive letter,
+   Windows stream) give `INVALID_PARAMETER_EXCEPTION` in `read_all` and `list`; the root may be any
+   directory. I/O errors (seek, tell, short read) are still reported as `FILE_NOT_FOUND_EXCEPTION`:
+   `return_codes` has no I/O code and none was appended this round. Tests (020): unsafe paths, and a
+   19-level tree under `tst/out/` listed down to `POSIX_FS_MAX_DEPTH` = 16 levels. Not tested: the scan
+   skip of a logical path >= `RES_PATH_MAX` (needs a > 260-character Windows path).
+6. **Test hygiene (019)**: FAILED font entries are released before the skip path; each missing-fixture
+   group is counted and summarised (`SKIPPED n check group(s)`); with `ABYSSAL_REQUIRE_FIXTURES` set
+   (non-empty, not `0`) a skip is a failure (checked: root `nowhere` -> 3 groups skipped, exit 0 without
+   the variable, exit 1 with it). Extra cases: PNG with IHDR + IEND and no IDAT.
 
 ### Deviations from the brief / earlier sections
 
