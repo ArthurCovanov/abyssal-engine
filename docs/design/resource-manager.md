@@ -5,6 +5,17 @@ only after the decisions of §9 are confirmed.
 Every statement about existing code below was checked against the sources of branch
 `agent/devl/no-goto-globals` (HEAD `dd869c9`).
 
+## 0. Decisions taken by the user (2026-11-26) — they override the text below
+
+- D1 module in `engine/src/resources/` inside `libabyssal_engine`: **yes**.
+- D2 **no threads for now**: synchronous mode only (`update()` runs jobs inline). No pthread, no worker, no mutex in Phase 2; the code is structured so a queue can be added later. Async loading moves out of the current scope.
+- D3 manifest: line-based text: accepted.
+- D4 dependencies released at actual unload: **yes**.
+- D5 **no `abyssal_` prefix on internal symbols** (skill `abyssal-naming-no-prefix`): read every `abyssal_resource_*`, `abyssal_asset_*`, `abyssal_fs`, `ABYSSAL_RES_*` below as `resource_*`, `asset_*`, `file_system`, `RES_*`. The prefix is only for a public facade, added if the module becomes app-visible.
+- D6 standalone object owned by the host, `update(now_ns)` beside `frame()`: yes.
+- D7 renderer upload API and GPU/OpenAL integration: later.
+- Tests are run in MSYS2 (UCRT64) only; no WSL.
+
 ## 1. Analysis of the existing code
 
 ### 1.1 Layout and conventions (docs/CONVENTIONS.md, docs/architecture.md)

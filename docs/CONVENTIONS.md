@@ -163,7 +163,7 @@ tree and `engine/bld/Makefile_shaders` were removed with API v3.
   `include/abyssal_launcher/abyssal_launcher_api.h`).
 - The rule covers file names only: library names (`libabyssal_engine`),
   pkg-config names, executable names, installed include paths and code symbols
-  (functions, types, macros) keep their `abyssal_`/`Abyssal` prefix.
+  (functions, types, macros) keep the `abyssal_`/`Abyssal` prefix ONLY when application-visible (installed headers: `abyssal_engine_*`, `abyssal_platform_glfw_*`, `abyssal_launcher_*`); engine-internal symbols use short module names without the project prefix (`engine_arena_push`, `renderer_render`, `resource_request`).
 - One responsibility per file; error codes stay in `return_codes.h` and the
   `*_exceptions.h` X-macro tables.
 - Generated files never go into the source tree with CMake (build tree only).
