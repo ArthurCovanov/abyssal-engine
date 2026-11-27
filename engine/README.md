@@ -11,20 +11,21 @@ has no window, no main loop, no engine thread, no clock, no platform dependency 
 **no file IO**. The host passes a monotonic `now_ns`, a batch of normalized events,
 and (at create) the application’s shader descriptions (stage + SPIR-V + entry point).
 The app owns the shader **code** and describes their **pipeline layout** (push constant
-ranges, descriptor set layouts) and their **vertex input** (vertex buffer bindings +
-attributes); the engine owns the **pipeline** built from those descriptions (API version 6).
+ranges, descriptor set layouts), their **vertex input** (vertex buffer bindings +
+attributes) and the **pipeline states** (topology, rasterization, depth test, blending,
+multisampling); the engine owns the **pipeline** built from those descriptions (API version 7).
 
 ## Frame API summary (verified against `src/api/engine.h`)
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **6**.
+`ABYSSAL_ENGINE_API_VERSION` is **7**.
 
 | Function | Purpose |
 |---|---|
-| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `shaders` NULL / `shader_count` 0 (headless only unless filled by the host), empty `pipeline_layout`, empty `vertex_input`. |
-| `abyssal_engine_query_memory(config)` | Pure: returns the block `size` and `alignment`, including room for settings strings, the **shader description copies** (array, SPIR-V words, entry points) the **pipeline layout copy** (ranges, set layouts, bindings) and the **vertex input copy** (bindings, attributes). No allocation, no OS or Vulkan call. Size 0 if the config/shaders/layout/vertex input are invalid. |
-| `abyssal_engine_create(host, config, memory, out)` | Carves the host-provided block. No allocation, no Vulkan call, **no file IO**. Validates and **copies** `config.shaders`, `config.pipeline_layout` and `config.vertex_input` into the block (host may free its buffers immediately after). Pipeline objects are built later from those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid description / missing stage / no shaders with a surface host → `GRAPHICS_SHADER_EXCEPTION`; declared but unsupported stage (shader or layout stage mask) → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`; invalid layout → `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`; invalid vertex input → `GRAPHICS_VERTEX_INPUT_EXCEPTION`. |
+| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `shaders` NULL / `shader_count` 0 (headless only unless filled by the host), empty `pipeline_layout`, empty `vertex_input`, default `pipeline_state` (all zero). |
+| `abyssal_engine_query_memory(config)` | Pure: returns the block `size` and `alignment`, including room for settings strings, the **shader description copies** (array, SPIR-V words, entry points) the **pipeline layout copy** (ranges, set layouts, bindings) the **vertex input copy** (bindings, attributes) and the **pipeline state copy** (colour blend array). No allocation, no OS or Vulkan call. Size 0 if the config/shaders/layout/vertex input/states are invalid. |
+| `abyssal_engine_create(host, config, memory, out)` | Carves the host-provided block. No allocation, no Vulkan call, **no file IO**. Validates and **copies** `config.shaders`, `config.pipeline_layout`, `config.vertex_input` and `config.pipeline_state` into the block (host may free its buffers immediately after). Pipeline objects are built later from those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid description / missing stage / no shaders with a surface host → `GRAPHICS_SHADER_EXCEPTION`; declared but unsupported stage (shader or layout stage mask) → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`; invalid layout → `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`; invalid vertex input → `GRAPHICS_VERTEX_INPUT_EXCEPTION`; invalid pipeline state → `GRAPHICS_PIPELINE_STATE_EXCEPTION`, declared but unsupported state → `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`. |
 | `abyssal_engine_frame(engine, now_ns, events, event_count, stats)` | One frame: surface, quit and input events; fixed timestep (0..`max_steps_per_frame` steps); one render with `alpha`; `host.present` if a frame was rendered. `stats` may be NULL. Zero allocation on the normal path. |
 | `abyssal_engine_step(engine, events, event_count, extract_out)` | Processes events, runs exactly one simulation step, copies the render extract (may be NULL). Deterministic for the same binary, machine and call sequence. |
 | `abyssal_engine_render(engine, previous, current, alpha)` | Renders `previous`/`current` interpolated with `alpha`. No-op without a surface or when minimized. |
@@ -65,7 +66,17 @@ float / uint / sint x1-4 or `UNORM8X4`, `offset` + format size <= stride). All z
 input (`gl_VertexIndex`). Translated to the pipeline vertex input state; strides / offsets above
 the GPU limits → `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` at the first `SURFACE_CREATED`. No vertex
 buffer is bound yet: a pipeline with attributes is built but not drawn. Rules:
-[docs/engine-contract.md §8.7](../docs/engine-contract.md). Intermediate state
+[docs/engine-contract.md §8.7](../docs/engine-contract.md).
+
+**Pipeline states (API v7):** `config.pipeline_state` = `topology` (triangle list/strip, line
+list/strip, point list), `rasterization` (polygon mode, cull mode, front face, rasterizer
+discard), `depth` (test, write, compare op), `color_blend_attachments` (one state per colour
+attachment: blend enable, factors, operations, write mask; empty = no blending, RGBA) and
+`multisample.sample_count`. Every enum has its default as value 0: all zero = the API v6
+pipeline (triangle list, fill, cull back, clockwise, no depth test, no blending, 1 sample).
+Declared but rejected (`GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`): polygon modes LINE /
+POINT, rasterizer discard, depth test (no depth attachment yet), sample counts above 1. Rules:
+[docs/engine-contract.md §8.8](../docs/engine-contract.md). Intermediate state
 and remaining limitations: [docs/engine-contract.md §8.5](../docs/engine-contract.md).
 
 **Threading:** every function of an engine instance must be called from the same thread
@@ -75,7 +86,7 @@ and remaining limitations: [docs/engine-contract.md §8.5](../docs/engine-contra
 `INVALID_PARAMETER_EXCEPTION` from `SURFACE_CREATED`; `present` stays NULL; frames only simulate (`rendered = 0`). No shaders (`shader_count` 0) is allowed only in that mode.
 
 **Memory:** the whole engine state (struct, renderer state, sim state, two render extracts,
-pending events, config strings, **copied shader descriptions, pipeline layout and vertex input**) lives in one block provided by the host. On the normal frame
+pending events, config strings, **copied shader descriptions, pipeline layout, vertex input and pipeline states**) lives in one block provided by the host. On the normal frame
 path there is no allocation. Allocations happen only in the renderer's init, create, resize,
 destroy and OUT_OF_DATE/SUBOPTIMAL recreation paths.
 

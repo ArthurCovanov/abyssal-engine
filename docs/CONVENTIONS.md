@@ -115,11 +115,13 @@ engine/src/
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
-│   ├── description/  shader_description, pipeline_layout_description, vertex_input_description
+│   ├── description/  shader_description, pipeline_layout_description, vertex_input_description,
+│   │                 pipeline_state_description
 │   │                 (pure validation of the app descriptions)
 │   ├── vulkan/       vulkan_renderer (pipeline from the app descriptions), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
-│   │                 (pure translation of the vertex input state)
+│   │                 (pure translation of the vertex input state), vulkan_pipeline_state (pure
+│   │                 translation of the fixed-function states)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
 └── resources/        resource manager (internal, synchronous; Phase 3 CPU loaders)
     ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)
@@ -217,10 +219,10 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 |---|---|
 | Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
 | Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
-| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) and the app-described `pipeline_layout` (API v5) and `vertex_input` (API v6) |
+| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) and the app-described `pipeline_layout` (API v5) `vertex_input` (API v6) and `pipeline_state` (API v7) |
 | PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
 | Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
-| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); `abyssal_engine_config.pipeline_layout` must declare every push constant block and descriptor binding the shaders use and `abyssal_engine_config.vertex_input` one attribute per vertex shader input location with a matching type (not checked by the engine: SPIR-V is not reflected) |
+| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); `abyssal_engine_config.pipeline_layout` must declare every push constant block and descriptor binding the shaders use and `abyssal_engine_config.vertex_input` one attribute per vertex shader input location with a matching type, and a vertex shader that writes `gl_PointSize` when `pipeline_state.topology` is `ABYSSAL_PRIMITIVE_TOPOLOGY_POINT_LIST` (not checked by the engine: SPIR-V is not reflected) |
 
 ### How the tool is found (PC)
 

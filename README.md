@@ -9,8 +9,10 @@ shader code (one shader description per SPIR-V module: stage, code, entry point,
 in `abyssal_engine_config.shaders`) and describes their pipeline layout (push
 constant ranges, descriptor set layouts, in `abyssal_engine_config.pipeline_layout`)
 and their vertex input (vertex buffer bindings + attributes, in
-`abyssal_engine_config.vertex_input`); the engine owns the graphics pipeline built
-from them (API version 6). The GTK launcher is a
+`abyssal_engine_config.vertex_input`) and the pipeline states (topology,
+rasterization, depth test, blending, multisampling, in
+`abyssal_engine_config.pipeline_state`); the engine owns the graphics pipeline built
+from them (API version 7). The GTK launcher is a
 separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
@@ -125,7 +127,8 @@ platform shutdown. GPU list: `abyssal_engine_list_gpus` /
 The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constant
 values `{angle, aspect}`, …) is documented in `engine.h` and summarised in
 [docs/engine-contract.md](docs/engine-contract.md) §8.3; the shader description
-rules are in §8.2, the pipeline layout rules in §8.6, the vertex input rules in §8.7
+rules are in §8.2, the pipeline layout rules in §8.6, the vertex input rules in §8.7, the pipeline state
+rules in §8.8
 and the remaining limitations
 of this intermediate state in §8.5.
 
