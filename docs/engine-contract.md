@@ -942,7 +942,7 @@ per-frame bound, device waits release at once, failed submit consumes its serial
 teardown order, thread check, allocator counters unchanged by destroy); 040 (GLFW, real
 GPU, hidden window, exit 77 without a Vulkan GPU; the negative control also skips
 without the validation layer: destroy in flight and in a
-pass without device wait, 20 minimized frames with a destroy, surface cycle, swapchain
+pass without device wait, 100+ minimized frames with a destroy until the queue drains (fences read, no wait), surface cycle, swapchain
 format change, teardown with a queued pipeline and live ones, every engine allocation
 released, `--debug` with 0 validation messages, plus a negative control that releases
 in flight through a test-only switch and must produce validation messages).
