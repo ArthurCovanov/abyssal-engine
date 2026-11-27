@@ -30,6 +30,12 @@
 #include "core/resources_exceptions.h"
 #include "core/graphics_description_exceptions.h"
 
+/* Public header (installed): usable from C++ applications / utilisable depuis le C++ */
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 /** Basic success/error numeric returns. / Retours numériques de base. */
 #define BASIC_RETURNS \
 	RETURN(RETURN_SUCCESS, 0, "Success") \
@@ -116,5 +122,9 @@ AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, const char* file, in
 		(ReturnInfo).file, \
 		(ReturnInfo).line, \
 		(ReturnInfo).message)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _RETURN_CODES_H_ */

@@ -214,6 +214,16 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_api_tests COMMAND abyssal_engine_api_tests)
 	endif()
 
+	# C++ consumer of the public headers (extern "C" guards): compiled as C++, linked to the library
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/032_test_cxx_headers.cpp")
+		add_executable(abyssal_engine_cxx_headers_tests tst/032_test_cxx_headers.cpp)
+		target_include_directories(abyssal_engine_cxx_headers_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_link_libraries(abyssal_engine_cxx_headers_tests PRIVATE abyssal_engine)
+		set_target_properties(abyssal_engine_cxx_headers_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+		target_compile_options(abyssal_engine_cxx_headers_tests PRIVATE -Wall -Wextra -pedantic)
+		add_test(NAME abyssal_engine_cxx_headers_tests COMMAND abyssal_engine_cxx_headers_tests)
+	endif()
+
 	# --- B3 replay / headless / zero-allocation tests (014-016) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/014_test_determinism.c")
 		add_executable(abyssal_engine_determinism_tests tst/014_test_determinism.c)
