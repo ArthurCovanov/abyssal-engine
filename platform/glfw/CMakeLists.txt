@@ -40,7 +40,7 @@ if(WIN32)
 endif()
 
 # Demo executable (bin/main)
-add_executable(abyssal_glfw_demo demo/main.c)
+add_executable(abyssal_glfw_demo demo/main.c demo/triangle_scene.c)
 set_target_properties(abyssal_glfw_demo PROPERTIES
 	OUTPUT_NAME main
 	LINKER_LANGUAGE CXX

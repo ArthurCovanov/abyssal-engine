@@ -11,29 +11,43 @@
  *          callback), the event loop, the monotonic clock, the INI file,
  *          the command line of docs/engine-contract.md and the file reads
  *          (the engine does no file IO). It contains no gameplay and no
- *          rendering. The application owns the shader code and describes
- *          the graphics pipeline; the engine owns the pipeline built from them.
+ *          rendering. The application owns its simulation, its shader code,
+ *          its pipelines and its draw commands (engine API v10: the engine
+ *          draws nothing by itself).
  *
- *          Typical use (the loop belongs to the platform, not the engine):
+ *          Engine-driven mode (the usual executable): the application gives
+ *          its callbacks (abyssal_engine_app: init / update / render /
+ *          shutdown) to abyssal_platform_glfw_run_app, which owns the whole
+ *          process: command line, settings, window, engine, OS loop:
+ *
+ *            int main(int argc, char** argv)
+ *            { return abyssal_platform_glfw_run_app(argc, argv, &desc, &app); }
+ *
+ *          Lower-level use (the OS loop still belongs to the platform):
  *
  *            abyssal_platform_glfw_init(&pcfg, &platform);
  *            abyssal_platform_glfw_fill_host(platform, &host);
- *            abyssal_platform_glfw_load_shaders(files, count, shaders);
- *            ecfg.graphics_pipeline = pipeline;         // app-described layout / vertex input / states / attachments
- *            ecfg.graphics_pipeline.shaders = shaders; ecfg.graphics_pipeline.shader_count = count;
- *            abyssal_engine_create(&host, &ecfg, &engine); // ecfg.allocator zero = engine default
- *            abyssal_platform_glfw_free_shaders(shaders, count); // engine kept a copy
+ *            ecfg.app = &app;                              // callbacks (or NULL)
+ *            abyssal_engine_create(&host, &ecfg, &engine); // app.init creates its pipelines
  *            abyssal_platform_glfw_run(platform, engine, &run, &summary);
  *              // = do { poll_events; abyssal_engine_frame(now_ns) } until quit
  *            abyssal_engine_destroy(engine);            // before the window goes
  *            abyssal_platform_glfw_shutdown(platform);  // glfwDestroyWindow + glfwTerminate
  *
+ *          An application-driven host calls poll_events and the frame
+ *          primitives (abyssal_engine_frame_begin ... frame_end) itself
+ *          instead of abyssal_platform_glfw_run.
+ *
  *          The first poll returns ABYSSAL_EV_SURFACE_CREATED (window created
  *          by init). No present call after the frame: the engine presents.
+ *          Every function here runs on the thread that called init (GLFW main
+ *          thread), which is also the engine thread.
  *
  * @par Français
  *          API publique du runtime PC (GLFW) : fenêtre, surface Vulkan via
- *          callback, boucle, horloge monotone, INI et ligne de commande.
+ *          callback, boucle, horloge monotone, INI et ligne de commande ;
+ *          abyssal_platform_glfw_run_app lance une application décrite par
+ *          ses callbacks (mode piloté par l'engine).
  *
  * @note    Abyssal Engine
  */
@@ -75,7 +89,9 @@ abyssal_engine_status abyssal_platform_glfw_init(const abyssal_platform_glfw_con
 void abyssal_platform_glfw_shutdown(abyssal_platform_glfw* platform);
 
 /** user = platform, vk_instance_extensions = glfwGetRequiredInstanceExtensions,
- *  vk_create_surface = glfwCreateWindowSurface wrapper, present/log = NULL. */
+ *  vk_create_surface = glfwCreateWindowSurface wrapper, thread_id = the
+ *  calling OS thread (GetCurrentThreadId / pthread_self, used by the engine
+ *  debug thread check), present/log = NULL. */
 void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_engine_host* host);
 
 /** glfwPollEvents + gamepad polling, then move up to capacity queued events
@@ -123,9 +139,10 @@ typedef struct abyssal_platform_glfw_shader_file
  *  copied from files[i], code/size_bytes = the file read). All or none:
  *  on error the buffers already read are freed and shaders[] is zeroed.
  *  The description checks (stage, size, magic, entry point) are done by
- *  abyssal_engine_create, which copies everything: call
- *  abyssal_platform_glfw_free_shaders right after create. entry_point
- *  strings are not copied: they must outlive create.
+ *  abyssal_engine_create_graphics_pipeline, which copies everything: call
+ *  abyssal_platform_glfw_free_shaders right after it (typically in the
+ *  application's init callback). entry_point strings are not copied: they
+ *  must outlive the create call.
  *  Errors: NULL_POINTER_EXCEPTION (files/shaders NULL with count > 0, a NULL
  *  path), those of abyssal_platform_glfw_read_file. */
 abyssal_engine_status abyssal_platform_glfw_load_shaders(const abyssal_platform_glfw_shader_file* files,
@@ -159,12 +176,25 @@ typedef struct abyssal_platform_glfw_run_summary
 	uint64_t events_dropped;   /**< Platform ring + engine queue drops. */
 	uint64_t elapsed_ns;       /**< Wall time of the loop. */
 	uint64_t normal_frame_ns;  /**< Sum of frame call durations, surface frames excluded. */
+	uint64_t skipped;          /**< Frames not rendered (stats.skip_reason != ABYSSAL_FRAME_RENDERED, error excluded). */
+	uint64_t pipeline_failures;/**< Pipeline build failures reported by the frames (stats.pipeline_failure). */
 	abyssal_engine_status status; /**< First failing frame status (RETURN_SUCCESS otherwise). */
 	int quit_requested;        /**< Loop ended on stats.quit_requested. */
 } abyssal_platform_glfw_run_summary;
 
 /** poll_events -> abyssal_engine_frame(now_ns) until quit / max_frames / error.
- *  Returns summary->status. summary may be NULL. */
+ *  Returns summary->status. summary may be NULL.
+ *
+ *  Stop rule: the loop stops on the first frame whose STATUS is not
+ *  RETURN_SUCCESS (surface, device, submit / present, application command
+ *  error, misuse). Skipped frames (no surface, minimized, swapchain
+ *  recreated) return RETURN_SUCCESS and do not stop it. A pipeline whose
+ *  deferred build fails (built with a later swapchain) is NOT a frame
+ *  failure: the engine reports it once in stats.pipeline_failure /
+ *  failed_pipeline with a frame status RETURN_SUCCESS; the loop prints one
+ *  warning line on stderr, counts it in summary->pipeline_failures and keeps
+ *  running (the application sees GRAPHICS_PIPELINE_UNBUILT_EXCEPTION if it
+ *  keeps binding that pipeline, which then stops the loop). */
 abyssal_engine_status abyssal_platform_glfw_run(abyssal_platform_glfw* platform,
                                                 abyssal_engine* engine,
                                                 const abyssal_platform_glfw_run_options* options,
@@ -188,31 +218,28 @@ void abyssal_platform_glfw_free_settings(abyssal_engine_settings* settings);
  *  abyssal_engine_list_gpus. Returns 0 / 1 (process exit code). */
 int abyssal_platform_glfw_print_gpus(FILE* out);
 
-/** What the calling executable brings to abyssal_platform_glfw_main. */
-typedef struct abyssal_platform_glfw_app
+/** Platform side of an application run by abyssal_platform_glfw_run_app. */
+typedef struct abyssal_platform_glfw_app_desc
 {
-	const char* title;                 /**< Window title; NULL = "Abyssal Engine demo". */
-	const abyssal_platform_glfw_shader_file* shaders; /**< Compiled SPIR-V files, paths relative to <game>/ (parent of bin/). */
-	uint32_t shader_count;             /**< 1..ABYSSAL_ENGINE_MAX_SHADERS. */
-	abyssal_engine_graphics_pipeline_desc pipeline; /**< Graphics pipeline the engine draws (engine.h), passed in
-	                                     abyssal_engine_config.graphics_pipeline with its shaders loaded from
-	                                     the files above: pipeline.shaders must be NULL and pipeline.shader_count 0;
-	                                     the rest zero = empty layout, no vertex input, default states,
-	                                     one swapchain colour attachment. */
-} abyssal_platform_glfw_app;
+	const char* title;                 /**< Window title; NULL = "Abyssal Engine". */
+} abyssal_platform_glfw_app_desc;
 
-/** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,
- *  --list-gpus, chdir <game>/, settings, shaders and pipeline description of
- *  app, window, loop, teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when
- *  a shader file is missing, app->pipeline already names shaders, or the
- *  pipeline description is refused by the engine). The engine uses its default
- *  host allocator. No pipeline is created at run time through this entry point:
- *  hosts driving the engine themselves use abyssal_engine_create_graphics_pipeline. Platform options
- *  on top of the contract: --max-frames N, --windowed, --resizable,
- *  --surface-cycle N, --resize-test, --stats.
- *  app == NULL, no shader file, more than ABYSSAL_ENGINE_MAX_SHADERS or a
- *  NULL shader path: exit 1. */
-int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glfw_app* app);
+/** Whole bin/main.exe behaviour in engine-driven mode: CLI, --help,
+ *  --list-gpus, chdir <game>/ (parent of bin/, so the application's init
+ *  reads its files relative to <game>/), settings, window, engine created
+ *  with config.app = app (app->init runs inside abyssal_engine_create: it
+ *  creates the application's pipelines, typically with
+ *  abyssal_platform_glfw_load_shaders + abyssal_engine_create_graphics_pipeline),
+ *  abyssal_platform_glfw_run (app->update per fixed step, app->render per
+ *  rendered frame), abyssal_engine_destroy (app->shutdown), teardown.
+ *  The engine uses its default host allocator. Exit codes 0 / 1 / 2
+ *  (contract §4): 1 when app is NULL, app->init fails (create fails) or a
+ *  frame fails. Platform options on top of the contract: --max-frames N,
+ *  --windowed, --resizable, --surface-cycle N, --resize-test, --stats.
+ *  desc may be NULL (defaults). app is copied by the engine; app->user must
+ *  outlive the call. */
+int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_glfw_app_desc* desc,
+                                  const abyssal_engine_app* app);
 
 #ifdef __cplusplus
 }

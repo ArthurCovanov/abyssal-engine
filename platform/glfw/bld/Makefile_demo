@@ -1,13 +1,19 @@
 DEMO_ODIR = obj/demo
 
-$(DEMO_ODIR)/main.o: demo/main.c
+$(DEMO_ODIR)/main.o: demo/main.c demo/triangle_scene.h
 	mkdir -p $(DEMO_ODIR)
 	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
 
+$(DEMO_ODIR)/triangle_scene.o: demo/triangle_scene.c demo/triangle_scene.h
+	mkdir -p $(DEMO_ODIR)
+	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
+
+DEMO_OBJS = $(DEMO_ODIR)/main.o $(DEMO_ODIR)/triangle_scene.o
+
 # Link order: static local libs then pkg-config --libs vulkan after them
-$(TDIR)/main.exe: $(DEMO_ODIR)/main.o $(LIB_STATIC) $(ENGINE_LIB)
+$(TDIR)/main.exe: $(DEMO_OBJS) $(LIB_STATIC) $(ENGINE_LIB)
 	mkdir -p $(TDIR)
-	$(GPP) -o $@ $(DEMO_ODIR)/main.o $(LIB_STATIC) $(ENGINE_LIB) \
+	$(GPP) -o $@ $(DEMO_OBJS) $(LIB_STATIC) $(ENGINE_LIB) \
 		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
 
 clean_demo:

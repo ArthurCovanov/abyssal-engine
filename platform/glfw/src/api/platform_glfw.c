@@ -17,6 +17,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include <GLFW/glfw3.h>
 
 #include "api/platform_glfw.h"
@@ -139,6 +146,22 @@ void abyssal_platform_glfw_shutdown(abyssal_platform_glfw* platform)
 	free(platform);
 }
 
+/**
+ * @brief   host.thread_id: identifier of the calling OS thread.
+ *
+ * @par Français
+ *          host.thread_id : identifiant du thread OS appelant.
+ */
+static uint64_t current_thread_id(void* user)
+{
+	(void)user;
+#ifdef _WIN32
+	return (uint64_t)GetCurrentThreadId();
+#else
+	return (uint64_t)(uintptr_t)pthread_self();
+#endif
+}
+
 void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_engine_host* host)
 {
 	uint32_t count = 0;
@@ -151,6 +174,7 @@ void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_en
 	host->user = platform;
 	host->present = NULL;
 	host->log = NULL;
+	host->thread_id = current_thread_id;
 	host->vk_instance_extensions = glfw_surface_instance_extensions(&count);
 	host->vk_instance_extension_count = count;
 	host->vk_create_surface = glfw_surface_create;
@@ -244,16 +268,18 @@ static void print_summary(const abyssal_platform_glfw_run_summary* summary)
 	if(0ull != normal && 0ull != summary->normal_frame_ns)
 		avg_ms = ((double)summary->normal_frame_ns / (double)normal) / 1.0e6;
 
-	printf("Run summary: frames=%llu rendered=%llu surface_frames=%llu steps=%llu "
-		"steps_dropped=%llu events=%llu events_dropped=%llu avg_frame_ms=%.3f "
+	printf("Run summary: frames=%llu rendered=%llu skipped=%llu surface_frames=%llu steps=%llu "
+		"steps_dropped=%llu events=%llu events_dropped=%llu pipeline_failures=%llu avg_frame_ms=%.3f "
 		"status=%d (%s) quit=%d\n",
 		(unsigned long long)summary->frames,
 		(unsigned long long)summary->rendered,
+		(unsigned long long)summary->skipped,
 		(unsigned long long)summary->surface_frames,
 		(unsigned long long)summary->steps,
 		(unsigned long long)summary->steps_dropped,
 		(unsigned long long)summary->events,
 		(unsigned long long)summary->events_dropped,
+		(unsigned long long)summary->pipeline_failures,
 		avg_ms,
 		(int)summary->status,
 		abyssal_engine_status_string(summary->status),
@@ -353,6 +379,17 @@ abyssal_engine_status abyssal_platform_glfw_run(abyssal_platform_glfw* platform,
 
 		sum->frames += 1ull;
 		sum->events += (uint64_t)n;
+		if(ABYSSAL_FRAME_RENDERED != stats.skip_reason && ABYSSAL_FRAME_SKIP_ERROR != stats.skip_reason)
+			sum->skipped += 1ull;
+		if(RETURN_SUCCESS != stats.pipeline_failure)
+		{
+			// Deferred pipeline build failure: reported once, not a frame failure (see platform_glfw.h)
+			// Échec de construction différé : signalé une fois, pas un échec de frame
+			sum->pipeline_failures += 1ull;
+			fprintf(stderr, "Warning: graphics pipeline 0x%016llx build failed: %s (the run continues)\n",
+			        (unsigned long long)stats.failed_pipeline.id, abyssal_engine_status_string(stats.pipeline_failure));
+			fflush(stderr);
+		}
 		sum->events_dropped += (uint64_t)stats.events_dropped;
 		sum->steps += (uint64_t)stats.steps;
 		sum->steps_dropped += (uint64_t)stats.steps_dropped;

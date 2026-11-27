@@ -4,12 +4,21 @@
  *          (abyssal_engine_create/destroy_graphics_pipeline) on a real window,
  *          a real Vulkan device and, when installed, the validation layer.
  *
- * @details Covers what the headless tests cannot: a pipeline registered
- *          before the first surface and built with the first swapchain
+ * @details Since engine API v10 the engine draws nothing by itself: the
+ *          test is an application (config.app callbacks) whose init creates
+ *          the DRAWN pipeline (the demo shaders, push constants angle/aspect),
+ *          whose render records a real pass with the command encoder (bind,
+ *          push constants, viewport, scissor, draw 3) on every rendered frame
+ *          (every pass_end must return RETURN_SUCCESS) and whose shutdown
+ *          destroys it. It also covers what the headless tests cannot: a
+ *          pipeline registered before the first surface and built with the
+ *          first swapchain
  *          (with vertex attributes, line list, alpha blending, explicit
  *          swapchain attachment), a deferred build that fails (vertex stride
- *          above the GPU limit: the frame reports the status once, the
- *          surface and the swapchain stay, frames keep rendering, destroying
+ *          above the GPU limit: the frame reports it once in
+ *          stats.pipeline_failure with a RETURN_SUCCESS frame status, the
+ *          platform loop counts it and keeps running, the surface and the
+ *          swapchain stay, frames keep rendering, destroying
  *          the pipeline needs no surface cycle), an immediate build failure
  *          (status returned, nothing kept, pool live_count and allocator unchanged),
  *          an immediate build, the rebuild of every pipeline when the render pass format
@@ -25,7 +34,8 @@
  *          engine debug callback) are captured in the log file and must be
  *          absent. `--negative-control` builds the drawn pipeline WITHOUT
  *          the push-constant range its vertex shader uses: the layer must
- *          report it, which proves the capture works.
+ *          report it, which proves the capture works (the render callback
+ *          then pushes nothing: the encoder would refuse it).
  *
  *          Exit codes: 0 pass, 1 failure, 77 skipped (no window system, no
  *          Vulkan GPU, demo shaders not built, or no validation layer for
@@ -162,6 +172,77 @@ static int run_frames(abyssal_platform_glfw* platform, abyssal_engine* engine, u
 }
 
 /* ------------------------------------------------------------------ */
+/* Application: drawn pipeline and real draws (engine-driven callbacks)  */
+/* ------------------------------------------------------------------ */
+
+typedef struct test_app
+{
+	abyssal_engine_graphics_pipeline_desc desc;  /**< Drawn pipeline (shaders loaded by main). */
+	abyssal_engine_graphics_pipeline pipeline;
+	int push;                                     /**< 0 in the negative control (no range, no push). */
+	uint64_t renders;                             /**< render callbacks. */
+	uint64_t pass_errors;                         /**< pass_begin / pass_end not RETURN_SUCCESS. */
+	uint64_t updates;
+	abyssal_engine_status first_pass_error;
+} test_app;
+
+static abyssal_engine_status app_init(void* user, abyssal_engine* engine)
+{
+	test_app* app = (test_app*)user;
+	return abyssal_engine_create_graphics_pipeline(engine, &(app->desc), &(app->pipeline));
+}
+
+static void app_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
+{
+	test_app* app = (test_app*)user;
+	(void)engine;
+	(void)step;
+	app->updates++;
+}
+
+static void app_render(void* user, abyssal_engine* engine, abyssal_engine_acquired_frame* frame, float alpha)
+{
+	test_app* app = (test_app*)user;
+	abyssal_engine_color_target target;
+	abyssal_engine_pass_desc pass;
+	abyssal_engine_cmd* cmd = NULL;
+	uint32_t width = 0, height = 0;
+	(void)engine;
+	app->renders++;
+	memset(&target, 0, sizeof(target));
+	target.clear[2] = 0.2f;
+	target.clear[3] = 1.0f;
+	memset(&pass, 0, sizeof(pass));
+	pass.colors = &target;
+	pass.color_count = 1;
+	abyssal_engine_frame_extent(frame, &width, &height);
+	abyssal_engine_status status = abyssal_engine_pass_begin(frame, &pass, &cmd);
+	if(RETURN_SUCCESS == status)
+	{
+		const float push[2] = { (float)app->renders * 0.05f + alpha * 0.05f, (0u < height) ? (float)width / (float)height : 1.0f };
+		abyssal_engine_cmd_bind_pipeline(cmd, app->pipeline);
+		if(app->push)
+			abyssal_engine_cmd_push_constants(cmd, ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, sizeof(push), push);
+		abyssal_engine_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)width, (float)height);
+		abyssal_engine_cmd_set_scissor(cmd, 0, 0, width, height);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		status = abyssal_engine_pass_end(cmd);
+	}
+	if(RETURN_SUCCESS != status)
+	{
+		if(0u == app->pass_errors)
+			app->first_pass_error = status;
+		app->pass_errors++;
+	}
+}
+
+static void app_shutdown(void* user, abyssal_engine* engine)
+{
+	test_app* app = (test_app*)user;
+	(void)abyssal_engine_destroy_graphics_pipeline(engine, app->pipeline);
+}
+
+/* ------------------------------------------------------------------ */
 /* Counting test allocator                                              */
 /* ------------------------------------------------------------------ */
 
@@ -246,7 +327,7 @@ static void test_log_callback(void* user, abyssal_engine_log_level level, const 
 /* Scenarios                                                            */
 /* ------------------------------------------------------------------ */
 
-static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* engine,
+static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* engine, const test_app* app,
                                const abyssal_engine_graphics_pipeline_desc* attr_desc,
                                const abyssal_engine_graphics_pipeline_desc* bad_desc)
 {
@@ -276,9 +357,9 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	const int limit_exceeded = properties.limits.maxVertexInputBindingStride < HUGE_STRIDE;
 	if(limit_exceeded)
 	{
-		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == summary.status && 1u == summary.frames,
-		      "first frame reports the deferred build failure (GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION)");
-		CHECK(1u == summary.rendered, "the frame reporting the failure is still rendered");
+		CHECK(RETURN_SUCCESS == summary.status && 6u == summary.frames && 1u == summary.pipeline_failures,
+		      "the deferred build failure is reported once (stats.pipeline_failure), not a frame failure: the loop keeps running");
+		CHECK(6u == summary.rendered, "the frames around the failure are rendered");
 		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == abyssal_engine_last_error(engine).code, "last_error names the build status");
 		CHECK(0 != gpu_slot(engine, bad)->build_failure && VK_NULL_HANDLE == gpu_slot(engine, bad)->gpu.pipeline,
 		      "failed run-time slot marked and unbuilt");
@@ -289,7 +370,9 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	}
 	CHECK(1 == r->swapchainReady && VK_NULL_HANDLE != r->vk.surface && VK_NULL_HANDLE != r->vk.swapChain,
 	      "surface and swapchain kept after a run-time pipeline build failure");
-	CHECK(VK_NULL_HANDLE != engine->frame_pipeline->gpu.pipeline, "drawn pipeline built");
+	CHECK(VK_NULL_HANDLE != gpu_slot(engine, app->pipeline)->gpu.pipeline, "drawn (application) pipeline built");
+	CHECK(summary.rendered == app->renders && 0u < app->renders && 0u == app->pass_errors,
+	      "one render callback per rendered frame, every pass recorded without command error");
 	CHECK(VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.layout.layout,
 	      "deferred pipeline with vertex attributes built with the first swapchain");
 
@@ -337,7 +420,7 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	      "surface cycle after the format change renders");
 	CHECK(VK_FORMAT_UNDEFINED != r->vk.renderPassFormat && r->vk.renderPassFormat == r->vk.swapChainImageFormat,
 	      "render pass rebuilt for the swapchain format");
-	CHECK(VK_NULL_HANDLE != engine->frame_pipeline->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline
+	CHECK(VK_NULL_HANDLE != gpu_slot(engine, app->pipeline)->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline
 	      && VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "every pipeline rebuilt after the format change");
 
 	/* 8. Same-format surface cycles keep everything */
@@ -347,6 +430,9 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	      "destroyed pipeline and layout released");
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &attr) && 0 != attr.id,
 	      "create again after destroy");
+	CHECK(0u == app->pass_errors, "no command error in any pass of the scenario");
+	if(0u != app->pass_errors)
+		fprintf(stderr, "  first pass error: %s\n", abyssal_engine_status_string(app->first_pass_error));
 	/* 9. abyssal_engine_destroy with live pipelines (attr, late): checked for leak warnings */
 }
 
@@ -464,11 +550,24 @@ int main(int argc, char** argv)
 	bad_desc.vertex_input.attributes = NULL;
 	bad_desc.vertex_input.attribute_count = 0;
 
+	/* The application: init creates the drawn pipeline, render draws with it, shutdown destroys it */
+	test_app app;
+	memset(&app, 0, sizeof(app));
+	app.desc = frame;
+	app.push = !negative;
+	abyssal_engine_app callbacks;
+	memset(&callbacks, 0, sizeof(callbacks));
+	callbacks.user = &app;
+	callbacks.init = app_init;
+	callbacks.update = app_update;
+	callbacks.render = app_render;
+	callbacks.shutdown = app_shutdown;
+
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
 	memset(&(config.settings), 0, sizeof(config.settings));
 	config.settings.debug = validation;
-	config.graphics_pipeline = frame;
+	config.app = &callbacks;
 	test_allocator_user test_alloc;
 	memset(&test_alloc, 0, sizeof(test_alloc));
 	config.allocator.user = &test_alloc;
@@ -486,7 +585,9 @@ int main(int argc, char** argv)
 			run_frames(platform, engine, 3, 0, &summary);
 		}
 		else
-			scenario_pipelines(platform, engine, &attr_desc, &bad_desc);
+			scenario_pipelines(platform, engine, &app, &attr_desc, &bad_desc);
+		fprintf(stderr, "  application: %llu updates, %llu renders, %llu pass errors\n", (unsigned long long)app.updates,
+		        (unsigned long long)app.renders, (unsigned long long)app.pass_errors);
 
 		CHECK(engine->memory.accounting.category[MEMORY_CATEGORY_HOST].current == test_alloc.live_bytes,
 		      "HOST memory accounting current matches allocator live_bytes");
@@ -494,7 +595,7 @@ int main(int argc, char** argv)
 		CHECK(0 == test_alloc.live_blocks && 0 == test_alloc.live_bytes, "every engine host allocation released at destroy");
 		CHECK(test_alloc.total_allocations > 0, "allocator recorded allocations");
 		CHECK((negative ? 0 : 2) == log_ctx.leak_warning_count,
-		      "one leak warning per pipeline alive at destroy (attr and late; none in the negative control)");
+		      "one leak warning per pipeline alive at destroy (attr and late; the application's own pipeline is destroyed by its shutdown)");
 	}
 	abyssal_platform_glfw_shutdown(platform);
 	abyssal_platform_glfw_free_shaders(shaders, 2);

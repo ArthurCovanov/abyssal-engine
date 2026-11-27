@@ -1,15 +1,18 @@
 /**
  * @file    glfw_main.c
- * @brief   abyssal_platform_glfw_main — full bin/main.exe PC runtime behaviour.
+ * @brief   abyssal_platform_glfw_run_app — full bin/main.exe PC runtime
+ *          behaviour in engine-driven mode.
  *
- * @details Extracts platform options from argv, then mirrors the historical
- *          abyssal_engine_main: CLI, --help, --list-gpus (binary stdout on
- *          Windows), chdir to parent of bin/, settings, window, engine loop,
+ * @details Extracts platform options from argv, then: CLI, --help,
+ *          --list-gpus (binary stdout on Windows), chdir to parent of bin/,
+ *          settings, window, engine created with the application callbacks
+ *          (config.app), the platform loop (abyssal_platform_glfw_run),
  *          teardown. Exit codes 0 / 1 / 2.
  *
  * @par Français
- *          Point d'entrée PC de bin/main.exe : options plateforme, CLI
- *          historique, chdir, réglages, fenêtre, boucle et codes de sortie.
+ *          Point d'entrée PC de bin/main.exe en mode piloté par l'engine :
+ *          options plateforme, CLI, chdir, réglages, fenêtre, moteur créé
+ *          avec les callbacks de l'application, boucle et codes de sortie.
  *
  * @note    Abyssal Engine
  */
@@ -327,7 +330,8 @@ static char** strip_config_argv(int argc, char** argv, int* out_argc)
 	return filtered;
 }
 
-int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glfw_app* app)
+int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_glfw_app_desc* desc,
+                                  const abyssal_engine_app* app)
 {
 	platform_cli plat;
 	char** filtered = NULL;
@@ -336,8 +340,6 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	char* configPath = NULL;
 	abyssal_engine_settings settings;
 	abyssal_engine_config ecfg;
-	abyssal_engine_shader_desc shaders[ABYSSAL_ENGINE_MAX_SHADERS];
-	uint32_t shader_count = 0;
 	abyssal_platform_glfw_config pcfg;
 	abyssal_platform_glfw* platform = NULL;
 	abyssal_engine_host host;
@@ -350,6 +352,11 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	const char* program = (0 < argc && NULL != argv) ? argv[0] : "main";
 	int exit_code = 0;
 
+	if(NULL == app)
+	{
+		fprintf(stderr, "Error, no application callbacks given to the platform runtime.\n");
+		return EXIT_FAILURE;
+	}
 	filtered = (char**)calloc((size_t)argc + 1u, sizeof(char*));
 	if(NULL == filtered)
 		return EXIT_FAILURE;
@@ -447,30 +454,12 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	abyssal_engine_config_init(&ecfg);
 	ecfg.settings = settings;
 
-	// Shader code belongs to the executable; paths are relative to <game>/ (cwd now)
-	// Le code des shaders appartient à l'exécutable ; chemins relatifs à <game>/ (cwd)
-	if(NULL == app || NULL == app->shaders || 0 == app->shader_count || ABYSSAL_ENGINE_MAX_SHADERS < app->shader_count
-		|| NULL != app->pipeline.shaders || 0 != app->pipeline.shader_count)
-	{
-		fprintf(stderr, "Error, no shader files (or more than %u, or shaders already set in app->pipeline) given to the platform runtime.\n",
-		        (unsigned)ABYSSAL_ENGINE_MAX_SHADERS);
-		abyssal_platform_glfw_free_settings(&settings);
-		return EXIT_FAILURE;
-	}
-	status = abyssal_platform_glfw_load_shaders(app->shaders, app->shader_count, shaders);
-	if(RETURN_SUCCESS != status)
-	{
-		fprintf(stderr, "Error loading shaders: %s\n", abyssal_engine_status_string(status));
-		abyssal_platform_glfw_free_settings(&settings);
-		return EXIT_FAILURE;
-	}
-	shader_count = app->shader_count;
-	ecfg.graphics_pipeline = app->pipeline;
-	ecfg.graphics_pipeline.shaders = shaders;
-	ecfg.graphics_pipeline.shader_count = shader_count;
+	// The application callbacks: init creates its pipelines (files relative to <game>/, the cwd now)
+	// Les callbacks de l'application : init crée ses pipelines (fichiers relatifs à <game>/, le cwd)
+	ecfg.app = app;
 
 	abyssal_platform_glfw_config_init(&pcfg);
-	pcfg.title = (NULL != app->title) ? app->title : "Abyssal Engine demo";
+	pcfg.title = (NULL != desc && NULL != desc->title) ? desc->title : "Abyssal Engine";
 	pcfg.fullscreen = plat.windowed ? 0 : 1;
 	pcfg.resizable = plat.resizable;
 
@@ -478,16 +467,14 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	if(RETURN_SUCCESS != status)
 	{
 		fprintf(stderr, "Platform init failed: %s\n", abyssal_engine_status_string(status));
-		abyssal_platform_glfw_free_shaders(shaders, shader_count);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
 	}
 
 	abyssal_platform_glfw_fill_host(platform, &host);
 	// Default host allocator (ecfg.allocator all zero) / allocateur hôte par défaut
+	// app->init runs inside create (after the engine is usable) / app->init s'exécute dans create
 	status = abyssal_engine_create(&host, &ecfg, &engine);
-	// The engine copied the shader descriptions and the layout into its state / le moteur a copié les descriptions
-	abyssal_platform_glfw_free_shaders(shaders, shader_count);
 	if(RETURN_SUCCESS != status)
 	{
 		fprintf(stderr, "Engine create failed: %s\n", abyssal_engine_status_string(status));
@@ -505,6 +492,7 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 
 	status = abyssal_platform_glfw_run(platform, engine, &run_opts, &summary);
 
+	// app->shutdown runs inside destroy, before the window goes / app->shutdown dans destroy, avant la fenêtre
 	abyssal_engine_destroy(engine);
 	abyssal_platform_glfw_shutdown(platform);
 	abyssal_platform_glfw_free_settings(&settings);
