@@ -110,6 +110,9 @@ typedef struct renderer_pipeline
 {
 	const abyssal_engine_graphics_pipeline_desc* desc; /**< Registered description, not owned; NULL = free. */
 	vulkan_graphics_pipeline gpu;                      /**< Built objects (VK_NULL_HANDLE = not built). */
+	int build_failure;     /**< Step code of a failed build of a run-time slot made with a swapchain
+	                            (0 = none): the slot is skipped until it is removed. */
+	uint8_t failure_reported; /**< build_failure already returned by renderer_take_pipeline_failure. */
 } renderer_pipeline;
 
 typedef struct
@@ -132,6 +135,7 @@ typedef struct
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	renderer_pipeline* pipelines;     /**< pipelineCapacity slots (struct renderer.pipelines); slot 0 is drawn every frame. */
 	uint32_t pipelineCapacity;        /**< Number of pipeline slots / nombre d'emplacements de pipeline. */
+	uint8_t pipelineFailurePending;   /**< A run-time slot has a build_failure not reported yet / échec non signalé. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */

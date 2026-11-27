@@ -55,6 +55,9 @@
 
 typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_renderer.h. */
 
+/** Pipeline slot recorded every frame (config.graphics_pipeline); equals PIPELINE_TABLE_FRAME_SLOT. */
+#define RENDERER_FRAME_PIPELINE_SLOT 0u
+
 /** Everything the renderer needs from the outside, fixed at engine create. */
 typedef struct renderer_desc
 {
@@ -80,14 +83,27 @@ void renderer_setup(renderer* r, const renderer_desc* desc);
  * Register the validated description of a free slot (it must stay valid until
  * renderer_remove_pipeline) and, when the render pass exists, build its Vulkan
  * objects now; otherwise they are built with the next swapchain. On a build
- * failure the slot is left unregistered. Errors: GRAPHICS_SHADER_EXCEPTION,
+ * failure now the slot is left unregistered. Errors: GRAPHICS_SHADER_EXCEPTION,
  * GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,
  * GRAPHICS_INIT_EXCEPTION.
+ *
+ * Later builds (next swapchain, format change): a failure of the frame slot
+ * fails the swapchain (create_resources / resize / render return its status);
+ * a failure of any other slot never does: the slot stays registered but
+ * unbuilt, is skipped by every later build until renderer_remove_pipeline,
+ * and is returned once by renderer_take_pipeline_failure.
  */
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, uint32_t slot, const abyssal_engine_graphics_pipeline_desc* desc);
 
 /** Wait until the GPU is idle, destroy the Vulkan objects of slot (pipeline, then layout) and unregister it. */
 void renderer_remove_pipeline(renderer* r, uint32_t slot);
+
+/**
+ * Status of a run-time slot whose later build failed and that was not
+ * reported yet (marked reported), RETURN_SUCCESS when there is none. *slot
+ * receives its index. No allocation, no Vulkan call (frame path).
+ */
+AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint32_t* slot);
 
 /** VkInstance with the host surface extensions (+ VK_EXT_debug_report when debug). */
 AbyssalReturnInfo renderer_init(renderer* r);

@@ -25,7 +25,6 @@
 
 #include "rendering/vulkan/vulkan_renderer.h"
 #include "rendering/description/pipeline_layout_description.h"
-#include "rendering/pipeline/pipeline_table.h"
 #include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
@@ -1713,7 +1712,7 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 
 	vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 	// Slot 0 = the pipeline the engine draws (config.graphics_pipeline) / le pipeline dessiné
-	const renderer_pipeline* frame = &(vulkanDatas->pipelines[PIPELINE_TABLE_FRAME_SLOT]);
+	const renderer_pipeline* frame = &(vulkanDatas->pipelines[RENDERER_FRAME_PIPELINE_SLOT]);
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frame->gpu.pipeline);
 
 	VkViewport viewport = {};
@@ -1963,12 +1962,18 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
  * @details	Format change: every pipeline and the render pass are destroyed
  *		and rebuilt from the copied descriptions. Same format: only the
  *		pipelines registered while no render pass existed are built.
+ *		A run-time slot whose build fails never fails the swapchain: it
+ *		is marked (build_failure, reported once by
+ *		renderer_take_pipeline_failure) and skipped until removed. Only
+ *		the frame slot (the pipeline drawn every frame) fails it.
  *
  * @par Français
  *		Render pass au format de la swapchain et pipelines enregistrés
- *		construits pour elle (tous reconstruits si le format change).
+ *		construits pour elle (tous reconstruits si le format change). Un
+ *		pipeline créé à l'exécution en échec est marqué et ignoré, il ne
+ *		fait jamais échouer la swapchain ; seul le pipeline dessiné le fait.
  *
- * @return	0 on success; the step code of the first failure.
+ * @return	0 on success; the step code of the render pass or frame slot failure.
  */
 static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
@@ -1984,10 +1989,18 @@ static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 	for(i = 0; i < vulkanDatas->pipelineCapacity; i++)
 	{
 		renderer_pipeline* pipeline = &(vulkanDatas->pipelines[i]);
-		if(NULL == pipeline->desc || VK_NULL_HANDLE != pipeline->gpu.pipeline)
+		if(NULL == pipeline->desc || VK_NULL_HANDLE != pipeline->gpu.pipeline || 0 != pipeline->build_failure)
 			continue;
-		if(0 != (code = buildPipeline(vulkanDatas, pipeline)))
+		if(0 == (code = buildPipeline(vulkanDatas, pipeline)))
+			continue;
+		if(RENDERER_FRAME_PIPELINE_SLOT == i)
 			return code;
+		// Run-time pipeline: keep the swapchain, report the failure once
+		// Pipeline créé à l'exécution : la swapchain reste, échec signalé une fois
+		fprintf(stderr, "graphics pipeline slot %u build failed (step code %d): not built until destroyed.\n", i, code);
+		pipeline->build_failure = code;
+		pipeline->failure_reported = 0;
+		vulkanDatas->pipelineFailurePending = 1;
 	}
 	return 0;
 }
@@ -2119,6 +2132,8 @@ AbyssalReturnInfo renderer_add_pipeline(renderer* r, uint32_t slot, const abyssa
 {
 	renderer_pipeline* pipeline = &(r->pipelines[slot]);
 	pipeline->desc = desc;
+	pipeline->build_failure = 0;
+	pipeline->failure_reported = 0;
 	// No render pass yet (no device, no swapchain): built with the next swapchain
 	// Pas encore de render pass : construit avec la prochaine swapchain
 	if(VK_NULL_HANDLE == r->vk.renderPass)
@@ -2143,6 +2158,26 @@ void renderer_remove_pipeline(renderer* r, uint32_t slot)
 		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
 	}
 	pipeline->desc = NULL;
+	pipeline->build_failure = 0;
+	pipeline->failure_reported = 0;
+}
+
+AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint32_t* slot)
+{
+	uint32_t i = 0;
+	if(!r->vk.pipelineFailurePending)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	for(i = 0; i < r->vk.pipelineCapacity; i++)
+	{
+		renderer_pipeline* pipeline = &(r->pipelines[i]);
+		if(NULL == pipeline->desc || 0 == pipeline->build_failure || pipeline->failure_reported)
+			continue;
+		pipeline->failure_reported = 1;
+		*slot = i;
+		return CREATE_RETURN_INFO(stepFailureStatus(pipeline->build_failure));
+	}
+	r->vk.pipelineFailurePending = 0;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 int renderer_is_initialized(const renderer* r)
@@ -2460,7 +2495,7 @@ AbyssalReturnInfo renderer_render(renderer* r,
 			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
 			destroySwapchainLevelObjects(vk, 1);
 			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+			return CREATE_RETURN_INFO(stepFailureStatus(code));
 		}
 		result->swapchain_recreated = 1;
 		result->rendered = 0;
@@ -2574,7 +2609,7 @@ AbyssalReturnInfo renderer_render(renderer* r,
 			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
 			destroySwapchainLevelObjects(vk, 1);
 			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+			return CREATE_RETURN_INFO(stepFailureStatus(code));
 		}
 		result->swapchain_recreated = 1;
 		r->swapchainReady = 1;

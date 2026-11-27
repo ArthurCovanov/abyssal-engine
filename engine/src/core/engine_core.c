@@ -33,6 +33,8 @@
 /** Upper bound of config.max_pending_events (keeps the block size sane). */
 #define ENGINE_MAX_PENDING_EVENTS_LIMIT 65536u
 
+_Static_assert(RENDERER_FRAME_PIPELINE_SLOT == PIPELINE_TABLE_FRAME_SLOT, "the renderer draws the pipeline table frame slot");
+
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
@@ -328,6 +330,21 @@ abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
 	abyssal_engine_status render_status = engine_core_render(engine, engine->previous, engine->current, timing.alpha, stats);
 	if(RETURN_SUCCESS == status)
 		status = render_status;
+
+	// 5. run-time pipelines whose build failed during this frame (swapchain built or
+	//    rebuilt): each is reported once, the frame and the swapchain are not affected
+	//    Pipelines dont la construction a échoué pendant cette frame : signalés une fois
+	uint32_t failed_slot = 0;
+	AbyssalReturnInfo failure = renderer_take_pipeline_failure(engine->renderer, &failed_slot);
+	while(RETURN_SUCCESS != failure.code)
+	{
+		engine_log(engine, ABYSSAL_LOG_ERROR, "graphics pipeline 0x%08x: build failed, it stays unbuilt until destroyed",
+		           (unsigned int)pipeline_table_handle(&(engine->pipelines), failed_slot).id);
+		abyssal_engine_status failed = engine_fail(engine, failure);
+		if(RETURN_SUCCESS == status)
+			status = failed;
+		failure = renderer_take_pipeline_failure(engine->renderer, &failed_slot);
+	}
 
 	stats->has_surface = (uint8_t)renderer_has_surface(engine->renderer);
 	stats->quit_requested = (uint8_t)(engine->quit_requested || engine->sim->exit_requested);
