@@ -1059,6 +1059,23 @@ stay pending.
 no host allocation and no `vkAllocateMemory` (tests 038 both modes, 041 on a GPU: the driver
 allocation counter stays flat, STATIC re-uploads sub-allocate from the kept staging block).
 
+**Decisions taken in S4** (points DESIGN-0003 left open):
+* a READY buffer destroyed is always retired by serial, even if no frame used it (no
+  per-command usage tracking, as for pipelines); a buffer without GPU part (pending device,
+  FAILED) and its staged-but-unrecorded uploads are released at once;
+* a STATIC update is a creation-path operation (staging range + upload record); only
+  DYNAMIC updates are on the zero-allocation frame path; DYNAMIC writes are refused inside
+  a pass (the phase rule stays simple; the memory would still be safe until the submit);
+* `cmd_draw_indexed` checks one element per per-vertex binding (the CPU never reads index
+  values, the GPU robustness of out-of-range indices is the application's responsibility,
+  `--debug` reports it); per-instance bindings are checked fully;
+* only VERTEX / INDEX usages in v11: uniform / storage usages come with their descriptors
+  (S6); `size` is limited to 2^56 so offsets and frame copies never overflow;
+* DYNAMIC frame copies are aligned on max(minUniformBufferOffsetAlignment,
+  minStorageBufferOffsetAlignment, 4) so S6 can bind them as uniform / storage ranges;
+* buffers created before the device keep a CPU copy instead of failing (DESIGN-0003 A.3
+  "created without device" case), the GPU part is created with the first surface.
+
 **Not in S4** (later steps): budgets and refusal (S5: accounting stays FREE), textures,
 samplers, uniform/storage buffers and descriptor sets (S6), render targets (S7), assets (S8),
 device-lost recovery.
