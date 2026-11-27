@@ -7,8 +7,10 @@ surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
 window toolkit dependency and does **no file IO**. The application owns the
 shader code (one shader description per SPIR-V module: stage, code, entry point,
 in `abyssal_engine_config.shaders`) and describes their pipeline layout (push
-constant ranges, descriptor set layouts, in `abyssal_engine_config.pipeline_layout`);
-the engine owns the graphics pipeline built from them (API version 5). The GTK launcher is a
+constant ranges, descriptor set layouts, in `abyssal_engine_config.pipeline_layout`)
+and their vertex input (vertex buffer bindings + attributes, in
+`abyssal_engine_config.vertex_input`); the engine owns the graphics pipeline built
+from them (API version 6). The GTK launcher is a
 separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
@@ -123,7 +125,8 @@ platform shutdown. GPU list: `abyssal_engine_list_gpus` /
 The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constant
 values `{angle, aspect}`, …) is documented in `engine.h` and summarised in
 [docs/engine-contract.md](docs/engine-contract.md) §8.3; the shader description
-rules are in §8.2, the pipeline layout rules in §8.6 and the remaining limitations
+rules are in §8.2, the pipeline layout rules in §8.6, the vertex input rules in §8.7
+and the remaining limitations
 of this intermediate state in §8.5.
 
 Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or

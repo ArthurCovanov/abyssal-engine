@@ -199,26 +199,29 @@ Games and hosts link `libabyssal_engine` (`<abyssal_engine/engine.h>`) instead o
 relying only on `bin/main.exe`. The library is **passive**: no window, no main
 loop, no clock, **no file IO**. The host supplies settings, **shader
 descriptions** (stage + SPIR-V + entry point), the **pipeline layout** of those
-shaders (push constant ranges + descriptor set layouts), memory and one
+shaders (push constant ranges + descriptor set layouts), their **vertex input**
+(vertex buffer bindings + vertex attributes), memory and one
 `abyssal_engine_frame` call per displayed frame.
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **5**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **6**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
-`abyssal_engine_config.pipeline_layout` (the layout is no longer fixed by the engine).
+`abyssal_engine_config.pipeline_layout` (the layout is no longer fixed by the engine);
+6 added `abyssal_engine_config.vertex_input` (the app describes its own vertex layout).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
-### 8.1 Config and host fields (API v5)
+### 8.1 Config and host fields (API v6)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (5). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (6). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `shaders`, `shader_count` | Array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }` and its length (0 = no shaders, headless only). |
 | `pipeline_layout` | `abyssal_engine_pipeline_layout_desc { push_constant_ranges, push_constant_range_count, set_layouts, set_layout_count }` (§8.6); all zero = empty layout. |
+| `vertex_input` | `abyssal_engine_vertex_input_desc { bindings, binding_count, attributes, attribute_count }` (§8.7); all zero = no vertex input (`gl_VertexIndex`). |
 | `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
@@ -272,7 +275,7 @@ a later surface create can retry).
 
 `GRAPHICS_SHADER_EXCEPTION` (API v3) is the last row of `ENGINE_EXCEPTIONS`
 (`core/engine_exceptions.h`). `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4)
-and the pipeline layout codes (API v5) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
+the pipeline layout codes (API v5) and the vertex input codes (API v6) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
 (`core/graphics_description_exceptions.h`), aggregated **last**, after
 `RESOURCES_EXCEPTIONS`. (The first API v4 build appended the stage code to
 `ENGINE_EXCEPTIONS`, which shifted every `RESOURCE_*` code by one; API v5 restores
@@ -286,9 +289,13 @@ the graphics pipeline" comment in `engine/src/api/engine.h`. Summary:
 
 * entry points: those given in the shader descriptions;
 * pipeline layout: the one the app describes (§8.6);
-* no vertex buffer / attributes: vertex shader uses `gl_VertexIndex`; engine
-  draws 3 vertices, 1 instance, `TRIANGLE_LIST`, once per rendered frame
-  (one triangle);
+* vertex input: the one the app describes (§8.7). The engine binds no vertex
+  buffer yet: with **no attribute** (empty vertex input, the default) the vertex
+  shader uses `gl_VertexIndex` and the engine draws 3 vertices, 1 instance,
+  `TRIANGLE_LIST`, once per rendered frame (one triangle); with at least one
+  attribute the pipeline is built with that vertex input but **no draw** is
+  recorded (the render pass only clears), since reading unbound vertex buffers is
+  undefined;
 * push constant **values**: when the layout has a range with the VERTEX stage
   covering bytes [0, 8), the engine pushes
   `layout(push_constant) uniform Push { float angle; float aspect; };`
@@ -312,12 +319,13 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    into `abyssal_engine_shader_desc shaders[count]` (paths relative to `<game>/`,
    e.g. `res/shaders/triangle.vert.spv`); then `config.shaders = shaders`,
    `config.shader_count = count`, and `config.pipeline_layout` = the layout of
-   those shaders (plain data, e.g. one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range).
+   those shaders (plain data, e.g. one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range),
+   and `config.vertex_input` = their vertex input (plain data; zero = none).
 3. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
    host allocates one block → `abyssal_engine_memory { base, size }`.
 4. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
    only; no Vulkan call, no allocation, no file IO; copies settings strings,
-   shader descriptions and pipeline layout. Host callbacks (`present`, `log`, `vk_create_surface`,
+   shader descriptions, pipeline layout and vertex input. Host callbacks (`present`, `log`, `vk_create_surface`,
    instance extensions) are copied by value. Then
    `abyssal_platform_glfw_free_shaders(shaders, count)`.
 5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
@@ -329,8 +337,8 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    exists, then `abyssal_platform_glfw_shutdown`, then free the host memory block.
 
 Or, for a self-contained executable: pass
-`abyssal_platform_glfw_app { title, shaders, shader_count, pipeline_layout }` (array of
-`abyssal_platform_glfw_shader_file` + layout description) to `abyssal_platform_glfw_main(argc, argv, &app)`.
+`abyssal_platform_glfw_app { title, shaders, shader_count, pipeline_layout, vertex_input }` (array of
+`abyssal_platform_glfw_shader_file` + layout and vertex input descriptions) to `abyssal_platform_glfw_main(argc, argv, &app)`.
 
 GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 `abyssal_platform_glfw_print_gpus` (PC `--list-gpus` formatting, section 5).
@@ -343,10 +351,10 @@ GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 * Config keys (section 3) and engine-facing command-line options (section 4) are
   unchanged; PC-only flags are listed under "PC runtime options".
 
-### 8.5 Graphics API: intermediate state (Mission 0003, phases 1-2)
+### 8.5 Graphics API: intermediate state (Mission 0003, phases 1-3)
 
-Phase 1 made the shader **description** generic, phase 2 the **pipeline layout**;
-the rest of the pipeline is still fixed by the engine. Remaining limitations, to be
+Phase 1 made the shader **description** generic, phase 2 the **pipeline layout**,
+phase 3 the **vertex input**; the rest of the pipeline is still fixed by the engine. Remaining limitations, to be
 lifted by later phases:
 
 * one graphics pipeline per engine, built at the first surface and rebuilt from
@@ -361,14 +369,20 @@ lifted by later phases:
 * layout limits fixed by the engine: 6 push constant ranges, 128 push bytes,
   4 sets, binding numbers 0..15 (no binding flags, no immutable samplers, no
   dynamic buffers, no combined image sampler, no texel buffer / input attachment);
-* no vertex input, fixed topology / rasterizer / blend / multisample state, one
-  colour attachment (the swapchain image);
+* vertex input **described** but no vertex buffer (GPU memory, upload) and no
+  `vkCmdBindVertexBuffers`: a pipeline with attributes is built but not drawn;
+  only the empty vertex input draws (the engine's 3-vertex `gl_VertexIndex` draw);
+* vertex input limits fixed by the engine: 16 bindings, 16 locations, 13 formats
+  (32-bit float / uint / sint x1-4, 8-bit unorm x4); no 64-bit, 16-bit, packed or
+  normalized-signed formats, no attribute divisor (instance rate steps by 1);
+* fixed topology / rasterizer / blend / multisample state, one colour attachment
+  (the swapchain image);
 * COMPUTE, GEOMETRY and TESSELLATION stages are declared but rejected
   (`GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`): no compute pipeline, and the
   geometry/tessellation device features are not enabled;
 * SPIR-V checks stop at the header and the `OpEntryPoint` declarations: the
-  interface (push constants, descriptor bindings, outputs) is not checked against
-  the described layout; a mismatch (e.g. a shader push constant block with no
+  interface (push constants, descriptor bindings, vertex inputs, outputs) is not
+  checked against the described layout and vertex input; a mismatch (e.g. a shader push constant block with no
   matching range: `VUID-VkGraphicsPipelineCreateInfo-layout-07987`) shows up only at
   pipeline creation or as validation-layer errors.
 
@@ -425,6 +439,61 @@ Typical app layout (apps 00/01, the platform demo, the Android bridge):
 layout is valid, but then the engine pushes nothing and a shader that reads push
 constants is invalid Vulkan usage (validation layer error, not detected by the
 engine).
+
+### 8.7 Vertex input at create (API v6)
+
+`abyssal_engine_config.vertex_input` describes how the vertex shader inputs are read
+from vertex buffers; the app defines its own vertex structure (positions, normals,
+UVs, colours, per-instance data...), the engine knows none. Types (all in
+`engine.h`, no Vulkan type):
+
+* `abyssal_engine_vertex_binding_desc { binding, stride, input_rate }`, `input_rate`
+  in `ABYSSAL_VERTEX_INPUT_RATE_VERTEX`, `_INSTANCE`;
+* `abyssal_engine_vertex_attribute_desc { location, binding, format, offset }`
+  (GLSL `layout(location = l) in ...`);
+* `abyssal_engine_vertex_format`: `ABYSSAL_VERTEX_FORMAT_FLOAT32`, `_FLOAT32X2`,
+  `_FLOAT32X3`, `_FLOAT32X4` (float / vec2-4), `_UINT32` .. `_UINT32X4` (uint /
+  uvec2-4), `_SINT32` .. `_SINT32X4` (int / ivec2-4), `_UNORM8X4` (vec4 in [0, 1],
+  e.g. an RGBA colour). Sizes 4, 8, 12, 16 bytes (`_UNORM8X4`: 4). Vulkan requires
+  vertex buffer support of all of them on every device (`VK_FORMAT_R32*_SFLOAT /
+  _UINT / _SINT`, `VK_FORMAT_R8G8B8A8_UNORM`), so no device format query is needed.
+
+Validation at `abyssal_engine_create` (and `query_memory` size = 0), after the
+pipeline layout rules, first broken rule reported, all
+→ `GRAPHICS_VERTEX_INPUT_EXCEPTION`:
+
+* `bindings` / `attributes` NULL with a count > 0;
+* `binding_count > ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS` (16); binding number >= 16;
+  binding number twice; unknown input rate;
+* `attribute_count > ABYSSAL_ENGINE_MAX_VERTEX_ATTRIBUTES` (16); location >= 16;
+  location twice; unknown format; `binding` not one of the declared bindings
+  (attributes without bindings are rejected); `offset` + format size > `stride` of
+  its binding (computed without overflow).
+
+A binding no attribute reads is accepted. Bindings are checked before attributes.
+16 is the `maxVertexInputBindings` / `maxVertexInputAttributes` every Vulkan device
+supports.
+
+On success create **copies** the bindings and the attributes into the engine block
+(`query_memory` accounts for them); the host may free its arrays right after create.
+At the first `ABYSSAL_EV_SURFACE_CREATED` (device creation, right after the pipeline
+layout) the engine checks strides against `maxVertexInputBindingStride`, offsets
+against `maxVertexInputAttributeOffset`, binding numbers / locations against
+`maxVertexInputBindings` / `maxVertexInputAttributes` (only a non-conformant driver
+can fail these two). Over a limit → that frame fails with
+`GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` (device step code 25; engine stays usable).
+The pipeline (built and rebuilt from the copy) gets the translated
+`VkPipelineVertexInputStateCreateInfo` (`rendering/vulkan/vulkan_vertex_input.c`,
+pure translation into fixed arrays, tested without GPU by test 024).
+
+Matching the vertex shader inputs (locations, GLSL types) is the app's
+responsibility: the engine does not read the SPIR-V interface. With `--debug` the
+validation layer reports a shader input with no attribute
+(`VUID-VkGraphicsPipelineCreateInfo-Input-07904`) or a type mismatch; an attribute
+the shader does not consume is valid Vulkan.
+
+Apps 00/01, the platform demo and the Android bridge leave `vertex_input` zero:
+their vertex shader uses `gl_VertexIndex`.
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).
