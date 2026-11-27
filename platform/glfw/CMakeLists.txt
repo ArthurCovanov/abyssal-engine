@@ -57,7 +57,7 @@ endif()
 find_program(ABYSSAL_GLSLANG glslangValidator)
 if(ABYSSAL_GLSLANG)
 	set(_demo_spv_outputs)
-	foreach(shader triangle.vert base.frag)
+	foreach(shader triangle.vert quad.vert base.frag)
 		set(_spv "${CMAKE_CURRENT_BINARY_DIR}/res/shaders/${shader}.spv")
 		add_custom_command(OUTPUT "${_spv}"
 			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/res/shaders"
@@ -145,6 +145,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/040_test_gpu_lifecycle.c")
 		COMMAND abyssal_platform_glfw_gpu_lifecycle_tests --negative-control --log 040_test_gpu_lifecycle_negative.log
 		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 	set_tests_properties(abyssal_platform_glfw_gpu_lifecycle_tests abyssal_platform_glfw_gpu_lifecycle_negative_control
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
+endif()
+
+# GPU test of the buffers and the engine GPU allocator (S4): indexed instanced quad with
+# vertex attributes, uploads, steady-state allocation counter, injected device OOM,
+# destroy in flight, leak report; plus its validation negative control.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/041_test_gpu_buffers.c")
+	add_executable(abyssal_platform_glfw_gpu_buffer_tests tst/041_test_gpu_buffers.c)
+	set_target_properties(abyssal_platform_glfw_gpu_buffer_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_buffer_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_buffer_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_buffer_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_buffer_tests
+		COMMAND abyssal_platform_glfw_gpu_buffer_tests --log 041_test_gpu_buffers_normal.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_buffer_negative_control
+		COMMAND abyssal_platform_glfw_gpu_buffer_tests --negative-control --log 041_test_gpu_buffers_negative.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_buffer_tests abyssal_platform_glfw_gpu_buffer_negative_control
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
