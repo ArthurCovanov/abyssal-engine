@@ -426,8 +426,10 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	/* 8. Same-format surface cycles keep everything */
 	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 6, 2, &summary) && summary.rendered >= 2u, "surface cycles render");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, attr), "destroy the attribute pipeline");
+	// Deferred destruction (S3): released once the frames that may use it are finished
+	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 3, 0, &summary), "frames after the destroy");
 	CHECK(VK_NULL_HANDLE == gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE == gpu_slot(engine, attr)->gpu.layout.layout,
-	      "destroyed pipeline and layout released");
+	      "destroyed pipeline and layout released (retired by the frames)");
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &attr) && 0 != attr.id,
 	      "create again after destroy");
 	CHECK(0u == app->pass_errors, "no command error in any pass of the scenario");

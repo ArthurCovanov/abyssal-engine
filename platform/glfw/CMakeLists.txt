@@ -126,6 +126,28 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/030_test_gpu_pipelines.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
+# GPU test of the robust frame lifecycle (S3): deferred destruction in flight, minimized,
+# surface cycle, format change, teardown; plus its validation negative control.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/040_test_gpu_lifecycle.c")
+	add_executable(abyssal_platform_glfw_gpu_lifecycle_tests tst/040_test_gpu_lifecycle.c)
+	set_target_properties(abyssal_platform_glfw_gpu_lifecycle_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_lifecycle_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_lifecycle_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_lifecycle_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_lifecycle_tests
+		COMMAND abyssal_platform_glfw_gpu_lifecycle_tests --log 040_test_gpu_lifecycle_normal.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_lifecycle_negative_control
+		COMMAND abyssal_platform_glfw_gpu_lifecycle_tests --negative-control --log 040_test_gpu_lifecycle_negative.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_lifecycle_tests abyssal_platform_glfw_gpu_lifecycle_negative_control
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
+endif()
+
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)
