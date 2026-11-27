@@ -45,7 +45,13 @@ frame primitives itself.
 
 ## Public API
 
-`src/api/platform_glfw.h` (installed as
+`src/api/platform_glfw.h` (installé en tant que
 `abyssal_platform_glfw/platform_glfw.h`). Architecture:
 [docs/architecture.md](../../docs/architecture.md). Coding rules:
 [docs/CONVENTIONS.md §7](../../docs/CONVENTIONS.md#7-coding-rules).
+
+## Graphe des dépendances internes
+
+Le fichier [`graph.md`](graph.md) présente les dépendances entre les modules **de ce
+dossier uniquement**. Les bibliothèques externes (GLFW, Vulkan, OpenAL) n'y sont
+pas graphées : elles constituent la limite d'interface du runtime PC.

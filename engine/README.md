@@ -202,3 +202,10 @@ libraries it lists, next to the executable or in `PATH`.
 - `make -C engine check_glfw_free` runs the GLFW-free gate on the static library.
 - CMake: `cmake -S engine -B build && ctest --test-dir build` (tests `abyssal_engine_unit_tests`,
   `abyssal_engine_api_tests`, `abyssal_engine_glfw_free`, frame-alloc check when registered).
+
+## Graphe des dépendances internes
+
+Le fichier [`graph.md`](graph.md) présente les dépendances entre les modules **de ce
+dossier uniquement** (code sur lequel on travaille). Les bibliothèques externes
+(Vulkan, Catch2, …) n'y sont pas graphées : elles constituent la limite d'interface
+du backend Vulkan (`rendering/vulkan/`) et des tests.
