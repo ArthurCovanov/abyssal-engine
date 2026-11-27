@@ -316,14 +316,19 @@ static void scenario_lifecycle(gpu_test* t, int* failures_out)
 	CHECK(ABYSSAL_FRAME_SKIP_MINIMIZED == stats.skip_reason, "0x0: skip MINIMIZED");
 	idle = idle_count(t);
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, t->pipelines[3]), "destroy while minimized");
+	// Skipped frames cost microseconds: the GPU may still run the last submit after 100 of
+	// them. Retirement only reads the fences (no wait), so keep skipping until it drained,
+	// bounded by time (A.4: retirement progresses during a run of skipped frames)
+	// Les frames ignorées sont très courtes : on continue jusqu'au retrait, borné en temps
 	int all_minimized = 1;
-	for(i = 0; i < 20u; i++)
+	const uint64_t start_ns = abyssal_platform_glfw_now_ns();
+	for(i = 0; i < 100u || (0u != engine->retire.count && abyssal_platform_glfw_now_ns() - start_ns < 2000000000u); i++)
 	{
 		if(ABYSSAL_FRAME_SKIP_MINIMIZED != frame(t, t->pipelines[0], 0, &stats))
 			all_minimized = 0;
 	}
-	CHECK(all_minimized, "20 frames skipped as MINIMIZED");
-	CHECK(0u == engine->retire.count && idle == idle_count(t), "queue drained while minimized, no device wait");
+	CHECK(all_minimized, "100+ frames skipped as MINIMIZED");
+	CHECK(0u == engine->retire.count && idle == idle_count(t), "queue drained while minimized (fences read, no device wait)");
 	push_event(t, ABYSSAL_EV_SURFACE_RESIZED, width, height);
 	(void)frame(t, t->pipelines[0], 0, &stats);
 	(void)frame(t, t->pipelines[0], 0, &stats);
