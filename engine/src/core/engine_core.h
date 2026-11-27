@@ -85,8 +85,9 @@ size_t engine_memory_alignment(void);
  */
 abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
 
-/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan). */
-void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
+/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan).
+ *  Returns the status of the registration of the drawn pipeline (cannot fail today: nothing is built). */
+abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
 /* Frame pieces (mission names)                                        */

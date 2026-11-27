@@ -143,7 +143,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 /* Lifecycle                                                           */
 /* ------------------------------------------------------------------ */
 
-void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config)
+abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config)
 {
 	(void)config; // copied by engine_memory_carve (strings in the block)
 	engine->magic = ENGINE_MAGIC;
@@ -176,9 +176,16 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	desc.gpu_selection.name = engine->config.settings.gpu;
 	renderer_setup(engine->renderer, &desc);
 	// No render pass before the first surface: this only registers the drawn pipeline
+	// (no build, so no failure today; checked anyway in case init ever builds)
 	// Pas de render pass avant la première surface : enregistrement seulement
 	if(engine->pipelines.slots[PIPELINE_TABLE_FRAME_SLOT].live)
-		(void)renderer_add_pipeline(engine->renderer, PIPELINE_TABLE_FRAME_SLOT, &(engine->pipelines.slots[PIPELINE_TABLE_FRAME_SLOT].desc));
+	{
+		AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, PIPELINE_TABLE_FRAME_SLOT,
+		                                               &(engine->pipelines.slots[PIPELINE_TABLE_FRAME_SLOT].desc));
+		if(RETURN_SUCCESS != info.code)
+			return engine_fail(engine, info);
+	}
+	return RETURN_SUCCESS;
 }
 
 /** SURFACE_CREATED: instance on the first surface, then surface + GPU resources. */

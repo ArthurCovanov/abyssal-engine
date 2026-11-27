@@ -94,7 +94,9 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	abyssal_engine* engine = engine_memory_carve(config, memory->base, memory->size, &required);
 	if(NULL == engine)
 		return ENGINE_MEMORY_EXCEPTION;
-	engine_core_init(engine, host, config);
+	abyssal_engine_status status = engine_core_init(engine, host, config);
+	if(RETURN_SUCCESS != status)
+		return status;
 	*out = engine;
 	return RETURN_SUCCESS;
 }
