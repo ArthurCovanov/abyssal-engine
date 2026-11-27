@@ -4,7 +4,7 @@
  *
  * @details Pure, backend-neutral checks of abyssal_engine_shader_desc arrays
  *          (no Vulkan type, no allocation, no IO), used by abyssal_engine_create
- *          and abyssal_engine_query_memory before anything is copied. The rules
+ *          and abyssal_engine_create_graphics_pipeline before anything is copied. The rules
  *          are those documented in api/engine.h (shader set of the graphics
  *          pipeline). The Vulkan translation lives in rendering/vulkan/.
  *

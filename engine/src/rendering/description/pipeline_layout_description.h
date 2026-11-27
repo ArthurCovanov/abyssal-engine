@@ -5,7 +5,7 @@
  * @details Pure, backend-neutral checks of abyssal_engine_pipeline_layout_desc
  *          (no Vulkan type, no allocation, no IO): the structural rules of
  *          api/engine.h, checked by abyssal_engine_create and
- *          abyssal_engine_query_memory before anything is copied, and the
+ *          abyssal_engine_create_graphics_pipeline before anything is copied, and the
  *          descriptor limits of a GPU (pipeline_layout_limits, filled from
  *          the device by rendering/vulkan/vulkan_pipeline_layout.c), checked
  *          when the device is created. Also decides whether the engine may

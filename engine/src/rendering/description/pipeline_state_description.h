@@ -4,8 +4,8 @@
  *
  * @details Pure, backend-neutral checks of abyssal_engine_pipeline_state_desc
  *          (no Vulkan type, no allocation, no IO): the rules of api/engine.h,
- *          checked by abyssal_engine_create and abyssal_engine_query_memory
- *          before anything is copied. No GPU limit is involved: every
+ *          checked by abyssal_engine_create and
+ *          abyssal_engine_create_graphics_pipeline before anything is copied. No GPU limit is involved: every
  *          accepted state is core Vulkan without device feature.
  *
  * @par Français

@@ -5,7 +5,7 @@
  * @details Pure, backend-neutral checks of abyssal_engine_vertex_input_desc
  *          (no Vulkan type, no allocation, no IO): the structural rules of
  *          api/engine.h, checked by abyssal_engine_create and
- *          abyssal_engine_query_memory before anything is copied, and the
+ *          abyssal_engine_create_graphics_pipeline before anything is copied, and the
  *          vertex input limits of a GPU (vertex_input_limits, filled from the
  *          device by rendering/vulkan/vulkan_vertex_input.c), checked when
  *          the device is created. Also gives the byte size of each engine

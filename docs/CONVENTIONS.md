@@ -111,14 +111,14 @@ engine/src/
 │                     (incl. engine_exceptions.h, graphics_description_exceptions.h: aggregated last)
 ├── events/           event_queue (pending input)
 ├── simulation/       sim_state, render_extract
-├── memory/           arena (linear arena over the host block)
+├── memory/           allocator (host allocator hook + default), memory_accounting, arena (carves the central state)
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
 │   ├── description/  shader_description, pipeline_layout_description, vertex_input_description,
 │   │                 pipeline_state_description, graphics_pipeline_description
 │   │                 (pure validation of the app descriptions, deep copy of a pipeline description)
-│   ├── pipeline/     pipeline_table (pipeline description slots + handles in the engine block)
+│   ├── pipeline/     pipeline_store (run-time pipelines in a resource pool, 64-bit handles)
 │   ├── vulkan/       vulkan_renderer (render pass, frame, pipeline slots), vulkan_graphics_pipeline
 │   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
@@ -246,7 +246,7 @@ Examples: `platform/glfw/demo/shaders/triangle.vert` → `platform/glfw/res/shad
 
 Gitignore: `platform/glfw/res/shaders/` in this repo; apps use `**/*.spv`. Do not force-add generated SPIR-V.
 
-At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.graphics_pipeline.shaders` / `shader_count`); `abyssal_engine_create` (and `abyssal_engine_create_graphics_pipeline`) **copies** the pipeline description, words and entry points included, into the engine memory block.
+At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.graphics_pipeline.shaders` / `shader_count`); `abyssal_engine_create` (and `abyssal_engine_create_graphics_pipeline`) **copies** the pipeline description, words and entry points included, into the engine (central state for the drawn pipeline, one exact-size allocation per run-time pipeline).
 
 ### Cross-links
 

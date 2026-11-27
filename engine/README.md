@@ -21,21 +21,19 @@ more pipelines from descriptions at run time (API version 8).
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **8**.
+`ABYSSAL_ENGINE_API_VERSION` is **9** (host allocator, pipelines on demand, 64-bit pipeline handles, Vulkan 1.1 minimum).
 
 | Function | Purpose |
 |---|---|
-| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `graphics_pipeline` all zero: no shaders (headless only unless filled by the host), empty layout, no vertex input, default states, one swapchain colour attachment; `max_graphics_pipelines` / `graphics_pipeline_bytes` 0 (no run-time pipeline). |
-| `abyssal_engine_query_memory(config)` | Pure: returns the block `size` and `alignment`, including room for settings strings, the **copy of `config.graphics_pipeline`** (shader array, SPIR-V words, entry points, layout ranges / set layouts / bindings, vertex bindings / attributes, blend array, colour formats) and `max_graphics_pipelines` slots of `graphics_pipeline_bytes`. No allocation, no OS or Vulkan call. Size 0 if the config or the pipeline description is invalid. |
-| `abyssal_engine_create(host, config, memory, out)` | Carves the host-provided block. No allocation, no Vulkan call, **no file IO**. Validates and **copies** `config.graphics_pipeline` into the block (host may free its buffers immediately after). Pipeline objects are built later from the copy at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid description / missing stage / no shaders with a surface host → `GRAPHICS_SHADER_EXCEPTION`; declared but unsupported stage (shader or layout stage mask) → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`; invalid layout → `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`; invalid vertex input → `GRAPHICS_VERTEX_INPUT_EXCEPTION`; invalid attachments → `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`; invalid pipeline state → `GRAPHICS_PIPELINE_STATE_EXCEPTION`, declared but unsupported state → `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`. |
-| `abyssal_engine_graphics_pipeline_size(desc)` | Pure: bytes the copy of a pipeline description needs (minimum `graphics_pipeline_bytes`); 0 if invalid. |
-| `abyssal_engine_create_graphics_pipeline(engine, desc, out)` | Validates and copies `desc` into a free slot (no allocation), builds it at once when a surface exists (else with the next swapchain); handle with generation. `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` when no slot / too large. Built and rebuilt on format change, **not drawn** yet (no draw API). |
-| `abyssal_engine_destroy_graphics_pipeline(engine, handle)` | Device idle, then `VkPipeline` before its layout; slot freed. Stale / unknown handle → `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`. |
+| `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `graphics_pipeline` all zero: no shaders (headless only unless filled by the host), empty layout, no vertex input, default states, one swapchain colour attachment; `allocator` all zero (engine default allocator: C library, aligned). |
+| `abyssal_engine_create(host, config, out)` | Validates first, then ONE allocation from `config.allocator` (the central state). No Vulkan call, **no file IO**. **Copies** the settings strings and `config.graphics_pipeline` into it (host may free its buffers immediately after). Allocator failure → `MEMORY_ALLOCATION_EXCEPTION` (nothing kept); allocator with one callback only → `INVALID_PARAMETER_EXCEPTION`. Pipeline objects are built later from the copy at the first `ABYSSAL_EV_SURFACE_CREATED`. Invalid description / missing stage / no shaders with a surface host → `GRAPHICS_SHADER_EXCEPTION`; declared but unsupported stage (shader or layout stage mask) → `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`; invalid layout → `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`; invalid vertex input → `GRAPHICS_VERTEX_INPUT_EXCEPTION`; invalid attachments → `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`; invalid pipeline state → `GRAPHICS_PIPELINE_STATE_EXCEPTION`, declared but unsupported state → `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`. |
+| `abyssal_engine_create_graphics_pipeline(engine, desc, out)` | Validates, takes a pool slot (a new block of slots through the allocator when none is free) and copies `desc` at its exact size; builds it at once when a surface exists (else with the next swapchain); 64-bit handle (generation << 32 \| slot). No count limit; `MEMORY_ALLOCATION_EXCEPTION` when the allocator fails (nothing kept). Built and rebuilt on format change, **not drawn** yet (no draw API). |
+| `abyssal_engine_destroy_graphics_pipeline(engine, handle)` | Device idle, then `VkPipeline` before its layout; copy released, slot freed (never allocates). Stale / unknown handle → `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`. |
 | `abyssal_engine_frame(engine, now_ns, events, event_count, stats)` | One frame: surface, quit and input events; fixed timestep (0..`max_steps_per_frame` steps); one render with `alpha`; `host.present` if a frame was rendered. `stats` may be NULL. Zero allocation on the normal path. |
 | `abyssal_engine_step(engine, events, event_count, extract_out)` | Processes events, runs exactly one simulation step, copies the render extract (may be NULL). Deterministic for the same binary, machine and call sequence. |
 | `abyssal_engine_render(engine, previous, current, alpha)` | Renders `previous`/`current` interpolated with `alpha`. No-op without a surface or when minimized. |
 | `abyssal_engine_state_hash(engine)` | 64-bit FNV-1a of the simulation state (replay and determinism checks). |
-| `abyssal_engine_destroy(engine)` | Releases the GPU objects (`renderer_shutdown`) and invalidates the engine. Call it while the native window still exists. The host frees the block afterwards. |
+| `abyssal_engine_destroy(engine)` | Destroys the pipelines still alive (one leak WARNING each), releases the GPU objects (`renderer_shutdown`) then every host allocation through the allocator, the central state last. Call it while the native window still exists. The pointer is invalid afterwards. |
 | `abyssal_engine_last_error(engine)` | Last failure (`AbyssalReturnInfo`: code, file, line, message). |
 | `abyssal_engine_status_string(status)` | Static description of a status code. |
 | `abyssal_engine_list_gpus(gpus, capacity, count)` | Enumerates the Vulkan physical devices (plain instance, no surface). |
@@ -108,7 +106,6 @@ removes a stale tree if present. The engine does not ship or compile shaders.
 ## Usage (PC host)
 
 ```c
-#include <stdlib.h>
 #include <abyssal_engine/engine.h>
 #include <abyssal_platform_glfw/platform_glfw.h>
 
@@ -116,8 +113,6 @@ int main(void)
 {
     abyssal_engine_settings settings;
     abyssal_engine_config config;
-    abyssal_engine_memory_req req;
-    abyssal_engine_memory memory;
     abyssal_engine_host host;
     abyssal_engine* engine = NULL;
     abyssal_platform_glfw_config pcfg;
@@ -150,10 +145,7 @@ int main(void)
         return 1;
     abyssal_platform_glfw_fill_host(platform, &host);    /* WSI extensions + vk_create_surface */
 
-    req = abyssal_engine_query_memory(&config);
-    memory.base = malloc(req.size);
-    memory.size = req.size;
-    st = abyssal_engine_create(&host, &config, &memory, &engine);
+    st = abyssal_engine_create(&host, &config, &engine);   /* config.allocator zero: engine default */
     abyssal_platform_glfw_free_shaders(shaders, 2);      /* engine kept a copy */
     if(RETURN_SUCCESS == st)
     {
@@ -162,7 +154,6 @@ int main(void)
     }
     abyssal_platform_glfw_shutdown(platform);
     abyssal_platform_glfw_free_settings(&settings);      /* the engine copied the strings */
-    free(memory.base);
     return (RETURN_SUCCESS == st) ? 0 : 1;
 }
 ```

@@ -1,10 +1,10 @@
 /**
  * @file    arena.h
- * @brief   INTERNAL: linear arena carving the host-provided engine block.
+ * @brief   INTERNAL: linear arena carving the engine central state.
  *
  * @details The same carving code runs twice: once with base == NULL to
- *          measure (abyssal_engine_query_memory) and once on the real block
- *          (abyssal_engine_create). Sizes and offsets therefore cannot
+ *          measure, then on the one allocation abyssal_engine_create gets
+ *          from the host allocator. Sizes and offsets therefore cannot
  *          diverge. Never frees, never calls malloc.
  *
  * @par Français

@@ -11,9 +11,9 @@ document can start, configure and query the engine. The optional library form
 > **Français (résumé)** : contrat entre le moteur et les outils externes
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
 > *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_main`. En
-> bibliothèque (section 8) : API frame (`query_memory` / `create` / `frame` /
-> `destroy`), API version 4 (shaders fournis par l'app sous forme de
-> descriptions génériques : étage, SPIR-V, point d'entrée).
+> bibliothèque (section 8) : API frame (`create` / `frame` / `destroy`), API
+> version 9 (allocateur hôte au lieu du bloc mémoire, pipelines alloués à la
+> demande avec poignées 64 bits, Vulkan 1.1 minimum).
 
 ## 1. Runtime layout
 
@@ -205,7 +205,7 @@ states** = topology, rasterization, depth test, blending, multisampling, and the
 colour **attachments**), memory and one `abyssal_engine_frame` call per displayed
 frame; it may create more pipelines at run time.
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **8**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **9**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -216,20 +216,24 @@ multisampling are no longer fixed by the engine); 8 grouped the v4-v7 fields
 (`shaders`, `shader_count`, `pipeline_layout`, `vertex_input`, `pipeline_state`) into
 `abyssal_engine_config.graphics_pipeline` (`abyssal_engine_graphics_pipeline_desc`, with
 colour attachments) and added `max_graphics_pipelines`, `graphics_pipeline_bytes` and
-the pipeline create/destroy API (§8.9).
+the pipeline create/destroy API (§8.9); 9 replaced the host memory block by a host
+allocator (`abyssal_engine_config.allocator`; `abyssal_engine_query_memory`,
+`abyssal_engine_memory` and the `memory` argument of create removed), allocates run-time
+pipelines on demand (`max_graphics_pipelines`, `graphics_pipeline_bytes`,
+`abyssal_engine_graphics_pipeline_size` and the count limits removed), widened pipeline
+handles to 64 bits and made Vulkan 1.1 the minimum (`GRAPHICS_VULKAN_VERSION_EXCEPTION`, §8.10).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
-### 8.1 Config and host fields (API v8)
+### 8.1 Config and host fields (API v9)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (8). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (9). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `graphics_pipeline` | `abyssal_engine_graphics_pipeline_desc` (§8.9), the pipeline the engine draws: `shaders`, `shader_count` (array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }`, 0 = no shaders, headless only), `layout` (§8.6; zero = empty), `vertex_input` (§8.7; zero = none, `gl_VertexIndex`), `state` (§8.8; zero = default states), `attachments` (§8.9; zero = one swapchain colour attachment). |
-| `max_graphics_pipelines` | Run-time pipelines alive at once (§8.9); 0 = none. |
-| `graphics_pipeline_bytes` | Bytes reserved per run-time pipeline copy (§8.9); required when `max_graphics_pipelines` > 0. |
+| `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
 | `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
@@ -250,9 +254,8 @@ Stages (`abyssal_engine_shader_stage`): `ABYSSAL_SHADER_STAGE_VERTEX`, `_FRAGMEN
 (`ABYSSAL_SHADER_STAGE_COUNT` = 6). All are declared; only VERTEX and FRAGMENT
 are supported today.
 
-Validation of `graphics_pipeline.shaders` at `abyssal_engine_create` (and reflected in
-`query_memory` size = 0 when invalid, except the headless-only rule which needs the
-host), and of the shaders of every pipeline given to `abyssal_engine_create_graphics_pipeline`
+Validation of `graphics_pipeline.shaders` at `abyssal_engine_create` (before anything
+is allocated), and of the shaders of every pipeline given to `abyssal_engine_create_graphics_pipeline`
 (where `shader_count == 0` is always refused):
 
 * `shader_count == 0` = no shaders, allowed **only** for a headless host
@@ -273,8 +276,8 @@ host), and of the shaders of every pipeline given to `abyssal_engine_create_grap
   pipeline) → otherwise `GRAPHICS_SHADER_EXCEPTION`. Array order is free.
 
 On success, create **copies** the description array, the SPIR-V words and the
-entry point strings into the engine memory block (`query_memory` accounts for
-them); every pointer of the copy points into the block. The host may free all
+entry point strings into the engine central state (one allocation from the host
+allocator, sized for them); every pointer of the copy points into it. The host may free all
 its buffers immediately after create (`abyssal_platform_glfw_free_shaders` on PC,
 `android_assets_free_shaders` on Android).
 
@@ -336,11 +339,11 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range),
    `.vertex_input` (plain data; zero = none), `.state` (zero = defaults) and
    `.attachments` (zero = one swapchain colour attachment).
-3. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
-   host allocates one block → `abyssal_engine_memory { base, size }`.
-4. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
-   only; no Vulkan call, no allocation, no file IO; copies settings strings and
-   the graphics pipeline description. Host callbacks (`present`, `log`, `vk_create_surface`,
+3. **Memory**: nothing to do with the default allocator (`config.allocator` zero);
+   a host that owns its memory sets `config.allocator` (§8.11).
+4. **Create**: `abyssal_engine_create(host, config, &engine)` — CPU state
+   only; no Vulkan call, no file IO; ONE allocation (the central state) holding the
+   copies of the settings strings and of the graphics pipeline description. Host callbacks (`present`, `log`, `vk_create_surface`,
    instance extensions) are copied by value. Then
    `abyssal_platform_glfw_free_shaders(shaders, count)`.
 5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
@@ -349,7 +352,7 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    the fixed timestep; builds the pipeline on first `SURFACE_CREATED`; renders
    and presents inside the call (Vulkan hosts leave `host.present` NULL).
 6. **Teardown**: `abyssal_engine_destroy(engine)` while the native window still
-   exists, then `abyssal_platform_glfw_shutdown`, then free the host memory block.
+   exists (it releases every engine allocation), then `abyssal_platform_glfw_shutdown`.
 
 Or, for a self-contained executable: pass
 `abyssal_platform_glfw_app { title, shaders, shader_count, pipeline }` (array of
@@ -431,7 +434,7 @@ the drawn pipeline) describes what the shaders read outside their vertex input. 
   the shaders = `set_layouts[n]`; an empty set is allowed);
 * stage masks are built with `ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_*)`.
 
-Validation (`abyssal_engine_create` with `query_memory` size = 0, and
+Validation (`abyssal_engine_create` and
 `abyssal_engine_create_graphics_pipeline`), after the shader set rules, first broken
 rule reported:
 
@@ -493,7 +496,7 @@ UVs, colours, per-instance data...), the engine knows none. Types (all in
   vertex buffer support of all of them on every device (`VK_FORMAT_R32*_SFLOAT /
   _UINT / _SINT`, `VK_FORMAT_R8G8B8A8_UNORM`), so no device format query is needed.
 
-Validation (create / `query_memory`, and `create_graphics_pipeline`), after the
+Validation (create and `create_graphics_pipeline`), after the
 pipeline layout rules, first broken rule reported, all
 → `GRAPHICS_VERTEX_INPUT_EXCEPTION`:
 
@@ -563,7 +566,7 @@ primitive restart, no sample shading / alpha-to-coverage, no logic operation, bl
 constants 0, no stencil test, one dynamic viewport and one dynamic scissor covering the
 swapchain extent.
 
-Validation (create / `query_memory`, and `create_graphics_pipeline`), after the vertex
+Validation (create and `create_graphics_pipeline`), after the vertex
 input and attachment rules, first broken rule reported, in this order: topology; polygon mode, cull
 mode, front face, `rasterizer_discard` (0 or 1); depth flags (0 or 1), write without
 test, compare op; blend array (NULL with a count, count neither 0 nor the number of
@@ -636,39 +639,32 @@ built.
 * `abyssal_engine_create_graphics_pipeline(engine, &desc, &handle)` creates more
   pipelines at run time; `abyssal_engine_destroy_graphics_pipeline(engine, handle)`
   destroys one. They are **built but not drawn**: there is no draw-command API yet
-  (Mission 0003 phase 6). `abyssal_engine_graphics_pipeline_size(&desc)` (pure) gives
-  the bytes the copy of `desc` needs (0 = NULL or invalid description).
+  (Mission 0003 phase 6).
 
-**Memory model (no allocation, single block).** The engine keeps the single host block
-of §8: capacities are declared at create and `query_memory` accounts for them.
+**Memory model (API v9: allocated on demand, never on the frame path).** Run-time
+pipelines live in a pool of slots grown by blocks (`pool_chunk_slots` slots per block,
+an internal tunable default, 64); blocks never move (no reallocate) and are released at
+destroy. Each pipeline also gets ONE allocation of the exact size of its deep copy
+(SPIR-V words, entry points and every array), so the host may free its buffers as soon
+as `create_graphics_pipeline` returns. There is no count or size limit other than
+memory: an allocator failure returns `MEMORY_ALLOCATION_EXCEPTION` and keeps nothing.
+The Vulkan objects (`VkPipelineLayout`, set layouts, `VkPipeline`) are driver objects;
+`VkShaderModule`s live only during a build. Nothing is allocated on the frame path
+(`check_frame_alloc.sh`, test 016).
 
-| Config field | Meaning |
-|---|---|
-| `max_graphics_pipelines` | run-time pipelines alive at once; 0 = none (default), at most `ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES` (1024) |
-| `graphics_pipeline_bytes` | bytes reserved for the copy of **each** run-time pipeline: at least `abyssal_engine_graphics_pipeline_size` of every description created; required (> 0) when `max_graphics_pipelines` > 0, at most `ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES` (64 MiB) |
-
-The block grows by `max_graphics_pipelines` x (`graphics_pipeline_bytes` + slot state);
-a total above `SIZE_MAX` (32-bit hosts) makes `query_memory` return 0 and create
-`INVALID_PARAMETER_EXCEPTION`. Each slot holds a deep copy of its description (SPIR-V
-words, entry points and every array), so the host may free its buffers as soon as
-`create_graphics_pipeline` returns. The Vulkan objects (`VkPipelineLayout`, set
-layouts, `VkPipeline`) are driver objects; `VkShaderModule`s live only during a build.
-Nothing is allocated on the frame path (zero-allocation gates unchanged; the pipeline
-table is checked by `check_frame_alloc.sh`).
-
-**Handles.** `abyssal_engine_graphics_pipeline { uint32_t id }`: slot index (low 16
-bits) + generation (high 16 bits), id 0 never valid. Destroying a pipeline bumps the
-generation of its slot, so a stale handle (destroyed, or slot reused) is refused with
-`GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; the drawn pipeline (slot 0) has no handle and
-cannot be destroyed. A handle value is never given twice: when a slot is destroyed at
-generation 0xFFFF (its 65 536th handle) it is **retired** (never reused, so the
-capacity shrinks by one) instead of wrapping to generation 0. A failed create gives
-no handle and does not spend a generation.
+**Handles.** `abyssal_engine_graphics_pipeline { uint64_t id }`: slot index (low 32
+bits) + generation (high 32 bits, starting at 1), id 0 never valid. Destroying a
+pipeline bumps the generation of its slot, so a stale handle (destroyed, or slot
+reused) is refused with `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; the drawn pipeline
+(`config.graphics_pipeline`) has no handle and cannot be destroyed. Freed slots are
+reused first-in first-out (never-used slots of a block come first). A handle value is
+never given twice: a slot destroyed at generation 2^32 - 1 is **retired** (never reused)
+instead of wrapping. A failed create gives no handle and does not spend a generation.
 
 **create_graphics_pipeline**: arguments (`NULL_POINTER_EXCEPTION`, `ENGINE_STATE_EXCEPTION`
-after destroy), description rules in the order above (`shader_count` 0 →
-`GRAPHICS_SHADER_EXCEPTION`), `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no free slot, or
-the copy needs more than `graphics_pipeline_bytes`), then:
+for a destroyed state still readable), description rules in the order above
+(`shader_count` 0 → `GRAPHICS_SHADER_EXCEPTION`; checked before any allocation),
+`MEMORY_ALLOCATION_EXCEPTION` (a block of slots or the copy), then:
 
 * render pass exists (a surface has been created): the pipeline is built **at once**;
   a driver/GPU-limit failure returns `GRAPHICS_SHADER_EXCEPTION` /
@@ -694,8 +690,9 @@ non-zero resize or `SURFACE_CREATED`).
 
 **destroy_graphics_pipeline**: waits until the device is idle (in-flight command
 buffers), destroys the `VkPipeline`, then its pipeline layout and set layouts, then
-frees the slot. Not on the frame path. Pipelines still alive at `abyssal_engine_destroy`
-are destroyed with the device.
+releases the copy and frees the slot (never allocates). Not on the frame path.
+Pipelines still alive at `abyssal_engine_destroy` are destroyed with the device and
+reported as leaks (one `ABYSSAL_LOG_WARNING` line per handle).
 
 **Lifetimes and rebuilds** (evaluated for Phase 5, see `rendering/renderer.h`):
 
@@ -719,9 +716,45 @@ description is where that compatibility information will live.
 
 Apps 00/01, the platform demo and the Android bridge describe their drawn pipeline in
 `config.graphics_pipeline` (shaders + one VERTEX push range [0, 8), everything else
-zero) and create no run-time pipeline (`max_graphics_pipelines` 0).
+zero), create no run-time pipeline and use the default host allocator.
 `abyssal_platform_glfw_main` has no hook to create one (no per-frame app callback
 before phase 6); hosts that drive the engine themselves can.
+
+### 8.10 Vulkan version (API v9)
+
+Vulkan **1.1** is the minimum (user decision, DESIGN-0003 A.6). At the first
+`SURFACE_CREATED` the instance asks for `apiVersion` = min(loader version, 1.1)
+(`vkEnumerateInstanceVersion`; a loader without it is 1.0); a loader below 1.1 fails
+with `GRAPHICS_VULKAN_VERSION_EXCEPTION` before any instance is created. A GPU whose
+effective version min(instance, device `apiVersion`) is below 1.1 is never selected
+(a configured one falls back to the default GPU with a warning); when no GPU reaches 1.1,
+the frame returns `GRAPHICS_VULKAN_VERSION_EXCEPTION`. Patch numbers never matter. The engine asks for
+1.1 even when the loader and the GPU offer more: a higher version is requested only by
+the step that adds a code path needing it. Android declares the same minimum in its
+manifest (`android.hardware.vulkan.version` `0x00401000`).
+
+### 8.11 Host allocator (API v9)
+
+Every host byte the engine owns goes through `config.allocator` (copied at create):
+the central state (ONE allocation by `abyssal_engine_create`: engine struct, renderer
+state, simulation, extracts, input queue, settings strings, copy of
+`config.graphics_pipeline`), the blocks of the pipeline pool and each pipeline copy.
+
+* `allocate` and `release` both NULL (`abyssal_engine_config_init`) = the engine
+  default: C library, aligned (over-aligned requests are served by over-allocation).
+  Exactly one of them set → `INVALID_PARAMETER_EXCEPTION`.
+* `allocate(user, size, alignment)` returns `size` bytes aligned on `alignment` (a
+  power of two, today `_Alignof(max_align_t)`), or NULL: the engine call then fails with
+  `MEMORY_ALLOCATION_EXCEPTION` and keeps nothing.
+* `release(user, pointer, size, alignment)` receives the size and alignment given to
+  `allocate` (an arena or a counter needs no header); never called with NULL.
+* Called only from engine functions, on the engine thread, on creation / destruction
+  paths: never during a steady-state frame. Every allocation is released when
+  `abyssal_engine_destroy` returns (the central state last); the engine pointer is then
+  invalid like a freed pointer.
+* The engine counts its bytes per category (host, GPU, staging, audio: current, peak,
+  failures); in API v9 every request is accepted (no budget yet). A category not back
+  to 0 at destroy is reported with a `ABYSSAL_LOG_WARNING` line.
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).

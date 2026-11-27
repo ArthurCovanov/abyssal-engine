@@ -66,14 +66,11 @@ Frame API sketch (PC host = `libabyssal_platform_glfw`):
 ```c
 #include <abyssal_engine/engine.h>
 #include <abyssal_platform_glfw/platform_glfw.h>
-#include <stdlib.h>
 
 int main(void)
 {
 	abyssal_engine_settings settings;
 	abyssal_engine_config config;
-	abyssal_engine_memory_req req;
-	abyssal_engine_memory memory;
 	abyssal_engine_host host = {0};
 	abyssal_engine *engine = NULL;
 	abyssal_platform_glfw *platform = NULL;
@@ -98,12 +95,9 @@ int main(void)
 	config.graphics_pipeline.layout.push_constant_ranges = &push; /* { VERTEX bit, 0, 8 } */
 	config.graphics_pipeline.layout.push_constant_range_count = 1;
 
-	req = abyssal_engine_query_memory(&config);
-	memory.base = malloc(req.size);
-	memory.size = req.size;
-
-	/* host.vk_* filled by the platform layer for a real window */
-	st = abyssal_engine_create(&host, &config, &memory, &engine);
+	/* host.vk_* filled by the platform layer for a real window;
+	   config.allocator zero = engine default allocator (API v9) */
+	st = abyssal_engine_create(&host, &config, &engine);
 	abyssal_platform_glfw_free_shaders(shaders, 2); /* engine kept a copy */
 	if (st == RETURN_SUCCESS) {
 		/* platform init omitted: see platform_glfw.h */
@@ -111,15 +105,13 @@ int main(void)
 		abyssal_engine_destroy(engine);
 		abyssal_platform_glfw_shutdown(platform);
 	}
-	free(memory.base);
 	return st == RETURN_SUCCESS ? 0 : 1;
 }
 ```
 
-Core calls: load SPIR-V → `abyssal_engine_query_memory` (pure; size includes
-shader copies) → host-allocated block → `abyssal_engine_create` (no Vulkan call,
-no allocation, no file IO; validates and **copies** the pipeline description
-into the block: stage, SPIR-V magic/size, entry point, VERTEX + FRAGMENT, layout,
+Core calls: load SPIR-V → `abyssal_engine_create` (no Vulkan call, no file IO;
+validates, then ONE allocation through the host allocator, and **copies** the
+pipeline description into it: stage, SPIR-V magic/size, entry point, VERTEX + FRAGMENT, layout,
 vertex input, attachments, states) → free host
 shader buffers → loop `poll_events` +
 `abyssal_engine_frame(now_ns, events)` (pipeline built from the copies at the
