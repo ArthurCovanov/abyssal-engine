@@ -207,7 +207,18 @@ $(PIPELINE_STATE_DESC_TEST): $(UNIT_ODIR)/025_test_pipeline_state_description.o 
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) check_glfw_free check_frame_alloc
+# --- Graphics descriptions: 026 Vulkan pipeline state translation (Vulkan headers only, no GPU, no loader) ---
+VULKAN_PIPELINE_STATE_TEST	= $(TST_TDIR)/vulkan_pipeline_state_tests
+
+$(UNIT_ODIR)/026_test_vulkan_pipeline_state.o: $(TST_SDIR)/026_test_vulkan_pipeline_state.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
+
+$(VULKAN_PIPELINE_STATE_TEST): $(UNIT_ODIR)/026_test_vulkan_pipeline_state.o $(ENGINE_ODIR)/vulkan_pipeline_state.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -220,12 +231,13 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(RES_MANAGER_TEST)
 	$(RES_LOADERS_TEST) .
 	$(RES_POSIX_FS_TEST) .
-	# Graphics descriptions (021-025)
+	# Graphics descriptions (021-026)
 	$(SHADER_DESC_TEST)
 	$(PIPELINE_LAYOUT_DESC_TEST)
 	$(VERTEX_INPUT_DESC_TEST)
 	$(VULKAN_VERTEX_INPUT_TEST)
 	$(PIPELINE_STATE_DESC_TEST)
+	$(VULKAN_PIPELINE_STATE_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -245,7 +257,7 @@ clean_tests:
 	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST)
 	rm -f $(B3_TESTS)
 	rm -f $(RES_TESTS)
-	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST)
+	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

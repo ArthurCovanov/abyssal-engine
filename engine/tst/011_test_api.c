@@ -84,6 +84,9 @@ static void test_config_init(int* failures)
 	CHECK(NULL == config.vertex_input.bindings && 0 == config.vertex_input.binding_count
 	      && NULL == config.vertex_input.attributes && 0 == config.vertex_input.attribute_count,
 	      "config_init vertex input empty");
+	abyssal_engine_pipeline_state_desc zero_state;
+	memset(&zero_state, 0, sizeof(zero_state));
+	CHECK(0 == memcmp(&zero_state, &(config.pipeline_state), sizeof(zero_state)), "config_init pipeline states all zero (defaults)");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
@@ -1014,6 +1017,192 @@ static void test_vertex_input(int* failures)
 	       req_empty.size, req_input.size);
 }
 
+/** Alpha blending on the single colour attachment, front face counter-clockwise, no culling, line strip. */
+typedef struct state_fixture
+{
+	abyssal_engine_color_blend_attachment_state blend[1];
+	abyssal_engine_pipeline_state_desc state;
+} state_fixture;
+
+static void state_fixture_init(state_fixture* f)
+{
+	memset(f, 0, sizeof(*f));
+	f->blend[0].blend_enable = 1;
+	f->blend[0].src_color_factor = ABYSSAL_BLEND_FACTOR_SRC_ALPHA;
+	f->blend[0].dst_color_factor = ABYSSAL_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+	f->blend[0].color_op = ABYSSAL_BLEND_OP_ADD;
+	f->blend[0].src_alpha_factor = ABYSSAL_BLEND_FACTOR_ONE;
+	f->blend[0].dst_alpha_factor = ABYSSAL_BLEND_FACTOR_ZERO;
+	f->blend[0].alpha_op = ABYSSAL_BLEND_OP_ADD;
+	f->blend[0].color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
+	f->state.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+	f->state.rasterization.cull_mode = ABYSSAL_CULL_MODE_NONE;
+	f->state.rasterization.front_face = ABYSSAL_FRONT_FACE_COUNTER_CLOCKWISE;
+	f->state.color_blend_attachments = f->blend;
+	f->state.color_blend_attachment_count = 1;
+}
+
+/** Invalid / unsupported pipeline states (valid shaders, empty layout and vertex input): query_memory size 0 and create returns expected. */
+static void expect_state_rejected(const char* what, const abyssal_engine_pipeline_state_desc* state,
+                                  abyssal_engine_status expected, int* failures)
+{
+	char msg[160];
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.pipeline_state = *state;
+
+	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
+	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc pipeline state rejection block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = (abyssal_engine*)1;
+	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
+	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	snprintf(msg, sizeof(msg), "out NULL after %s", what);
+	CHECK(NULL == engine, msg);
+	free(block);
+}
+
+/** create copies the states and the blend array into the block (white box). */
+static void test_pipeline_state_copy(int* failures)
+{
+	state_fixture f;
+	state_fixture saved;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	state_fixture_init(&f);
+	state_fixture_init(&saved);
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	config.pipeline_state = f.state;
+
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	void* block = malloc(req.size);
+	CHECK(NULL != block, "malloc pipeline state copy block");
+	abyssal_engine_memory memory = { block, req.size };
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	      "create with explicit pipeline states");
+
+	/* The host frees / reuses its array right after create */
+	memset(&f, 0xEE, sizeof(f));
+
+	if(NULL != engine)
+	{
+		const abyssal_engine_pipeline_state_desc* copy = &(engine->config.pipeline_state);
+		CHECK(ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_STRIP == copy->topology && ABYSSAL_CULL_MODE_NONE == copy->rasterization.cull_mode
+		      && ABYSSAL_FRONT_FACE_COUNTER_CLOCKWISE == copy->rasterization.front_face, "copy keeps the scalar states");
+		CHECK(1 == copy->color_blend_attachment_count
+		      && inside_block(copy->color_blend_attachments, sizeof(saved.blend), block, req.size)
+		      && 0 == memcmp(copy->color_blend_attachments, saved.blend, sizeof(saved.blend)),
+		      "copied blend state inside the block and intact");
+	}
+	abyssal_engine_frame_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after pipeline state sources overwritten");
+	destroy_headless(engine, block);
+}
+
+static void test_pipeline_state(int* failures)
+{
+	/* a) query_memory grows by the blend array only; zero states = today's size */
+	state_fixture f;
+	abyssal_engine_shader_desc pair[2];
+	abyssal_engine_config config;
+	valid_pair(pair);
+	config_with_shaders(&config, pair, 2);
+	abyssal_engine_memory_req req_default = abyssal_engine_query_memory(&config);
+	state_fixture_init(&f);
+	f.state.color_blend_attachment_count = 0;
+	f.state.color_blend_attachments = NULL;
+	config.pipeline_state = f.state;
+	CHECK(abyssal_engine_query_memory(&config).size == req_default.size, "query_memory: scalar states need no extra memory");
+	state_fixture_init(&f);
+	config.pipeline_state = f.state;
+	abyssal_engine_memory_req req_blend = abyssal_engine_query_memory(&config);
+	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
+	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
+	CHECK(0 != req_default.size && req_blend.size + (req_default.alignment - 1u) >= req_default.size + sizeof(f.blend),
+	      "query_memory with a blend state grows by the blend array");
+
+	/* b) copy into the block */
+	test_pipeline_state_copy(failures);
+
+	/* c) invalid and declared-but-unsupported states, one rule family each (the pure rules are covered in depth by 025) */
+	state_fixture_init(&f);
+	f.state.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT;
+	expect_state_rejected("unknown topology", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.rasterization.rasterizer_discard = 2;
+	expect_state_rejected("rasterizer_discard 2", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.depth.write_enable = 1;
+	expect_state_rejected("depth write without depth test", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.color_blend_attachments = NULL;
+	expect_state_rejected("blend array NULL with count 1", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.color_blend_attachment_count = 2;
+	expect_state_rejected("two blend states for one colour attachment", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.blend[0].color_write_mask = 0x10u;
+	expect_state_rejected("write mask above RGBA", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.multisample.sample_count = 3;
+	expect_state_rejected("sample count 3", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_LINE;
+	expect_state_rejected("polygon mode LINE", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.depth.test_enable = 1;
+	expect_state_rejected("depth test without depth attachment", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
+	state_fixture_init(&f);
+	f.state.multisample.sample_count = 4;
+	expect_state_rejected("4 samples", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
+
+	/* d) the vertex input is checked first */
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config both_bad;
+	vertex_input_fixture vf;
+	valid_pair(pair);
+	config_with_shaders(&both_bad, pair, 2);
+	vertex_input_fixture_init(&vf);
+	vf.bindings[1].binding = 0;
+	both_bad.vertex_input = vf.vertex_input;
+	state_fixture_init(&f);
+	f.state.multisample.sample_count = 4;
+	both_bad.pipeline_state = f.state;
+	size_t size = shader_block_size();
+	void* block = malloc(size);
+	CHECK(NULL != block, "malloc pipeline state order block");
+	abyssal_engine_memory memory = { block, size };
+	abyssal_engine* engine = NULL;
+	CHECK(GRAPHICS_VERTEX_INPUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	      "invalid vertex input + unsupported state -> GRAPHICS_VERTEX_INPUT_EXCEPTION first");
+	free(block);
+
+	/* e) new codes: known strings, appended after every older code */
+	const char* state_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_STATE_EXCEPTION);
+	const char* unsupported_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION);
+	CHECK(0 != strcmp(state_str, "Unknown error code") && 0 != strcmp(unsupported_str, "Unknown error code")
+	      && 0 != strcmp(state_str, unsupported_str), "pipeline state status strings known and distinct");
+	CHECK(GRAPHICS_PIPELINE_STATE_EXCEPTION == GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION + 1
+	      && GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == GRAPHICS_PIPELINE_STATE_EXCEPTION + 1,
+	      "pipeline state codes appended after the vertex input codes");
+
+	printf("  ok pipeline states (query_memory %zu -> %zu, validation, copy, status order)\n",
+	       req_default.size, req_blend.size);
+}
+
 static void test_list_gpus_arguments(int* failures)
 {
 	size_t count = 0;
@@ -1040,6 +1229,7 @@ int main(void)
 	test_shader_descriptions(failures);
 	test_pipeline_layout(failures);
 	test_vertex_input(failures);
+	test_pipeline_state(failures);
 	test_list_gpus_arguments(failures);
 	if(0 != failure_count)
 	{
