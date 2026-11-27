@@ -5,7 +5,7 @@
  *
  * @details abyssal_engine_create carves the host block (engine struct,
  *          renderer state, SimState, two RenderExtracts, pending events,
- *          strings, shader set, pipeline layout, vertex input) without allocating and without any Vulkan call. GPU
+ *          strings, shader set, pipeline layout, vertex input, pipeline states) without allocating and without any Vulkan call. GPU
  *          objects are created when the platform reports
  *          ABYSSAL_EV_SURFACE_CREATED and released on SURFACE_DESTROYED or
  *          in destroy.
@@ -133,6 +133,20 @@ static abyssal_engine_vertex_input_desc arena_vertex_input(engine_arena* arena, 
 	return out;
 }
 
+/**
+ * Reserve a copy of validated pipeline states (colour blend array) and fill
+ * it when carving. The array pointer of the returned description points into
+ * the block: the pipeline is rebuilt from it after the host freed its array.
+ * Empty array -> NULL.
+ */
+static abyssal_engine_pipeline_state_desc arena_pipeline_state(engine_arena* arena, const abyssal_engine_pipeline_state_desc* state)
+{
+	abyssal_engine_pipeline_state_desc out = *state;
+	out.color_blend_attachments = (const abyssal_engine_color_blend_attachment_state*)arena_copy(arena, state->color_blend_attachments,
+		(size_t)state->color_blend_attachment_count * sizeof(abyssal_engine_color_blend_attachment_state), _Alignof(abyssal_engine_color_blend_attachment_state));
+	return out;
+}
+
 void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...)
 {
 	char message[512];
@@ -175,7 +189,8 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
 		|| SHADER_CHECK_OK != shader_set_check(config->shaders, config->shader_count)
 		|| PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_desc_check(&(config->pipeline_layout))
-		|| VERTEX_INPUT_CHECK_OK != vertex_input_desc_check(&(config->vertex_input)))
+		|| VERTEX_INPUT_CHECK_OK != vertex_input_desc_check(&(config->vertex_input))
+		|| PIPELINE_STATE_CHECK_OK != pipeline_state_desc_check(&(config->pipeline_state)))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
@@ -198,6 +213,8 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	// Vertex input copied once: the pipeline is rebuilt from it like from the shader set
 	// Entrées vertex copiées une fois : le pipeline est reconstruit à partir d'elles
 	abyssal_engine_vertex_input_desc vertex_input = arena_vertex_input(&arena, &(config->vertex_input));
+	// Pipeline states copied once, like the vertex input / États copiés une fois, comme les entrées vertex
+	abyssal_engine_pipeline_state_desc pipeline_state = arena_pipeline_state(&arena, &(config->pipeline_state));
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -209,6 +226,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config.shaders = shaders;
 	engine->config.pipeline_layout = pipeline_layout;
 	engine->config.vertex_input = vertex_input;
+	engine->config.pipeline_state = pipeline_state;
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -251,6 +269,7 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	desc.pipeline_layout = &(engine->config.pipeline_layout);
 	desc.engine_push_stages = pipeline_layout_engine_push_stages(&(engine->config.pipeline_layout));
 	desc.vertex_input = &(engine->config.vertex_input);
+	desc.pipeline_state = &(engine->config.pipeline_state);
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;

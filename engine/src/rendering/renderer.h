@@ -17,7 +17,7 @@
  *                      (app-described set layouts + push constant ranges, checked against
  *                      the GPU descriptor limits), app vertex input checked against the
  *                      GPU vertex input limits, render pass + graphics pipeline (with the
- *                      app vertex input; recreated only when the swapchain image format changes).
+ *                      app vertex input and pipeline states; recreated only when the swapchain image format changes).
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
  *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
@@ -62,6 +62,7 @@ typedef struct renderer_desc
 	const abyssal_engine_pipeline_layout_desc* pipeline_layout; /**< Validated app pipeline layout copied in the engine block. */
 	uint32_t engine_push_stages;      /**< ABYSSAL_SHADER_STAGE_BIT mask the engine push names (pipeline_layout_engine_push_stages); 0 = no push. */
 	const abyssal_engine_vertex_input_desc* vertex_input; /**< Validated app vertex input copied in the engine block. */
+	const abyssal_engine_pipeline_state_desc* pipeline_state; /**< Validated app pipeline states copied in the engine block. */
 } renderer_desc;
 
 typedef struct renderer_frame_result

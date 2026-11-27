@@ -92,6 +92,11 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	abyssal_engine_status vertex_input_status = vertex_input_check_status(vertex_input_desc_check(&(config->vertex_input)));
 	if(RETURN_SUCCESS != vertex_input_status)
 		return vertex_input_status;
+	// Pipeline states: declared-but-unsupported states have their own status
+	// États du pipeline : les états déclarés mais non supportés ont leur propre code
+	abyssal_engine_status state_status = pipeline_state_check_status(pipeline_state_desc_check(&(config->pipeline_state)));
+	if(RETURN_SUCCESS != state_status)
+		return state_status;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;

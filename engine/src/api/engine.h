@@ -49,8 +49,9 @@ extern "C"
  *  4 = generic shader descriptions: stage + SPIR-V + entry point array,
  *  5 = pipeline layout described by the app: push constant ranges + descriptor
  *  set layouts, 6 = vertex input described by the app: vertex buffer bindings
- *  + vertex attributes). */
-#define ABYSSAL_ENGINE_API_VERSION 6
+ *  + vertex attributes, 7 = pipeline states described by the app: topology,
+ *  rasterization, depth, blending, multisampling). */
+#define ABYSSAL_ENGINE_API_VERSION 7
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -171,8 +172,8 @@ typedef struct abyssal_engine_shader_desc
  * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
  *
  * INTERFACE CONTRACT of the graphics pipeline (intermediate state: the
- * states, draw call and push-constant values are still fixed by the engine;
- * later API versions make them describable):
+ * draw call and push-constant values are still fixed by the engine; later
+ * API versions make them describable):
  *   - entry points: those given in the descriptions;
  *   - pipeline layout: the one described in abyssal_engine_config.pipeline_layout
  *     (see "Pipeline layout" below);
@@ -180,8 +181,8 @@ typedef struct abyssal_engine_shader_desc
  *     (see "Vertex input" below). The engine binds no vertex buffer yet:
  *     with NO attribute (empty vertex input, the default) the vertex shader
  *     produces the positions from gl_VertexIndex and the engine draws 3
- *     vertices, 1 instance, topology TRIANGLE_LIST, once per rendered frame
- *     (one triangle); with at least one attribute the pipeline is built with
+ *     vertices, 1 instance, once per rendered frame (one triangle with the
+ *     default topology TRIANGLE_LIST); with at least one attribute the pipeline is built with
  *     that vertex input but the engine records NO draw (the render pass only
  *     clears), since reading unbound vertex buffers is undefined;
  *   - push-constant VALUES: when the layout has a range with the VERTEX stage
@@ -191,10 +192,13 @@ typedef struct abyssal_engine_shader_desc
  *     width / height (1 when the height is 0); nothing is pushed otherwise;
  *   - no descriptor set is allocated or bound (only their LAYOUTS exist):
  *     shaders must not statically use a descriptor binding yet;
- *   - one colour attachment (location 0) in the swapchain format, cleared to
- *     black, no depth/stencil, no blending, 1 sample;
- *   - rasterizer: fill, back-face culling, front face CLOCKWISE (Vulkan
- *     framebuffer space, Y down);
+ *   - one colour attachment (location 0) in the swapchain format, cleared
+ *     with the simulation clear colour, no depth/stencil attachment, 1 sample;
+ *   - topology, rasterization, depth test, blending and multisampling: the
+ *     states described in abyssal_engine_config.pipeline_state (see "Pipeline
+ *     states" below; all zero = triangle list, fill, back-face culling, front
+ *     face CLOCKWISE in Vulkan framebuffer space (Y down), no depth test, no
+ *     blending, 1 sample);
  *   - dynamic viewport and scissor = whole swapchain extent.
  */
 
@@ -389,6 +393,191 @@ typedef struct abyssal_engine_vertex_input_desc
 	uint32_t attribute_count;
 } abyssal_engine_vertex_input_desc;
 
+/* ------------------------------------------------------------------ */
+/* Pipeline states (described by the application)                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Fixed-function states of the graphics pipeline. Every enum below has its
+ * DEFAULT as value 0, so an all-zero abyssal_engine_pipeline_state_desc
+ * (config_init) reproduces the pipeline of API v6: triangle list, fill,
+ * back-face culling, front face clockwise, rasterization on, no depth test,
+ * no blending with every colour channel written, 1 sample. Viewport and
+ * scissor are not described: they stay dynamic, one each, set by the engine
+ * to the whole swapchain extent.
+ */
+
+/** How the vertices of a draw are assembled into primitives. */
+typedef enum abyssal_engine_primitive_topology
+{
+	ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 0,  /**< Default: every 3 vertices one triangle. */
+	ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,     /**< Each vertex after the 2nd adds a triangle. */
+	ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_LIST,          /**< Every 2 vertices one line. */
+	ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_STRIP,         /**< Each vertex after the 1st adds a line. */
+	ABYSSAL_PRIMITIVE_TOPOLOGY_POINT_LIST,         /**< One point per vertex (the vertex shader must write gl_PointSize). */
+	ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT               /**< Number of topologies, not a topology. */
+} abyssal_engine_primitive_topology;
+
+/** How polygons are rasterized. LINE and POINT are declared but rejected
+ *  (GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION): they need the
+ *  fillModeNonSolid device feature, which the engine does not enable. */
+typedef enum abyssal_engine_polygon_mode
+{
+	ABYSSAL_POLYGON_MODE_FILL = 0,  /**< Default: filled polygons. */
+	ABYSSAL_POLYGON_MODE_LINE,      /**< Edges only (declared, not supported yet). */
+	ABYSSAL_POLYGON_MODE_POINT,     /**< Vertices only (declared, not supported yet). */
+	ABYSSAL_POLYGON_MODE_COUNT      /**< Number of modes, not a mode. */
+} abyssal_engine_polygon_mode;
+
+/** Which triangles are discarded by facing. Value 0 is BACK (the default). */
+typedef enum abyssal_engine_cull_mode
+{
+	ABYSSAL_CULL_MODE_BACK = 0,        /**< Default: back-facing triangles are discarded. */
+	ABYSSAL_CULL_MODE_NONE,            /**< No culling. */
+	ABYSSAL_CULL_MODE_FRONT,           /**< Front-facing triangles are discarded. */
+	ABYSSAL_CULL_MODE_FRONT_AND_BACK,  /**< Every triangle is discarded (lines and points are kept). */
+	ABYSSAL_CULL_MODE_COUNT            /**< Number of modes, not a mode. */
+} abyssal_engine_cull_mode;
+
+/** Winding of a front-facing triangle in Vulkan framebuffer space (Y down). */
+typedef enum abyssal_engine_front_face
+{
+	ABYSSAL_FRONT_FACE_CLOCKWISE = 0,      /**< Default. */
+	ABYSSAL_FRONT_FACE_COUNTER_CLOCKWISE,
+	ABYSSAL_FRONT_FACE_COUNT               /**< Number of windings, not a winding. */
+} abyssal_engine_front_face;
+
+/** Rasterization state. Line width is 1 (wide lines are a device feature
+ *  the engine does not enable); no depth clamp, no depth bias (meaningful
+ *  only with a depth attachment, which the renderer does not have yet). */
+typedef struct abyssal_engine_rasterization_state
+{
+	abyssal_engine_polygon_mode polygon_mode;  /**< Default FILL. */
+	abyssal_engine_cull_mode cull_mode;        /**< Default BACK. */
+	abyssal_engine_front_face front_face;      /**< Default CLOCKWISE. */
+	uint32_t rasterizer_discard;               /**< 0 (default) = rasterize; 1 = primitives are discarded before
+	                                                rasterization (nothing is drawn, the vertex stage still runs). */
+} abyssal_engine_rasterization_state;
+
+/** Comparison of a depth test. Value 0 is LESS (the usual depth test). */
+typedef enum abyssal_engine_compare_op
+{
+	ABYSSAL_COMPARE_OP_LESS = 0,          /**< Default. */
+	ABYSSAL_COMPARE_OP_LESS_OR_EQUAL,
+	ABYSSAL_COMPARE_OP_EQUAL,
+	ABYSSAL_COMPARE_OP_GREATER,
+	ABYSSAL_COMPARE_OP_GREATER_OR_EQUAL,
+	ABYSSAL_COMPARE_OP_NOT_EQUAL,
+	ABYSSAL_COMPARE_OP_ALWAYS,
+	ABYSSAL_COMPARE_OP_NEVER,
+	ABYSSAL_COMPARE_OP_COUNT              /**< Number of operations, not an operation. */
+} abyssal_engine_compare_op;
+
+/** Depth test state. The renderer has no depth attachment yet: test_enable
+ *  (and therefore write_enable) is declared but rejected with
+ *  GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION. No stencil state yet. */
+typedef struct abyssal_engine_depth_state
+{
+	uint32_t test_enable;                  /**< 0 (default) or 1; 1 needs a depth attachment (not supported yet). */
+	uint32_t write_enable;                 /**< 0 (default) or 1; 1 needs test_enable = 1. */
+	abyssal_engine_compare_op compare_op;  /**< Used when test_enable = 1; default LESS. */
+} abyssal_engine_depth_state;
+
+/** Factor of a blend equation term. No constant-colour factors (no blend
+ *  constants) and no dual-source factors (device feature not enabled). */
+typedef enum abyssal_engine_blend_factor
+{
+	ABYSSAL_BLEND_FACTOR_ZERO = 0,
+	ABYSSAL_BLEND_FACTOR_ONE,
+	ABYSSAL_BLEND_FACTOR_SRC_COLOR,
+	ABYSSAL_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+	ABYSSAL_BLEND_FACTOR_DST_COLOR,
+	ABYSSAL_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
+	ABYSSAL_BLEND_FACTOR_SRC_ALPHA,
+	ABYSSAL_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+	ABYSSAL_BLEND_FACTOR_DST_ALPHA,
+	ABYSSAL_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
+	ABYSSAL_BLEND_FACTOR_SRC_ALPHA_SATURATE,
+	ABYSSAL_BLEND_FACTOR_COUNT                 /**< Number of factors, not a factor. */
+} abyssal_engine_blend_factor;
+
+/** Operation combining the two blend terms. */
+typedef enum abyssal_engine_blend_op
+{
+	ABYSSAL_BLEND_OP_ADD = 0,           /**< src * src_factor + dst * dst_factor. */
+	ABYSSAL_BLEND_OP_SUBTRACT,          /**< src * src_factor - dst * dst_factor. */
+	ABYSSAL_BLEND_OP_REVERSE_SUBTRACT,  /**< dst * dst_factor - src * src_factor. */
+	ABYSSAL_BLEND_OP_MIN,               /**< min(src, dst), factors ignored. */
+	ABYSSAL_BLEND_OP_MAX,               /**< max(src, dst), factors ignored. */
+	ABYSSAL_BLEND_OP_COUNT              /**< Number of operations, not an operation. */
+} abyssal_engine_blend_op;
+
+/** Colour channels written to a colour attachment (color_write_mask bits). */
+#define ABYSSAL_COLOR_WRITE_R   0x1u
+#define ABYSSAL_COLOR_WRITE_G   0x2u
+#define ABYSSAL_COLOR_WRITE_B   0x4u
+#define ABYSSAL_COLOR_WRITE_A   0x8u
+#define ABYSSAL_COLOR_WRITE_ALL 0xFu
+
+/**
+ * Blending and write mask of ONE colour attachment. Given explicitly, every
+ * field counts (no default inside an explicit state: color_write_mask 0
+ * writes nothing); the default state (no blending, ABYSSAL_COLOR_WRITE_ALL)
+ * is what an empty color_blend_attachments array gives. The factors and
+ * operations are used only when blend_enable = 1. Typical alpha blending:
+ * colour SRC_ALPHA / ONE_MINUS_SRC_ALPHA / ADD, alpha ONE / ZERO / ADD.
+ */
+typedef struct abyssal_engine_color_blend_attachment_state
+{
+	uint32_t blend_enable;                         /**< 0 = colour written as output by the fragment shader; 1 = blended. */
+	abyssal_engine_blend_factor src_color_factor;
+	abyssal_engine_blend_factor dst_color_factor;
+	abyssal_engine_blend_op color_op;
+	abyssal_engine_blend_factor src_alpha_factor;
+	abyssal_engine_blend_factor dst_alpha_factor;
+	abyssal_engine_blend_op alpha_op;
+	uint32_t color_write_mask;                     /**< ABYSSAL_COLOR_WRITE_* bits (0 = no channel written). */
+} abyssal_engine_color_blend_attachment_state;
+
+/** Multisampling. The renderer draws into the 1-sample swapchain image:
+ *  sample counts 2, 4, 8, 16, 32 and 64 are declared but rejected
+ *  (GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION) until multisampled
+ *  colour attachments exist. */
+typedef struct abyssal_engine_multisample_state
+{
+	uint32_t sample_count;  /**< 0 (default) or 1 = one sample per pixel. */
+} abyssal_engine_multisample_state;
+
+/**
+ * Fixed-function states of the graphics pipeline. The engine validates them
+ * at abyssal_engine_create, COPIES them (blend array included) into its
+ * memory block and translates them to Vulkan when the pipeline is built.
+ * All zero (config_init) = the defaults listed above.
+ *
+ * Valid states (GRAPHICS_PIPELINE_STATE_EXCEPTION otherwise), checked in
+ * this order: topology < ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT; polygon_mode,
+ * cull_mode, front_face below their COUNT, rasterizer_discard 0 or 1;
+ * depth test_enable and write_enable 0 or 1, write_enable only with
+ * test_enable, compare_op < ABYSSAL_COMPARE_OP_COUNT; color_blend_attachments
+ * not NULL when its count is > 0, count 0 (default state for every colour
+ * attachment) or the number of colour attachments (1: the swapchain image),
+ * each state with blend_enable 0 or 1, factors and operations below their
+ * COUNT, color_write_mask without bits above ABYSSAL_COLOR_WRITE_ALL;
+ * multisample sample_count 0, 1, 2, 4, 8, 16, 32 or 64.
+ * Declared but not supported yet (GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION,
+ * reported where the rule is met in the order above): polygon_mode LINE or
+ * POINT, depth test_enable = 1, sample_count above 1.
+ */
+typedef struct abyssal_engine_pipeline_state_desc
+{
+	abyssal_engine_primitive_topology topology;      /**< Default TRIANGLE_LIST. */
+	abyssal_engine_rasterization_state rasterization;
+	abyssal_engine_depth_state depth;
+	const abyssal_engine_color_blend_attachment_state* color_blend_attachments; /**< One per colour attachment, or NULL. */
+	uint32_t color_blend_attachment_count;           /**< 0 = default state (no blending, all channels) for every colour attachment. */
+	abyssal_engine_multisample_state multisample;
+} abyssal_engine_pipeline_state_desc;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
@@ -397,13 +586,15 @@ typedef struct abyssal_engine_config
 	uint32_t shader_count;             /**< 0 = no shaders (headless host only). */
 	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Layout of the graphics pipeline, copied at create; zero = empty. */
 	abyssal_engine_vertex_input_desc vertex_input; /**< Vertex input of the graphics pipeline, copied at create; zero = none (gl_VertexIndex). */
+	abyssal_engine_pipeline_state_desc pipeline_state; /**< Fixed-function states of the graphics pipeline, copied at create; zero = defaults. */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings and shaders
- *  NULL, shader_count 0, empty pipeline layout, empty vertex input). */
+ *  NULL, shader_count 0, empty pipeline layout, empty vertex input, default
+ *  pipeline states). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -426,12 +617,13 @@ typedef struct abyssal_engine_memory
 /** Pure function: no allocation, no OS or Vulkan call. The size includes the
  *  copies of the strings, of the shader descriptions (array, SPIR-V words,
  *  entry point names), of the pipeline layout (ranges, set layouts,
- *  bindings) and of the vertex input (bindings, attributes). size = 0 when
+ *  bindings), of the vertex input (bindings, attributes) and of the pipeline
+ *  states (colour blend array). size = 0 when
  *  config is invalid (NULL, api_version, max_pending_events, invalid shader
  *  set: any rule of the shader set above except the headless-only rule of
- *  shader_count == 0, checked by create; invalid pipeline layout or vertex
- *  input: any rule of the layout / vertex input above except the GPU limits,
- *  checked at the first SURFACE_CREATED). */
+ *  shader_count == 0, checked by create; invalid pipeline layout, vertex
+ *  input or pipeline states: any rule of the layout / vertex input / states
+ *  above except the GPU limits, checked at the first SURFACE_CREATED). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -600,8 +792,8 @@ typedef struct abyssal_engine_frame_stats
 
 /**
  * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings, the shader descriptions, the pipeline layout and the
- * vertex input into memory, which must satisfy
+ * the settings strings, the shader descriptions, the pipeline layout, the
+ * vertex input and the pipeline states into memory, which must satisfy
  * abyssal_engine_query_memory(config). On success *out points inside
  * memory->base. The GPU pipeline layout and pipeline are built from the
  * copies at the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver
@@ -617,7 +809,10 @@ typedef struct abyssal_engine_frame_stats
  * missing, or no shaders with host.vk_create_surface set),
  * GRAPHICS_PIPELINE_LAYOUT_EXCEPTION (any other pipeline layout rule, checked
  * after the shader set), GRAPHICS_VERTEX_INPUT_EXCEPTION (any vertex input
- * rule, checked after the pipeline layout), INVALID_PARAMETER_EXCEPTION (api_version,
+ * rule, checked after the pipeline layout), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION
+ * (a declared state the engine cannot build yet) and GRAPHICS_PIPELINE_STATE_EXCEPTION
+ * (any other pipeline state rule), checked after the vertex input,
+ * INVALID_PARAMETER_EXCEPTION (api_version,
  * max_pending_events > 65536, extension count without names),
  * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */

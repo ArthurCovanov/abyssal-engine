@@ -1569,12 +1569,14 @@ static AbyssalReturnCode stepFailureStatus(int code)
  *
  * @details	The engine owns the pipeline (modules, fixed-function state,
  *		layout described by the application, render pass); the application
- *		owns the shader set (stage, SPIR-V, entry point per description)
- *		and the vertex input, validated and copied into the engine block at
- *		abyssal_engine_create; one stage per description
- *		(rendering/vulkan/vulkan_shader.c), vertex input translated by
- *		rendering/vulkan/vulkan_vertex_input.c (empty = gl_VertexIndex only).
- *		Fixed state = shader set contract of engine.h.
+ *		owns the shader set (stage, SPIR-V, entry point per description),
+ *		the vertex input and the fixed-function states, validated and
+ *		copied into the engine block at abyssal_engine_create; one stage per
+ *		description (rendering/vulkan/vulkan_shader.c), vertex input
+ *		translated by rendering/vulkan/vulkan_vertex_input.c (empty =
+ *		gl_VertexIndex only), states by rendering/vulkan/vulkan_pipeline_state.c.
+ *		Engine-owned: one dynamic viewport and scissor (interface contract
+ *		of engine.h).
  *		No file IO, no allocation by the engine (driver objects only).
  *
  * @par Français
@@ -1605,10 +1607,9 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	vulkan_vertex_input_translate(vulkanDatas->vertexInputDesc, &vertexInput);
 	VkPipelineVertexInputStateCreateInfo vertexInputInfo = vulkan_vertex_input_state(&vertexInput);
 
-	VkPipelineInputAssemblyStateCreateInfo inputAssembly = { };
-	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-	inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-	inputAssembly.primitiveRestartEnable = VK_FALSE;
+	vulkan_pipeline_state states;
+	vulkan_pipeline_state_translate(vulkanDatas->pipelineStateDesc, &states);
+	VkPipelineColorBlendStateCreateInfo colorBlending = vulkan_pipeline_color_blend_state(&states);
 
 	VkPipelineViewportStateCreateInfo viewportState = { };
 	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -1616,36 +1617,6 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	viewportState.pViewports = NULL;
 	viewportState.scissorCount = 1;
 	viewportState.pScissors = NULL;
-
-	VkPipelineRasterizationStateCreateInfo rasterizer = { };
-	rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-	rasterizer.depthClampEnable = VK_FALSE;
-	rasterizer.rasterizerDiscardEnable = VK_FALSE;
-	rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-	rasterizer.lineWidth = 1.0f;
-	rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
-	rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-	rasterizer.depthBiasEnable = VK_FALSE;
-
-	VkPipelineMultisampleStateCreateInfo multisampling = { };
-	multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-	multisampling.sampleShadingEnable = VK_FALSE;
-	multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-	VkPipelineColorBlendAttachmentState colorBlendAttachment = { };
-	colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-	colorBlendAttachment.blendEnable = VK_FALSE;
-
-	VkPipelineColorBlendStateCreateInfo colorBlending = { };
-	colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-	colorBlending.logicOpEnable = VK_FALSE;
-	colorBlending.logicOp = VK_LOGIC_OP_COPY;
-	colorBlending.attachmentCount = 1;
-	colorBlending.pAttachments = &colorBlendAttachment;
-	colorBlending.blendConstants[0] = 0.0f;
-	colorBlending.blendConstants[1] = 0.0f;
-	colorBlending.blendConstants[2] = 0.0f;
-	colorBlending.blendConstants[3] = 0.0f;
 
 	VkDynamicState dynamicStates[] = {
 		VK_DYNAMIC_STATE_VIEWPORT,
@@ -1663,10 +1634,11 @@ static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
 	pipelineInfo.stageCount = shaderCount;
 	pipelineInfo.pStages = shaderStages;
 	pipelineInfo.pVertexInputState = &vertexInputInfo;
-	pipelineInfo.pInputAssemblyState = &inputAssembly;
+	pipelineInfo.pInputAssemblyState = &(states.input_assembly);
 	pipelineInfo.pViewportState = &viewportState;
-	pipelineInfo.pRasterizationState = &rasterizer;
-	pipelineInfo.pMultisampleState = &multisampling;
+	pipelineInfo.pRasterizationState = &(states.rasterization);
+	pipelineInfo.pMultisampleState = &(states.multisample);
+	pipelineInfo.pDepthStencilState = &(states.depth_stencil);
 	pipelineInfo.pColorBlendState = &colorBlending;
 	pipelineInfo.pDynamicState = &dynamicState;
 	pipelineInfo.layout = vulkanDatas->pipelineLayout.layout;
@@ -2272,6 +2244,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.pipelineLayoutDesc = desc->pipeline_layout;
 	r->vk.enginePushStages = vulkan_shader_stage_flags(desc->engine_push_stages);
 	r->vk.vertexInputDesc = desc->vertex_input;
+	r->vk.pipelineStateDesc = desc->pipeline_state;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 

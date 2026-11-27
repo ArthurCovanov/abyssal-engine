@@ -51,5 +51,7 @@ int main(int argc, char** argv)
 	app.pipeline_layout.push_constant_range_count = (uint32_t)(sizeof(push_ranges) / sizeof(push_ranges[0]));
 	// app.vertex_input stays zero: triangle.vert reads no vertex attribute (gl_VertexIndex only)
 	// app.vertex_input reste à zéro : triangle.vert ne lit aucun attribut (gl_VertexIndex seulement)
+	// app.pipeline_state stays zero: default states (triangle list, fill, back-face culling, clockwise, no depth, no blending, 1 sample)
+	// app.pipeline_state reste à zéro : états par défaut (liste de triangles, remplissage, culling arrière, horaire, sans profondeur ni blend, 1 échantillon)
 	return abyssal_platform_glfw_main(argc, argv, &app);
 }

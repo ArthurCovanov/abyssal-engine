@@ -35,6 +35,10 @@ constant range of 8 bytes (`angle`, `aspect` of `triangle.vert`) and no descript
 The vertex input is plain data too (`abyssal_engine_config.vertex_input` /
 `abyssal_platform_glfw_app.vertex_input`: vertex buffer bindings + attributes, engine API v6);
 the demo leaves it zero (no vertex input: `triangle.vert` uses `gl_VertexIndex`).
+So are the pipeline states (`abyssal_engine_config.pipeline_state` /
+`abyssal_platform_glfw_app.pipeline_state`: topology, rasterization, depth test, blending,
+multisampling, engine API v7); the demo leaves them zero (default states: triangle list, fill,
+back-face culling, front face clockwise, no depth test, no blending, 1 sample).
 
 ## Public API
 
