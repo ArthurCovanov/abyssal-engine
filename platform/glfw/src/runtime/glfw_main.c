@@ -341,8 +341,6 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	abyssal_platform_glfw_config pcfg;
 	abyssal_platform_glfw* platform = NULL;
 	abyssal_engine_host host;
-	abyssal_engine_memory_req req;
-	abyssal_engine_memory memory;
 	abyssal_engine* engine = NULL;
 	abyssal_platform_glfw_run_options run_opts;
 	abyssal_platform_glfw_run_summary summary;
@@ -486,34 +484,13 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 	}
 
 	abyssal_platform_glfw_fill_host(platform, &host);
-	req = abyssal_engine_query_memory(&ecfg);
-	if(0u == req.size)
-	{
-		fprintf(stderr, "Engine query_memory failed (invalid config, shader set or pipeline layout)\n");
-		abyssal_platform_glfw_free_shaders(shaders, shader_count);
-		abyssal_platform_glfw_shutdown(platform);
-		abyssal_platform_glfw_free_settings(&settings);
-		return EXIT_FAILURE;
-	}
-
-	memory.base = malloc(req.size);
-	memory.size = req.size;
-	if(NULL == memory.base)
-	{
-		fprintf(stderr, "Out of memory for engine block\n");
-		abyssal_platform_glfw_free_shaders(shaders, shader_count);
-		abyssal_platform_glfw_shutdown(platform);
-		abyssal_platform_glfw_free_settings(&settings);
-		return EXIT_FAILURE;
-	}
-
-	status = abyssal_engine_create(&host, &ecfg, &memory, &engine);
-	// The engine copied the shader descriptions and the layout into its block / le moteur a copié les descriptions
+	// Default host allocator (ecfg.allocator all zero) / allocateur hôte par défaut
+	status = abyssal_engine_create(&host, &ecfg, &engine);
+	// The engine copied the shader descriptions and the layout into its state / le moteur a copié les descriptions
 	abyssal_platform_glfw_free_shaders(shaders, shader_count);
 	if(RETURN_SUCCESS != status)
 	{
 		fprintf(stderr, "Engine create failed: %s\n", abyssal_engine_status_string(status));
-		free(memory.base);
 		abyssal_platform_glfw_shutdown(platform);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
@@ -530,7 +507,6 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 
 	abyssal_engine_destroy(engine);
 	abyssal_platform_glfw_shutdown(platform);
-	free(memory.base);
 	abyssal_platform_glfw_free_settings(&settings);
 
 	if(RETURN_SUCCESS != status)

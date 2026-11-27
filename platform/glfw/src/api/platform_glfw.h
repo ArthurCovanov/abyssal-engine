@@ -21,15 +21,12 @@
  *            abyssal_platform_glfw_load_shaders(files, count, shaders);
  *            ecfg.graphics_pipeline = pipeline;         // app-described layout / vertex input / states / attachments
  *            ecfg.graphics_pipeline.shaders = shaders; ecfg.graphics_pipeline.shader_count = count;
- *            req = abyssal_engine_query_memory(&ecfg);
- *            memory.base = malloc(req.size); memory.size = req.size;
- *            abyssal_engine_create(&host, &ecfg, &memory, &engine);
+ *            abyssal_engine_create(&host, &ecfg, &engine); // ecfg.allocator zero = engine default
  *            abyssal_platform_glfw_free_shaders(shaders, count); // engine kept a copy
  *            abyssal_platform_glfw_run(platform, engine, &run, &summary);
  *              // = do { poll_events; abyssal_engine_frame(now_ns) } until quit
  *            abyssal_engine_destroy(engine);            // before the window goes
  *            abyssal_platform_glfw_shutdown(platform);  // glfwDestroyWindow + glfwTerminate
- *            free(memory.base);
  *
  *          The first poll returns ABYSSAL_EV_SURFACE_CREATED (window created
  *          by init). No present call after the frame: the engine presents.
@@ -208,8 +205,8 @@ typedef struct abyssal_platform_glfw_app
  *  --list-gpus, chdir <game>/, settings, shaders and pipeline description of
  *  app, window, loop, teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when
  *  a shader file is missing, app->pipeline already names shaders, or the
- *  pipeline description is refused by the engine). No pipeline can be created
- *  at run time through this entry point (config.max_graphics_pipelines 0):
+ *  pipeline description is refused by the engine). The engine uses its default
+ *  host allocator. No pipeline is created at run time through this entry point:
  *  hosts driving the engine themselves use abyssal_engine_create_graphics_pipeline. Platform options
  *  on top of the contract: --max-frames N, --windowed, --resizable,
  *  --surface-cycle N, --resize-test, --stats.
