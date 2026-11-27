@@ -126,6 +126,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/description/vertex_input_description.c
 	src/rendering/description/pipeline_state_description.c
 	src/rendering/description/graphics_pipeline_description.c
+	src/rendering/gpu_memory/gpu_alloc.c
 	src/rendering/pipeline/pipeline_store.c
 	src/rendering/cmd/command_encoder.c
 	src/rendering/gpu/gpu_selection.c)
@@ -468,6 +469,21 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_retire_queue_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_retire_queue_tests COMMAND abyssal_engine_retire_queue_tests)
+	endif()
+
+	# --- GPU memory allocator 037: pure logic on a simulated backend (no Vulkan, no GPU) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/037_test_gpu_alloc.c")
+		add_executable(abyssal_engine_gpu_alloc_tests
+			tst/037_test_gpu_alloc.c
+			src/rendering/gpu_memory/gpu_alloc.c
+			src/core/engine_tuning.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_gpu_alloc_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_gpu_alloc_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_gpu_alloc_tests COMMAND abyssal_engine_gpu_alloc_tests)
 	endif()
 
 	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---

@@ -29,6 +29,28 @@ typedef struct engine_tuning
 	uint32_t retire_per_frame;  /**< Deferred destructions released per frame_begin at most (start: 64);
 	                                 the rest stays queued for the next frames, never dropped. 0 = none on
 	                                 the frame path (only after a device wait or at destroy). */
+
+	/* GPU memory allocator (rendering/gpu_memory/gpu_alloc.h, DESIGN-0003 A.5, step S4).
+	   Starting points to measure, never assumed by the allocator logic: blocks of any
+	   size coexist in a pool, and every value below may be changed by a test. */
+	uint64_t gpu_block_target_large_heap;   /**< Target block size on a heap of at least
+	                                             gpu_block_large_heap_min bytes (start: 256 MiB). */
+	uint64_t gpu_block_large_heap_min;      /**< Heap size from which the large-heap target applies (start: 1 GiB). */
+	uint32_t gpu_block_target_heap_divisor; /**< Smaller heap: target = heap size / this (start: 8). */
+	uint32_t gpu_block_first_divisor;       /**< First block of a pool = target / this, then doubling up to
+	                                             the target (start: 8). */
+	uint32_t gpu_dedicated_threshold_div;   /**< A request above target / this gets its own allocation
+	                                             (start: 2). */
+	uint64_t gpu_bar_min_heap_bytes;        /**< DYNAMIC memory prefers a device-local host-visible type
+	                                             (ReBAR / BAR) only on a heap of at least this size
+	                                             (start: 256 MiB). */
+	uint32_t gpu_bar_max_usage_percent;     /**< ... and only while that heap's committed bytes stay at or
+	                                             below this percentage of the heap (start: 80). */
+	uint32_t gpu_alloc_count_soft_percent;  /**< From this percentage of maxMemoryAllocationCount, preferred
+	                                             dedicated allocations are sub-allocated (start: 90). */
+	uint32_t gpu_empty_blocks_kept;         /**< Empty blocks a pool keeps (hysteresis, start: 1). */
+	uint32_t gpu_block_ranges_initial;      /**< Initial range-node capacity of a block (start: 16);
+	                                             grows by doubling. */
 } engine_tuning;
 
 /** Fill tuning with the initial values. / Valeurs initiales. */

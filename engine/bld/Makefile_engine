@@ -24,6 +24,8 @@ ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $
 RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o \
                       $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
                       $(ENGINE_ODIR)/graphics_pipeline_description.o
+# GPU memory allocator, pure logic (no Vulkan header; the Vulkan backend is in ENGINES_OBJS)
+RENDERING_GPU_MEMORY_OBJS = $(ENGINE_ODIR)/gpu_alloc.o
 # Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
 RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_store.o
 # Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
@@ -34,7 +36,7 @@ RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/memory_accounting.o $(ENGINE_ODIR)/allocator.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -193,6 +195,10 @@ $(ENGINE_ODIR)/pipeline_state_description.o: $(SDIR)/rendering/description/pipel
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/graphics_pipeline_description.o: $(SDIR)/rendering/description/graphics_pipeline_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/gpu_alloc.o: $(SDIR)/rendering/gpu_memory/gpu_alloc.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

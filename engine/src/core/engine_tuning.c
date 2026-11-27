@@ -14,4 +14,15 @@ void engine_tuning_defaults(engine_tuning* tuning)
 {
 	tuning->pool_chunk_slots = 64u;
 	tuning->retire_per_frame = 64u;
+
+	tuning->gpu_block_target_large_heap = 256ull * 1024ull * 1024ull;
+	tuning->gpu_block_large_heap_min = 1024ull * 1024ull * 1024ull;
+	tuning->gpu_block_target_heap_divisor = 8u;
+	tuning->gpu_block_first_divisor = 8u;
+	tuning->gpu_dedicated_threshold_div = 2u;
+	tuning->gpu_bar_min_heap_bytes = 256ull * 1024ull * 1024ull;
+	tuning->gpu_bar_max_usage_percent = 80u;
+	tuning->gpu_alloc_count_soft_percent = 90u;
+	tuning->gpu_empty_blocks_kept = 1u;
+	tuning->gpu_block_ranges_initial = 16u;
 }
