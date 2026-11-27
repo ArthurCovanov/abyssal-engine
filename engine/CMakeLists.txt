@@ -355,6 +355,24 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_vulkan_pipeline_state_tests COMMAND abyssal_engine_vulkan_pipeline_state_tests)
 	endif()
 
+	# --- Graphics pipelines: graphics pipeline description and pipeline table 027 (pure, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/027_test_graphics_pipeline_description.c")
+		add_executable(abyssal_engine_graphics_pipeline_description_tests
+			tst/027_test_graphics_pipeline_description.c
+			src/rendering/description/graphics_pipeline_description.c
+			src/rendering/description/shader_description.c
+			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/vertex_input_description.c
+			src/rendering/description/pipeline_state_description.c
+			src/rendering/pipeline/pipeline_table.c
+			src/memory/arena.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_graphics_pipeline_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_graphics_pipeline_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_graphics_pipeline_description_tests COMMAND abyssal_engine_graphics_pipeline_description_tests)
+	endif()
+
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
