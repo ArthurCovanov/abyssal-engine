@@ -218,18 +218,49 @@ $(VULKAN_PIPELINE_STATE_TEST): $(UNIT_ODIR)/026_test_vulkan_pipeline_state.o $(E
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-# --- Graphics pipelines: 027 graphics pipeline description + pipeline table (pure, no Vulkan) ---
+# --- Graphics pipelines: 027 graphics pipeline description + pipeline store (pure, no Vulkan) ---
 GRAPHICS_PIPELINE_DESC_TEST = $(TST_TDIR)/graphics_pipeline_description_tests
 
 $(UNIT_ODIR)/027_test_graphics_pipeline_description.o: $(TST_SDIR)/027_test_graphics_pipeline_description.c
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(GRAPHICS_PIPELINE_DESC_TEST): $(UNIT_ODIR)/027_test_graphics_pipeline_description.o $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+$(GRAPHICS_PIPELINE_DESC_TEST): $(UNIT_ODIR)/027_test_graphics_pipeline_description.o $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(RESOURCES_POOL_OBJS) $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) check_glfw_free check_frame_alloc
+# --- Memory system (028), generic resource pool (029): pure, no Vulkan ---
+MEMORY_TEST        = $(TST_TDIR)/memory_tests
+RESOURCE_POOL_TEST = $(TST_TDIR)/resource_pool_tests
+
+$(UNIT_ODIR)/028_test_memory.o: $(TST_SDIR)/028_test_memory.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(MEMORY_TEST): $(UNIT_ODIR)/028_test_memory.o $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+$(UNIT_ODIR)/029_test_resource_pool.o: $(TST_SDIR)/029_test_resource_pool.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(RESOURCE_POOL_TEST): $(UNIT_ODIR)/029_test_resource_pool.o $(RESOURCES_POOL_OBJS) $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+# --- Vulkan version negotiation (031): Vulkan headers only, no GPU, no loader ---
+VULKAN_VERSION_TEST = $(TST_TDIR)/vulkan_version_tests
+
+$(UNIT_ODIR)/031_test_vulkan_version.o: $(TST_SDIR)/031_test_vulkan_version.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
+
+$(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vulkan_version.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -250,6 +281,10 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(PIPELINE_STATE_DESC_TEST)
 	$(VULKAN_PIPELINE_STATE_TEST)
 	$(GRAPHICS_PIPELINE_DESC_TEST)
+	# Memory system, resource pool, Vulkan version (028, 029, 031)
+	$(MEMORY_TEST)
+	$(RESOURCE_POOL_TEST)
+	$(VULKAN_VERSION_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -270,6 +305,7 @@ clean_tests:
 	rm -f $(B3_TESTS)
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
+	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

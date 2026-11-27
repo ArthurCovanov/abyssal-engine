@@ -3,25 +3,30 @@
  * @brief   Headless unit tests of the public engine API (api/engine.h).
  *
  * @details Links only libabyssal_engine.a and its dependencies: no GLFW, no
- *          window, no GPU. Covers config_init, query_memory, the argument
- *          and memory-block errors of abyssal_engine_create, a headless
- *          frame lifecycle (frame index, quit, surface events without a
- *          surface, input events, render no-op, present never called),
- *          destroy semantics, shader description validation (create and
- *          query_memory, status per rule, copy of descriptions / words / entry
- *          points into the block, no-shader rule with a surface bridge), pipeline
- *          layout validation (create and query_memory, copy of ranges / set
- *          layouts / bindings into the block, order of the status codes), status
- *          strings and the argument checks of abyssal_engine_list_gpus (its
- *          success path needs Vulkan and is not called here).
+ *          window, no GPU. Covers config_init, the host allocator (one
+ *          allocation for the central state, its size following the config,
+ *          allocation failure, one callback only, balance 0 after destroy),
+ *          the argument errors of abyssal_engine_create, a headless frame
+ *          lifecycle (frame index, quit, surface events without a surface,
+ *          input events, render no-op, present never called), destroy
+ *          semantics, shader description validation (status per rule, copy of
+ *          descriptions / words / entry points into the central state,
+ *          no-shader rule with a surface bridge), pipeline layout, vertex input,
+ *          state and attachment validation (copies, order of the status codes),
+ *          run-time graphics pipelines (pool handles, exact-size copies, no
+ *          count limit, allocation failure, leaks destroyed and reported at
+ *          destroy), status strings and the argument checks of
+ *          abyssal_engine_list_gpus (its success path needs Vulkan and is not
+ *          called here). The central state size is measured white box
+ *          (engine_memory_carve, the pass create uses).
  *
  * @par Français
  *          Tests unitaires headless de l'API publique (api/engine.h) : seulement
  *          libabyssal_engine.a et ses dépendances, sans GLFW, sans fenêtre ni GPU.
- *          Couvre config_init, query_memory, les erreurs d'arguments et de bloc
- *          mémoire de abyssal_engine_create, le cycle de frame headless, la fin
- *          de vie (destroy), la validation des descriptions de shaders et du
- *          pipeline layout et les chaînes de statut.
+ *          Couvre config_init, l'allocateur hôte, les erreurs d'arguments de
+ *          abyssal_engine_create, le cycle de frame headless, la fin de vie
+ *          (destroy), la validation des descriptions du pipeline, les pipelines
+ *          créés à l'exécution et les chaînes de statut.
  *
  * @note    Abyssal Engine
  */
@@ -33,41 +38,121 @@
 #include <string.h>
 
 #include "api/engine.h"
-#include "core/engine_core.h" /* white box: the shader copy of test_shader_copy */
+#include "core/engine_core.h" /* white box: copies in the central state, pipeline store, state size */
+#include "rendering/description/graphics_pipeline_description.h" /* white box: exact copy size */
 #include "shader_test_module.h"
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
+/** 1 when [p, p + size) lies inside [base, base + block_size). */
+static int inside_block(const void* p, size_t size, const void* base, size_t block_size)
+{
+	const unsigned char* b = (const unsigned char*)base;
+	const unsigned char* q = (const unsigned char*)p;
+	return NULL != p && q >= b && q + size <= b + block_size;
+}
+
+/** Size and alignment of the central state create allocates for a config. */
+typedef struct state_req
+{
+	size_t size;       /**< 0 = config refused. */
+	size_t alignment;
+} state_req;
+
+/** White box: the measuring pass of engine_memory_carve (the one create uses). */
+static state_req state_query(const abyssal_engine_config* config)
+{
+	state_req req = { 0, ENGINE_MEMORY_DEFAULT_ALIGNMENT };
+	(void)engine_memory_carve(config, NULL, 0, &(req.size));
+	return req;
+}
+
+/** Counting host allocator (state through the user pointer). */
+typedef struct api_allocator
+{
+	unsigned calls;        /**< allocate calls, failed ones included. */
+	unsigned fail_at;      /**< The fail_at-th call returns NULL (0 = never). */
+	unsigned releases;     /**< release calls. */
+	unsigned live_blocks;
+	size_t live_bytes;
+	void* last;            /**< Last successful allocation. */
+	size_t last_size;
+	size_t last_alignment;
+	int keep;              /**< 1: release counts but does not free (arena-like host; freed by the test). */
+	void* kept;            /**< With keep: the block released last. */
+} api_allocator;
+
+static void* api_allocate(void* user, size_t size, size_t alignment)
+{
+	api_allocator* allocator = (api_allocator*)user;
+	allocator->calls++;
+	if(allocator->calls == allocator->fail_at || alignment > _Alignof(max_align_t))
+		return NULL;
+	void* pointer = malloc(size);
+	if(NULL != pointer)
+	{
+		allocator->live_blocks++;
+		allocator->live_bytes += size;
+		allocator->last = pointer;
+		allocator->last_size = size;
+		allocator->last_alignment = alignment;
+	}
+	return pointer;
+}
+
+static void api_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	api_allocator* allocator = (api_allocator*)user;
+	(void)alignment;
+	allocator->releases++;
+	allocator->live_blocks--;
+	allocator->live_bytes -= size;
+	if(allocator->keep)
+		allocator->kept = pointer;
+	else
+		free(pointer);
+}
+
+/** Zero the counters and route config through them. */
+static void use_counting_allocator(abyssal_engine_config* config, api_allocator* allocator)
+{
+	memset(allocator, 0, sizeof(*allocator));
+	config->allocator.user = allocator;
+	config->allocator.allocate = api_allocate;
+	config->allocator.release = api_release;
+}
+
+/** Log callback counting WARNING lines (leak reports). */
+typedef struct log_counter
+{
+	int warnings;
+} log_counter;
+
+static void count_log(void* user, abyssal_engine_log_level level, const char* message)
+{
+	log_counter* counter = (log_counter*)user;
+	(void)message;
+	if(ABYSSAL_LOG_WARNING == level)
+		counter->warnings++;
+}
+
 /**
- * @brief   Create a headless engine with a malloc'd memory block.
+ * @brief   Create a headless engine with the default config (default allocator).
  *
  * @par Français
- *          Crée un moteur headless avec un bloc mémoire malloc.
+ *          Crée un moteur headless avec la configuration par défaut.
  *
- * @param[in]  host       Host services (no surface bridge).
- * @param[out] block_out  Memory block to free after destroy.
+ * @param[in]  host  Host services (no surface bridge).
  * @return  The engine, or NULL on failure (reported by CHECK).
  */
-static abyssal_engine* create_headless(const abyssal_engine_host* host, void** block_out, int* failures)
+static abyssal_engine* create_headless(const abyssal_engine_host* host, int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc memory block");
-	abyssal_engine_memory memory = { block, req.size };
 	abyssal_engine* engine = NULL;
-	abyssal_engine_status status = abyssal_engine_create(host, &config, &memory, &engine);
+	abyssal_engine_status status = abyssal_engine_create(host, &config, &engine);
 	CHECK(RETURN_SUCCESS == status && NULL != engine, "create headless engine");
-	*block_out = block;
 	return engine;
-}
-
-/** Destroy the engine then release its block (both safe with NULL). */
-static void destroy_headless(abyssal_engine* engine, void* block)
-{
-	abyssal_engine_destroy(engine);
-	free(block);
 }
 
 static void test_config_init(int* failures)
@@ -92,29 +177,87 @@ static void test_config_init(int* failures)
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
 	CHECK(0 == config.settings.available_gpu_calculation, "config_init available_gpu_calculation zero");
 	CHECK(0 == config.sim_step_ns && 0 == config.max_steps_per_frame && 0 == config.max_pending_events, "config_init tunables zero (engine picks defaults)");
+	CHECK(NULL == config.allocator.user && NULL == config.allocator.allocate && NULL == config.allocator.release,
+	      "config_init: default host allocator (all zero)");
 	abyssal_engine_config_init(NULL); /* must not crash */
 	printf("  ok config_init\n");
 }
 
-static void test_query_memory(int* failures)
+static void test_state_size(int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	CHECK(req.size > 0, "query_memory size > 0");
-	CHECK(req.alignment > 0 && req.alignment <= _Alignof(max_align_t), "query_memory alignment in (0, alignof(max_align_t)]");
+	state_req req = state_query(&config);
+	CHECK(req.size >= sizeof(struct abyssal_engine), "state size holds the engine struct");
 
 	config.api_version = 0;
-	CHECK(0 == abyssal_engine_query_memory(&config).size, "query_memory bad api_version -> size 0");
-	CHECK(0 == abyssal_engine_query_memory(NULL).size, "query_memory NULL -> size 0");
+	CHECK(0 == state_query(&config).size, "state size: bad api_version -> 0");
+	CHECK(0 == state_query(NULL).size, "state size: NULL -> 0");
 
 	abyssal_engine_config_init(&config);
 	config.settings.version = "1";
-	size_t small = abyssal_engine_query_memory(&config).size;
-	config.settings.version = "a much longer version string, copied into the memory block";
-	size_t large = abyssal_engine_query_memory(&config).size;
-	CHECK(large > small, "query_memory grows with settings strings");
-	printf("  ok query_memory (size %zu, alignment %zu)\n", req.size, req.alignment);
+	size_t small = state_query(&config).size;
+	config.settings.version = "a much longer version string, copied into the central state";
+	size_t large = state_query(&config).size;
+	CHECK(large > small, "state size grows with settings strings");
+	printf("  ok central state size (%zu bytes)\n", req.size);
+}
+
+/** create: ONE allocation of the measured size; destroy: released, balance 0; failure and partial allocator refused. */
+static void test_host_allocator(int* failures)
+{
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config config;
+	api_allocator allocator;
+	abyssal_engine* engine = NULL;
+	abyssal_engine_frame_stats stats;
+
+	/* a) one allocation, the central state, at the measured size and default alignment */
+	abyssal_engine_config_init(&config);
+	config.settings.version = "2.0";
+	const size_t expected = state_query(&config).size;
+	use_counting_allocator(&config, &allocator);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine, "create on the counting allocator");
+	CHECK(1u == allocator.calls && 1u == allocator.live_blocks && expected == allocator.live_bytes,
+	      "create: exactly one allocation of the measured size");
+	CHECK((void*)engine == allocator.last && expected == allocator.last_size && ENGINE_MEMORY_DEFAULT_ALIGNMENT == allocator.last_alignment,
+	      "the engine is the central state allocation (default alignment)");
+	CHECK(NULL != engine && expected == engine->memory.accounting.category[MEMORY_CATEGORY_HOST].current,
+	      "HOST accounting holds the central state");
+	int i = 0;
+	for(i = 0; i < 100; i++)
+		(void)abyssal_engine_frame(engine, 1000u + (uint64_t)i * 16666667u, NULL, 0, &stats);
+	CHECK(1u == allocator.calls, "100 headless frames allocate nothing");
+	abyssal_engine_destroy(engine);
+	CHECK(1u == allocator.releases && 0u == allocator.live_blocks && 0u == allocator.live_bytes, "destroy releases the central state: balance 0");
+
+	/* b) allocation failure: status, nothing kept, out NULL */
+	abyssal_engine_config_init(&config);
+	use_counting_allocator(&config, &allocator);
+	allocator.fail_at = 1u;
+	engine = (abyssal_engine*)1;
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_create(&host, &config, &engine), "allocator returns NULL -> MEMORY_ALLOCATION_EXCEPTION");
+	CHECK(NULL == engine && 1u == allocator.calls && 0u == allocator.live_blocks && 0u == allocator.releases, "nothing kept after the failure");
+
+	/* c) one callback only */
+	abyssal_engine_config_init(&config);
+	use_counting_allocator(&config, &allocator);
+	config.allocator.release = NULL;
+	engine = (abyssal_engine*)1;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &engine) && NULL == engine, "allocate without release refused");
+	config.allocator.release = api_release;
+	config.allocator.allocate = NULL;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &engine) && NULL == engine, "release without allocate refused");
+	CHECK(0u == allocator.calls, "a refused allocator is never called");
+
+	/* d) invalid config: refused before any allocation */
+	abyssal_engine_config_init(&config);
+	use_counting_allocator(&config, &allocator);
+	config.max_pending_events = 65537u;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &engine) && NULL == engine
+	      && 0u == allocator.calls, "max_pending_events above 65536 refused before allocating");
+	printf("  ok host allocator (one central allocation, failure, partial allocator, balance 0)\n");
 }
 
 static void test_create_errors(int* failures)
@@ -123,56 +266,32 @@ static void test_create_errors(int* failures)
 	memset(&host, 0, sizeof(host));
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size + 2 * req.alignment);
-	CHECK(NULL != block, "malloc error-test block");
-	abyssal_engine_memory memory = { block, req.size };
 	abyssal_engine* engine = (abyssal_engine*)1;
 
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(NULL, &config, &memory, &engine), "create NULL host");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(NULL, &config, &engine), "create NULL host");
 	CHECK(NULL == engine, "out NULL after NULL host");
 	engine = (abyssal_engine*)1;
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, NULL, &memory, &engine), "create NULL config");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, NULL, &engine), "create NULL config");
 	CHECK(NULL == engine, "out NULL after NULL config");
-	engine = (abyssal_engine*)1;
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, &config, NULL, &engine), "create NULL memory");
-	CHECK(NULL == engine, "out NULL after NULL memory");
-	engine = (abyssal_engine*)1;
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, NULL), "create NULL out");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create(&host, &config, NULL), "create NULL out");
 
 	config.api_version = 1;
 	engine = (abyssal_engine*)1;
-	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &memory, &engine), "create bad api_version");
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &engine), "create bad api_version");
 	CHECK(NULL == engine, "out NULL after bad api_version");
+	config.api_version = ABYSSAL_ENGINE_API_VERSION - 1u;
+	engine = (abyssal_engine*)1;
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&host, &config, &engine) && NULL == engine, "create previous api_version (8) refused");
 	abyssal_engine_config_init(&config);
-
-	abyssal_engine_memory small = { block, req.size - 1 };
-	engine = (abyssal_engine*)1;
-	CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &small, &engine), "create block size-1");
-	CHECK(NULL == engine, "out NULL after small block");
-
-	abyssal_engine_memory misaligned = { (char*)block + 1, req.size };
-	engine = (abyssal_engine*)1;
-	if(req.alignment > 1)
-	{
-		CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &misaligned, &engine), "create misaligned base");
-		CHECK(NULL == engine, "out NULL after misaligned base");
-	}
-
-	abyssal_engine_memory nullBase = { NULL, req.size };
-	engine = (abyssal_engine*)1;
-	CHECK(ENGINE_MEMORY_EXCEPTION == abyssal_engine_create(&host, &config, &nullBase, &engine), "create NULL base");
-	CHECK(NULL == engine, "out NULL after NULL base");
 
 	abyssal_engine_host withExtensions = host;
 	withExtensions.vk_instance_extension_count = 2;
 	withExtensions.vk_instance_extensions = NULL;
 	engine = (abyssal_engine*)1;
-	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&withExtensions, &config, &memory, &engine), "create extension count without list");
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_create(&withExtensions, &config, &engine), "create extension count without list");
 	CHECK(NULL == engine, "out NULL after extension error");
 
-	free(block);
-	printf("  ok create argument and memory-block errors\n");
+	printf("  ok create argument errors\n");
 }
 
 static void test_headless_success(int* failures)
@@ -183,16 +302,15 @@ static void test_headless_success(int* failures)
 	abyssal_engine_config_init(&config);
 	config.settings.version = version;
 	config.settings.gpu = gpu;
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc success block");
-	abyssal_engine_memory memory = { block, req.size };
+	state_req req = state_query(&config);
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine), "create with settings strings");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create with settings strings");
 	CHECK(NULL != engine, "engine pointer set");
-	CHECK((char*)engine >= (char*)block && (char*)engine < (char*)block + req.size, "engine lives inside the host block");
+	CHECK(NULL != engine && req.size == engine->state_size, "central state of the measured size");
+	CHECK(NULL != engine && inside_block(engine->config.settings.version, sizeof("1.0.0"), engine, req.size)
+	      && inside_block(engine->config.settings.gpu, sizeof("Intel"), engine, req.size), "settings strings copied into the central state");
 
 	/* The engine must copy the strings: overwrite the host buffers. */
 	strcpy(version, "XXXXX");
@@ -213,17 +331,18 @@ static void test_headless_success(int* failures)
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(engine, 4000, NULL, 1, &stats), "event_count 1 with NULL events");
 
 	CHECK(RETURN_SUCCESS == abyssal_engine_render(engine, NULL, NULL, 0.5f), "render headless no-op");
+	CHECK(NULL != engine && 0 == strcmp("1.0.0", engine->config.settings.version) && 0 == strcmp("Intel", engine->config.settings.gpu),
+	      "copied settings intact after the host buffers were overwritten");
 
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 	printf("  ok headless frame lifecycle and settings copy\n");
 }
 
 static void test_quit_event(int* failures)
 {
-	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block, failures);
+	abyssal_engine* engine = create_headless(&host, failures);
 	CHECK(NULL != engine, "engine for quit test");
 
 	abyssal_engine_event quit;
@@ -235,16 +354,15 @@ static void test_quit_event(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame after QUIT");
 	CHECK(1 == stats.quit_requested, "quit_requested stays 1");
 
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 	printf("  ok QUIT event is latched\n");
 }
 
 static void test_surface_and_input_events(int* failures)
 {
-	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block, failures);
+	abyssal_engine* engine = create_headless(&host, failures);
 	CHECK(NULL != engine, "engine for surface test");
 
 	abyssal_engine_event ev;
@@ -277,7 +395,7 @@ static void test_surface_and_input_events(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 5000, &ev, 1, &stats), "KEY_DOWN accepted");
 	CHECK(1 == stats.events_received, "events_received counts the batch");
 
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 	printf("  ok surface events without surface, input events\n");
 }
 
@@ -294,13 +412,12 @@ static void count_present(void* user)
 
 static void test_present_never_called_headless(int* failures)
 {
-	void* block = NULL;
 	present_ctx ctx = {0};
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
 	host.user = &ctx;
 	host.present = count_present;
-	abyssal_engine* engine = create_headless(&host, &block, failures);
+	abyssal_engine* engine = create_headless(&host, failures);
 	CHECK(NULL != engine, "engine for present test");
 
 	abyssal_engine_frame_stats stats;
@@ -309,25 +426,34 @@ static void test_present_never_called_headless(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_render(engine, NULL, NULL, 0.5f), "render with present callback");
 	CHECK(0 == ctx.present_calls, "present not called without surface");
 
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 	printf("  ok present callback never called headless\n");
 }
 
 static void test_destroy(int* failures)
 {
-	void* block = NULL;
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	abyssal_engine* engine = create_headless(&host, &block, failures);
-	CHECK(NULL != engine, "engine for destroy test");
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	api_allocator allocator;
+	use_counting_allocator(&config, &allocator);
+	/* Arena-like host: release does not give the bytes back, so reading the
+	   destroyed state stays defined (with a freeing allocator the pointer is
+	   invalid after destroy, like a freed pointer). */
+	allocator.keep = 1;
+	abyssal_engine* engine = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine, "engine for destroy test");
 
 	abyssal_engine_destroy(engine);
+	CHECK(1u == allocator.releases && 0u == allocator.live_blocks && (void*)engine == allocator.kept, "destroy released the central state");
 	abyssal_engine_frame_stats stats;
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after destroy");
-	abyssal_engine_destroy(engine); /* twice: harmless */
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame on a released state refused");
+	abyssal_engine_destroy(engine); /* released state: harmless, nothing released twice */
+	CHECK(1u == allocator.releases, "second destroy releases nothing");
 	abyssal_engine_destroy(NULL);   /* NULL: harmless */
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(NULL, 1000, NULL, 0, &stats), "frame NULL engine");
-	free(block);
+	free(allocator.kept);
 	printf("  ok destroy semantics\n");
 }
 
@@ -393,17 +519,7 @@ static void config_with_shaders(abyssal_engine_config* config, const abyssal_eng
 	config->graphics_pipeline.shader_count = count;
 }
 
-/** Block size large enough for every config used in test_shader_descriptions. */
-static size_t shader_block_size(void)
-{
-	abyssal_engine_shader_desc shaders[2];
-	abyssal_engine_config config;
-	valid_pair(shaders);
-	config_with_shaders(&config, shaders, 2);
-	return abyssal_engine_query_memory(&config).size;
-}
-
-/** An invalid shader set: query_memory size 0 and create returns expected. */
+/** An invalid shader set: state size 0 and create returns expected. */
 static void expect_shaders_rejected(const char* what, const abyssal_engine_shader_desc* shaders, uint32_t count,
                                     abyssal_engine_status expected, int* failures)
 {
@@ -413,30 +529,17 @@ static void expect_shaders_rejected(const char* what, const abyssal_engine_shade
 	memset(&host, 0, sizeof(host));
 	config_with_shaders(&config, shaders, count);
 
-	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
-	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+	snprintf(msg, sizeof(msg), "state size 0 for %s", what);
+	CHECK(0 == state_query(&config).size, msg);
 
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc shader rejection block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
 	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
-	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	CHECK(expected == abyssal_engine_create(&host, &config, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
-	free(block);
 }
 
-/** 1 when [p, p + size) lies inside [base, base + block_size). */
-static int inside_block(const void* p, size_t size, const void* base, size_t block_size)
-{
-	const unsigned char* b = (const unsigned char*)base;
-	const unsigned char* q = (const unsigned char*)p;
-	return NULL != p && q >= b && q + size <= b + block_size;
-}
-
-/** create copies descriptions, words and entry points into the block (white box: core/engine_core.h). */
+/** create copies descriptions, words and entry points into the central state (white box: core/engine_core.h). */
 static void test_shader_copy(int* failures)
 {
 	uint32_t vert_words[16];
@@ -463,12 +566,9 @@ static void test_shader_copy(int* failures)
 	shaders[1] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, vert_words, vert_size, vert_entry);
 	config_with_shaders(&config, shaders, 2);
 
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc shader copy block");
-	abyssal_engine_memory memory = { block, req.size };
+	state_req req = state_query(&config);
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create with FRAGMENT + VERTEX and custom entry points");
 
 	/* The host frees / reuses everything right after create */
@@ -482,49 +582,49 @@ static void test_shader_copy(int* failures)
 	{
 		const abyssal_engine_graphics_pipeline_desc* copy = &(engine->config.graphics_pipeline);
 		CHECK(2 == copy->shader_count, "copy shader_count");
-		CHECK(inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size),
-		      "copied description array inside the block");
-		if(2 == copy->shader_count && inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size))
+		CHECK(inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), engine, engine->state_size),
+		      "copied description array inside the central state");
+		if(2 == copy->shader_count && inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), engine, engine->state_size))
 		{
 			CHECK(ABYSSAL_SHADER_STAGE_FRAGMENT == copy->shaders[0].stage
 			      && ABYSSAL_SHADER_STAGE_VERTEX == copy->shaders[1].stage, "copy keeps stages and order");
 			CHECK(frag_size == copy->shaders[0].size_bytes && vert_size == copy->shaders[1].size_bytes,
 			      "copy keeps sizes");
-			CHECK(inside_block(copy->shaders[0].code, frag_size, block, req.size)
-			      && inside_block(copy->shaders[1].code, vert_size, block, req.size), "copied words inside the block");
-			CHECK(inside_block(copy->shaders[0].code, frag_size, block, req.size)
-			      && inside_block(copy->shaders[1].code, vert_size, block, req.size)
+			CHECK(inside_block(copy->shaders[0].code, frag_size, engine, engine->state_size)
+			      && inside_block(copy->shaders[1].code, vert_size, engine, engine->state_size), "copied words inside the central state");
+			CHECK(inside_block(copy->shaders[0].code, frag_size, engine, engine->state_size)
+			      && inside_block(copy->shaders[1].code, vert_size, engine, engine->state_size)
 			      && 0 == memcmp(copy->shaders[0].code, frag_saved, frag_size)
 			      && 0 == memcmp(copy->shaders[1].code, vert_saved, vert_size),
 			      "copied words intact after the source was overwritten");
-			CHECK(inside_block(copy->shaders[0].entry_point, sizeof("fs_main"), block, req.size)
-			      && inside_block(copy->shaders[1].entry_point, sizeof("vs_main"), block, req.size),
-			      "copied entry points inside the block");
+			CHECK(inside_block(copy->shaders[0].entry_point, sizeof("fs_main"), engine, engine->state_size)
+			      && inside_block(copy->shaders[1].entry_point, sizeof("vs_main"), engine, engine->state_size),
+			      "copied entry points inside the central state");
 			CHECK(0 == strcmp("fs_main", copy->shaders[0].entry_point) && 0 == strcmp("vs_main", copy->shaders[1].entry_point),
 			      "copied entry points intact after the source was overwritten");
 		}
 	}
 	abyssal_engine_frame_stats stats;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after sources overwritten");
-	destroy_headless(engine, block);
-	printf("  ok shader copy (descriptions, words, entry points in the block, %zu bytes)\n", req.size);
+	abyssal_engine_destroy(engine);
+	printf("  ok shader copy (descriptions, words, entry points in the central state, %zu bytes)\n", req.size);
 }
 
 static void test_shader_descriptions(int* failures)
 {
-	/* a) query_memory grows by the array, the words and the entry points; alignment unchanged */
+	/* a) the central state grows by the array, the words and the entry points; alignment unchanged */
 	abyssal_engine_config none;
 	abyssal_engine_config_init(&none);
 	CHECK(NULL == none.graphics_pipeline.shaders && 0 == none.graphics_pipeline.shader_count, "config_init: no shaders");
-	abyssal_engine_memory_req req_none = abyssal_engine_query_memory(&none);
+	state_req req_none = state_query(&none);
 	abyssal_engine_shader_desc pair[2];
 	valid_pair(pair);
 	abyssal_engine_config valid;
 	config_with_shaders(&valid, pair, 2);
-	abyssal_engine_memory_req req_valid = abyssal_engine_query_memory(&valid);
+	state_req req_valid = state_query(&valid);
 	CHECK(req_valid.size >= req_none.size + 2 * (sizeof(abyssal_engine_shader_desc) + sizeof(k_spv) + sizeof("main")),
-	      "query_memory with shaders grows by descriptions + words + entry points");
-	CHECK(req_valid.alignment == req_none.alignment, "query_memory alignment unchanged by shaders");
+	      "state size with shaders grows by descriptions + words + entry points");
+	CHECK(req_valid.alignment == req_none.alignment, "state size alignment unchanged by shaders");
 	uint32_t long_words[24];
 	const shader_test_entry long_ep = { SHADER_TEST_MODEL_VERTEX, "a_much_longer_entry_point_name" };
 	size_t long_size = shader_test_module(long_words, 24, &long_ep, 1);
@@ -532,10 +632,10 @@ static void test_shader_descriptions(int* failures)
 	valid_pair(long_entry);
 	long_entry[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, long_words, long_size, long_ep.name);
 	config_with_shaders(&valid, long_entry, 2);
-	CHECK(0 != long_size && abyssal_engine_query_memory(&valid).size > req_valid.size,
-	      "query_memory follows the module size and the entry point length");
+	CHECK(0 != long_size && state_query(&valid).size > req_valid.size,
+	      "state size follows the module size and the entry point length");
 
-	/* b) copy into the block */
+	/* b) copy into the central state */
 	test_shader_copy(failures);
 
 	/* c) invalid sets, one rule each (the pure rules are covered in depth by 021) */
@@ -600,20 +700,16 @@ static void test_shader_descriptions(int* failures)
 	surface_host.vk_create_surface = fake_create_surface;
 	abyssal_engine_config no_shaders;
 	abyssal_engine_config_init(&no_shaders);
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc surface block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
-	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&surface_host, &no_shaders, &memory, &engine),
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&surface_host, &no_shaders, &engine),
 	      "no shaders with vk_create_surface -> GRAPHICS_SHADER_EXCEPTION");
 	CHECK(NULL == engine, "out NULL after no-shader surface refusal");
 	config_with_shaders(&valid, pair, 2);
 	engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&surface_host, &valid, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&surface_host, &valid, &engine) && NULL != engine,
 	      "valid shaders with vk_create_surface -> success");
 	CHECK(0 == sctx.surface_calls, "vk_create_surface not called by create");
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 
 	/* e) status strings of the shader codes are distinct */
 	const char* shader_str = abyssal_engine_status_string(GRAPHICS_SHADER_EXCEPTION);
@@ -624,7 +720,7 @@ static void test_shader_descriptions(int* failures)
 	CHECK(NULL != stage_str && 0 != strcmp(stage_str, "Unknown error code") && 0 != strcmp(stage_str, shader_str),
 	      "GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION string known and distinct");
 
-	printf("  ok shader descriptions (query_memory %zu -> %zu, validation, copy, no-shader rule)\n",
+	printf("  ok shader descriptions (state %zu -> %zu, validation, copy, no-shader rule)\n",
 	       req_none.size, req_valid.size);
 }
 
@@ -661,7 +757,7 @@ static void layout_fixture_init(layout_fixture* f)
 	f->layout.set_layout_count = 1;
 }
 
-/** An invalid layout (valid shaders): query_memory size 0 and create returns expected. */
+/** An invalid layout (valid shaders): state size 0 and create returns expected. */
 static void expect_layout_rejected(const char* what, const abyssal_engine_pipeline_layout_desc* layout,
                                    abyssal_engine_status expected, int* failures)
 {
@@ -674,22 +770,17 @@ static void expect_layout_rejected(const char* what, const abyssal_engine_pipeli
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.layout = *layout;
 
-	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
-	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+	snprintf(msg, sizeof(msg), "state size 0 for %s", what);
+	CHECK(0 == state_query(&config).size, msg);
 
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc layout rejection block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
 	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
-	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	CHECK(expected == abyssal_engine_create(&host, &config, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
-	free(block);
 }
 
-/** create copies the ranges, the set layouts and their bindings into the block (white box). */
+/** create copies the ranges, the set layouts and their bindings into the central state (white box). */
 static void test_pipeline_layout_copy(int* failures)
 {
 	layout_fixture f;
@@ -704,12 +795,8 @@ static void test_pipeline_layout_copy(int* failures)
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.layout = f.layout;
 
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc layout copy block");
-	abyssal_engine_memory memory = { block, req.size };
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create with push range + one set layout");
 
 	/* The host frees / reuses its arrays right after create */
@@ -719,44 +806,44 @@ static void test_pipeline_layout_copy(int* failures)
 	{
 		const abyssal_engine_pipeline_layout_desc* copy = &(engine->config.graphics_pipeline.layout);
 		CHECK(1 == copy->push_constant_range_count && 1 == copy->set_layout_count, "copy keeps the counts");
-		CHECK(inside_block(copy->push_constant_ranges, sizeof(saved.ranges), block, req.size)
+		CHECK(inside_block(copy->push_constant_ranges, sizeof(saved.ranges), engine, engine->state_size)
 		      && 0 == memcmp(copy->push_constant_ranges, saved.ranges, sizeof(saved.ranges)),
-		      "copied push constant ranges inside the block and intact");
-		CHECK(inside_block(copy->set_layouts, sizeof(saved.sets), block, req.size), "copied set layouts inside the block");
-		if(inside_block(copy->set_layouts, sizeof(saved.sets), block, req.size))
+		      "copied push constant ranges inside the central state and intact");
+		CHECK(inside_block(copy->set_layouts, sizeof(saved.sets), engine, engine->state_size), "copied set layouts inside the central state");
+		if(inside_block(copy->set_layouts, sizeof(saved.sets), engine, engine->state_size))
 		{
 			CHECK(2 == copy->set_layouts[0].binding_count, "copy keeps the binding count");
-			CHECK(inside_block(copy->set_layouts[0].bindings, sizeof(saved.bindings), block, req.size)
+			CHECK(inside_block(copy->set_layouts[0].bindings, sizeof(saved.bindings), engine, engine->state_size)
 			      && 0 == memcmp(copy->set_layouts[0].bindings, saved.bindings, sizeof(saved.bindings)),
-			      "copied bindings inside the block and intact");
+			      "copied bindings inside the central state and intact");
 		}
 	}
 	abyssal_engine_frame_stats stats;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after layout sources overwritten");
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 }
 
 static void test_pipeline_layout(int* failures)
 {
-	/* a) query_memory grows by the ranges, the set layouts and the bindings */
+	/* a) the central state grows by the ranges, the set layouts and the bindings */
 	layout_fixture f;
 	abyssal_engine_shader_desc pair[2];
 	abyssal_engine_config config;
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
+	state_req req_empty = state_query(&config);
 	layout_fixture_init(&f);
 	config.graphics_pipeline.layout = f.layout;
-	abyssal_engine_memory_req req_layout = abyssal_engine_query_memory(&config);
+	state_req req_layout = state_query(&config);
 	CHECK(0 != req_empty.size && req_layout.size >= req_empty.size + sizeof(f.ranges) + sizeof(f.sets) + sizeof(f.bindings),
-	      "query_memory with a layout grows by ranges + set layouts + bindings");
-	CHECK(req_layout.alignment == req_empty.alignment, "query_memory alignment unchanged by the layout");
+	      "state size with a layout grows by ranges + set layouts + bindings");
+	CHECK(req_layout.alignment == req_empty.alignment, "state size alignment unchanged by the layout");
 	f.sets[0].binding_count = 0;
 	f.sets[0].bindings = NULL;
 	config.graphics_pipeline.layout = f.layout;
-	CHECK(abyssal_engine_query_memory(&config).size < req_layout.size, "query_memory follows the binding count (empty set accepted)");
+	CHECK(state_query(&config).size < req_layout.size, "state size follows the binding count (empty set accepted)");
 
-	/* b) copy into the block */
+	/* b) copy into the central state */
 	test_pipeline_layout_copy(failures);
 
 	/* c) invalid layouts, one rule each (the pure rules are covered in depth by 022) */
@@ -792,14 +879,9 @@ static void test_pipeline_layout(int* failures)
 	layout_fixture_init(&f);
 	f.ranges[0].size = 0;
 	both_bad.graphics_pipeline.layout = f.layout;
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc order block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = NULL;
-	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create(&host, &both_bad, &engine),
 	      "invalid shaders + invalid layout -> GRAPHICS_SHADER_EXCEPTION first");
-	free(block);
 
 	/* e) new codes: known strings, appended after every older code (values of older codes unchanged) */
 	const char* layout_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION);
@@ -812,7 +894,7 @@ static void test_pipeline_layout(int* failures)
 	      && GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION == GRAPHICS_PIPELINE_LAYOUT_EXCEPTION + 1,
 	      "graphics description codes appended after RESOURCE_* (RESOURCE_* follow GRAPHICS_SHADER_EXCEPTION)");
 
-	printf("  ok pipeline layout (query_memory %zu -> %zu, validation, copy, status order)\n",
+	printf("  ok pipeline layout (state %zu -> %zu, validation, copy, status order)\n",
 	       req_empty.size, req_layout.size);
 }
 
@@ -855,7 +937,7 @@ static void vertex_input_fixture_init(vertex_input_fixture* f)
 	f->vertex_input.attribute_count = 4;
 }
 
-/** An invalid vertex input (valid shaders, empty layout): query_memory size 0 and create returns expected. */
+/** An invalid vertex input (valid shaders, empty layout): state size 0 and create returns expected. */
 static void expect_vertex_input_rejected(const char* what, const abyssal_engine_vertex_input_desc* vertex_input,
                                          abyssal_engine_status expected, int* failures)
 {
@@ -868,22 +950,17 @@ static void expect_vertex_input_rejected(const char* what, const abyssal_engine_
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.vertex_input = *vertex_input;
 
-	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
-	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+	snprintf(msg, sizeof(msg), "state size 0 for %s", what);
+	CHECK(0 == state_query(&config).size, msg);
 
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc vertex input rejection block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
 	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
-	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	CHECK(expected == abyssal_engine_create(&host, &config, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
-	free(block);
 }
 
-/** create copies the bindings and the attributes into the block (white box). */
+/** create copies the bindings and the attributes into the central state (white box). */
 static void test_vertex_input_copy(int* failures)
 {
 	vertex_input_fixture f;
@@ -898,12 +975,8 @@ static void test_vertex_input_copy(int* failures)
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.vertex_input = f.vertex_input;
 
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc vertex input copy block");
-	abyssal_engine_memory memory = { block, req.size };
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create with two vertex bindings + four attributes");
 
 	/* The host frees / reuses its arrays right after create */
@@ -913,43 +986,43 @@ static void test_vertex_input_copy(int* failures)
 	{
 		const abyssal_engine_vertex_input_desc* copy = &(engine->config.graphics_pipeline.vertex_input);
 		CHECK(2 == copy->binding_count && 4 == copy->attribute_count, "copy keeps the vertex input counts");
-		CHECK(inside_block(copy->bindings, sizeof(saved.bindings), block, req.size)
+		CHECK(inside_block(copy->bindings, sizeof(saved.bindings), engine, engine->state_size)
 		      && 0 == memcmp(copy->bindings, saved.bindings, sizeof(saved.bindings)),
-		      "copied vertex bindings inside the block and intact");
-		CHECK(inside_block(copy->attributes, sizeof(saved.attributes), block, req.size)
+		      "copied vertex bindings inside the central state and intact");
+		CHECK(inside_block(copy->attributes, sizeof(saved.attributes), engine, engine->state_size)
 		      && 0 == memcmp(copy->attributes, saved.attributes, sizeof(saved.attributes)),
-		      "copied vertex attributes inside the block and intact");
+		      "copied vertex attributes inside the central state and intact");
 	}
 	abyssal_engine_frame_stats stats;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after vertex input sources overwritten");
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 }
 
 static void test_vertex_input(int* failures)
 {
-	/* a) query_memory grows by the bindings and the attributes; empty = today's size */
+	/* a) the central state grows by the bindings and the attributes; empty = today's size */
 	vertex_input_fixture f;
 	abyssal_engine_shader_desc pair[2];
 	abyssal_engine_config config;
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
+	state_req req_empty = state_query(&config);
 	vertex_input_fixture_init(&f);
 	config.graphics_pipeline.vertex_input = f.vertex_input;
-	abyssal_engine_memory_req req_input = abyssal_engine_query_memory(&config);
+	state_req req_input = state_query(&config);
 	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
 	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
 	CHECK(0 != req_empty.size && req_input.size + (req_empty.alignment - 1u) >= req_empty.size + sizeof(f.bindings) + sizeof(f.attributes),
-	      "query_memory with a vertex input grows by bindings + attributes");
-	CHECK(req_input.alignment == req_empty.alignment, "query_memory alignment unchanged by the vertex input");
+	      "state size with a vertex input grows by bindings + attributes");
+	CHECK(req_input.alignment == req_empty.alignment, "state size alignment unchanged by the vertex input");
 	f.vertex_input.attribute_count = 0;
 	f.vertex_input.attributes = NULL;
 	config.graphics_pipeline.vertex_input = f.vertex_input;
-	size_t req_bindings_only = abyssal_engine_query_memory(&config).size;
+	size_t req_bindings_only = state_query(&config).size;
 	CHECK(req_bindings_only < req_input.size && req_bindings_only > req_empty.size,
-	      "query_memory follows the attribute count (bindings without attributes accepted)");
+	      "state size follows the attribute count (bindings without attributes accepted)");
 
-	/* b) copy into the block */
+	/* b) copy into the central state */
 	test_vertex_input_copy(failures);
 
 	/* c) invalid vertex inputs, one rule family each (the pure rules are covered in depth by 023) */
@@ -995,14 +1068,9 @@ static void test_vertex_input(int* failures)
 	vertex_input_fixture_init(&f);
 	f.bindings[1].binding = 0;
 	both_bad.graphics_pipeline.vertex_input = f.vertex_input;
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc vertex input order block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = NULL;
-	CHECK(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	CHECK(GRAPHICS_PIPELINE_LAYOUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &engine),
 	      "invalid layout + invalid vertex input -> GRAPHICS_PIPELINE_LAYOUT_EXCEPTION first");
-	free(block);
 
 	/* e) new codes: known strings, appended after every older code */
 	const char* input_str = abyssal_engine_status_string(GRAPHICS_VERTEX_INPUT_EXCEPTION);
@@ -1013,7 +1081,7 @@ static void test_vertex_input(int* failures)
 	      && GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == GRAPHICS_VERTEX_INPUT_EXCEPTION + 1,
 	      "vertex input codes appended after the pipeline layout codes");
 
-	printf("  ok vertex input (query_memory %zu -> %zu, validation, copy, status order)\n",
+	printf("  ok vertex input (state %zu -> %zu, validation, copy, status order)\n",
 	       req_empty.size, req_input.size);
 }
 
@@ -1042,7 +1110,7 @@ static void state_fixture_init(state_fixture* f)
 	f->state.color_blend_attachment_count = 1;
 }
 
-/** Invalid / unsupported pipeline states (valid shaders, empty layout and vertex input): query_memory size 0 and create returns expected. */
+/** Invalid / unsupported pipeline states (valid shaders, empty layout and vertex input): state size 0 and create returns expected. */
 static void expect_state_rejected(const char* what, const abyssal_engine_pipeline_state_desc* state,
                                   abyssal_engine_status expected, int* failures)
 {
@@ -1055,22 +1123,17 @@ static void expect_state_rejected(const char* what, const abyssal_engine_pipelin
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.state = *state;
 
-	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
-	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
+	snprintf(msg, sizeof(msg), "state size 0 for %s", what);
+	CHECK(0 == state_query(&config).size, msg);
 
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc pipeline state rejection block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = (abyssal_engine*)1;
 	snprintf(msg, sizeof(msg), "create %s for %s", abyssal_engine_status_string(expected), what);
-	CHECK(expected == abyssal_engine_create(&host, &config, &memory, &engine), msg);
+	CHECK(expected == abyssal_engine_create(&host, &config, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
-	free(block);
 }
 
-/** create copies the states and the blend array into the block (white box). */
+/** create copies the states and the blend array into the central state (white box). */
 static void test_pipeline_state_copy(int* failures)
 {
 	state_fixture f;
@@ -1085,12 +1148,8 @@ static void test_pipeline_state_copy(int* failures)
 	config_with_shaders(&config, pair, 2);
 	config.graphics_pipeline.state = f.state;
 
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	CHECK(NULL != block, "malloc pipeline state copy block");
-	abyssal_engine_memory memory = { block, req.size };
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create with explicit pipeline states");
 
 	/* The host frees / reuses its array right after create */
@@ -1102,38 +1161,38 @@ static void test_pipeline_state_copy(int* failures)
 		CHECK(ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_STRIP == copy->topology && ABYSSAL_CULL_MODE_NONE == copy->rasterization.cull_mode
 		      && ABYSSAL_FRONT_FACE_COUNTER_CLOCKWISE == copy->rasterization.front_face, "copy keeps the scalar states");
 		CHECK(1 == copy->color_blend_attachment_count
-		      && inside_block(copy->color_blend_attachments, sizeof(saved.blend), block, req.size)
+		      && inside_block(copy->color_blend_attachments, sizeof(saved.blend), engine, engine->state_size)
 		      && 0 == memcmp(copy->color_blend_attachments, saved.blend, sizeof(saved.blend)),
-		      "copied blend state inside the block and intact");
+		      "copied blend state inside the central state and intact");
 	}
 	abyssal_engine_frame_stats stats;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame after pipeline state sources overwritten");
-	destroy_headless(engine, block);
+	abyssal_engine_destroy(engine);
 }
 
 static void test_pipeline_state(int* failures)
 {
-	/* a) query_memory grows by the blend array only; zero states = today's size */
+	/* a) the central state grows by the blend array only; zero states = today's size */
 	state_fixture f;
 	abyssal_engine_shader_desc pair[2];
 	abyssal_engine_config config;
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	abyssal_engine_memory_req req_default = abyssal_engine_query_memory(&config);
+	state_req req_default = state_query(&config);
 	state_fixture_init(&f);
 	f.state.color_blend_attachment_count = 0;
 	f.state.color_blend_attachments = NULL;
 	config.graphics_pipeline.state = f.state;
-	CHECK(abyssal_engine_query_memory(&config).size == req_default.size, "query_memory: scalar states need no extra memory");
+	CHECK(state_query(&config).size == req_default.size, "state size: scalar states need no extra memory");
 	state_fixture_init(&f);
 	config.graphics_pipeline.state = f.state;
-	abyssal_engine_memory_req req_blend = abyssal_engine_query_memory(&config);
+	state_req req_blend = state_query(&config);
 	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
 	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
 	CHECK(0 != req_default.size && req_blend.size + (req_default.alignment - 1u) >= req_default.size + sizeof(f.blend),
-	      "query_memory with a blend state grows by the blend array");
+	      "state size with a blend state grows by the blend array");
 
-	/* b) copy into the block */
+	/* b) copy into the central state */
 	test_pipeline_state_copy(failures);
 
 	/* c) invalid and declared-but-unsupported states, one rule family each (the pure rules are covered in depth by 025) */
@@ -1184,14 +1243,9 @@ static void test_pipeline_state(int* failures)
 	state_fixture_init(&f);
 	f.state.multisample.sample_count = 4;
 	both_bad.graphics_pipeline.state = f.state;
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	CHECK(NULL != block, "malloc pipeline state order block");
-	abyssal_engine_memory memory = { block, size };
 	abyssal_engine* engine = NULL;
-	CHECK(GRAPHICS_VERTEX_INPUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &memory, &engine),
+	CHECK(GRAPHICS_VERTEX_INPUT_EXCEPTION == abyssal_engine_create(&host, &both_bad, &engine),
 	      "invalid vertex input + unsupported state -> GRAPHICS_VERTEX_INPUT_EXCEPTION first");
-	free(block);
 
 	/* e) new codes: known strings, appended after every older code */
 	const char* state_str = abyssal_engine_status_string(GRAPHICS_PIPELINE_STATE_EXCEPTION);
@@ -1202,7 +1256,7 @@ static void test_pipeline_state(int* failures)
 	      && GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == GRAPHICS_PIPELINE_STATE_EXCEPTION + 1,
 	      "pipeline state codes appended after the vertex input codes");
 
-	printf("  ok pipeline states (query_memory %zu -> %zu, validation, copy, status order)\n",
+	printf("  ok pipeline states (state %zu -> %zu, validation, copy, status order)\n",
 	       req_default.size, req_blend.size);
 }
 
@@ -1210,24 +1264,20 @@ static void test_pipeline_state(int* failures)
 /* Graphics pipelines (API v8): attachments, capacities, create/destroy */
 /* ------------------------------------------------------------------ */
 
-/** create with an invalid config.graphics_pipeline: query_memory 0 and create returns expected. */
+/** create with an invalid config.graphics_pipeline: state size 0 and create returns expected. */
 static void expect_pipeline_rejected(const char* what, const abyssal_engine_config* config,
                                      abyssal_engine_status expected, int* failures)
 {
 	char msg[160];
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
-	CHECK(0 == abyssal_engine_query_memory(config).size, msg);
-	size_t size = shader_block_size();
-	void* block = malloc(size);
-	abyssal_engine_memory memory = { block, size };
+	snprintf(msg, sizeof(msg), "state size 0 for %s", what);
+	CHECK(0 == state_query(config).size, msg);
 	abyssal_engine* engine = (abyssal_engine*)1;
 	snprintf(msg, sizeof(msg), "create -> %s for %s", abyssal_engine_status_string(expected), what);
-	CHECK(expected == abyssal_engine_create(&host, config, &memory, &engine), msg);
+	CHECK(expected == abyssal_engine_create(&host, config, &engine), msg);
 	snprintf(msg, sizeof(msg), "out NULL after %s", what);
 	CHECK(NULL == engine, msg);
-	free(block);
 }
 
 static void test_pipeline_attachments(int* failures)
@@ -1239,32 +1289,28 @@ static void test_pipeline_attachments(int* failures)
 
 	/* a) config_init: no run-time pipeline, default attachments */
 	abyssal_engine_config_init(&config);
-	CHECK(0 == config.max_graphics_pipelines && 0 == config.graphics_pipeline_bytes, "config_init: no run-time pipeline");
 	CHECK(NULL == config.graphics_pipeline.attachments.color_formats && 0 == config.graphics_pipeline.attachments.color_attachment_count,
 	      "config_init: one swapchain colour attachment (all zero)");
 	CHECK(0 == (int)ABYSSAL_COLOR_FORMAT_SWAPCHAIN, "SWAPCHAIN is the zero format");
 
-	/* b) explicit single swapchain attachment = default, copied into the block */
+	/* b) explicit single swapchain attachment = default, copied into the central state */
 	config_with_shaders(&config, pair, 2);
-	size_t default_size = abyssal_engine_query_memory(&config).size;
+	size_t default_size = state_query(&config).size;
 	config.graphics_pipeline.attachments.color_formats = formats;
 	config.graphics_pipeline.attachments.color_attachment_count = 1;
-	size_t explicit_size = abyssal_engine_query_memory(&config).size;
+	size_t explicit_size = state_query(&config).size;
 	CHECK(explicit_size >= default_size && explicit_size > 0, "explicit swapchain attachment accepted (format array copied)");
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
-	void* block = malloc(explicit_size);
-	abyssal_engine_memory memory = { block, explicit_size };
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine), "create with an explicit swapchain attachment");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create with an explicit swapchain attachment");
 	if(NULL != engine)
 	{
 		const abyssal_engine_pipeline_attachments_desc* copy = &(engine->config.graphics_pipeline.attachments);
-		CHECK(1 == copy->color_attachment_count && inside_block(copy->color_formats, sizeof(formats[0]), block, explicit_size)
-		      && ABYSSAL_COLOR_FORMAT_SWAPCHAIN == copy->color_formats[0], "attachment formats copied into the block");
+		CHECK(1 == copy->color_attachment_count && inside_block(copy->color_formats, sizeof(formats[0]), engine, engine->state_size)
+		      && ABYSSAL_COLOR_FORMAT_SWAPCHAIN == copy->color_formats[0], "attachment formats copied into the central state");
 		abyssal_engine_destroy(engine);
 	}
-	free(block);
 
 	/* c) attachment rules */
 	config.graphics_pipeline.attachments.color_attachment_count = 2;
@@ -1286,44 +1332,19 @@ static void test_pipeline_attachments(int* failures)
 	memset(&(config.graphics_pipeline.vertex_input), 0, sizeof(config.graphics_pipeline.vertex_input));
 	expect_pipeline_rejected("bad attachments + unsupported state", &config, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
 
-	/* e) capacities of the run-time pipelines */
-	config_with_shaders(&config, pair, 2);
-	size_t none = abyssal_engine_query_memory(&config).size;
-	config.max_graphics_pipelines = 1;
-	config.graphics_pipeline_bytes = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES;
-	size_t max_bytes_size = abyssal_engine_query_memory(&config).size;
-	CHECK(max_bytes_size >= none + ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES && max_bytes_size > 0,
-	      "query_memory accepts ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES");
-	config.graphics_pipeline_bytes = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES + 1u;
-	expect_pipeline_rejected("graphics_pipeline_bytes above ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES", &config, INVALID_PARAMETER_EXCEPTION, failures);
-	config.max_graphics_pipelines = 2;
-	config.graphics_pipeline_bytes = 1000;
-	size_t two = abyssal_engine_query_memory(&config).size;
-	CHECK(two >= none + 2 * 1000, "query_memory reserves max_graphics_pipelines x graphics_pipeline_bytes");
-	config.max_graphics_pipelines = 3;
-	CHECK(abyssal_engine_query_memory(&config).size >= two + 1000, "query_memory grows with max_graphics_pipelines");
-	config.max_graphics_pipelines = 2;
-	config.graphics_pipeline_bytes = 0;
-	expect_pipeline_rejected("run-time pipelines without bytes", &config, INVALID_PARAMETER_EXCEPTION, failures);
-	config.graphics_pipeline_bytes = 1000;
-	config.max_graphics_pipelines = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES + 1u;
-	expect_pipeline_rejected("max_graphics_pipelines above the maximum", &config, INVALID_PARAMETER_EXCEPTION, failures);
-	config.max_graphics_pipelines = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES;
-	config.graphics_pipeline_bytes = (size_t)-1 / 2;
-	expect_pipeline_rejected("graphics_pipeline_bytes above the per-pipeline maximum", &config, INVALID_PARAMETER_EXCEPTION, failures);
-	config.max_graphics_pipelines = 0;
-	config.graphics_pipeline_bytes = 64;
-	CHECK(abyssal_engine_query_memory(&config).size == none, "bytes without pipelines reserve nothing");
-
-	/* f) new codes: known strings, appended after the pipeline state codes */
+	/* e) codes: known strings, appended after the pipeline state codes; CAPACITY kept (no longer returned)
+	   so the later values do not move; VULKAN_VERSION (API v9) appended last */
 	CHECK(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION == GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION + 1
 	      && GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION + 1
-	      && GRAPHICS_PIPELINE_HANDLE_EXCEPTION == GRAPHICS_PIPELINE_CAPACITY_EXCEPTION + 1, "pipeline codes appended in order");
+	      && GRAPHICS_PIPELINE_HANDLE_EXCEPTION == GRAPHICS_PIPELINE_CAPACITY_EXCEPTION + 1
+	      && GRAPHICS_VULKAN_VERSION_EXCEPTION == GRAPHICS_PIPELINE_HANDLE_EXCEPTION + 1, "pipeline codes appended in order");
 	CHECK(0 != strcmp("Unknown error code", abyssal_engine_status_string(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION))
 	      && 0 != strcmp("Unknown error code", abyssal_engine_status_string(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION))
 	      && 0 != strcmp("Unknown error code", abyssal_engine_status_string(GRAPHICS_PIPELINE_HANDLE_EXCEPTION)),
 	      "pipeline status strings known");
-	printf("  ok pipeline attachments, run-time pipeline capacities, validation order\n");
+	CHECK(0 == strcmp("Vulkan 1.1 is required: the Vulkan loader or every graphics device is older",
+	                  abyssal_engine_status_string(GRAPHICS_VULKAN_VERSION_EXCEPTION)), "Vulkan version status string");
+	printf("  ok pipeline attachments, validation order, status codes\n");
 }
 
 static void test_graphics_pipeline_api(int* failures)
@@ -1367,65 +1388,49 @@ static void test_graphics_pipeline_api(int* failures)
 	complex_desc.state = state;
 	complex_desc.attachments = att;
 
-	const size_t complex_size = abyssal_engine_graphics_pipeline_size(&complex_desc);
-
-	/* a) graphics_pipeline_size */
-	const size_t size = abyssal_engine_graphics_pipeline_size(&desc);
-	CHECK(size >= 2 * sizeof(abyssal_engine_shader_desc) + 2 * sizeof(k_spv) + 2 * sizeof("main"), "pipeline size covers shaders, words, names");
-	CHECK(0 == abyssal_engine_graphics_pipeline_size(NULL), "pipeline size NULL -> 0");
+	const size_t complex_size = graphics_pipeline_desc_copy_size(&complex_desc);
 	abyssal_engine_graphics_pipeline_desc no_shaders = desc;
 	no_shaders.shaders = NULL;
 	no_shaders.shader_count = 0;
-	CHECK(0 == abyssal_engine_graphics_pipeline_size(&no_shaders), "pipeline size without shaders -> 0");
 	abyssal_engine_graphics_pipeline_desc bad = desc;
 	bad.state.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT;
-	CHECK(0 == abyssal_engine_graphics_pipeline_size(&bad), "pipeline size invalid -> 0");
 	abyssal_engine_push_constant_range range = { ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8 };
-	abyssal_engine_graphics_pipeline_desc bigger = desc;
-	bigger.layout.push_constant_ranges = &range;
-	bigger.layout.push_constant_range_count = 1;
-	CHECK(abyssal_engine_graphics_pipeline_size(&bigger) >= size + sizeof(range), "pipeline size grows with the layout arrays");
-	abyssal_engine_graphics_pipeline_desc layout_only = bigger;
+	abyssal_engine_graphics_pipeline_desc layout_only = desc;
+	layout_only.layout.push_constant_ranges = &range;
+	layout_only.layout.push_constant_range_count = 1;
 	layout_only.shaders = NULL;
 	layout_only.shader_count = 0;
-	CHECK(0 == abyssal_engine_graphics_pipeline_size(&layout_only), "pipeline size without shaders but with a layout -> 0");
 
-	/* b) headless engine with 2 run-time slots of at least `complex_size` bytes */
+	/* a) headless engine on a counting allocator, with a log counting the leak reports */
+	log_counter logs = { 0 };
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
+	host.user = &logs;
+	host.log = count_log;
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
-	config.max_graphics_pipelines = 2;
-	config.graphics_pipeline_bytes = complex_size;
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
-	abyssal_engine_memory memory = { block, req.size };
+	api_allocator allocator;
+	use_counting_allocator(&config, &allocator);
 	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine), "headless create with 2 pipeline slots");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine, "headless create (no pipeline memory reserved)");
 	if(NULL == engine)
-	{
-		free(block);
 		return;
-	}
+	CHECK(1u == allocator.calls, "create allocates the central state only: no pipeline slot before the first pipeline");
 
+	/* b) refusals: nothing allocated, out zeroed */
 	abyssal_engine_graphics_pipeline h1 = { 0xDEADu }, h2 = { 0 }, h3 = { 0 };
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(NULL, &complex_desc, &h1) && 0 == h1.id, "create pipeline NULL engine (out zeroed)");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, NULL, &h1), "create pipeline NULL desc");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, NULL), "create pipeline NULL out");
+	h1.id = 0xDEADu;
 	CHECK(GRAPHICS_PIPELINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &bad, &h1) && 0 == h1.id, "create pipeline invalid state");
 	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &no_shaders, &h1), "create pipeline without shaders");
-	abyssal_engine_push_constant_range ranges[2] = {
-		{ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 16 },
-		{ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT), 16, 16 }
-	};
-	abyssal_engine_graphics_pipeline_desc bigger_desc = complex_desc;
-	bigger_desc.layout.push_constant_ranges = ranges;
-	bigger_desc.layout.push_constant_range_count = 2;
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &bigger_desc, &h1) && 0 == h1.id,
-	      "create pipeline larger than graphics_pipeline_bytes");
+	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &layout_only, &h1), "create pipeline with a layout but no shaders");
+	CHECK(1u == allocator.calls, "refused descriptions allocate nothing (validated first)");
 
-	/* c) copy: independent of the host buffers, inside the block, deep copy check of all array pointers */
+	/* c) first pipeline: one block of slots + its directory + the exact-size copy; copy independent of the host buffers */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h1) && 0 != h1.id, "create complex pipeline 1");
+	CHECK(4u == allocator.calls && complex_size == allocator.last_size, "first pipeline: block of slots + directory + copy of the exact size");
 	memset(words, 0, sizeof(words));
 	entry[0] = 'X';
 	memset(host_pair, 0, sizeof(host_pair));
@@ -1437,51 +1442,48 @@ static void test_graphics_pipeline_api(int* failures)
 	memset(&blend, 0xFF, sizeof(blend));
 	fmt = ABYSSAL_COLOR_FORMAT_COUNT;
 
-	const pipeline_slot* slot = &(engine->pipelines.slots[h1.id & 0xFFFFu]);
-	CHECK(1 == slot->live && 2 == slot->desc.shader_count
-	      && inside_block(slot->desc.shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size)
+	uint32_t index = 0xFFFFu;
+	CHECK(1 == pipeline_store_find(&(engine->pipelines), h1, &index) && 0u == index, "handle 1 resolves to slot 0");
+	const pipeline_entry* slot = pipeline_store_entry(&(engine->pipelines), 0u);
+	const void* copy = slot->copy;
+	const size_t copy_size = slot->copy_size;
+	CHECK(complex_size == copy_size && NULL != copy && 2 == slot->desc.shader_count
+	      && inside_block(slot->desc.shaders, 2 * sizeof(abyssal_engine_shader_desc), copy, copy_size)
 	      && slot->desc.shaders != host_pair
-	      && inside_block(slot->desc.shaders[0].code, sizeof(k_spv), block, req.size)
+	      && inside_block(slot->desc.shaders[0].code, sizeof(k_spv), copy, copy_size)
 	      && 0 == memcmp(slot->desc.shaders[0].code, k_spv, sizeof(k_spv))
 	      && 0 == strcmp("main", slot->desc.shaders[1].entry_point)
 
-	      && inside_block(slot->desc.layout.push_constant_ranges, sizeof(pcr), block, req.size)
-	      && slot->desc.layout.push_constant_ranges != &pcr
+	      && inside_block(slot->desc.layout.push_constant_ranges, sizeof(pcr), copy, copy_size)
 	      && 1 == slot->desc.layout.push_constant_range_count
 	      && slot->desc.layout.push_constant_ranges[0].size == 16u
 
-	      && inside_block(slot->desc.layout.set_layouts, sizeof(set_layout), block, req.size)
-	      && slot->desc.layout.set_layouts != &set_layout
+	      && inside_block(slot->desc.layout.set_layouts, sizeof(set_layout), copy, copy_size)
 	      && 1 == slot->desc.layout.set_layout_count
 
-	      && inside_block(slot->desc.layout.set_layouts[0].bindings, sizeof(binding), block, req.size)
-	      && slot->desc.layout.set_layouts[0].bindings != &binding
+	      && inside_block(slot->desc.layout.set_layouts[0].bindings, sizeof(binding), copy, copy_size)
 	      && 1 == slot->desc.layout.set_layouts[0].binding_count
 	      && slot->desc.layout.set_layouts[0].bindings[0].count == 1u
 	      && slot->desc.layout.set_layouts[0].bindings[0].type == ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER
 
-	      && inside_block(slot->desc.vertex_input.bindings, sizeof(vb), block, req.size)
-	      && slot->desc.vertex_input.bindings != &vb
+	      && inside_block(slot->desc.vertex_input.bindings, sizeof(vb), copy, copy_size)
 	      && 1 == slot->desc.vertex_input.binding_count
 	      && slot->desc.vertex_input.bindings[0].stride == 16u
 
-	      && inside_block(slot->desc.vertex_input.attributes, sizeof(attr), block, req.size)
-	      && slot->desc.vertex_input.attributes != &attr
+	      && inside_block(slot->desc.vertex_input.attributes, sizeof(attr), copy, copy_size)
 	      && 1 == slot->desc.vertex_input.attribute_count
 	      && slot->desc.vertex_input.attributes[0].format == ABYSSAL_VERTEX_FORMAT_FLOAT32X4
 
-	      && inside_block(slot->desc.state.color_blend_attachments, sizeof(blend), block, req.size)
-	      && slot->desc.state.color_blend_attachments != &blend
+	      && inside_block(slot->desc.state.color_blend_attachments, sizeof(blend), copy, copy_size)
 	      && 1 == slot->desc.state.color_blend_attachment_count
 	      && slot->desc.state.color_blend_attachments[0].color_write_mask == ABYSSAL_COLOR_WRITE_ALL
 
-	      && inside_block(slot->desc.attachments.color_formats, sizeof(fmt), block, req.size)
-	      && slot->desc.attachments.color_formats != &fmt
+	      && inside_block(slot->desc.attachments.color_formats, sizeof(fmt), copy, copy_size)
 	      && 1 == slot->desc.attachments.color_attachment_count
 	      && slot->desc.attachments.color_formats[0] == ABYSSAL_COLOR_FORMAT_SWAPCHAIN,
-	      "complex pipeline copy inside the block, independent of host buffers and pointers");
+	      "complex pipeline copied into its own exact-size allocation, independent of the host buffers");
 
-	/* d) capacity, handles, slot reuse (host arrays restored: complex_desc points to them) */
+	/* d) 64-bit handles: generation << 32 | slot; destroy, stale handles, FIFO reuse (host arrays restored) */
 	pcr = (abyssal_engine_push_constant_range){ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 16 };
 	binding = (abyssal_engine_descriptor_binding){ 0, ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER, 1, ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX) };
 	set_layout = (abyssal_engine_descriptor_set_layout_desc){ &binding, 1 };
@@ -1496,64 +1498,130 @@ static void test_graphics_pipeline_api(int* failures)
 	host_pair[1] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, words, sizeof(words), entry);
 	complex_desc.shaders = host_pair;
 
-	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h2) && 0 != h2.id && h2.id != h1.id, "create pipeline 2");
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && 0 == h3.id, "third pipeline: no free slot");
-	abyssal_engine_graphics_pipeline zero = { 0 }, frame_slot = { 0x10000u }, out_of_range = { 3u };
+	CHECK((1ull << 32) == h1.id, "handle 1 = generation 1, slot 0");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h2) && ((1ull << 32) | 1u) == h2.id,
+	      "handle 2 = generation 1, slot 1");
+	abyssal_engine_graphics_pipeline zero = { 0 }, other_generation = { h1.id + (1ull << 32) }, out_of_range = { (1ull << 32) | 1000u },
+	                                 no_generation = { 1u };
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, zero), "destroy handle 0");
-	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, frame_slot), "destroy the drawn pipeline slot refused");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, other_generation), "destroy another generation of slot 0");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, out_of_range), "destroy slot out of range");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, no_generation), "destroy generation 0");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(NULL, h1), "destroy pipeline NULL engine");
+	const unsigned calls_before_destroy = allocator.calls;
+	const size_t bytes_before_destroy = allocator.live_bytes;
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1");
-	CHECK(0 == slot->live && NULL == slot->desc.shaders, "destroyed slot cleared");
+	CHECK(calls_before_destroy == allocator.calls && bytes_before_destroy - complex_size == allocator.live_bytes,
+	      "destroy releases the copy and allocates nothing");
+	CHECK(NULL == pipeline_store_entry(&(engine->pipelines), 0u)->copy, "destroyed entry cleared");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1 twice");
-	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && 0 != h3.id && h3.id != h1.id
-	      && (h3.id & 0xFFFFu) == (h1.id & 0xFFFFu), "slot reused with a new handle");
+	/* FIFO free list: the never-used slots of the block come before the released slot 0 */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && ((1ull << 32) | 2u) == h3.id,
+	      "next pipeline takes the next never-used slot (2), not the released one");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "stale handle refused after reuse");
-	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h3), "destroy the reused slot");
 
-	/* e) frames keep working, destroyed engine refuses */
+	/* e) no count limit: 150 more pipelines span several blocks of slots, every handle distinct and resolvable;
+	   slot 0 comes back (generation 2) once the never-used slots of the first block are taken */
+	enum { MORE = 150 };
+	abyssal_engine_graphics_pipeline more[MORE];
+	int all_created = 1, all_distinct = 1, all_found = 1, slot0_reused = 0;
+	int k = 0, j = 0;
+	for(k = 0; k < MORE; k++)
+	{
+		more[k].id = 0;
+		if(RETURN_SUCCESS != abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &(more[k])))
+			all_created = 0;
+		if((2ull << 32) == more[k].id)
+			slot0_reused = 1;
+		else if(1u != (uint32_t)(more[k].id >> 32))
+			all_distinct = 0;
+	}
+	for(k = 0; k < MORE; k++)
+	{
+		uint32_t found = 0xFFFFFFFFu;
+		if(!pipeline_store_find(&(engine->pipelines), more[k], &found) || (uint32_t)more[k].id != found)
+			all_found = 0;
+		if(more[k].id == h2.id || more[k].id == h3.id)
+			all_distinct = 0;
+		for(j = 0; j < k; j++)
+		{
+			if(more[j].id == more[k].id)
+				all_distinct = 0;
+		}
+	}
+	CHECK(all_created, "150 more pipelines created (no fixed capacity)");
+	CHECK(all_distinct, "150 distinct handles, generation 1 except the reused slot 0");
+	CHECK(slot0_reused, "released slot 0 reused with generation 2 after the never-used slots");
+	CHECK(all_found, "every handle resolves to its slot");
+	CHECK(152u == engine->pipelines.pool.live_count && engine->pipelines.pool.chunk_count >= 3u, "152 live pipelines over several blocks");
+	CHECK(complex_size == pipeline_store_entry(&(engine->pipelines), 0u)->copy_size && copy != NULL,
+	      "first blocks never moved: slot 0 still readable");
+
+	/* f) frames keep working; destroy with live pipelines: each destroyed and reported, every byte released */
 	abyssal_engine_frame_stats stats;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000000ull, NULL, 0, &stats), "headless frame with a run-time pipeline alive");
+	const unsigned calls_before_frames = allocator.calls;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000000ull, NULL, 0, &stats), "headless frame with run-time pipelines alive");
+	CHECK(calls_before_frames == allocator.calls, "frames allocate nothing");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h2), "destroy pipeline 2 before the engine");
+	const int warnings_before = logs.warnings;
 	abyssal_engine_destroy(engine);
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3), "create pipeline after destroy");
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h2), "destroy pipeline after destroy");
-	free(block);
+	CHECK(warnings_before + 1 + MORE == logs.warnings, "one WARNING per pipeline still alive at destroy (151)");
+	CHECK(0u == allocator.live_blocks && 0u == allocator.live_bytes, "destroy releases copies, blocks, directory and state: balance 0");
 
-	/* f) exact size through public API: size - 1 -> CAPACITY_EXCEPTION; == size -> SUCCESS */
-	abyssal_engine_config exact_config;
-	abyssal_engine_config_init(&exact_config);
-	exact_config.max_graphics_pipelines = 1;
-	exact_config.graphics_pipeline_bytes = complex_size - 1;
-	abyssal_engine_memory_req req_sub1 = abyssal_engine_query_memory(&exact_config);
-	void* block_sub1 = malloc(req_sub1.size);
-	abyssal_engine_memory mem_sub1 = { block_sub1, req_sub1.size };
-	abyssal_engine* engine_sub1 = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &exact_config, &mem_sub1, &engine_sub1), "headless create with size - 1 pipeline bytes");
-	if(NULL != engine_sub1)
+	printf("  ok graphics pipeline create/destroy (copy %zu bytes, 152 pipelines, leaks reported, balance 0)\n", complex_size);
+}
+
+/** Allocation failure at each allocation of a pipeline creation: status, out zeroed, nothing kept, next create works. */
+static void test_graphics_pipeline_allocation_failures(int* failures)
+{
+	abyssal_engine_shader_desc pair[2];
+	valid_pair(pair);
+	abyssal_engine_graphics_pipeline_desc desc;
+	memset(&desc, 0, sizeof(desc));
+	desc.shaders = pair;
+	desc.shader_count = 2;
+	abyssal_engine_host host;
+	memset(&host, 0, sizeof(host));
+	abyssal_engine_config config;
+	api_allocator allocator;
+	unsigned n = 0;
+	int all_status = 1, all_zero = 1, all_unchanged = 1, all_recovered = 1, all_balanced = 1;
+
+	/* The first pipeline makes 3 allocations: block of slots, directory, copy */
+	for(n = 1; n <= 3u; n++)
 	{
-		abyssal_engine_graphics_pipeline h_test = { 0xDEADu };
-		CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine_sub1, &complex_desc, &h_test)
-		      && 0 == h_test.id, "create pipeline with size - 1 returns CAPACITY_EXCEPTION");
-		abyssal_engine_destroy(engine_sub1);
+		abyssal_engine_config_init(&config);
+		use_counting_allocator(&config, &allocator);
+		abyssal_engine* engine = NULL;
+		if(RETURN_SUCCESS != abyssal_engine_create(&host, &config, &engine) || NULL == engine)
+		{
+			all_status = 0;
+			continue;
+		}
+		allocator.fail_at = allocator.calls + n;
+		abyssal_engine_graphics_pipeline handle = { 0xDEADu };
+		if(MEMORY_ALLOCATION_EXCEPTION != abyssal_engine_create_graphics_pipeline(engine, &desc, &handle))
+			all_status = 0;
+		if(0u != handle.id)
+			all_zero = 0;
+		if(0u != engine->pipelines.pool.live_count
+		   || 1u != engine->memory.accounting.category[MEMORY_CATEGORY_HOST].failures
+		   || 0u != engine->memory.accounting.category[MEMORY_CATEGORY_HOST].pending)
+			all_unchanged = 0;
+		/* Rolled back slots keep their generation: the next handle is generation 1 */
+		if(RETURN_SUCCESS != abyssal_engine_create_graphics_pipeline(engine, &desc, &handle) || 1u != (uint32_t)(handle.id >> 32))
+			all_recovered = 0;
+		(void)abyssal_engine_destroy_graphics_pipeline(engine, handle);
+		abyssal_engine_destroy(engine);
+		if(0u != allocator.live_blocks || 0u != allocator.live_bytes)
+			all_balanced = 0;
 	}
-	free(block_sub1);
-
-	exact_config.graphics_pipeline_bytes = complex_size;
-	abyssal_engine_memory_req req_exact = abyssal_engine_query_memory(&exact_config);
-	void* block_exact = malloc(req_exact.size);
-	abyssal_engine_memory mem_exact = { block_exact, req_exact.size };
-	abyssal_engine* engine_exact = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &exact_config, &mem_exact, &engine_exact), "headless create with exact size pipeline bytes");
-	if(NULL != engine_exact)
-	{
-		abyssal_engine_graphics_pipeline h_test = { 0 };
-		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine_exact, &complex_desc, &h_test)
-		      && 0 != h_test.id, "create pipeline with exact size succeeds");
-		abyssal_engine_destroy(engine_exact);
-	}
-	free(block_exact);
-
-	printf("  ok graphics pipeline create/destroy (complex size %zu, block %zu)\n", complex_size, req.size);
+	CHECK(all_status, "allocation failure at each of the 3 allocations -> MEMORY_ALLOCATION_EXCEPTION");
+	CHECK(all_zero, "out zeroed on failure");
+	CHECK(all_unchanged, "no live pipeline, one failure counted, nothing pending");
+	CHECK(all_recovered, "next create succeeds with a generation 1 handle");
+	CHECK(all_balanced, "balance 0 after destroy for every failure point");
+	printf("  ok graphics pipeline allocation failure at each allocation (rollback, balance 0)\n");
 }
 
 static void test_list_gpus_arguments(int* failures)
@@ -1571,7 +1639,8 @@ int main(void)
 
 	printf("Abyssal Engine API tests (headless)\n");
 	test_config_init(failures);
-	test_query_memory(failures);
+	test_state_size(failures);
+	test_host_allocator(failures);
 	test_create_errors(failures);
 	test_headless_success(failures);
 	test_quit_event(failures);
@@ -1585,6 +1654,7 @@ int main(void)
 	test_pipeline_state(failures);
 	test_pipeline_attachments(failures);
 	test_graphics_pipeline_api(failures);
+	test_graphics_pipeline_allocation_failures(failures);
 	test_list_gpus_arguments(failures);
 	if(0 != failure_count)
 	{

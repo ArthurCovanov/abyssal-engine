@@ -9,6 +9,9 @@
  *          requests (ESCAPE, EV_QUIT), surface events without a surface,
  *          rendered/has_surface flags, and input delivered in a 0-step frame.
  *          Also: a headless create with no shaders (config_init default) works.
+ *          Every engine uses a counting host allocator: create makes exactly
+ *          one allocation (the central state), headless frames allocate
+ *          nothing, destroy releases every byte (leak tracking at teardown).
  *
  *          Timeline note: the default step is 16 666 667 ns; 61 frames at
  *          k * step (k = 0..60) span 60 steps, i.e. one second at 60 Hz. The
@@ -38,9 +41,47 @@ typedef struct headless_counters
 	int presents;          /* host.present calls, must stay 0 */
 	int rendered_frames;   /* frames reporting rendered != 0, must stay 0 */
 	int surface_frames;    /* frames reporting has_surface != 0, must stay 0 */
+	unsigned allocations;  /* host allocator: allocate calls */
+	unsigned live_blocks;  /* host allocator: blocks not released yet */
+	size_t live_bytes;     /* host allocator: bytes not released yet */
 } headless_counters;
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
+
+static void* count_allocate(void* user, size_t size, size_t alignment)
+{
+	headless_counters* counters = (headless_counters*)user;
+	void* pointer = NULL;
+	counters->allocations++;
+	if(alignment > _Alignof(max_align_t))
+		return NULL;
+	pointer = malloc(size);
+	if(NULL != pointer)
+	{
+		counters->live_blocks++;
+		counters->live_bytes += size;
+	}
+	return pointer;
+}
+
+static void count_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	headless_counters* counters = (headless_counters*)user;
+	(void)alignment;
+	counters->live_blocks--;
+	counters->live_bytes -= size;
+	free(pointer);
+}
+
+/** Config with the 60 Hz step and the counting allocator. */
+static void headless_config(abyssal_engine_config* config, headless_counters* counters)
+{
+	abyssal_engine_config_init(config);
+	config->sim_step_ns = HL_STEP_NS;
+	config->allocator.user = counters;
+	config->allocator.allocate = count_allocate;
+	config->allocator.release = count_release;
+}
 
 static void count_present(void* user)
 {
@@ -56,31 +97,31 @@ static void headless_host(abyssal_engine_host* host, headless_counters* counters
 	host->present = count_present;
 }
 
-/** Create an engine with the 60 Hz step; the block is returned to free after destroy. */
-static abyssal_engine* create_headless(void** block_out, int* failures, headless_counters* counters)
+/** Create an engine with the 60 Hz step: exactly one host allocation (the central state). */
+static abyssal_engine* create_headless(int* failures, headless_counters* counters)
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
-	abyssal_engine_memory_req req;
-	abyssal_engine_memory memory;
 	abyssal_engine* engine = NULL;
+	const unsigned allocations = counters->allocations;
+	const unsigned live = counters->live_blocks;
 	headless_host(&host, counters);
-	abyssal_engine_config_init(&config);
-	config.sim_step_ns = HL_STEP_NS;
-	req = abyssal_engine_query_memory(&config);
-	*block_out = malloc(req.size);
-	memory.base = *block_out;
-	memory.size = req.size;
-	CHECK(NULL != *block_out, "malloc engine block");
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	headless_config(&config, counters);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create headless engine");
+	CHECK(allocations + 1u == counters->allocations && live + 1u == counters->live_blocks,
+	      "create: one host allocation (the central state)");
 	return engine;
 }
 
-static void destroy_headless(abyssal_engine* engine, void* block)
+/** Destroy and check that the engine released every host byte (no frame allocated). */
+static void destroy_headless(abyssal_engine* engine, int* failures, headless_counters* counters)
 {
+	const unsigned allocations = counters->allocations;
+	const unsigned live = counters->live_blocks;
 	abyssal_engine_destroy(engine);
-	free(block);
+	CHECK(allocations == counters->allocations, "destroy allocates nothing");
+	CHECK(NULL == engine || live == counters->live_blocks + 1u, "destroy releases the central state");
 }
 
 /** Frame + invariants that hold for every headless frame. */
@@ -118,22 +159,20 @@ static abyssal_engine_event simple_event(uint32_t type)
 /** First frame runs 0 steps; alpha stays in [0, 1). */
 static void test_first_frame_no_steps(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	abyssal_engine_status status = run_frame(e, 123456789ull, NULL, 0, &st, counters);
 	CHECK(RETURN_SUCCESS == status, "first frame success");
 	CHECK(0 == st.steps && 0 == st.steps_dropped, "first frame runs 0 steps");
 	CHECK(0 == st.frame_dt_ns && 0 == st.frame_index, "first frame dt 0, index 0");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok first frame: 0 steps\n");
 }
 
 /** 61 frames at k * step (k = 0..60): 60 steps in total (one second at 60 Hz). */
 static void test_sixty_hz_cadence(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	uint32_t total_steps = 0;
 	uint32_t k = 0;
@@ -149,15 +188,14 @@ static void test_sixty_hz_cadence(int* failures, headless_counters* counters)
 	CHECK(60 == total_steps, "61 frames at 60 Hz => 60 steps");
 	CHECK(alpha_ok, "alpha in [0, 1) every frame");
 	CHECK(60 == st.frame_index, "frame_index counts the 61 calls (last = 60)");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok 60 Hz cadence: %u steps over 61 frames\n", total_steps);
 }
 
 /** A 1 s gap in one frame: clamp to max_steps (5), the rest is dropped. */
 static void test_long_gap_clamp(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	run_frame(e, 0, NULL, 0, &st, counters);
 	run_frame(e, 1000000000ull, NULL, 0, &st, counters);
@@ -165,14 +203,13 @@ static void test_long_gap_clamp(int* failures, headless_counters* counters)
 	CHECK(st.steps_dropped >= 54, "1 s gap => steps_dropped >= 54");
 	CHECK(st.alpha >= 0.0f && st.alpha < 1.0f, "alpha in [0, 1) after gap");
 	printf("  ok long gap: steps %u, dropped %u\n", st.steps, st.steps_dropped);
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 }
 
 /** Clock going backwards: no crash, no step, the engine keeps working. */
 static void test_clock_backwards(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	abyssal_engine_status status;
 	run_frame(e, 0, NULL, 0, &st, counters);
@@ -182,15 +219,14 @@ static void test_clock_backwards(int* failures, headless_counters* counters)
 	CHECK(0 == st.steps && 0 == st.frame_dt_ns, "backwards frame: 0 steps, dt 0");
 	status = run_frame(e, 20 * HL_STEP_NS, NULL, 0, &st, counters);
 	CHECK(RETURN_SUCCESS == status && st.steps > 0, "frames after backwards clock step again");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok clock backwards: no crash, 0 steps\n");
 }
 
 /** ESCAPE is applied in a step: quit_requested in the frame where the step runs. */
 static void test_escape_quit(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	abyssal_engine_event esc = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_ESCAPE, 0);
 	run_frame(e, 0, NULL, 0, &st, counters);
@@ -200,36 +236,34 @@ static void test_escape_quit(int* failures, headless_counters* counters)
 	/* Next step consumes the pending ESCAPE */
 	run_frame(e, 1 + HL_STEP_NS, NULL, 0, &st, counters);
 	CHECK(1 == st.steps && 1 == st.quit_requested, "ESCAPE applied in the step => quit_requested");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 
-	e = create_headless(&block, failures, counters);
+	e = create_headless(failures, counters);
 	run_frame(e, 0, NULL, 0, &st, counters);
 	run_frame(e, HL_STEP_NS, &esc, 1, &st, counters);
 	CHECK(1 == st.steps && 1 == st.quit_requested, "ESCAPE with a step in the same frame => quit_requested");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok ESCAPE quit\n");
 }
 
 /** EV_QUIT: quit_requested in the same frame, even with 0 steps. */
 static void test_quit_event(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	abyssal_engine_event quit = simple_event(ABYSSAL_EV_QUIT);
 	run_frame(e, 0, NULL, 0, &st, counters);
 	run_frame(e, 1, &quit, 1, &st, counters);
 	CHECK(0 == st.steps, "EV_QUIT frame with 0 steps");
 	CHECK(1 == st.quit_requested, "EV_QUIT => quit_requested immediately");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok EV_QUIT\n");
 }
 
 /** SURFACE_CREATED on a headless host fails cleanly; the engine keeps running. */
 static void test_surface_created_headless(int* failures, headless_counters* counters)
 {
-	void* block = NULL;
-	abyssal_engine* e = create_headless(&block, failures, counters);
+	abyssal_engine* e = create_headless(failures, counters);
 	abyssal_engine_frame_stats st;
 	abyssal_engine_event surf = simple_event(ABYSSAL_EV_SURFACE_CREATED);
 	abyssal_engine_status status;
@@ -243,22 +277,21 @@ static void test_surface_created_headless(int* failures, headless_counters* coun
 	status = run_frame(e, 2 * HL_STEP_NS, NULL, 0, &st, counters);
 	CHECK(RETURN_SUCCESS == status, "later frame succeeds after failed SURFACE_CREATED");
 	CHECK(1 == st.steps, "later frame still steps");
-	destroy_headless(e, block);
+	destroy_headless(e, failures, counters);
 	printf("  ok SURFACE_CREATED headless: non-success, later frames succeed\n");
 }
 
 /** Input sent in a 0-step frame takes effect after the next step. */
 static void test_input_deferred_to_next_step(int* failures, headless_counters* counters)
 {
-	void *ba = NULL, *bb = NULL, *bc = NULL;
 	abyssal_engine *a, *b, *c;
 	abyssal_engine_frame_stats st;
 	abyssal_engine_event right = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_RIGHT, 0);
 	uint64_t ha, hc;
 
-	a = create_headless(&ba, failures, counters);
-	b = create_headless(&bb, failures, counters);
-	c = create_headless(&bc, failures, counters);
+	a = create_headless(failures, counters);
+	b = create_headless(failures, counters);
+	c = create_headless(failures, counters);
 
 	/* A: key in a 0-step frame (now=1 < step after the first frame) */
 	run_frame(a, 0, NULL, 0, &st, counters);
@@ -283,9 +316,9 @@ static void test_input_deferred_to_next_step(int* failures, headless_counters* c
 	run_frame(c, 1 + HL_STEP_NS, NULL, 0, &st, counters);
 	CHECK(abyssal_engine_state_hash(c) != abyssal_engine_state_hash(a), "input has an effect on the state");
 
-	destroy_headless(a, ba);
-	destroy_headless(b, bb);
-	destroy_headless(c, bc);
+	destroy_headless(a, failures, counters);
+	destroy_headless(b, failures, counters);
+	destroy_headless(c, failures, counters);
 	printf("  ok input in 0-step frame applies at the next step\n");
 }
 
@@ -294,24 +327,16 @@ static void test_headless_without_shaders(int* failures, headless_counters* coun
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
-	abyssal_engine_memory_req req;
-	abyssal_engine_memory memory;
 	abyssal_engine* engine = NULL;
 	abyssal_engine_frame_stats st;
-	void* block = NULL;
 	headless_host(&host, counters);
-	abyssal_engine_config_init(&config);
+	headless_config(&config, counters);
 	CHECK(NULL == config.graphics_pipeline.shaders && 0 == config.graphics_pipeline.shader_count, "default config has no shaders");
-	req = abyssal_engine_query_memory(&config);
-	block = malloc(req.size);
-	CHECK(NULL != block, "malloc no-shader block");
-	memory.base = block;
-	memory.size = req.size;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "headless create without shaders");
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, &st), "headless frame without shaders");
 	CHECK(0 == counters->presents, "no present without shaders (headless)");
-	destroy_headless(engine, block);
+	destroy_headless(engine, failures, counters);
 	printf("  ok headless create without shaders\n");
 }
 
@@ -334,6 +359,8 @@ int main(void)
 	CHECK(0 == counters.presents, "present callback never called (headless)");
 	CHECK(0 == counters.rendered_frames, "rendered == 0 in every frame");
 	CHECK(0 == counters.surface_frames, "has_surface == 0 in every frame");
+	CHECK(0u == counters.live_blocks && 0u == counters.live_bytes, "every host allocation released (no leak)");
+	printf("  host allocations %u, all released\n", counters.allocations);
 	if(0 != failure_count)
 	{
 		printf("%d failure(s)\n", failure_count);

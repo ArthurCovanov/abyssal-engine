@@ -99,31 +99,26 @@ static void test_frame_path_no_allocation(int* failures)
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
-	abyssal_engine_memory_req req;
-	abyssal_engine_memory memory;
 	abyssal_engine* engine = NULL;
-	void* block = NULL;
 	uint32_t i = 0;
 	uint32_t stepping_frames = 0;
 	uint32_t total_steps = 0;
 	abyssal_engine_status failed_status = RETURN_SUCCESS;
 	abyssal_engine_status status;
-	unsigned long malloc_before, calloc_before, realloc_before;
+	unsigned long malloc_before, calloc_before, realloc_before, free_before;
 
 	memset(&host, 0, sizeof(host));
 	abyssal_engine_config_init(&config);
 	config.sim_step_ns = FA_STEP_NS;
-	req = abyssal_engine_query_memory(&config);
-	block = malloc(req.size);
-	CHECK(NULL != block, "malloc engine block");
-	memory.base = block;
-	memory.size = req.size;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &memory, &engine) && NULL != engine,
+	// Default host allocator: create allocates through malloc, outside counting
+	// Allocateur hôte par défaut : create alloue via malloc, hors comptage
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create headless engine (outside counting)");
 
 	malloc_before = g_malloc_calls;
 	calloc_before = g_calloc_calls;
 	realloc_before = g_realloc_calls;
+	free_before = g_free_calls;
 	g_counting = 1;
 	for(i = 0; i < FA_FRAMES; i++)
 	{
@@ -157,9 +152,9 @@ static void test_frame_path_no_allocation(int* failures)
 	CHECK(g_malloc_calls - malloc_before == 0, "0 malloc in 1000 headless frames");
 	CHECK(g_calloc_calls - calloc_before == 0, "0 calloc in 1000 headless frames");
 	CHECK(g_realloc_calls - realloc_before == 0, "0 realloc in 1000 headless frames");
+	CHECK(g_free_calls - free_before == 0, "0 free in 1000 headless frames");
 
 	abyssal_engine_destroy(engine);
-	free(block);
 }
 
 int main(void)

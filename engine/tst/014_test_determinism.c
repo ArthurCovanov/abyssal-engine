@@ -5,8 +5,8 @@
  * @details Public API only (abyssal_engine_step, abyssal_engine_frame,
  *          abyssal_engine_state_hash). A scripted event log of 1200 steps mixes
  *          keys (repeat 0 and 1), gamepad connect/buttons/axes, mouse moves and
- *          buttons, and wheel events. It is replayed on two engines living in two
- *          separate malloc'd blocks:
+ *          buttons, and wheel events. It is replayed on two engines (two separate
+ *          central states from the default host allocator):
  *          - step API: hashes equal after EVERY step, extracts byte-identical;
  *          - the hash changes at every step (the simulation always advances);
  *          - a log differing by ONE wheel event gives another final hash;
@@ -17,7 +17,7 @@
  * @par Français
  *          Tests de rejeu / déterminisme de l'API publique : seule l'API
  *          publique est utilisée. Un journal d'événements scripté (1200 pas)
- *          rejoué sur deux moteurs dans deux blocs malloc distincts : hash et
+ *          rejoué sur deux moteurs distincts (deux états centraux) : hash et
  *          extraits identiques à chaque pas, hash modifié par un seul événement
  *          différent, et rejeu via abyssal_engine_frame avec le même temps.
  *
@@ -150,26 +150,15 @@ static void build_log(event_log* log, uint64_t seed)
 /* Engine helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-static abyssal_engine* create_engine(const abyssal_engine_host* host, void** block_out, int* failures)
+static abyssal_engine* create_engine(const abyssal_engine_host* host, int* failures)
 {
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
 	config.sim_step_ns = DET_STEP_NS;
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	void* block = malloc(req.size);
 	abyssal_engine* engine = NULL;
-	abyssal_engine_memory memory = { block, req.size };
-	CHECK(NULL != block, "malloc engine block");
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(host, &config, &memory, &engine) && NULL != engine,
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(host, &config, &engine) && NULL != engine,
 	      "create engine");
-	*block_out = block;
 	return engine;
-}
-
-static void destroy_engine(abyssal_engine* engine, void* block)
-{
-	abyssal_engine_destroy(engine);
-	free(block);
 }
 
 static void zero_host(abyssal_engine_host* host)
@@ -185,7 +174,6 @@ static void zero_host(abyssal_engine_host* host)
 static void test_step_replay_identical(const event_log* log, int* failures)
 {
 	abyssal_engine_host host;
-	void *block_a = NULL, *block_b = NULL;
 	abyssal_engine *a, *b;
 	size_t ext_size;
 	unsigned char *ext_a, *ext_b;
@@ -194,8 +182,8 @@ static void test_step_replay_identical(const event_log* log, int* failures)
 	uint32_t hash_changes = 0;
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a, failures);
-	b = create_engine(&host, &block_b, failures);
+	a = create_engine(&host, failures);
+	b = create_engine(&host, failures);
 	ext_size = abyssal_engine_render_extract_size(a);
 	CHECK(ext_size > 0 && ext_size == abyssal_engine_render_extract_size(b), "extract size equal");
 	ext_a = malloc(ext_size);
@@ -239,8 +227,8 @@ static void test_step_replay_identical(const event_log* log, int* failures)
 
 	free(ext_a);
 	free(ext_b);
-	destroy_engine(a, block_a);
-	destroy_engine(b, block_b);
+	abyssal_engine_destroy(a);
+	abyssal_engine_destroy(b);
 }
 
 /** A log differing by one event (one extra wheel delta) gives a different final hash. */
@@ -248,7 +236,6 @@ static void test_one_event_difference(const event_log* log, int* failures)
 {
 	event_log mutated = *log;
 	abyssal_engine_host host;
-	void *block_a = NULL, *block_m = NULL;
 	abyssal_engine *a, *m;
 	uint32_t k = 0, j = 0;
 	int found = 0;
@@ -265,8 +252,8 @@ static void test_one_event_difference(const event_log* log, int* failures)
 	CHECK(found, "log contains a wheel event to mutate");
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a, failures);
-	m = create_engine(&host, &block_m, failures);
+	a = create_engine(&host, failures);
+	m = create_engine(&host, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
 		abyssal_engine_step(a, log->ev[k], log->n[k], NULL);
@@ -276,8 +263,8 @@ static void test_one_event_difference(const event_log* log, int* failures)
 	hm = abyssal_engine_state_hash(m);
 	CHECK(ha != hm, "log differing by one event gives a different final hash");
 	printf("  ok one-event difference: %016llx != %016llx\n", (unsigned long long)ha, (unsigned long long)hm);
-	destroy_engine(a, block_a);
-	destroy_engine(m, block_m);
+	abyssal_engine_destroy(a);
+	abyssal_engine_destroy(m);
 }
 
 /**
@@ -287,7 +274,6 @@ static void test_one_event_difference(const event_log* log, int* failures)
 static void test_frame_replay_identical(const event_log* log, int* failures)
 {
 	abyssal_engine_host host;
-	void *block_a = NULL, *block_b = NULL;
 	abyssal_engine *a, *b;
 	uint64_t now[DET_STEPS];
 	rng jitter_rng = { 0x5EEDull };
@@ -299,8 +285,8 @@ static void test_frame_replay_identical(const event_log* log, int* failures)
 		now[k] = (uint64_t)k * DET_STEP_NS + (uint64_t)rng_u32(&jitter_rng, (uint32_t)(DET_STEP_NS / 4u));
 
 	zero_host(&host);
-	a = create_engine(&host, &block_a, failures);
-	b = create_engine(&host, &block_b, failures);
+	a = create_engine(&host, failures);
+	b = create_engine(&host, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
 		abyssal_engine_frame_stats sa, sb;
@@ -336,8 +322,8 @@ static void test_frame_replay_identical(const event_log* log, int* failures)
 	CHECK(frames_with_steps > 0 && zero_step_frames > 0, "replay mixes stepping and 0-step frames");
 	printf("  ok frame replay: %u stepping frames, %u 0-step frames, identical hashes\n",
 	       frames_with_steps, zero_step_frames);
-	destroy_engine(a, block_a);
-	destroy_engine(b, block_b);
+	abyssal_engine_destroy(a);
+	abyssal_engine_destroy(b);
 }
 
 int main(void)

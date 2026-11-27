@@ -360,7 +360,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_vulkan_pipeline_state_tests COMMAND abyssal_engine_vulkan_pipeline_state_tests)
 	endif()
 
-	# --- Graphics pipelines: graphics pipeline description and pipeline table 027 (pure, no Vulkan) ---
+	# --- Graphics pipelines: graphics pipeline description and pipeline store 027 (pure, no Vulkan) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/027_test_graphics_pipeline_description.c")
 		add_executable(abyssal_engine_graphics_pipeline_description_tests
 			tst/027_test_graphics_pipeline_description.c
@@ -369,13 +369,54 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			src/rendering/description/pipeline_layout_description.c
 			src/rendering/description/vertex_input_description.c
 			src/rendering/description/pipeline_state_description.c
-			src/rendering/pipeline/pipeline_table.c
+			src/rendering/pipeline/pipeline_store.c
+			src/resources/core/resource_pool.c
 			src/memory/arena.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
 			src/core/return_codes.c)
 		target_include_directories(abyssal_engine_graphics_pipeline_description_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_graphics_pipeline_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_graphics_pipeline_description_tests COMMAND abyssal_engine_graphics_pipeline_description_tests)
+	endif()
+
+	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/028_test_memory.c")
+		add_executable(abyssal_engine_memory_tests
+			tst/028_test_memory.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_memory_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_memory_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_memory_tests COMMAND abyssal_engine_memory_tests)
+	endif()
+
+	# --- Generic resource pool 029 (pure) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/029_test_resource_pool.c")
+		add_executable(abyssal_engine_resource_pool_tests
+			tst/029_test_resource_pool.c
+			src/resources/core/resource_pool.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_resource_pool_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_resource_pool_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_resource_pool_tests COMMAND abyssal_engine_resource_pool_tests)
+	endif()
+
+	# --- Vulkan version negotiation 031 (Vulkan headers only, no GPU, no loader) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/031_test_vulkan_version.c")
+		add_executable(abyssal_engine_vulkan_version_tests
+			tst/031_test_vulkan_version.c
+			src/rendering/vulkan/vulkan_version.c)
+		target_include_directories(abyssal_engine_vulkan_version_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" ${ABYSSAL_VULKAN_INCLUDE_DIRS})
+		target_compile_options(abyssal_engine_vulkan_version_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vulkan_version_tests COMMAND abyssal_engine_vulkan_version_tests)
 	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)
