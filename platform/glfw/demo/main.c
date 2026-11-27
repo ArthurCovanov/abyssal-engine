@@ -47,11 +47,12 @@ int main(int argc, char** argv)
 	app.title = "Abyssal Engine demo";
 	app.shaders = shaders;
 	app.shader_count = (uint32_t)(sizeof(shaders) / sizeof(shaders[0]));
-	app.pipeline_layout.push_constant_ranges = push_ranges;
-	app.pipeline_layout.push_constant_range_count = (uint32_t)(sizeof(push_ranges) / sizeof(push_ranges[0]));
-	// app.vertex_input stays zero: triangle.vert reads no vertex attribute (gl_VertexIndex only)
-	// app.vertex_input reste à zéro : triangle.vert ne lit aucun attribut (gl_VertexIndex seulement)
-	// app.pipeline_state stays zero: default states (triangle list, fill, back-face culling, clockwise, no depth, no blending, 1 sample)
-	// app.pipeline_state reste à zéro : états par défaut (liste de triangles, remplissage, culling arrière, horaire, sans profondeur ni blend, 1 échantillon)
+	app.pipeline.layout.push_constant_ranges = push_ranges;
+	app.pipeline.layout.push_constant_range_count = (uint32_t)(sizeof(push_ranges) / sizeof(push_ranges[0]));
+	// app.pipeline.vertex_input stays zero: triangle.vert reads no vertex attribute (gl_VertexIndex only)
+	// app.pipeline.vertex_input reste à zéro : triangle.vert ne lit aucun attribut (gl_VertexIndex seulement)
+	// app.pipeline.state and .attachments stay zero: default states (triangle list, fill, back-face culling, clockwise,
+	// no depth, no blending, 1 sample), one swapchain colour attachment
+	// app.pipeline.state et .attachments restent à zéro : états par défaut (liste de triangles, remplissage, culling arrière, horaire, sans profondeur ni blend, 1 échantillon)
 	return abyssal_platform_glfw_main(argc, argv, &app);
 }

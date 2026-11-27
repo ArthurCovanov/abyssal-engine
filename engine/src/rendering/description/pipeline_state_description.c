@@ -79,14 +79,14 @@ static pipeline_state_check blend_attachment_check(const abyssal_engine_color_bl
 	return PIPELINE_STATE_CHECK_OK;
 }
 
-static pipeline_state_check color_blend_check(const abyssal_engine_pipeline_state_desc* desc)
+static pipeline_state_check color_blend_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count)
 {
 	uint32_t i = 0;
 	if(0 == desc->color_blend_attachment_count)
 		return PIPELINE_STATE_CHECK_OK;
 	if(NULL == desc->color_blend_attachments)
 		return PIPELINE_STATE_CHECK_NULL_ARRAY;
-	if(PIPELINE_STATE_COLOR_ATTACHMENTS != desc->color_blend_attachment_count)
+	if(color_attachment_count != desc->color_blend_attachment_count)
 		return PIPELINE_STATE_CHECK_BAD_BLEND_COUNT;
 	for(i = 0; i < desc->color_blend_attachment_count; i++)
 	{
@@ -108,7 +108,7 @@ static pipeline_state_check multisample_check(const abyssal_engine_multisample_s
 	return PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT;
 }
 
-pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc)
+pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count)
 {
 	pipeline_state_check check = PIPELINE_STATE_CHECK_OK;
 	if((uint32_t)desc->topology >= (uint32_t)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT)
@@ -117,7 +117,7 @@ pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_sta
 		return check;
 	if(PIPELINE_STATE_CHECK_OK != (check = depth_check(&(desc->depth))))
 		return check;
-	if(PIPELINE_STATE_CHECK_OK != (check = color_blend_check(desc)))
+	if(PIPELINE_STATE_CHECK_OK != (check = color_blend_check(desc, color_attachment_count)))
 		return check;
 	return multisample_check(&(desc->multisample));
 }

@@ -77,16 +77,16 @@ static void test_config_init(int* failures)
 	abyssal_engine_config_init(&config);
 	CHECK(ABYSSAL_ENGINE_API_VERSION == config.api_version, "config_init api_version");
 	CHECK(NULL == config.settings.version && NULL == config.settings.gpu, "config_init strings NULL");
-	CHECK(NULL == config.shaders && 0 == config.shader_count, "config_init shaders empty");
-	CHECK(NULL == config.pipeline_layout.push_constant_ranges && 0 == config.pipeline_layout.push_constant_range_count
-	      && NULL == config.pipeline_layout.set_layouts && 0 == config.pipeline_layout.set_layout_count,
+	CHECK(NULL == config.graphics_pipeline.shaders && 0 == config.graphics_pipeline.shader_count, "config_init shaders empty");
+	CHECK(NULL == config.graphics_pipeline.layout.push_constant_ranges && 0 == config.graphics_pipeline.layout.push_constant_range_count
+	      && NULL == config.graphics_pipeline.layout.set_layouts && 0 == config.graphics_pipeline.layout.set_layout_count,
 	      "config_init pipeline layout empty");
-	CHECK(NULL == config.vertex_input.bindings && 0 == config.vertex_input.binding_count
-	      && NULL == config.vertex_input.attributes && 0 == config.vertex_input.attribute_count,
+	CHECK(NULL == config.graphics_pipeline.vertex_input.bindings && 0 == config.graphics_pipeline.vertex_input.binding_count
+	      && NULL == config.graphics_pipeline.vertex_input.attributes && 0 == config.graphics_pipeline.vertex_input.attribute_count,
 	      "config_init vertex input empty");
 	abyssal_engine_pipeline_state_desc zero_state;
 	memset(&zero_state, 0, sizeof(zero_state));
-	CHECK(0 == memcmp(&zero_state, &(config.pipeline_state), sizeof(zero_state)), "config_init pipeline states all zero (defaults)");
+	CHECK(0 == memcmp(&zero_state, &(config.graphics_pipeline.state), sizeof(zero_state)), "config_init pipeline states all zero (defaults)");
 	CHECK(0 == config.settings.debug && 0 == config.settings.has_gpu_id, "config_init debug/has_gpu_id zero");
 	CHECK(0 == config.settings.gpu_vendor_id && 0 == config.settings.gpu_device_id, "config_init gpu ids zero");
 	CHECK(0 == config.settings.gpu_instance && 0 == config.settings.gpu_calculation, "config_init gpu scalars zero");
@@ -389,8 +389,8 @@ static void valid_pair(abyssal_engine_shader_desc shaders[2])
 static void config_with_shaders(abyssal_engine_config* config, const abyssal_engine_shader_desc* shaders, uint32_t count)
 {
 	abyssal_engine_config_init(config);
-	config->shaders = shaders;
-	config->shader_count = count;
+	config->graphics_pipeline.shaders = shaders;
+	config->graphics_pipeline.shader_count = count;
 }
 
 /** Block size large enough for every config used in test_shader_descriptions. */
@@ -480,7 +480,7 @@ static void test_shader_copy(int* failures)
 
 	if(NULL != engine)
 	{
-		const abyssal_engine_config* copy = &(engine->config);
+		const abyssal_engine_graphics_pipeline_desc* copy = &(engine->config.graphics_pipeline);
 		CHECK(2 == copy->shader_count, "copy shader_count");
 		CHECK(inside_block(copy->shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size),
 		      "copied description array inside the block");
@@ -515,7 +515,7 @@ static void test_shader_descriptions(int* failures)
 	/* a) query_memory grows by the array, the words and the entry points; alignment unchanged */
 	abyssal_engine_config none;
 	abyssal_engine_config_init(&none);
-	CHECK(NULL == none.shaders && 0 == none.shader_count, "config_init: no shaders");
+	CHECK(NULL == none.graphics_pipeline.shaders && 0 == none.graphics_pipeline.shader_count, "config_init: no shaders");
 	abyssal_engine_memory_req req_none = abyssal_engine_query_memory(&none);
 	abyssal_engine_shader_desc pair[2];
 	valid_pair(pair);
@@ -672,7 +672,7 @@ static void expect_layout_rejected(const char* what, const abyssal_engine_pipeli
 	memset(&host, 0, sizeof(host));
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.pipeline_layout = *layout;
+	config.graphics_pipeline.layout = *layout;
 
 	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
 	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
@@ -702,7 +702,7 @@ static void test_pipeline_layout_copy(int* failures)
 	layout_fixture_init(&saved);
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.pipeline_layout = f.layout;
+	config.graphics_pipeline.layout = f.layout;
 
 	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
 	void* block = malloc(req.size);
@@ -717,7 +717,7 @@ static void test_pipeline_layout_copy(int* failures)
 
 	if(NULL != engine)
 	{
-		const abyssal_engine_pipeline_layout_desc* copy = &(engine->config.pipeline_layout);
+		const abyssal_engine_pipeline_layout_desc* copy = &(engine->config.graphics_pipeline.layout);
 		CHECK(1 == copy->push_constant_range_count && 1 == copy->set_layout_count, "copy keeps the counts");
 		CHECK(inside_block(copy->push_constant_ranges, sizeof(saved.ranges), block, req.size)
 		      && 0 == memcmp(copy->push_constant_ranges, saved.ranges, sizeof(saved.ranges)),
@@ -746,14 +746,14 @@ static void test_pipeline_layout(int* failures)
 	config_with_shaders(&config, pair, 2);
 	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
 	layout_fixture_init(&f);
-	config.pipeline_layout = f.layout;
+	config.graphics_pipeline.layout = f.layout;
 	abyssal_engine_memory_req req_layout = abyssal_engine_query_memory(&config);
 	CHECK(0 != req_empty.size && req_layout.size >= req_empty.size + sizeof(f.ranges) + sizeof(f.sets) + sizeof(f.bindings),
 	      "query_memory with a layout grows by ranges + set layouts + bindings");
 	CHECK(req_layout.alignment == req_empty.alignment, "query_memory alignment unchanged by the layout");
 	f.sets[0].binding_count = 0;
 	f.sets[0].bindings = NULL;
-	config.pipeline_layout = f.layout;
+	config.graphics_pipeline.layout = f.layout;
 	CHECK(abyssal_engine_query_memory(&config).size < req_layout.size, "query_memory follows the binding count (empty set accepted)");
 
 	/* b) copy into the block */
@@ -791,7 +791,7 @@ static void test_pipeline_layout(int* failures)
 	config_with_shaders(&both_bad, pair, 2);
 	layout_fixture_init(&f);
 	f.ranges[0].size = 0;
-	both_bad.pipeline_layout = f.layout;
+	both_bad.graphics_pipeline.layout = f.layout;
 	size_t size = shader_block_size();
 	void* block = malloc(size);
 	CHECK(NULL != block, "malloc order block");
@@ -866,7 +866,7 @@ static void expect_vertex_input_rejected(const char* what, const abyssal_engine_
 	memset(&host, 0, sizeof(host));
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.vertex_input = *vertex_input;
+	config.graphics_pipeline.vertex_input = *vertex_input;
 
 	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
 	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
@@ -896,7 +896,7 @@ static void test_vertex_input_copy(int* failures)
 	vertex_input_fixture_init(&saved);
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.vertex_input = f.vertex_input;
+	config.graphics_pipeline.vertex_input = f.vertex_input;
 
 	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
 	void* block = malloc(req.size);
@@ -911,7 +911,7 @@ static void test_vertex_input_copy(int* failures)
 
 	if(NULL != engine)
 	{
-		const abyssal_engine_vertex_input_desc* copy = &(engine->config.vertex_input);
+		const abyssal_engine_vertex_input_desc* copy = &(engine->config.graphics_pipeline.vertex_input);
 		CHECK(2 == copy->binding_count && 4 == copy->attribute_count, "copy keeps the vertex input counts");
 		CHECK(inside_block(copy->bindings, sizeof(saved.bindings), block, req.size)
 		      && 0 == memcmp(copy->bindings, saved.bindings, sizeof(saved.bindings)),
@@ -935,7 +935,7 @@ static void test_vertex_input(int* failures)
 	config_with_shaders(&config, pair, 2);
 	abyssal_engine_memory_req req_empty = abyssal_engine_query_memory(&config);
 	vertex_input_fixture_init(&f);
-	config.vertex_input = f.vertex_input;
+	config.graphics_pipeline.vertex_input = f.vertex_input;
 	abyssal_engine_memory_req req_input = abyssal_engine_query_memory(&config);
 	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
 	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
@@ -944,7 +944,7 @@ static void test_vertex_input(int* failures)
 	CHECK(req_input.alignment == req_empty.alignment, "query_memory alignment unchanged by the vertex input");
 	f.vertex_input.attribute_count = 0;
 	f.vertex_input.attributes = NULL;
-	config.vertex_input = f.vertex_input;
+	config.graphics_pipeline.vertex_input = f.vertex_input;
 	size_t req_bindings_only = abyssal_engine_query_memory(&config).size;
 	CHECK(req_bindings_only < req_input.size && req_bindings_only > req_empty.size,
 	      "query_memory follows the attribute count (bindings without attributes accepted)");
@@ -991,10 +991,10 @@ static void test_vertex_input(int* failures)
 	config_with_shaders(&both_bad, pair, 2);
 	layout_fixture_init(&lf);
 	lf.ranges[0].size = 0;
-	both_bad.pipeline_layout = lf.layout;
+	both_bad.graphics_pipeline.layout = lf.layout;
 	vertex_input_fixture_init(&f);
 	f.bindings[1].binding = 0;
-	both_bad.vertex_input = f.vertex_input;
+	both_bad.graphics_pipeline.vertex_input = f.vertex_input;
 	size_t size = shader_block_size();
 	void* block = malloc(size);
 	CHECK(NULL != block, "malloc vertex input order block");
@@ -1053,7 +1053,7 @@ static void expect_state_rejected(const char* what, const abyssal_engine_pipelin
 	memset(&host, 0, sizeof(host));
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.pipeline_state = *state;
+	config.graphics_pipeline.state = *state;
 
 	snprintf(msg, sizeof(msg), "query_memory size 0 for %s", what);
 	CHECK(0 == abyssal_engine_query_memory(&config).size, msg);
@@ -1083,7 +1083,7 @@ static void test_pipeline_state_copy(int* failures)
 	state_fixture_init(&saved);
 	valid_pair(pair);
 	config_with_shaders(&config, pair, 2);
-	config.pipeline_state = f.state;
+	config.graphics_pipeline.state = f.state;
 
 	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
 	void* block = malloc(req.size);
@@ -1098,7 +1098,7 @@ static void test_pipeline_state_copy(int* failures)
 
 	if(NULL != engine)
 	{
-		const abyssal_engine_pipeline_state_desc* copy = &(engine->config.pipeline_state);
+		const abyssal_engine_pipeline_state_desc* copy = &(engine->config.graphics_pipeline.state);
 		CHECK(ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_STRIP == copy->topology && ABYSSAL_CULL_MODE_NONE == copy->rasterization.cull_mode
 		      && ABYSSAL_FRONT_FACE_COUNTER_CLOCKWISE == copy->rasterization.front_face, "copy keeps the scalar states");
 		CHECK(1 == copy->color_blend_attachment_count
@@ -1123,10 +1123,10 @@ static void test_pipeline_state(int* failures)
 	state_fixture_init(&f);
 	f.state.color_blend_attachment_count = 0;
 	f.state.color_blend_attachments = NULL;
-	config.pipeline_state = f.state;
+	config.graphics_pipeline.state = f.state;
 	CHECK(abyssal_engine_query_memory(&config).size == req_default.size, "query_memory: scalar states need no extra memory");
 	state_fixture_init(&f);
-	config.pipeline_state = f.state;
+	config.graphics_pipeline.state = f.state;
 	abyssal_engine_memory_req req_blend = abyssal_engine_query_memory(&config);
 	// The total is rounded up to the alignment: the old tail padding may absorb up to alignment - 1 bytes
 	// Le total est arrondi à l'alignement : l'ancien remplissage final peut absorber jusqu'à alignment - 1 octets
@@ -1180,10 +1180,10 @@ static void test_pipeline_state(int* failures)
 	config_with_shaders(&both_bad, pair, 2);
 	vertex_input_fixture_init(&vf);
 	vf.bindings[1].binding = 0;
-	both_bad.vertex_input = vf.vertex_input;
+	both_bad.graphics_pipeline.vertex_input = vf.vertex_input;
 	state_fixture_init(&f);
 	f.state.multisample.sample_count = 4;
-	both_bad.pipeline_state = f.state;
+	both_bad.graphics_pipeline.state = f.state;
 	size_t size = shader_block_size();
 	void* block = malloc(size);
 	CHECK(NULL != block, "malloc pipeline state order block");

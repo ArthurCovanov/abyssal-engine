@@ -159,7 +159,7 @@ $(UNIT_ODIR)/021_test_shader_description.o: $(TST_SDIR)/021_test_shader_descript
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(SHADER_DESC_TEST): $(UNIT_ODIR)/021_test_shader_description.o $(RENDERING_DESC_OBJS)
+$(SHADER_DESC_TEST): $(UNIT_ODIR)/021_test_shader_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
@@ -170,7 +170,7 @@ $(UNIT_ODIR)/022_test_pipeline_layout_description.o: $(TST_SDIR)/022_test_pipeli
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(PIPELINE_LAYOUT_DESC_TEST): $(UNIT_ODIR)/022_test_pipeline_layout_description.o $(RENDERING_DESC_OBJS)
+$(PIPELINE_LAYOUT_DESC_TEST): $(UNIT_ODIR)/022_test_pipeline_layout_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
@@ -181,7 +181,7 @@ $(UNIT_ODIR)/023_test_vertex_input_description.o: $(TST_SDIR)/023_test_vertex_in
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(VERTEX_INPUT_DESC_TEST): $(UNIT_ODIR)/023_test_vertex_input_description.o $(RENDERING_DESC_OBJS)
+$(VERTEX_INPUT_DESC_TEST): $(UNIT_ODIR)/023_test_vertex_input_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
@@ -203,7 +203,7 @@ $(UNIT_ODIR)/025_test_pipeline_state_description.o: $(TST_SDIR)/025_test_pipelin
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(PIPELINE_STATE_DESC_TEST): $(UNIT_ODIR)/025_test_pipeline_state_description.o $(RENDERING_DESC_OBJS)
+$(PIPELINE_STATE_DESC_TEST): $(UNIT_ODIR)/025_test_pipeline_state_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS)
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 

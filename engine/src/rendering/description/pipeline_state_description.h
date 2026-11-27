@@ -27,10 +27,6 @@ extern "C"
 {
 #endif
 
-/** Colour attachments of the render pass the pipeline is built for: the
- *  swapchain image only. / Attachments couleur de la render pass : l'image swapchain. */
-#define PIPELINE_STATE_COLOR_ATTACHMENTS 1u
-
 /** Outcome of a pipeline state check, first rule broken. / Première règle enfreinte. */
 typedef enum
 {
@@ -47,7 +43,7 @@ typedef enum
 	PIPELINE_STATE_CHECK_BAD_COMPARE_OP,             /**< compare_op >= ABYSSAL_COMPARE_OP_COUNT. */
 	PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST,     /**< test_enable = 1: no depth attachment yet. */
 	PIPELINE_STATE_CHECK_NULL_ARRAY,                 /**< color_blend_attachments NULL with a count > 0. */
-	PIPELINE_STATE_CHECK_BAD_BLEND_COUNT,            /**< Count neither 0 nor PIPELINE_STATE_COLOR_ATTACHMENTS. */
+	PIPELINE_STATE_CHECK_BAD_BLEND_COUNT,            /**< Count neither 0 nor the colour attachment count of the pipeline. */
 	PIPELINE_STATE_CHECK_BAD_BLEND_ENABLE,           /**< blend_enable not 0 or 1. */
 	PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR,           /**< A factor >= ABYSSAL_BLEND_FACTOR_COUNT. */
 	PIPELINE_STATE_CHECK_BAD_BLEND_OP,               /**< An operation >= ABYSSAL_BLEND_OP_COUNT. */
@@ -63,11 +59,13 @@ typedef enum
  * @par Français
  *          Contrôle les règles des états du pipeline dans l'ordre documenté.
  *
- * @param[in] desc  States, not NULL (all zero = defaults, valid).
+ * @param[in] desc                    States, not NULL (all zero = defaults, valid).
+ * @param[in] color_attachment_count  Colour attachments of the pipeline (an
+ *                                    explicit blend array has one state per attachment).
  * @return  PIPELINE_STATE_CHECK_OK or the first broken rule (blend states in
  *          array order).
  */
-pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc);
+pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count);
 
 /**
  * @brief   Status reported for a check result: RETURN_SUCCESS,

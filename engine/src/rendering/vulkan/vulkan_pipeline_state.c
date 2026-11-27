@@ -100,7 +100,8 @@ static void blend_attachment_translate(const abyssal_engine_color_blend_attachme
 	out->colorWriteMask = (VkColorComponentFlags)state->color_write_mask;
 }
 
-void vulkan_pipeline_state_translate(const abyssal_engine_pipeline_state_desc* desc, vulkan_pipeline_state* out)
+void vulkan_pipeline_state_translate(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count,
+                                     vulkan_pipeline_state* out)
 {
 	uint32_t i = 0;
 	memset(out, 0, sizeof(*out));
@@ -131,8 +132,8 @@ void vulkan_pipeline_state_translate(const abyssal_engine_pipeline_state_desc* d
 	out->depth_stencil.depthBoundsTestEnable = VK_FALSE;
 	out->depth_stencil.stencilTestEnable = VK_FALSE;
 
-	out->color_blend_attachment_count = PIPELINE_STATE_COLOR_ATTACHMENTS;
-	for(i = 0; i < PIPELINE_STATE_COLOR_ATTACHMENTS; i++)
+	out->color_blend_attachment_count = color_attachment_count;
+	for(i = 0; i < color_attachment_count; i++)
 	{
 		if(0 == desc->color_blend_attachment_count)
 		{

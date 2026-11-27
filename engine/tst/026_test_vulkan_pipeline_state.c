@@ -23,6 +23,9 @@
 
 #include "rendering/vulkan/vulkan_pipeline_state.h"
 
+/** Colour attachments of the pipelines under test: the swapchain image only. */
+#define COLOR_ATTACHMENTS 1u
+
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /** 1 when the size bytes at data are all zero. */
@@ -42,7 +45,7 @@ static int all_zero(const void* data, size_t size)
 static void translate(const abyssal_engine_pipeline_state_desc* desc, vulkan_pipeline_state* out)
 {
 	memset(out, 0xAB, sizeof(*out));
-	vulkan_pipeline_state_translate(desc, out);
+	vulkan_pipeline_state_translate(desc, COLOR_ATTACHMENTS, out);
 }
 
 static void test_defaults(int* failures)
@@ -86,7 +89,7 @@ static void test_defaults(int* failures)
 		&& all_zero(&(state.depth_stencil.back), sizeof(state.depth_stencil.back)), "stencil op states zeroed");
 	CHECK(0.0f == state.depth_stencil.minDepthBounds && 0.0f == state.depth_stencil.maxDepthBounds, "depth bounds 0");
 
-	CHECK(PIPELINE_STATE_COLOR_ATTACHMENTS == state.color_blend_attachment_count, "one blend state per colour attachment");
+	CHECK(COLOR_ATTACHMENTS == state.color_blend_attachment_count, "one blend state per colour attachment");
 	CHECK(VK_FALSE == state.color_blend_attachments[0].blendEnable, "no blending");
 	CHECK((VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT)
 		== state.color_blend_attachments[0].colorWriteMask, "RGBA written");
@@ -101,7 +104,7 @@ static void test_defaults(int* failures)
 	CHECK(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO == blend.sType, "colour blend sType");
 	CHECK(NULL == blend.pNext && 0 == blend.flags, "colour blend pNext/flags");
 	CHECK(VK_FALSE == blend.logicOpEnable && VK_LOGIC_OP_COPY == blend.logicOp, "no logic op");
-	CHECK(PIPELINE_STATE_COLOR_ATTACHMENTS == blend.attachmentCount, "colour blend attachment count");
+	CHECK(COLOR_ATTACHMENTS == blend.attachmentCount, "colour blend attachment count");
 	CHECK(state.color_blend_attachments == blend.pAttachments, "colour blend points into the state");
 	CHECK(0.0f == blend.blendConstants[0] && 0.0f == blend.blendConstants[1]
 		&& 0.0f == blend.blendConstants[2] && 0.0f == blend.blendConstants[3], "blend constants 0");

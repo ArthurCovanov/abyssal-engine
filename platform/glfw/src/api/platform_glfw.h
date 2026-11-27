@@ -12,17 +12,15 @@
  *          the command line of docs/engine-contract.md and the file reads
  *          (the engine does no file IO). It contains no gameplay and no
  *          rendering. The application owns the shader code and describes
- *          the pipeline layout; the engine owns the pipeline built from them.
+ *          the graphics pipeline; the engine owns the pipeline built from them.
  *
  *          Typical use (the loop belongs to the platform, not the engine):
  *
  *            abyssal_platform_glfw_init(&pcfg, &platform);
  *            abyssal_platform_glfw_fill_host(platform, &host);
  *            abyssal_platform_glfw_load_shaders(files, count, shaders);
- *            ecfg.shaders = shaders; ecfg.shader_count = count;
- *            ecfg.pipeline_layout = layout;             // app-described push ranges / set layouts
- *            ecfg.vertex_input = vertex_input;          // app-described vertex bindings / attributes (zero = none)
- *            ecfg.pipeline_state = states;              // app-described topology / rasterization / depth / blend (zero = defaults)
+ *            ecfg.graphics_pipeline = pipeline;         // app-described layout / vertex input / states / attachments
+ *            ecfg.graphics_pipeline.shaders = shaders; ecfg.graphics_pipeline.shader_count = count;
  *            req = abyssal_engine_query_memory(&ecfg);
  *            memory.base = malloc(req.size); memory.size = req.size;
  *            abyssal_engine_create(&host, &ecfg, &memory, &engine);
@@ -199,16 +197,20 @@ typedef struct abyssal_platform_glfw_app
 	const char* title;                 /**< Window title; NULL = "Abyssal Engine demo". */
 	const abyssal_platform_glfw_shader_file* shaders; /**< Compiled SPIR-V files, paths relative to <game>/ (parent of bin/). */
 	uint32_t shader_count;             /**< 1..ABYSSAL_ENGINE_MAX_SHADERS. */
-	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Pipeline layout of the shaders (engine.h), passed as is in the engine config; zero = empty layout. */
-	abyssal_engine_vertex_input_desc vertex_input; /**< Vertex input of the vertex shader (engine.h), passed as is in the engine config; zero = none (gl_VertexIndex). */
-	abyssal_engine_pipeline_state_desc pipeline_state; /**< Fixed-function states of the pipeline (engine.h), passed as is in the engine config; zero = defaults. */
+	abyssal_engine_graphics_pipeline_desc pipeline; /**< Graphics pipeline the engine draws (engine.h), passed in
+	                                     abyssal_engine_config.graphics_pipeline with its shaders loaded from
+	                                     the files above: pipeline.shaders must be NULL and pipeline.shader_count 0;
+	                                     the rest zero = empty layout, no vertex input, default states,
+	                                     one swapchain colour attachment. */
 } abyssal_platform_glfw_app;
 
 /** Whole bin/main.exe behaviour (old abyssal_engine_main): CLI, --help,
- *  --list-gpus, chdir <game>/, settings, shaders and pipeline layout of app,
- *  window, loop, teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when a
- *  shader file is missing or the shader set or pipeline layout is refused by
- *  the engine). Platform options
+ *  --list-gpus, chdir <game>/, settings, shaders and pipeline description of
+ *  app, window, loop, teardown. Exit codes 0 / 1 / 2 (contract §4; 1 also when
+ *  a shader file is missing, app->pipeline already names shaders, or the
+ *  pipeline description is refused by the engine). No pipeline can be created
+ *  at run time through this entry point (config.max_graphics_pipelines 0):
+ *  hosts driving the engine themselves use abyssal_engine_create_graphics_pipeline. Platform options
  *  on top of the contract: --max-frames N, --windowed, --resizable,
  *  --surface-cycle N, --resize-test, --stats.
  *  app == NULL, no shader file, more than ABYSSAL_ENGINE_MAX_SHADERS or a

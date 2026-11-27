@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check_frame_alloc.sh - static gate for "zero allocation in the frame path".
 # Usage: check_frame_alloc.sh <engine_dir>
-#  1. engine/src/{api,core,events,simulation,memory,rendering/description}/*.c: no malloc/calloc/realloc/
+#  1. engine/src/{api,core,events,simulation,memory,rendering/description,rendering/pipeline}/*.c: no malloc/calloc/realloc/
 #     strdup/strndup/free call at all (the CPU engine lives in the host block).
 #  2. vulkan_renderer.c: the bodies of renderer_render and recordCommandBuffer
 #     (the per-frame GPU path) call no allocator. Swapchain recreation
@@ -20,7 +20,7 @@ fail=0
 # Drop comment-only lines (// ..., /* ..., * ...) before matching.
 code_lines() { grep -nvE '^[[:space:]]*(//|/\*|\*)' "$1" || true; }
 
-for dir in api core events simulation memory rendering/description; do
+for dir in api core events simulation memory rendering/description rendering/pipeline; do
 	for f in "${ENGINE_DIR}/src/${dir}"/*.c; do
 		[ -f "$f" ] || continue
 		case "$f" in */threads_manager.c) continue ;; esac  # kept, not wired in the frame (design D7)

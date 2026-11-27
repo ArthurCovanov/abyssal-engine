@@ -23,6 +23,9 @@
 
 #include "rendering/description/pipeline_state_description.h"
 
+/** Colour attachments of the pipelines under test: the swapchain image only. */
+#define COLOR_ATTACHMENTS 1u
+
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 static void test_valid_inputs(int* failures)
@@ -32,13 +35,13 @@ static void test_valid_inputs(int* failures)
 	uint32_t i = 0;
 
 	/* 1. All-zero desc -> OK */
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "all-zero pipeline state -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "all-zero pipeline state -> OK");
 
 	/* 2. Every valid enum value of topology */
 	for(i = 0; i < (uint32_t)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT; i++)
 	{
 		desc.topology = (abyssal_engine_primitive_topology)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid topology");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid topology");
 	}
 	desc.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; /* reset */
 
@@ -46,7 +49,7 @@ static void test_valid_inputs(int* failures)
 	for(i = 0; i < (uint32_t)ABYSSAL_CULL_MODE_COUNT; i++)
 	{
 		desc.rasterization.cull_mode = (abyssal_engine_cull_mode)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid cull_mode");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid cull_mode");
 	}
 	desc.rasterization.cull_mode = ABYSSAL_CULL_MODE_BACK; /* reset */
 
@@ -54,7 +57,7 @@ static void test_valid_inputs(int* failures)
 	for(i = 0; i < (uint32_t)ABYSSAL_FRONT_FACE_COUNT; i++)
 	{
 		desc.rasterization.front_face = (abyssal_engine_front_face)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid front_face");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid front_face");
 	}
 	desc.rasterization.front_face = ABYSSAL_FRONT_FACE_CLOCKWISE; /* reset */
 
@@ -64,18 +67,18 @@ static void test_valid_inputs(int* failures)
 		desc.depth.test_enable = 0;
 		desc.depth.write_enable = 0;
 		desc.depth.compare_op = (abyssal_engine_compare_op)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid compare_op with test_enable 0");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid compare_op with test_enable 0");
 	}
 	desc.depth.compare_op = ABYSSAL_COMPARE_OP_LESS; /* reset */
 
 	/* 6. Rasterizer discard 0 and 1 */
 	desc.rasterization.rasterizer_discard = 0;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "rasterizer_discard 0 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "rasterizer_discard 0 -> OK");
 	desc.rasterization.rasterizer_discard = 1;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc), "rasterizer_discard 1 -> UNSUPPORTED (no fragment-less pipeline)");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "rasterizer_discard 1 -> UNSUPPORTED (no fragment-less pipeline)");
 	desc.rasterization.rasterizer_discard = 1;
 	desc.depth.write_enable = 1;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc), "order: rasterizer discard before depth write without test");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: rasterizer discard before depth write without test");
 	desc.depth.write_enable = 0;
 	desc.rasterization.rasterizer_discard = 0; /* reset */
 
@@ -83,7 +86,7 @@ static void test_valid_inputs(int* failures)
 	attachment.blend_enable = 1;
 	attachment.color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
 	desc.color_blend_attachments = &attachment;
-	desc.color_blend_attachment_count = PIPELINE_STATE_COLOR_ATTACHMENTS;
+	desc.color_blend_attachment_count = COLOR_ATTACHMENTS;
 
 	for(i = 0; i < (uint32_t)ABYSSAL_BLEND_FACTOR_COUNT; i++)
 	{
@@ -91,7 +94,7 @@ static void test_valid_inputs(int* failures)
 		attachment.dst_color_factor = (abyssal_engine_blend_factor)i;
 		attachment.src_alpha_factor = (abyssal_engine_blend_factor)i;
 		attachment.dst_alpha_factor = (abyssal_engine_blend_factor)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid blend factors");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid blend factors");
 	}
 	attachment.src_color_factor = ABYSSAL_BLEND_FACTOR_ZERO;
 	attachment.dst_color_factor = ABYSSAL_BLEND_FACTOR_ZERO;
@@ -102,7 +105,7 @@ static void test_valid_inputs(int* failures)
 	{
 		attachment.color_op = (abyssal_engine_blend_op)i;
 		attachment.alpha_op = (abyssal_engine_blend_op)i;
-		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "valid blend ops");
+		CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "valid blend ops");
 	}
 	attachment.color_op = ABYSSAL_BLEND_OP_ADD;
 	attachment.alpha_op = ABYSSAL_BLEND_OP_ADD;
@@ -110,24 +113,24 @@ static void test_valid_inputs(int* failures)
 	/* 8. Color write mask 0 and ABYSSAL_COLOR_WRITE_ALL accepted */
 	attachment.blend_enable = 0;
 	attachment.color_write_mask = 0;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "color_write_mask 0 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "color_write_mask 0 -> OK");
 	attachment.color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "color_write_mask ALL -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "color_write_mask ALL -> OK");
 
 	/* Individual color write flags */
 	attachment.color_write_mask = ABYSSAL_COLOR_WRITE_R | ABYSSAL_COLOR_WRITE_G | ABYSSAL_COLOR_WRITE_B | ABYSSAL_COLOR_WRITE_A;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "color_write_mask RGBA bits -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "color_write_mask RGBA bits -> OK");
 
 	/* 9. Blend attachment count 0 (default state) */
 	desc.color_blend_attachments = NULL;
 	desc.color_blend_attachment_count = 0;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "blend attachment count 0 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "blend attachment count 0 -> OK");
 
 	/* 10. Multisample sample_count 0 and 1 */
 	desc.multisample.sample_count = 0;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "sample_count 0 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 0 -> OK");
 	desc.multisample.sample_count = 1;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "sample_count 1 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 1 -> OK");
 
 	printf("  ok valid inputs\n");
 }
@@ -139,110 +142,115 @@ static void test_invalid_inputs(int* failures)
 
 	/* 1. BAD_TOPOLOGY */
 	desc.topology = (abyssal_engine_primitive_topology)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc), "topology == COUNT -> BAD_TOPOLOGY");
+	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "topology == COUNT -> BAD_TOPOLOGY");
 	desc.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
 	/* 2. BAD_POLYGON_MODE */
 	desc.rasterization.polygon_mode = (abyssal_engine_polygon_mode)ABYSSAL_POLYGON_MODE_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_POLYGON_MODE == pipeline_state_desc_check(&desc), "polygon_mode == COUNT -> BAD_POLYGON_MODE");
+	CHECK(PIPELINE_STATE_CHECK_BAD_POLYGON_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "polygon_mode == COUNT -> BAD_POLYGON_MODE");
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_FILL;
 
 	/* 3. UNSUPPORTED_POLYGON_MODE (LINE / POINT) */
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_LINE;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc), "polygon_mode LINE -> UNSUPPORTED_POLYGON_MODE");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "polygon_mode LINE -> UNSUPPORTED_POLYGON_MODE");
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_POINT;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc), "polygon_mode POINT -> UNSUPPORTED_POLYGON_MODE");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "polygon_mode POINT -> UNSUPPORTED_POLYGON_MODE");
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_FILL;
 
 	/* 4. BAD_CULL_MODE */
 	desc.rasterization.cull_mode = (abyssal_engine_cull_mode)ABYSSAL_CULL_MODE_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_CULL_MODE == pipeline_state_desc_check(&desc), "cull_mode == COUNT -> BAD_CULL_MODE");
+	CHECK(PIPELINE_STATE_CHECK_BAD_CULL_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "cull_mode == COUNT -> BAD_CULL_MODE");
 	desc.rasterization.cull_mode = ABYSSAL_CULL_MODE_BACK;
 
 	/* 5. BAD_FRONT_FACE */
 	desc.rasterization.front_face = (abyssal_engine_front_face)ABYSSAL_FRONT_FACE_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_FRONT_FACE == pipeline_state_desc_check(&desc), "front_face == COUNT -> BAD_FRONT_FACE");
+	CHECK(PIPELINE_STATE_CHECK_BAD_FRONT_FACE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "front_face == COUNT -> BAD_FRONT_FACE");
 	desc.rasterization.front_face = ABYSSAL_FRONT_FACE_CLOCKWISE;
 
 	/* 6. BAD_RASTERIZER_DISCARD */
 	desc.rasterization.rasterizer_discard = 2;
-	CHECK(PIPELINE_STATE_CHECK_BAD_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc), "rasterizer_discard 2 -> BAD_RASTERIZER_DISCARD");
+	CHECK(PIPELINE_STATE_CHECK_BAD_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "rasterizer_discard 2 -> BAD_RASTERIZER_DISCARD");
 	desc.rasterization.rasterizer_discard = 0;
 
 	/* 7. BAD_DEPTH_FLAG */
 	desc.depth.test_enable = 2;
 	desc.depth.write_enable = 0;
-	CHECK(PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG == pipeline_state_desc_check(&desc), "depth test_enable 2 -> BAD_DEPTH_FLAG");
+	CHECK(PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "depth test_enable 2 -> BAD_DEPTH_FLAG");
 	desc.depth.test_enable = 0;
 	desc.depth.write_enable = 2;
-	CHECK(PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG == pipeline_state_desc_check(&desc), "depth write_enable 2 -> BAD_DEPTH_FLAG");
+	CHECK(PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "depth write_enable 2 -> BAD_DEPTH_FLAG");
 	desc.depth.write_enable = 0;
 
 	/* 8. DEPTH_WRITE_WITHOUT_TEST */
 	desc.depth.test_enable = 0;
 	desc.depth.write_enable = 1;
-	CHECK(PIPELINE_STATE_CHECK_DEPTH_WRITE_WITHOUT_TEST == pipeline_state_desc_check(&desc), "depth write_enable 1 with test_enable 0 -> DEPTH_WRITE_WITHOUT_TEST");
+	CHECK(PIPELINE_STATE_CHECK_DEPTH_WRITE_WITHOUT_TEST == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "depth write_enable 1 with test_enable 0 -> DEPTH_WRITE_WITHOUT_TEST");
 	desc.depth.write_enable = 0;
 
 	/* 9. BAD_COMPARE_OP */
 	desc.depth.compare_op = (abyssal_engine_compare_op)ABYSSAL_COMPARE_OP_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_COMPARE_OP == pipeline_state_desc_check(&desc), "compare_op == COUNT -> BAD_COMPARE_OP");
+	CHECK(PIPELINE_STATE_CHECK_BAD_COMPARE_OP == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "compare_op == COUNT -> BAD_COMPARE_OP");
 	desc.depth.compare_op = ABYSSAL_COMPARE_OP_LESS;
 
 	/* 10. UNSUPPORTED_DEPTH_TEST */
 	desc.depth.test_enable = 1;
 	desc.depth.write_enable = 0;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc), "depth test_enable 1 -> UNSUPPORTED_DEPTH_TEST");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "depth test_enable 1 -> UNSUPPORTED_DEPTH_TEST");
 	desc.depth.write_enable = 1; /* also with write_enable 1 */
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc), "depth test_enable 1, write 1 -> UNSUPPORTED_DEPTH_TEST");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "depth test_enable 1, write 1 -> UNSUPPORTED_DEPTH_TEST");
 	desc.depth.test_enable = 0;
 	desc.depth.write_enable = 0;
 
 	/* 11. NULL_ARRAY */
 	desc.color_blend_attachments = NULL;
 	desc.color_blend_attachment_count = 1;
-	CHECK(PIPELINE_STATE_CHECK_NULL_ARRAY == pipeline_state_desc_check(&desc), "blend attachments NULL with count 1 -> NULL_ARRAY");
+	CHECK(PIPELINE_STATE_CHECK_NULL_ARRAY == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "blend attachments NULL with count 1 -> NULL_ARRAY");
 
 	/* 12. BAD_BLEND_COUNT */
 	desc.color_blend_attachments = &attachment;
 	desc.color_blend_attachment_count = 2;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_COUNT == pipeline_state_desc_check(&desc), "blend attachment count 2 -> BAD_BLEND_COUNT");
-	desc.color_blend_attachment_count = PIPELINE_STATE_COLOR_ATTACHMENTS;
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "blend attachment count 2 -> BAD_BLEND_COUNT");
+	// The explicit array must match the colour attachment count of the pipeline, not a constant
+	desc.color_blend_attachment_count = 1;
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_COUNT == pipeline_state_desc_check(&desc, 2u), "blend count 1 for 2 colour attachments -> BAD_BLEND_COUNT");
+	desc.color_blend_attachment_count = 0;
+	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc, 2u), "blend count 0 for 2 colour attachments -> OK (defaults)");
+	desc.color_blend_attachment_count = COLOR_ATTACHMENTS;
 
 	/* 13. BAD_BLEND_ENABLE */
 	attachment.blend_enable = 2;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_ENABLE == pipeline_state_desc_check(&desc), "blend_enable 2 -> BAD_BLEND_ENABLE");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_ENABLE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "blend_enable 2 -> BAD_BLEND_ENABLE");
 	attachment.blend_enable = 0;
 
 	/* 14. BAD_BLEND_FACTOR (each of the 4 factor fields separately) */
 	attachment.src_color_factor = (abyssal_engine_blend_factor)ABYSSAL_BLEND_FACTOR_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc), "src_color_factor COUNT -> BAD_BLEND_FACTOR");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "src_color_factor COUNT -> BAD_BLEND_FACTOR");
 	attachment.src_color_factor = ABYSSAL_BLEND_FACTOR_ZERO;
 
 	attachment.dst_color_factor = (abyssal_engine_blend_factor)ABYSSAL_BLEND_FACTOR_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc), "dst_color_factor COUNT -> BAD_BLEND_FACTOR");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "dst_color_factor COUNT -> BAD_BLEND_FACTOR");
 	attachment.dst_color_factor = ABYSSAL_BLEND_FACTOR_ZERO;
 
 	attachment.src_alpha_factor = (abyssal_engine_blend_factor)ABYSSAL_BLEND_FACTOR_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc), "src_alpha_factor COUNT -> BAD_BLEND_FACTOR");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "src_alpha_factor COUNT -> BAD_BLEND_FACTOR");
 	attachment.src_alpha_factor = ABYSSAL_BLEND_FACTOR_ZERO;
 
 	attachment.dst_alpha_factor = (abyssal_engine_blend_factor)ABYSSAL_BLEND_FACTOR_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc), "dst_alpha_factor COUNT -> BAD_BLEND_FACTOR");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_FACTOR == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "dst_alpha_factor COUNT -> BAD_BLEND_FACTOR");
 	attachment.dst_alpha_factor = ABYSSAL_BLEND_FACTOR_ZERO;
 
 	/* 15. BAD_BLEND_OP (each of the 2 op fields separately) */
 	attachment.color_op = (abyssal_engine_blend_op)ABYSSAL_BLEND_OP_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_OP == pipeline_state_desc_check(&desc), "color_op COUNT -> BAD_BLEND_OP");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_OP == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "color_op COUNT -> BAD_BLEND_OP");
 	attachment.color_op = ABYSSAL_BLEND_OP_ADD;
 
 	attachment.alpha_op = (abyssal_engine_blend_op)ABYSSAL_BLEND_OP_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_OP == pipeline_state_desc_check(&desc), "alpha_op COUNT -> BAD_BLEND_OP");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_OP == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "alpha_op COUNT -> BAD_BLEND_OP");
 	attachment.alpha_op = ABYSSAL_BLEND_OP_ADD;
 
 	/* 16. BAD_WRITE_MASK */
 	attachment.color_write_mask = 0x10; /* bits above ABYSSAL_COLOR_WRITE_ALL (0xF) */
-	CHECK(PIPELINE_STATE_CHECK_BAD_WRITE_MASK == pipeline_state_desc_check(&desc), "color_write_mask 0x10 -> BAD_WRITE_MASK");
+	CHECK(PIPELINE_STATE_CHECK_BAD_WRITE_MASK == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "color_write_mask 0x10 -> BAD_WRITE_MASK");
 	attachment.color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
 
 	/* Reset blend */
@@ -251,25 +259,25 @@ static void test_invalid_inputs(int* failures)
 
 	/* 17. BAD_SAMPLE_COUNT (3, 128, 0x80000000) */
 	desc.multisample.sample_count = 3;
-	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 3 -> BAD_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 3 -> BAD_SAMPLE_COUNT");
 	desc.multisample.sample_count = 128;
-	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 128 -> BAD_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 128 -> BAD_SAMPLE_COUNT");
 	desc.multisample.sample_count = 0x80000000u;
-	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 0x80000000 -> BAD_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_BAD_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 0x80000000 -> BAD_SAMPLE_COUNT");
 
 	/* 18. UNSUPPORTED_SAMPLE_COUNT (2, 4, 8, 16, 32, 64) */
 	desc.multisample.sample_count = 2;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 2 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 2 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 4;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 4 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 4 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 8;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 8 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 8 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 16;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 16 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 16 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 32;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 32 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 32 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 64;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc), "sample_count 64 -> UNSUPPORTED_SAMPLE_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "sample_count 64 -> UNSUPPORTED_SAMPLE_COUNT");
 	desc.multisample.sample_count = 0;
 
 	printf("  ok invalid inputs\n");
@@ -285,21 +293,21 @@ static void test_checking_order(int* failures)
 	/* Pair 1: Bad topology vs bad polygon mode -> topology wins (BAD_TOPOLOGY) */
 	desc.topology = (abyssal_engine_primitive_topology)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT;
 	desc.rasterization.polygon_mode = (abyssal_engine_polygon_mode)ABYSSAL_POLYGON_MODE_COUNT;
-	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc), "order: topology < polygon_mode -> BAD_TOPOLOGY");
+	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: topology < polygon_mode -> BAD_TOPOLOGY");
 	desc.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_FILL;
 
 	/* Pair 2: Unsupported polygon mode (LINE) vs bad depth flag (2) -> unsupported polygon mode wins */
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_LINE;
 	desc.depth.test_enable = 2;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc), "order: polygon LINE < depth flag -> UNSUPPORTED_POLYGON_MODE");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: polygon LINE < depth flag -> UNSUPPORTED_POLYGON_MODE");
 	desc.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_FILL;
 	desc.depth.test_enable = 0;
 
 	/* Pair 3: Bad cull mode vs depth write without test -> cull mode wins */
 	desc.rasterization.cull_mode = (abyssal_engine_cull_mode)ABYSSAL_CULL_MODE_COUNT;
 	desc.depth.write_enable = 1;
-	CHECK(PIPELINE_STATE_CHECK_BAD_CULL_MODE == pipeline_state_desc_check(&desc), "order: cull_mode < depth write without test -> BAD_CULL_MODE");
+	CHECK(PIPELINE_STATE_CHECK_BAD_CULL_MODE == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: cull_mode < depth write without test -> BAD_CULL_MODE");
 	desc.rasterization.cull_mode = ABYSSAL_CULL_MODE_BACK;
 	desc.depth.write_enable = 0;
 
@@ -307,7 +315,7 @@ static void test_checking_order(int* failures)
 	desc.depth.test_enable = 1;
 	desc.color_blend_attachments = NULL;
 	desc.color_blend_attachment_count = 1;
-	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc), "order: depth test < blend null array -> UNSUPPORTED_DEPTH_TEST");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: depth test < blend null array -> UNSUPPORTED_DEPTH_TEST");
 	desc.depth.test_enable = 0;
 	desc.color_blend_attachment_count = 0;
 
@@ -316,7 +324,7 @@ static void test_checking_order(int* failures)
 	desc.color_blend_attachments = &attachment;
 	desc.color_blend_attachment_count = 2;
 	desc.multisample.sample_count = 3;
-	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_COUNT == pipeline_state_desc_check(&desc), "order: blend count < sample count -> BAD_BLEND_COUNT");
+	CHECK(PIPELINE_STATE_CHECK_BAD_BLEND_COUNT == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: blend count < sample count -> BAD_BLEND_COUNT");
 	desc.color_blend_attachments = NULL;
 	desc.color_blend_attachment_count = 0;
 	desc.multisample.sample_count = 0;
@@ -324,7 +332,7 @@ static void test_checking_order(int* failures)
 	/* Pair 6: Unsupported sample count (2) vs bad topology (COUNT) -> topology wins (because topology is checked first) */
 	desc.topology = (abyssal_engine_primitive_topology)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT;
 	desc.multisample.sample_count = 2;
-	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc), "order: sample count vs topology -> BAD_TOPOLOGY (topology checked first)");
+	CHECK(PIPELINE_STATE_CHECK_BAD_TOPOLOGY == pipeline_state_desc_check(&desc, COLOR_ATTACHMENTS), "order: sample count vs topology -> BAD_TOPOLOGY (topology checked first)");
 	desc.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	desc.multisample.sample_count = 0;
 

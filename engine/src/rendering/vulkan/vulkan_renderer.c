@@ -24,9 +24,8 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
-#include "rendering/vulkan/vulkan_pipeline_layout.h"
-#include "rendering/vulkan/vulkan_shader.h"
-#include "rendering/vulkan/vulkan_vertex_input.h"
+#include "rendering/description/pipeline_layout_description.h"
+#include "rendering/pipeline/pipeline_table.h"
 #include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
@@ -1532,130 +1531,45 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 }
 
 /* ------------------------------------------------------------------ */
-/* Graphics pipeline & shaders (EN / FR)                              */
+/* Graphics pipelines (EN / FR)                                       */
 /* ------------------------------------------------------------------ */
-
-/** createGraphicsPipeline step code: shader code missing or rejected by the driver. */
-#define PIPELINE_SHADER_FAILURE 16
-
-/** createPipelineLayout step code: layout above the descriptor limits of the picked GPU. */
-#define PIPELINE_LAYOUT_LIMIT_FAILURE 24
-
-/** checkVertexInputLimits step code: vertex input above the limits of the picked GPU. */
-#define VERTEX_INPUT_LIMIT_FAILURE 25
 
 _Static_assert(sizeof(RendererPushConstants) == PIPELINE_LAYOUT_ENGINE_PUSH_BYTES,
                "engine push constants must match the bytes covered by the layout check");
 
 /**
- * @brief	Public status of a failed device/swapchain step code.
+ * @brief	Public status of a failed device/swapchain/pipeline step code.
  *
  * @par Français
- *		Code de retour public d'une étape device/swapchain en échec.
+ *		Code de retour public d'une étape device/swapchain/pipeline en échec.
  */
 static AbyssalReturnCode stepFailureStatus(int code)
 {
-	if(PIPELINE_SHADER_FAILURE == code)
+	if(VULKAN_PIPELINE_SHADER_FAILURE == code)
 		return GRAPHICS_SHADER_EXCEPTION;
-	if(PIPELINE_LAYOUT_LIMIT_FAILURE == code)
+	if(VULKAN_PIPELINE_LAYOUT_LIMIT_FAILURE == code)
 		return GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION;
-	if(VERTEX_INPUT_LIMIT_FAILURE == code)
+	if(VULKAN_PIPELINE_VERTEX_LIMIT_FAILURE == code)
 		return GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION;
 	return GRAPHICS_INIT_EXCEPTION;
 }
 
 /**
- * @brief	Build the graphics pipeline from the application SPIR-V.
- *
- * @details	The engine owns the pipeline (modules, fixed-function state,
- *		layout described by the application, render pass); the application
- *		owns the shader set (stage, SPIR-V, entry point per description),
- *		the vertex input and the fixed-function states, validated and
- *		copied into the engine block at abyssal_engine_create; one stage per
- *		description (rendering/vulkan/vulkan_shader.c), vertex input
- *		translated by rendering/vulkan/vulkan_vertex_input.c (empty =
- *		gl_VertexIndex only), states by rendering/vulkan/vulkan_pipeline_state.c.
- *		Engine-owned: one dynamic viewport and scissor (interface contract
- *		of engine.h).
- *		No file IO, no allocation by the engine (driver objects only).
+ * @brief	Build the Vulkan objects of a registered pipeline slot for the
+ *		current render pass (rendering/vulkan/vulkan_graphics_pipeline.c:
+ *		one code path for every pipeline).
  *
  * @par Français
- *		Construit le pipeline graphique à partir du SPIR-V de l'application
- *		(copié dans le bloc moteur à la création) ; le moteur possède le
- *		pipeline, l'application le code des shaders.
+ *		Construit les objets Vulkan d'un emplacement de pipeline enregistré.
  *
- * @param[in,out]	vulkanDatas	Receives graphicsPipeline.
- *
- * @return	0 on success; PIPELINE_SHADER_FAILURE (16) shader code missing or
- *		rejected by the driver; 18 pipeline failure.
+ * @return	0 on success or a VULKAN_PIPELINE_* step code.
  */
-static int createGraphicsPipeline(VulkanDatas *vulkanDatas)
+static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 {
-	const uint32_t shaderCount = vulkanDatas->shaderCount;
-	if(NULL == vulkanDatas->shaders || 0 == shaderCount || ABYSSAL_ENGINE_MAX_SHADERS < shaderCount)
-	{
-		fprintf(stderr, "no shader set for the graphics pipeline!\n");
-		return PIPELINE_SHADER_FAILURE;
-	}
-
-	VkShaderModule shaderModules[ABYSSAL_ENGINE_MAX_SHADERS];
-	VkPipelineShaderStageCreateInfo shaderStages[ABYSSAL_ENGINE_MAX_SHADERS];
-	if(!vulkan_shader_stages_create(vulkanDatas->logicalDevice, vulkanDatas->shaders, shaderCount, shaderModules, shaderStages))
-		return PIPELINE_SHADER_FAILURE;
-
-	vulkan_vertex_input vertexInput;
-	vulkan_vertex_input_translate(vulkanDatas->vertexInputDesc, &vertexInput);
-	VkPipelineVertexInputStateCreateInfo vertexInputInfo = vulkan_vertex_input_state(&vertexInput);
-
-	vulkan_pipeline_state states;
-	vulkan_pipeline_state_translate(vulkanDatas->pipelineStateDesc, &states);
-	VkPipelineColorBlendStateCreateInfo colorBlending = vulkan_pipeline_color_blend_state(&states);
-
-	VkPipelineViewportStateCreateInfo viewportState = { };
-	viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-	viewportState.viewportCount = 1;
-	viewportState.pViewports = NULL;
-	viewportState.scissorCount = 1;
-	viewportState.pScissors = NULL;
-
-	VkDynamicState dynamicStates[] = {
-		VK_DYNAMIC_STATE_VIEWPORT,
-		VK_DYNAMIC_STATE_SCISSOR
-	};
-	VkPipelineDynamicStateCreateInfo dynamicState = { };
-	dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-	dynamicState.dynamicStateCount = 2;
-	dynamicState.pDynamicStates = dynamicStates;
-
-	/* pipelineLayout is device-level and already created. */
-
-	VkGraphicsPipelineCreateInfo pipelineInfo = { };
-	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-	pipelineInfo.stageCount = shaderCount;
-	pipelineInfo.pStages = shaderStages;
-	pipelineInfo.pVertexInputState = &vertexInputInfo;
-	pipelineInfo.pInputAssemblyState = &(states.input_assembly);
-	pipelineInfo.pViewportState = &viewportState;
-	pipelineInfo.pRasterizationState = &(states.rasterization);
-	pipelineInfo.pMultisampleState = &(states.multisample);
-	pipelineInfo.pDepthStencilState = &(states.depth_stencil);
-	pipelineInfo.pColorBlendState = &colorBlending;
-	pipelineInfo.pDynamicState = &dynamicState;
-	pipelineInfo.layout = vulkanDatas->pipelineLayout.layout;
-	pipelineInfo.renderPass = vulkanDatas->renderPass;
-	pipelineInfo.subpass = 0;
-	pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
-
-	if(vkCreateGraphicsPipelines(vulkanDatas->logicalDevice, VK_NULL_HANDLE, 1, &pipelineInfo, NULL, &(vulkanDatas->graphicsPipeline)) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to create graphics pipeline!\n");
-		vulkan_shader_modules_destroy(vulkanDatas->logicalDevice, shaderModules, shaderCount);
-		return 18;
-	}
-
-	vulkan_shader_modules_destroy(vulkanDatas->logicalDevice, shaderModules, shaderCount);
-
-	return 0;
+	VkPhysicalDeviceProperties properties;
+	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
+	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), vulkanDatas->renderPass,
+	                                       pipeline->desc, &(pipeline->gpu));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1798,7 +1712,9 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 	renderPassInfo.pClearValues = &clearColor;
 
 	vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkanDatas->graphicsPipeline);
+	// Slot 0 = the pipeline the engine draws (config.graphics_pipeline) / le pipeline dessiné
+	const renderer_pipeline* frame = &(vulkanDatas->pipelines[PIPELINE_TABLE_FRAME_SLOT]);
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frame->gpu.pipeline);
 
 	VkViewport viewport = {};
 	viewport.x = 0.0f;
@@ -1817,14 +1733,14 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 
 	// Engine data only when the app layout declares it (stages = every range over [0, 8))
 	// Données du moteur seulement si le layout de l'application les déclare
-	if(0 != vulkanDatas->enginePushStages)
+	if(0 != frame->gpu.engine_push_stages)
 	{
 		RendererPushConstants push = { 0 };
 		push.angle = render_extract_angle_radians(previous, current, alpha);
 		push.aspect = (vulkanDatas->swapChainExtent.height > 0)
 			? ((float)vulkanDatas->swapChainExtent.width / (float)vulkanDatas->swapChainExtent.height)
 			: 1.0f;
-		vkCmdPushConstants(cmd, vulkanDatas->pipelineLayout.layout, vulkanDatas->enginePushStages,
+		vkCmdPushConstants(cmd, frame->gpu.layout.layout, frame->gpu.engine_push_stages,
 		                   0, sizeof(push), &push);
 	}
 
@@ -1832,7 +1748,7 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 	// vertex attributes is not drawn (reading unbound buffers is undefined)
 	// État intermédiaire : aucun vertex buffer n'est lié, un pipeline qui lit des
 	// attributs n'est donc pas dessiné (lire des buffers non liés est indéfini)
-	if(0 == vulkanDatas->vertexInputDesc->attribute_count)
+	if(0 == frame->desc->vertex_input.attribute_count)
 		vkCmdDraw(cmd, 3, 1, 0, 0);
 	vkCmdEndRenderPass(cmd);
 
@@ -1912,17 +1828,17 @@ static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Destroy render pass + graphics pipeline (keeps pipeline layout).
+ * @brief	Destroy the Vulkan objects of every pipeline slot (pipeline, then
+ *		layout), then the render pass. The slots stay registered: their
+ *		descriptions rebuild them with the next render pass / device.
  */
-static void destroyRenderPassAndPipeline(VulkanDatas *vulkanDatas)
+static void destroyRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
+	uint32_t i = 0;
 	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
 		return;
-	if(VK_NULL_HANDLE != vulkanDatas->graphicsPipeline)
-	{
-		vkDestroyPipeline(vulkanDatas->logicalDevice, vulkanDatas->graphicsPipeline, NULL);
-		vulkanDatas->graphicsPipeline = VK_NULL_HANDLE;
-	}
+	for(i = 0; i < vulkanDatas->pipelineCapacity; i++)
+		vulkan_graphics_pipeline_destroy(vulkanDatas->logicalDevice, &(vulkanDatas->pipelines[i].gpu));
 	if(VK_NULL_HANDLE != vulkanDatas->renderPass)
 	{
 		vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
@@ -1930,62 +1846,6 @@ static void destroyRenderPassAndPipeline(VulkanDatas *vulkanDatas)
 	}
 	vulkanDatas->renderPassFormat = VK_FORMAT_UNDEFINED;
 }
-
-/**
- * @brief	Create the application-described pipeline layout (device level, once).
- *
- * @details	Checks the descriptor counts against the limits of the picked GPU,
- *		then creates the set layouts and the pipeline layout
- *		(rendering/vulkan/vulkan_pipeline_layout.c).
- *
- * @par Français
- *		Crée le pipeline layout décrit par l'application (niveau device),
- *		après contrôle des limites de descripteurs du GPU choisi.
- *
- * @return	0 on success; PIPELINE_LAYOUT_LIMIT_FAILURE (24) above the GPU
- *		limits; 17 driver failure.
- */
-static int createPipelineLayout(VulkanDatas *vulkanDatas)
-{
-	VkPhysicalDeviceProperties properties;
-	pipeline_layout_limits limits;
-	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
-	vulkan_pipeline_layout_limits(&(properties.limits), &limits);
-	if(PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_check_limits(vulkanDatas->pipelineLayoutDesc, &limits))
-	{
-		fprintf(stderr, "pipeline layout exceeds the descriptor limits of %s!\n", properties.deviceName);
-		return PIPELINE_LAYOUT_LIMIT_FAILURE;
-	}
-	if(!vulkan_pipeline_layout_create(vulkanDatas->logicalDevice, vulkanDatas->pipelineLayoutDesc, &(vulkanDatas->pipelineLayout)))
-		return 17;
-	return 0;
-}
-
-/**
- * @brief	Check the application vertex input against the limits of the
- *		picked GPU (device level, once, before any pipeline is built).
- *
- * @par Français
- *		Contrôle les entrées vertex de l'application contre les limites du
- *		GPU choisi (niveau device, avant toute construction de pipeline).
- *
- * @return	0 on success; VERTEX_INPUT_LIMIT_FAILURE (25) above the GPU limits.
- */
-static int checkVertexInputLimits(VulkanDatas *vulkanDatas)
-{
-	VkPhysicalDeviceProperties properties;
-	vertex_input_limits limits;
-	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
-	vulkan_vertex_input_limits(&(properties.limits), &limits);
-	if(VERTEX_INPUT_CHECK_OK != vertex_input_check_limits(vulkanDatas->vertexInputDesc, &limits))
-	{
-		fprintf(stderr, "vertex input exceeds the vertex input limits of %s!\n", properties.deviceName);
-		return VERTEX_INPUT_LIMIT_FAILURE;
-	}
-	return 0;
-}
-
-/* createRenderPass stays above; createGraphicsPipeline is replaced below via earlier patch if needed */
 
 /**
  * @brief	Destroy swapchain-level objects only (surface optional, device kept).
@@ -2059,9 +1919,7 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
 
 		destroySwapchainLevelObjects(vulkanDatas, 1);
-		destroyRenderPassAndPipeline(vulkanDatas);
-
-		vulkan_pipeline_layout_destroy(vulkanDatas->logicalDevice, &(vulkanDatas->pipelineLayout));
+		destroyRenderPassAndPipelines(vulkanDatas);
 
 		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 		{
@@ -2099,22 +1957,38 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Ensure render pass + graphics pipeline match the current swapchain format.
+ * @brief	Ensure the render pass matches the swapchain format and every
+ *		registered pipeline is built for it.
+ *
+ * @details	Format change: every pipeline and the render pass are destroyed
+ *		and rebuilt from the copied descriptions. Same format: only the
+ *		pipelines registered while no render pass existed are built.
+ *
+ * @par Français
+ *		Render pass au format de la swapchain et pipelines enregistrés
+ *		construits pour elle (tous reconstruits si le format change).
+ *
+ * @return	0 on success; the step code of the first failure.
  */
-static int ensureRenderPassAndPipeline(VulkanDatas *vulkanDatas)
+static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
 	int code = 0;
-	if(VK_NULL_HANDLE != vulkanDatas->renderPass
-	   && VK_NULL_HANDLE != vulkanDatas->graphicsPipeline
-	   && vulkanDatas->renderPassFormat == vulkanDatas->swapChainImageFormat)
-		return 0;
-
-	destroyRenderPassAndPipeline(vulkanDatas);
-	if(0 != (code = createRenderPass(vulkanDatas)))
-		return code;
-	vulkanDatas->renderPassFormat = vulkanDatas->swapChainImageFormat;
-	if(0 != (code = createGraphicsPipeline(vulkanDatas)))
-		return code;
+	uint32_t i = 0;
+	if(VK_NULL_HANDLE == vulkanDatas->renderPass || vulkanDatas->renderPassFormat != vulkanDatas->swapChainImageFormat)
+	{
+		destroyRenderPassAndPipelines(vulkanDatas);
+		if(0 != (code = createRenderPass(vulkanDatas)))
+			return code;
+		vulkanDatas->renderPassFormat = vulkanDatas->swapChainImageFormat;
+	}
+	for(i = 0; i < vulkanDatas->pipelineCapacity; i++)
+	{
+		renderer_pipeline* pipeline = &(vulkanDatas->pipelines[i]);
+		if(NULL == pipeline->desc || VK_NULL_HANDLE != pipeline->gpu.pipeline)
+			continue;
+		if(0 != (code = buildPipeline(vulkanDatas, pipeline)))
+			return code;
+	}
 	return 0;
 }
 
@@ -2157,7 +2031,7 @@ static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 
 	if(0 != (code = createImageViews(vulkanDatas)))
 		return code;
-	if(0 != (code = ensureRenderPassAndPipeline(vulkanDatas)))
+	if(0 != (code = ensureRenderPassAndPipelines(vulkanDatas)))
 		return code;
 	if(0 != (code = createFramebuffers(vulkanDatas)))
 		return code;
@@ -2169,7 +2043,7 @@ static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Create device-level objects once (physical pick through sync + layout).
+ * @brief	Create device-level objects once (physical pick through sync).
  */
 static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 {
@@ -2183,10 +2057,6 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	if(0 != (code = createCommandPool(vulkanDatas)))
 		return code;
 	if(0 != (code = createDeviceSyncObjects(vulkanDatas)))
-		return code;
-	if(0 != (code = createPipelineLayout(vulkanDatas)))
-		return code;
-	if(0 != (code = checkVertexInputLimits(vulkanDatas)))
 		return code;
 	return 0;
 }
@@ -2227,9 +2097,9 @@ static void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceExtensions.strings = NULL;
 }
 
-size_t renderer_state_size(void)
+size_t renderer_state_size(uint32_t pipeline_capacity)
 {
-	return sizeof(struct renderer);
+	return sizeof(struct renderer) + (size_t)pipeline_capacity * sizeof(renderer_pipeline);
 }
 
 void renderer_setup(renderer* r, const renderer_desc* desc)
@@ -2239,13 +2109,40 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.graphicsFamily = (uint32_t)-1;
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
-	r->vk.shaders = desc->shaders;
-	r->vk.shaderCount = desc->shader_count;
-	r->vk.pipelineLayoutDesc = desc->pipeline_layout;
-	r->vk.enginePushStages = vulkan_shader_stage_flags(desc->engine_push_stages);
-	r->vk.vertexInputDesc = desc->vertex_input;
-	r->vk.pipelineStateDesc = desc->pipeline_state;
+	memset(r->pipelines, 0, (size_t)desc->pipeline_capacity * sizeof(renderer_pipeline));
+	r->vk.pipelines = r->pipelines;
+	r->vk.pipelineCapacity = desc->pipeline_capacity;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
+}
+
+AbyssalReturnInfo renderer_add_pipeline(renderer* r, uint32_t slot, const abyssal_engine_graphics_pipeline_desc* desc)
+{
+	renderer_pipeline* pipeline = &(r->pipelines[slot]);
+	pipeline->desc = desc;
+	// No render pass yet (no device, no swapchain): built with the next swapchain
+	// Pas encore de render pass : construit avec la prochaine swapchain
+	if(VK_NULL_HANDLE == r->vk.renderPass)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	int code = buildPipeline(&(r->vk), pipeline);
+	if(0 != code)
+	{
+		fprintf(stderr, "graphics pipeline build failed (step code %d).\n", code);
+		pipeline->desc = NULL;
+		return CREATE_RETURN_INFO(stepFailureStatus(code));
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_remove_pipeline(renderer* r, uint32_t slot)
+{
+	renderer_pipeline* pipeline = &(r->pipelines[slot]);
+	if(VK_NULL_HANDLE != r->vk.logicalDevice)
+	{
+		// In-flight command buffers may still reference it / peut encore servir en vol
+		vkDeviceWaitIdle(r->vk.logicalDevice);
+		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
+	}
+	pipeline->desc = NULL;
 }
 
 int renderer_is_initialized(const renderer* r)

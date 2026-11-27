@@ -26,10 +26,8 @@
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
-#include "rendering/description/pipeline_layout_description.h"
-#include "rendering/description/pipeline_state_description.h"
-#include "rendering/description/shader_description.h"
-#include "rendering/description/vertex_input_description.h"
+#include "rendering/description/graphics_pipeline_description.h"
+#include "rendering/pipeline/pipeline_table.h"
 #include "rendering/renderer.h"
 #include "simulation/render_extract.h"
 #include "simulation/sim_state.h"
@@ -38,6 +36,9 @@
 #define ENGINE_DEFAULT_STEP_NS            16666667ull
 #define ENGINE_DEFAULT_MAX_STEPS          5u
 #define ENGINE_DEFAULT_MAX_PENDING_EVENTS 256u
+
+/** Upper bound of config.graphics_pipeline_bytes (64 MiB: keeps the block size sane). */
+#define ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64u * 1024u * 1024u)
 
 /** Lifecycle state of an engine instance. / État de cycle de vie. */
 typedef enum
@@ -54,7 +55,7 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings, shader set, pipeline layout, vertex input and pipeline states point into the block; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings and graphics_pipeline point into the block; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
 	/* Core */
@@ -68,6 +69,7 @@ struct abyssal_engine
 
 	/* Rendering */
 	renderer* renderer;                       /**< In the block; untouched until the first surface. */
+	pipeline_table pipelines;                 /**< Pipeline descriptions (slot 0 = config.graphics_pipeline), slots in the block. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
 };
 
@@ -118,6 +120,17 @@ abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
                                         abyssal_engine_frame_stats* stats);
 
 void engine_core_destroy(abyssal_engine* engine);
+
+/* ------------------------------------------------------------------ */
+/* Graphics pipelines created at run time                              */
+/* ------------------------------------------------------------------ */
+
+/** Validate desc, copy it into a free slot, register it with the renderer (built now when the render pass exists). */
+abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const abyssal_engine_graphics_pipeline_desc* desc,
+                                                  abyssal_engine_graphics_pipeline* out);
+
+/** Release the renderer objects of a live handle (GPU idle first), then its slot. */
+abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline);
 
 /** Record a failure as the instance last error and return its code. */
 abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info);

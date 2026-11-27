@@ -75,28 +75,13 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	// The layout of the rest of config depends on its version / la disposition dépend de la version
 	if(ABYSSAL_ENGINE_API_VERSION != config->api_version)
 		return INVALID_PARAMETER_EXCEPTION;
-	// Shader set: a valid graphics set, or none at all for a headless host
-	// Jeu de shaders : un jeu graphique valide, ou aucun pour un hôte headless
-	abyssal_engine_status shader_status = shader_check_status(shader_set_check(config->shaders, config->shader_count));
-	if(RETURN_SUCCESS != shader_status)
-		return shader_status;
-	if(0 == config->shader_count && NULL != host->vk_create_surface)
+	// Drawn pipeline: every description rule in order; no shaders only for a headless host
+	// Pipeline dessiné : toutes les règles dans l'ordre ; sans shaders seulement en headless
+	abyssal_engine_status pipeline_status = graphics_pipeline_desc_validate(&(config->graphics_pipeline));
+	if(RETURN_SUCCESS != pipeline_status)
+		return pipeline_status;
+	if(0 == config->graphics_pipeline.shader_count && NULL != host->vk_create_surface)
 		return GRAPHICS_SHADER_EXCEPTION;
-	// Pipeline layout: structural rules (GPU limits are checked with the device)
-	// Pipeline layout : règles structurelles (limites du GPU contrôlées avec le device)
-	abyssal_engine_status layout_status = pipeline_layout_check_status(pipeline_layout_desc_check(&(config->pipeline_layout)));
-	if(RETURN_SUCCESS != layout_status)
-		return layout_status;
-	// Vertex input: structural rules (GPU limits are checked with the device)
-	// Vertex input : règles structurelles (limites du GPU contrôlées avec le device)
-	abyssal_engine_status vertex_input_status = vertex_input_check_status(vertex_input_desc_check(&(config->vertex_input)));
-	if(RETURN_SUCCESS != vertex_input_status)
-		return vertex_input_status;
-	// Pipeline states: declared-but-unsupported states have their own status
-	// États du pipeline : les états déclarés mais non supportés ont leur propre code
-	abyssal_engine_status state_status = pipeline_state_check_status(pipeline_state_desc_check(&(config->pipeline_state)));
-	if(RETURN_SUCCESS != state_status)
-		return state_status;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;
@@ -192,4 +177,32 @@ abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t 
 		return NULL_POINTER_EXCEPTION;
 	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
 	return info.code;
+}
+
+size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipeline_desc* desc)
+{
+	if(NULL == desc || RETURN_SUCCESS != graphics_pipeline_desc_validate(desc) || 0 == desc->shader_count)
+		return 0;
+	return graphics_pipeline_desc_copy_size(desc);
+}
+
+abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* engine,
+                                                              const abyssal_engine_graphics_pipeline_desc* desc,
+                                                              abyssal_engine_graphics_pipeline* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return engine_core_create_pipeline(engine, desc, out);
+}
+
+abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
+                                                               abyssal_engine_graphics_pipeline pipeline)
+{
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return engine_core_destroy_pipeline(engine, pipeline);
 }

@@ -114,10 +114,13 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/vulkan/vulkan_pipeline_layout.c
 	src/rendering/vulkan/vulkan_vertex_input.c
 	src/rendering/vulkan/vulkan_pipeline_state.c
+	src/rendering/vulkan/vulkan_graphics_pipeline.c
 	src/rendering/description/shader_description.c
 	src/rendering/description/pipeline_layout_description.c
 	src/rendering/description/vertex_input_description.c
 	src/rendering/description/pipeline_state_description.c
+	src/rendering/description/graphics_pipeline_description.c
+	src/rendering/pipeline/pipeline_table.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})

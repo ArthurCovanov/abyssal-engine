@@ -451,9 +451,11 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 
 	// Shader code belongs to the executable; paths are relative to <game>/ (cwd now)
 	// Le code des shaders appartient à l'exécutable ; chemins relatifs à <game>/ (cwd)
-	if(NULL == app || NULL == app->shaders || 0 == app->shader_count || ABYSSAL_ENGINE_MAX_SHADERS < app->shader_count)
+	if(NULL == app || NULL == app->shaders || 0 == app->shader_count || ABYSSAL_ENGINE_MAX_SHADERS < app->shader_count
+		|| NULL != app->pipeline.shaders || 0 != app->pipeline.shader_count)
 	{
-		fprintf(stderr, "Error, no shader files (or more than %u) given to the platform runtime.\n", (unsigned)ABYSSAL_ENGINE_MAX_SHADERS);
+		fprintf(stderr, "Error, no shader files (or more than %u, or shaders already set in app->pipeline) given to the platform runtime.\n",
+		        (unsigned)ABYSSAL_ENGINE_MAX_SHADERS);
 		abyssal_platform_glfw_free_settings(&settings);
 		return EXIT_FAILURE;
 	}
@@ -465,11 +467,9 @@ int abyssal_platform_glfw_main(int argc, char** argv, const abyssal_platform_glf
 		return EXIT_FAILURE;
 	}
 	shader_count = app->shader_count;
-	ecfg.shaders = shaders;
-	ecfg.shader_count = shader_count;
-	ecfg.pipeline_layout = app->pipeline_layout;
-	ecfg.vertex_input = app->vertex_input;
-	ecfg.pipeline_state = app->pipeline_state;
+	ecfg.graphics_pipeline = app->pipeline;
+	ecfg.graphics_pipeline.shaders = shaders;
+	ecfg.graphics_pipeline.shader_count = shader_count;
 
 	abyssal_platform_glfw_config_init(&pcfg);
 	pcfg.title = (NULL != app->title) ? app->title : "Abyssal Engine demo";

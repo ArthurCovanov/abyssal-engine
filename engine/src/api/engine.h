@@ -50,8 +50,9 @@ extern "C"
  *  5 = pipeline layout described by the app: push constant ranges + descriptor
  *  set layouts, 6 = vertex input described by the app: vertex buffer bindings
  *  + vertex attributes, 7 = pipeline states described by the app: topology,
- *  rasterization, depth, blending, multisampling). */
-#define ABYSSAL_ENGINE_API_VERSION 7
+ *  rasterization, depth, blending, multisampling, 8 = unified graphics
+ *  pipeline description + create/destroy API, config.graphics_pipeline). */
+#define ABYSSAL_ENGINE_API_VERSION 8
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -114,7 +115,7 @@ typedef struct abyssal_engine_settings
  * pipelines is declared so that descriptions do not change when a stage
  * becomes supported. Supported today: VERTEX and FRAGMENT (the graphics
  * pipeline). COMPUTE, GEOMETRY, TESSELLATION_CONTROL and
- * TESSELLATION_EVALUATION are rejected by abyssal_engine_create with
+ * TESSELLATION_EVALUATION are rejected with
  * GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION (no compute pipeline yet; the
  * geometry/tessellation device features are not enabled).
  */
@@ -139,9 +140,9 @@ typedef enum abyssal_engine_shader_stage
  * One shader supplied by the application: stage, SPIR-V module in memory
  * (already compiled: the engine has no GLSL compiler and does no file IO) and
  * entry point. The host loads the bytes (PC: platform helper; Android:
- * AAssetManager). abyssal_engine_create COPIES the description, the words and
- * the entry point string into the engine memory block, so the host may free
- * all of them as soon as create returns.
+ * AAssetManager). The engine COPIES the description, the words and the entry
+ * point string into its memory block with the pipeline description, so the
+ * host may free all of them as soon as the call returns.
  *
  * Valid description:
  *   - stage < ABYSSAL_SHADER_STAGE_COUNT and supported (see above);
@@ -161,23 +162,24 @@ typedef struct abyssal_engine_shader_desc
 } abyssal_engine_shader_desc;
 
 /*
- * Shader set of the engine graphics pipeline (abyssal_engine_config.shaders,
+ * Shader set of a graphics pipeline (abyssal_engine_graphics_pipeline_desc.shaders,
  * .shader_count). The application owns the shader CODE; the engine owns the
- * PIPELINE (VkShaderModule, layout, render pass, pipeline object, rebuilt on
- * surface/swapchain recreation). Order of the array is free.
+ * Vulkan objects (VkShaderModule, layout, render pass, pipeline object, rebuilt
+ * on device/swapchain recreation). Order of the array is free.
  *
- * shader_count == 0 = no shaders: allowed only for a headless host
- * (host.vk_create_surface == NULL). Otherwise: at most
+ * shader_count == 0 = no shaders: allowed only for config.graphics_pipeline
+ * of a headless host (host.vk_create_surface == NULL). Otherwise: at most
  * ABYSSAL_ENGINE_MAX_SHADERS valid descriptions, each stage at most once,
  * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
  *
- * INTERFACE CONTRACT of the graphics pipeline (intermediate state: the
- * draw call and push-constant values are still fixed by the engine; later
- * API versions make them describable):
+ * INTERFACE CONTRACT of the pipeline the engine draws, config.graphics_pipeline
+ * (intermediate state: the draw call and push-constant values are still fixed
+ * by the engine; pipelines created with abyssal_engine_create_graphics_pipeline
+ * are built but not drawn until the application can record draws):
  *   - entry points: those given in the descriptions;
- *   - pipeline layout: the one described in abyssal_engine_config.pipeline_layout
+ *   - pipeline layout: the one described in its layout
  *     (see "Pipeline layout" below);
- *   - vertex input: the one described in abyssal_engine_config.vertex_input
+ *   - vertex input: the one described in its vertex_input
  *     (see "Vertex input" below). The engine binds no vertex buffer yet:
  *     with NO attribute (empty vertex input, the default) the vertex shader
  *     produces the positions from gl_VertexIndex and the engine draws 3
@@ -195,7 +197,7 @@ typedef struct abyssal_engine_shader_desc
  *   - one colour attachment (location 0) in the swapchain format, cleared
  *     with the simulation clear colour, no depth/stencil attachment, 1 sample;
  *   - topology, rasterization, depth test, blending and multisampling: the
- *     states described in abyssal_engine_config.pipeline_state (see "Pipeline
+ *     states described in its state (see "Pipeline
  *     states" below; all zero = triangle list, fill, back-face culling, front
  *     face CLOCKWISE in Vulkan framebuffer space (Y down), no depth test, no
  *     blending, 1 sample);
@@ -261,11 +263,11 @@ typedef struct abyssal_engine_descriptor_set_layout_desc
 
 /**
  * Pipeline layout of the graphics pipeline: what the shaders read outside
- * their vertex input. The application describes it; the engine validates it
- * at abyssal_engine_create, COPIES it (arrays included) into its memory block
- * (the host may free its arrays after create) and translates it to Vulkan
- * (VkDescriptorSetLayout per set + VkPipelineLayout) when the device is
- * created. All zero (config_init) = empty layout: no push constant, no set.
+ * their vertex input. The application describes it in the pipeline
+ * description; the engine validates and COPIES it (arrays included) with that
+ * description and translates it to Vulkan (VkDescriptorSetLayout per set +
+ * VkPipelineLayout, one per pipeline) when the pipeline is built. All zero =
+ * empty layout: no push constant, no set.
  *
  * Valid layout (GRAPHICS_PIPELINE_LAYOUT_EXCEPTION otherwise):
  *   - arrays not NULL when their count is > 0;
@@ -285,7 +287,7 @@ typedef struct abyssal_engine_descriptor_set_layout_desc
  * TESSELLATION_*) gives GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION.
  * Descriptor counts above the limits of the picked GPU (descriptors per stage
  * and type, resources per stage, descriptors per layout and type) fail the
- * first SURFACE_CREATED with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION.
+ * build of the pipeline with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION.
  */
 typedef struct abyssal_engine_pipeline_layout_desc
 {
@@ -359,11 +361,10 @@ typedef struct abyssal_engine_vertex_attribute_desc
  * Vertex input of the graphics pipeline: how the vertex shader inputs are
  * read from vertex buffers. The application describes its own vertex layout
  * (positions, normals, UVs, colours, per-instance data...); the engine knows
- * no vertex structure. The engine validates it at abyssal_engine_create,
- * COPIES it (arrays included) into its memory block (the host may free its
- * arrays after create) and translates it to Vulkan
+ * no vertex structure. The engine validates and COPIES it (arrays included)
+ * with the pipeline description and translates it to Vulkan
  * (VkPipelineVertexInputStateCreateInfo) when the pipeline is built.
- * All zero (config_init) = empty vertex input: no binding, no attribute, the
+ * All zero = empty vertex input: no binding, no attribute, the
  * vertex shader uses gl_VertexIndex / gl_InstanceIndex only.
  *
  * Valid vertex input (GRAPHICS_VERTEX_INPUT_EXCEPTION otherwise):
@@ -379,8 +380,8 @@ typedef struct abyssal_engine_vertex_attribute_desc
  * A binding no attribute reads is allowed. Strides above the
  * maxVertexInputBindingStride or offsets above the maxVertexInputAttributeOffset
  * of the picked GPU (and, on a non-conformant driver, bindings or locations
- * above its maxVertexInputBindings / maxVertexInputAttributes) fail the first
- * SURFACE_CREATED with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION.
+ * above its maxVertexInputBindings / maxVertexInputAttributes) fail the build
+ * of the pipeline with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION.
  * Matching the vertex shader inputs (locations, GLSL types) is the
  * application's responsibility: the engine does not read the SPIR-V
  * interface (the Vulkan validation layer reports mismatches with --debug).
@@ -550,10 +551,10 @@ typedef struct abyssal_engine_multisample_state
 } abyssal_engine_multisample_state;
 
 /**
- * Fixed-function states of the graphics pipeline. The engine validates them
- * at abyssal_engine_create, COPIES them (blend array included) into its
- * memory block and translates them to Vulkan when the pipeline is built.
- * All zero (config_init) = the defaults listed above.
+ * Fixed-function states of a graphics pipeline. The engine validates and
+ * COPIES them (blend array included) with the pipeline description and
+ * translates them to Vulkan when the pipeline is built. All zero = the
+ * defaults listed above.
  *
  * Valid states (GRAPHICS_PIPELINE_STATE_EXCEPTION otherwise), checked in
  * this order: topology < ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT; polygon_mode,
@@ -561,7 +562,7 @@ typedef struct abyssal_engine_multisample_state
  * depth test_enable and write_enable 0 or 1, write_enable only with
  * test_enable, compare_op < ABYSSAL_COMPARE_OP_COUNT; color_blend_attachments
  * not NULL when its count is > 0, count 0 (default state for every colour
- * attachment) or the number of colour attachments (1: the swapchain image),
+ * attachment) or the number of colour attachments of the pipeline,
  * each state with blend_enable 0 or 1, factors and operations below their
  * COUNT, color_write_mask without bits above ABYSSAL_COLOR_WRITE_ALL;
  * multisample sample_count 0, 1, 2, 4, 8, 16, 32 or 64.
@@ -579,23 +580,94 @@ typedef struct abyssal_engine_pipeline_state_desc
 	abyssal_engine_multisample_state multisample;
 } abyssal_engine_pipeline_state_desc;
 
+/* ------------------------------------------------------------------ */
+/* Graphics pipelines (described by the application)                   */
+/* ------------------------------------------------------------------ */
+
+/** Most colour attachments a graphics pipeline may declare. Today the only
+ *  render target is the swapchain image, hence 1 (raised when render targets
+ *  become describable). */
+#define ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS 1u
+
+/** Upper bound of abyssal_engine_config.max_graphics_pipelines. */
+#define ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES 1024u
+
+/** Format of a colour attachment of a pipeline. */
+typedef enum abyssal_engine_color_format
+{
+	ABYSSAL_COLOR_FORMAT_SWAPCHAIN = 0,  /**< Default: the presentation surface format, chosen by the engine;
+	                                          the pipeline is rebuilt when it changes. */
+	ABYSSAL_COLOR_FORMAT_COUNT           /**< Number of formats, not a format. */
+} abyssal_engine_color_format;
+
+/**
+ * Attachments a pipeline renders to (render pass compatibility). Today the
+ * swapchain image is the only render target: color_attachment_count 0 means
+ * one ABYSSAL_COLOR_FORMAT_SWAPCHAIN attachment, the only accepted layout
+ * (no depth/stencil attachment, 1 sample).
+ * Valid (GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION otherwise): color_formats not
+ * NULL when color_attachment_count > 0, count <= ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS,
+ * each format < ABYSSAL_COLOR_FORMAT_COUNT.
+ */
+typedef struct abyssal_engine_pipeline_attachments_desc
+{
+	const abyssal_engine_color_format* color_formats;  /**< One per colour attachment (fragment output location). */
+	uint32_t color_attachment_count;                    /**< 0 = one SWAPCHAIN colour attachment. */
+} abyssal_engine_pipeline_attachments_desc;
+
+/**
+ * Complete description of a graphics pipeline: the shaders and everything
+ * Vulkan needs to build the pipeline object from them. Used for the pipeline
+ * the engine draws (abyssal_engine_config.graphics_pipeline) and for the
+ * pipelines created with abyssal_engine_create_graphics_pipeline. The engine
+ * validates it, COPIES it (every array, SPIR-V word and string) into its
+ * memory block, so the host may free its buffers as soon as the call
+ * returns, and builds the Vulkan objects from the copy (pipeline layout,
+ * shader modules, pipeline), again whenever the device or the swapchain
+ * format changes. All zero except shaders = the default pipeline (empty
+ * layout, no vertex input, default states, one swapchain colour attachment).
+ *
+ * Validation order (first broken rule reported): shader set, layout, vertex
+ * input, attachments, states (with the blend array checked against the
+ * colour attachment count).
+ */
+typedef struct abyssal_engine_graphics_pipeline_desc
+{
+	const abyssal_engine_shader_desc* shaders;    /**< shader_count descriptions (see "Shaders" above). */
+	uint32_t shader_count;                        /**< VERTEX + FRAGMENT required (0 only in the config of a headless host). */
+	abyssal_engine_pipeline_layout_desc layout;   /**< Zero = empty layout. */
+	abyssal_engine_vertex_input_desc vertex_input; /**< Zero = no vertex input (gl_VertexIndex). */
+	abyssal_engine_pipeline_state_desc state;     /**< Zero = default states. */
+	abyssal_engine_pipeline_attachments_desc attachments; /**< Zero = one swapchain colour attachment. */
+} abyssal_engine_graphics_pipeline_desc;
+
+/** Handle of a pipeline created with abyssal_engine_create_graphics_pipeline;
+ *  id 0 is never a valid handle. Stale handles (destroyed pipeline, slot
+ *  reused) are detected. */
+typedef struct abyssal_engine_graphics_pipeline
+{
+	uint32_t id;
+} abyssal_engine_graphics_pipeline;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
 	abyssal_engine_settings settings;  /**< Resolved settings. */
-	const abyssal_engine_shader_desc* shaders; /**< shader_count descriptions, copied at create (see above). */
-	uint32_t shader_count;             /**< 0 = no shaders (headless host only). */
-	abyssal_engine_pipeline_layout_desc pipeline_layout; /**< Layout of the graphics pipeline, copied at create; zero = empty. */
-	abyssal_engine_vertex_input_desc vertex_input; /**< Vertex input of the graphics pipeline, copied at create; zero = none (gl_VertexIndex). */
-	abyssal_engine_pipeline_state_desc pipeline_state; /**< Fixed-function states of the graphics pipeline, copied at create; zero = defaults. */
+	abyssal_engine_graphics_pipeline_desc graphics_pipeline; /**< Pipeline the engine draws each frame, copied at create;
+	                                     shader_count 0 = none (headless host only). */
+	uint32_t max_graphics_pipelines;   /**< Pipelines abyssal_engine_create_graphics_pipeline can hold at once;
+	                                     0 = none, at most ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES. */
+	size_t graphics_pipeline_bytes;    /**< Bytes reserved for the copy of each of them: at least the
+	                                     abyssal_engine_graphics_pipeline_size of every description
+	                                     created; required (> 0) when max_graphics_pipelines > 0. */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
 } abyssal_engine_config;
 
-/** Fill config with the defaults above (api_version set, strings and shaders
- *  NULL, shader_count 0, empty pipeline layout, empty vertex input, default
- *  pipeline states). */
+/** Fill config with the defaults above (api_version set, strings NULL,
+ *  graphics_pipeline all zero: no shaders, empty layout, no vertex input,
+ *  default states, one swapchain colour attachment; no created pipelines). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -616,15 +688,13 @@ typedef struct abyssal_engine_memory
 } abyssal_engine_memory;
 
 /** Pure function: no allocation, no OS or Vulkan call. The size includes the
- *  copies of the strings, of the shader descriptions (array, SPIR-V words,
- *  entry point names), of the pipeline layout (ranges, set layouts,
- *  bindings), of the vertex input (bindings, attributes) and of the pipeline
- *  states (colour blend array). size = 0 when
- *  config is invalid (NULL, api_version, max_pending_events, invalid shader
- *  set: any rule of the shader set above except the headless-only rule of
- *  shader_count == 0, checked by create; invalid pipeline layout, vertex
- *  input or pipeline states: any rule of the layout / vertex input / states
- *  above except the GPU limits, checked at the first SURFACE_CREATED). */
+ *  copies of the strings and of config.graphics_pipeline (see
+ *  abyssal_engine_graphics_pipeline_size), and max_graphics_pipelines slots of
+ *  graphics_pipeline_bytes each. size = 0 when config is invalid (NULL,
+ *  api_version, max_pending_events, max_graphics_pipelines, graphics_pipeline_bytes,
+ *  or any rule of config.graphics_pipeline except the headless-only rule of
+ *  shader_count == 0, checked by create, and the GPU limits, checked when the
+ *  pipeline is built). */
 abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -793,15 +863,15 @@ typedef struct abyssal_engine_frame_stats
 
 /**
  * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings, the shader descriptions, the pipeline layout, the
- * vertex input and the pipeline states into memory, which must satisfy
- * abyssal_engine_query_memory(config). On success *out points inside
- * memory->base. The GPU pipeline layout and pipeline are built from the
- * copies at the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver
- * rejects fails that frame with GRAPHICS_SHADER_EXCEPTION, a layout above the
- * GPU limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, a vertex input
- * above them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION).
- * Errors: NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
+ * the settings strings and config.graphics_pipeline into memory, which must
+ * satisfy abyssal_engine_query_memory(config). On success *out points inside
+ * memory->base. The Vulkan objects of the pipeline are built from the copy at
+ * the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver rejects
+ * fails that frame with GRAPHICS_SHADER_EXCEPTION, a layout above the GPU
+ * limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, a vertex input above
+ * them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION).
+ * Errors (config.graphics_pipeline rules in the documented order):
+ * NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
  * (a declared stage the engine cannot build yet, in a shader description or
  * in a stage mask of the layout), GRAPHICS_SHADER_EXCEPTION
  * (any other shader set rule: shaders NULL with shader_count > 0, too many,
@@ -810,11 +880,14 @@ typedef struct abyssal_engine_frame_stats
  * missing, or no shaders with host.vk_create_surface set),
  * GRAPHICS_PIPELINE_LAYOUT_EXCEPTION (any other pipeline layout rule, checked
  * after the shader set), GRAPHICS_VERTEX_INPUT_EXCEPTION (any vertex input
- * rule, checked after the pipeline layout), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION
- * (a declared state the engine cannot build yet) and GRAPHICS_PIPELINE_STATE_EXCEPTION
- * (any other pipeline state rule), checked after the vertex input,
- * INVALID_PARAMETER_EXCEPTION (api_version,
- * max_pending_events > 65536, extension count without names),
+ * rule, checked after the pipeline layout), GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION
+ * (attachment rules, checked after the vertex input),
+ * GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION (a declared state the engine
+ * cannot build yet) and GRAPHICS_PIPELINE_STATE_EXCEPTION (any other pipeline
+ * state rule), checked last, INVALID_PARAMETER_EXCEPTION (api_version,
+ * max_pending_events > 65536, max_graphics_pipelines above
+ * ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES, graphics_pipeline_bytes 0 with
+ * max_graphics_pipelines > 0, block size overflow, extension count without names),
  * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
@@ -845,6 +918,53 @@ void abyssal_engine_destroy(abyssal_engine* engine);
 
 /** File/line/code of the last failure of this instance (code RETURN_SUCCESS if none). */
 AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
+
+/* ------------------------------------------------------------------ */
+/* Graphics pipeline management                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Pure function: bytes the engine needs to copy desc (description, SPIR-V
+ * words, entry point names, every array), i.e. the minimum
+ * abyssal_engine_config.graphics_pipeline_bytes for desc. 0 when desc is NULL
+ * or invalid (rules of abyssal_engine_create_graphics_pipeline, GPU limits
+ * excepted).
+ */
+size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipeline_desc* desc);
+
+/**
+ * Create a graphics pipeline from desc: validate (same rules and order as
+ * config.graphics_pipeline; shader_count 0 is invalid), COPY it into a free
+ * slot of the engine block (no allocation; the host may free its buffers on
+ * return) and, when the device and the swapchain render pass exist, build
+ * its Vulkan objects now; otherwise they are built with the next swapchain
+ * (then a driver/GPU-limit failure fails that frame like the drawn pipeline,
+ * until the pipeline is destroyed). Pipelines are rebuilt from their copy
+ * when the device or the swapchain format changes: the handle stays valid.
+ * They are not drawn yet (no draw command API). Not on the frame path.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, the description
+ * statuses (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
+ * GRAPHICS_VERTEX_INPUT_EXCEPTION, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,
+ * GRAPHICS_PIPELINE_STATE_*), GRAPHICS_PIPELINE_CAPACITY_EXCEPTION (no free
+ * slot, or the copy needs more than graphics_pipeline_bytes), and the build
+ * statuses (GRAPHICS_SHADER_EXCEPTION for a module the driver rejects,
+ * GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,
+ * GRAPHICS_INIT_EXCEPTION). On error *out is { 0 } and nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* engine,
+                                                              const abyssal_engine_graphics_pipeline_desc* desc,
+                                                              abyssal_engine_graphics_pipeline* out);
+
+/**
+ * Destroy a pipeline created with abyssal_engine_create_graphics_pipeline:
+ * waits until the GPU is idle, destroys its Vulkan pipeline then its layout
+ * (shader modules live only during a build), frees its slot. Not on the
+ * frame path. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION,
+ * GRAPHICS_PIPELINE_HANDLE_EXCEPTION (0, unknown or already destroyed).
+ * Pipelines still alive are destroyed by abyssal_engine_destroy.
+ */
+abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
+                                                               abyssal_engine_graphics_pipeline pipeline);
 
 /* ------------------------------------------------------------------ */
 /* Advanced: drive simulation and rendering separately                  */

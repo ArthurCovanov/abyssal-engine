@@ -1,7 +1,8 @@
 /**
  * @file    graphics_description_exceptions.h
  * @brief   X-macro exception list of the application graphics descriptions
- *          (shader stages, pipeline layout, vertex input, pipeline states).
+ *          (shader stages, pipeline layout, vertex input, pipeline states,
+ *          graphics pipelines).
  *
  * @details Aggregated by core/return_codes.h LAST, after RESOURCES_EXCEPTIONS,
  *          so every existing AbyssalReturnCode keeps its numeric value. New
@@ -9,7 +10,7 @@
  *
  * @par Français
  *          Liste X-macro des exceptions des descriptions graphiques fournies
- *          par l'application (étages de shaders, pipeline layout, entrées vertex, états du pipeline), agrégée en
+ *          par l'application (étages de shaders, pipeline layout, entrées vertex, états du pipeline, pipelines graphiques), agrégée en
  *          dernier par return_codes.h : les valeurs existantes ne bougent pas ;
  *          on n'ajoute qu'en fin de table.
  *
@@ -27,6 +28,9 @@
 	EXCEPTION(GRAPHICS_VERTEX_INPUT_EXCEPTION,             "Vertex input description invalid (vertex buffer binding or vertex attribute)") \
 	EXCEPTION(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,       "Vertex input exceeds the vertex input limits of the graphics device") \
 	EXCEPTION(GRAPHICS_PIPELINE_STATE_EXCEPTION,           "Pipeline state description invalid (topology, rasterization, depth, blending or multisampling)") \
-	EXCEPTION(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, "Pipeline state declared but not supported by the engine yet")
+	EXCEPTION(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, "Pipeline state declared but not supported by the engine yet") \
+	EXCEPTION(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,      "Graphics pipeline attachments invalid (colour attachment count or format)") \
+	EXCEPTION(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION,        "No free graphics pipeline slot, or description larger than the per-pipeline memory") \
+	EXCEPTION(GRAPHICS_PIPELINE_HANDLE_EXCEPTION,          "Unknown or destroyed graphics pipeline handle")
 
 #endif /* GRAPHICS_DESCRIPTION_EXCEPTIONS_H */

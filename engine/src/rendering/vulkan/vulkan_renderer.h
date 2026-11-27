@@ -33,9 +33,7 @@
 
 #include "rendering/gpu/gpu_selection.h"
 #include "rendering/renderer.h"
-#include "rendering/vulkan/vulkan_pipeline_layout.h"
-#include "rendering/vulkan/vulkan_pipeline_state.h"
-#include "rendering/vulkan/vulkan_vertex_input.h"
+#include "rendering/vulkan/vulkan_graphics_pipeline.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -101,6 +99,19 @@ typedef struct
 	float aspect;
 } RendererPushConstants;
 
+/**
+ * @brief   One pipeline slot of the renderer: the registered description
+ *          (copy in the engine block, NULL = free slot) and its Vulkan objects.
+ *
+ * @par Français
+ *          Emplacement de pipeline : description enregistrée et objets Vulkan.
+ */
+typedef struct renderer_pipeline
+{
+	const abyssal_engine_graphics_pipeline_desc* desc; /**< Registered description, not owned; NULL = free. */
+	vulkan_graphics_pipeline gpu;                      /**< Built objects (VK_NULL_HANDLE = not built). */
+} renderer_pipeline;
+
 typedef struct
 {
 	StringArray createInfoExtensions; /**< Instance extension names / Noms d'extensions d'instance. */
@@ -119,12 +130,8 @@ typedef struct
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
-	const abyssal_engine_shader_desc* shaders; /**< App shader set in the engine block, not owned / jeu de shaders de l'application dans le bloc moteur, non détenu. */
-	uint32_t shaderCount;             /**< Number of descriptions in shaders. */
-	const abyssal_engine_pipeline_layout_desc* pipelineLayoutDesc; /**< App pipeline layout in the engine block, not owned / layout de l'application dans le bloc moteur. */
-	VkShaderStageFlags enginePushStages; /**< Stages named by the engine push of RendererPushConstants; 0 = no push. */
-	const abyssal_engine_vertex_input_desc* vertexInputDesc; /**< App vertex input in the engine block, not owned / entrées vertex de l'application dans le bloc moteur. */
-	const abyssal_engine_pipeline_state_desc* pipelineStateDesc; /**< App pipeline states in the engine block, not owned / états du pipeline de l'application dans le bloc moteur. */
+	renderer_pipeline* pipelines;     /**< pipelineCapacity slots (struct renderer.pipelines); slot 0 is drawn every frame. */
+	uint32_t pipelineCapacity;        /**< Number of pipeline slots / nombre d'emplacements de pipeline. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
@@ -152,9 +159,7 @@ typedef struct
 	VkFramebuffer* swapChainFramebuffers; /**< Per-image framebuffers / Framebuffers par image. */
 
 	VkRenderPass renderPass; /**< Main render pass (recreated if swapchain format changes). */
-	VkFormat renderPassFormat; /**< Format used to build renderPass/pipeline (VK_FORMAT_UNDEFINED if none). */
-	vulkan_pipeline_layout pipelineLayout; /**< App-described set layouts + pipeline layout (device level) / Layout du pipeline décrit par l'application. */
-	VkPipeline graphicsPipeline; /**< Graphics pipeline object / Objet pipeline graphique. */
+	VkFormat renderPassFormat; /**< Format used to build renderPass/pipelines (VK_FORMAT_UNDEFINED if none). */
 
 	VkCommandPool commandPool; /**< Command pool (RESET_COMMAND_BUFFER) / Pool de commandes. */
 	uint32_t commandBuffersCount; /**< Primary command buffers (one per swapchain image). */
@@ -175,7 +180,8 @@ typedef struct
 /**
  * @brief   Vulkan backend state behind rendering/renderer.h.
  *
- * @details Lives in the engine memory block (renderer_state_size). desc is
+ * @details Lives in the engine memory block (renderer_state_size, with the
+ *          pipeline slots after the struct). desc is
  *          the copy of renderer_desc given at setup; the flags track which
  *          object groups exist so every lifecycle entry point is idempotent.
  *
@@ -190,6 +196,7 @@ struct renderer
 	uint8_t instanceReady;   /**< VkInstance (+ debug report) alive. */
 	uint8_t deviceReady;     /**< Physical/logical device, pool, sync objects alive. */
 	uint8_t swapchainReady;  /**< Surface + swapchain-level objects alive. */
+	renderer_pipeline pipelines[]; /**< desc.pipeline_capacity slots (renderer_state_size). */
 };
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */
