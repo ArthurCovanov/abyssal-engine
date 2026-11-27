@@ -592,6 +592,10 @@ typedef struct abyssal_engine_pipeline_state_desc
 /** Upper bound of abyssal_engine_config.max_graphics_pipelines. */
 #define ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES 1024u
 
+/** Upper bound of abyssal_engine_config.graphics_pipeline_bytes (64 MiB per
+ *  run-time pipeline: keeps the memory block size sane). */
+#define ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64u * 1024u * 1024u)
+
 /** Format of a colour attachment of a pipeline. */
 typedef enum abyssal_engine_color_format
 {
@@ -659,7 +663,8 @@ typedef struct abyssal_engine_config
 	                                     0 = none, at most ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES. */
 	size_t graphics_pipeline_bytes;    /**< Bytes reserved for the copy of each of them: at least the
 	                                     abyssal_engine_graphics_pipeline_size of every description
-	                                     created; required (> 0) when max_graphics_pipelines > 0. */
+	                                     created; required (> 0) when max_graphics_pipelines > 0,
+	                                     at most ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64 MiB). */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
@@ -887,7 +892,8 @@ typedef struct abyssal_engine_frame_stats
  * state rule), checked last, INVALID_PARAMETER_EXCEPTION (api_version,
  * max_pending_events > 65536, max_graphics_pipelines above
  * ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES, graphics_pipeline_bytes 0 with
- * max_graphics_pipelines > 0, block size overflow, extension count without names),
+ * max_graphics_pipelines > 0 or above ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES,
+ * block size overflow, extension count without names),
  * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,

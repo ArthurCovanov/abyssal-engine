@@ -641,7 +641,7 @@ of §8: capacities are declared at create and `query_memory` accounts for them.
 | Config field | Meaning |
 |---|---|
 | `max_graphics_pipelines` | run-time pipelines alive at once; 0 = none (default), at most `ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES` (1024) |
-| `graphics_pipeline_bytes` | bytes reserved for the copy of **each** run-time pipeline: at least `abyssal_engine_graphics_pipeline_size` of every description created; required (> 0) when `max_graphics_pipelines` > 0, at most 64 MiB |
+| `graphics_pipeline_bytes` | bytes reserved for the copy of **each** run-time pipeline: at least `abyssal_engine_graphics_pipeline_size` of every description created; required (> 0) when `max_graphics_pipelines` > 0, at most `ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES` (64 MiB) |
 
 The block grows by `max_graphics_pipelines` x (`graphics_pipeline_bytes` + slot state);
 a total above `SIZE_MAX` (32-bit hosts) makes `query_memory` return 0 and create

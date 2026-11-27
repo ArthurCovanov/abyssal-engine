@@ -37,9 +37,6 @@
 #define ENGINE_DEFAULT_MAX_STEPS          5u
 #define ENGINE_DEFAULT_MAX_PENDING_EVENTS 256u
 
-/** Upper bound of config.graphics_pipeline_bytes (64 MiB: keeps the block size sane). */
-#define ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64u * 1024u * 1024u)
-
 /** Lifecycle state of an engine instance. / État de cycle de vie. */
 typedef enum
 {

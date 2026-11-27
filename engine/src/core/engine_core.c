@@ -83,7 +83,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
 		|| config->max_graphics_pipelines > ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES
-		|| config->graphics_pipeline_bytes > ENGINE_MAX_GRAPHICS_PIPELINE_BYTES
+		|| config->graphics_pipeline_bytes > ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES
 		|| (0 != config->max_graphics_pipelines && 0 == config->graphics_pipeline_bytes)
 		|| RETURN_SUCCESS != graphics_pipeline_desc_validate(&(config->graphics_pipeline)))
 		return NULL;
