@@ -454,6 +454,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_frame_modes_tests COMMAND abyssal_engine_frame_modes_tests)
 	endif()
 
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/038_test_buffers.c")
+		add_executable(abyssal_engine_buffers_tests
+			tst/038_test_buffers.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_buffers_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_options(abyssal_engine_buffers_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		target_compile_options(abyssal_engine_buffers_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_buffers_tests COMMAND abyssal_engine_buffers_tests)
+	endif()
+
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/036_test_deferred_destruction.c")
 		add_executable(abyssal_engine_deferred_destruction_tests
 			tst/036_test_deferred_destruction.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})

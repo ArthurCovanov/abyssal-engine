@@ -303,6 +303,17 @@ $(FRAME_MODES_TEST): $(UNIT_ODIR)/034_test_frame_modes.o $(FIXTURE_OBJS) $(FRAME
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# Buffers on the fake renderer (038: lifecycle, uploads, DYNAMIC copies, encoder validation, zero allocation)
+BUFFERS_TEST = $(TST_TDIR)/buffers_tests
+
+$(UNIT_ODIR)/038_test_buffers.o: $(TST_SDIR)/038_test_buffers.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(BUFFERS_TEST): $(UNIT_ODIR)/038_test_buffers.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
+
 # Deferred destruction on the fake renderer (036: serials, retire per frame, idle waits, teardown)
 DEFERRED_DESTRUCTION_TEST = $(TST_TDIR)/deferred_destruction_tests
 
@@ -336,7 +347,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -368,8 +379,9 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(MEMORY_TEST)
 	$(RESOURCE_POOL_TEST)
 	$(VULKAN_VERSION_TEST)
-	# GPU memory allocator on a simulated backend (037)
+	# GPU memory allocator on a simulated backend (037), buffers on the fake renderer (038)
 	$(GPU_ALLOC_TEST)
+	$(BUFFERS_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -390,7 +402,7 @@ clean_tests:
 	rm -f $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST)
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
-	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST)
+	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST) $(BUFFERS_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

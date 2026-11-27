@@ -8,6 +8,7 @@
  * @note    Abyssal Engine
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -620,6 +621,25 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 /* Buffers (engine API v11)                                            */
 /* ------------------------------------------------------------------ */
 
+void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* message)
+{
+	fake_gpu* gpu = (fake_gpu*)user;
+	if(NULL == gpu)
+		return;
+	if(ABYSSAL_LOG_WARNING == level)
+		gpu->log_warnings++;
+	else if(ABYSSAL_LOG_ERROR == level)
+		gpu->log_errors++;
+	snprintf(gpu->last_log, sizeof(gpu->last_log), "%s", message);
+}
+
+const unsigned char* fake_buffer_bytes(const struct renderer_buffer* buffer, uint32_t copy)
+{
+	if(NULL == buffer->storage || copy >= buffer->copies)
+		return NULL;
+	return buffer->storage + buffer->stride * copy;
+}
+
 uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies)
 {
 	return ((size + 255u) & ~(uint64_t)255u) * copies;
@@ -672,7 +692,9 @@ AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, 
 
 AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buffer)
 {
-	if(0u < r->fail_allocations || (NULL != r->gpu && 0u < r->gpu->fail_buffer_binds))
+	if(NULL != r->gpu && 0u < r->gpu->fail_buffer_binds && 0u < r->gpu->fail_buffer_binds_after)
+		r->gpu->fail_buffer_binds_after--;
+	else if(0u < r->fail_allocations || (NULL != r->gpu && 0u < r->gpu->fail_buffer_binds))
 	{
 		if(0u < r->fail_allocations)
 			r->fail_allocations--;

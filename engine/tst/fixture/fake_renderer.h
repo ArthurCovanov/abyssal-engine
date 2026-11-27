@@ -57,7 +57,8 @@ typedef struct fake_gpu
 	/* Buffers (engine API v11) */
 	uint8_t uma;                       /**< Integrated GPU: STATIC buffers are host visible (no staging). */
 	uint32_t fail_buffer_prepares;     /**< The next N renderer_buffer_prepare fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
-	uint32_t fail_buffer_binds;        /**< The next N renderer_buffer_bind_memory fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t fail_buffer_binds;        /**< The next N renderer_buffer_bind_memory fail (GPU_OUT_OF_MEMORY_EXCEPTION)... */
+	uint32_t fail_buffer_binds_after;  /**< ...after this many binds succeeded first (0 = at once). */
 	AbyssalReturnCode upload_begin_error; /**< Next renderer_upload_begin fails with this status (one shot). */
 	uint32_t buffers_live;             /**< Bound buffers not released (staging included). */
 	uint64_t buffer_bytes_live;        /**< Their logical bytes. */
@@ -65,6 +66,11 @@ typedef struct fake_gpu
 	uint32_t uploads;                  /**< Copies recorded. */
 	uint32_t upload_submits;           /**< Submits of uploads alone. */
 	uint32_t indexed_draws;            /**< renderer_cmd_draw_indexed calls. */
+
+	/* Log lines received by fake_gpu_log (host.log) */
+	uint32_t log_warnings;
+	uint32_t log_errors;
+	char last_log[256];
 
 	/* Counters */
 	uint32_t surfaces_created;
@@ -81,6 +87,13 @@ abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uin
 /** Logical (driver) size the fake reports for a buffer of size bytes x copies:
  *  each copy padded to 256 bytes (like a driver alignment). */
 uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies);
+
+/** host.log for tests: counts WARNING / ERROR lines and keeps the last one (user = fake_gpu). */
+void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* message);
+
+struct renderer_buffer;
+/** Simulated GPU memory of copy `copy` of a bound buffer (readable whatever the memory kind), NULL if unbound. */
+const unsigned char* fake_buffer_bytes(const struct renderer_buffer* buffer, uint32_t copy);
 
 /** Forget the trace. */
 void fake_gpu_clear_trace(fake_gpu* gpu);

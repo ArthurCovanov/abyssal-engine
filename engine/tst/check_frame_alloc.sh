@@ -2,7 +2,9 @@
 # check_frame_alloc.sh - static gate for "zero allocation in the frame path".
 # Usage: check_frame_alloc.sh <engine_dir>
 #  1. engine/src/{api,core,core/frame,events,memory,resources/core,rendering/description,rendering/pipeline,
-#     rendering/cmd}/*.c (resources/core = pool + retire queue, run by frame_begin since S3):
+#     rendering/cmd,rendering/buffer,rendering/gpu_memory}/*.c (resources/core = pool + retire queue, run by
+#     frame_begin since S3; buffer + gpu_memory = buffers and the GPU allocator since S4) and the Vulkan
+#     buffer / GPU memory backend files (rendering/vulkan/vulkan_buffer.c, vulkan_gpu_memory.c):
 #     no malloc/calloc/realloc/
 #     strdup/strndup/free call at all: every host byte goes through the host
 #     allocator hook (memory/allocator.h), on the creation path only. The one
@@ -26,13 +28,14 @@ if [ "${1:-}" = "" ]; then
 	exit 2
 fi
 ENGINE_DIR=$1
-ALLOC_RE='(^|[^A-Za-z0-9_])(malloc|calloc|realloc|strdup|strndup|free)[[:space:]]*\('
+# A member call (backend.free(...), backend->free(...)) is a hook, not the C library: not matched
+ALLOC_RE='(^|[^A-Za-z0-9_.>])(malloc|calloc|realloc|strdup|strndup|free)[[:space:]]*\('
 fail=0
 
 # Drop comment-only lines (// ..., /* ..., * ...) before matching.
 code_lines() { grep -nvE '^[[:space:]]*(//|/\*|\*)' "$1" || true; }
 
-for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd; do
+for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd            rendering/buffer rendering/gpu_memory; do
 	for f in "${ENGINE_DIR}/src/${dir}"/*.c; do
 		[ -f "$f" ] || continue
 		case "$f" in */threads_manager.c) continue ;; esac  # kept, not wired in the frame (design D7)
@@ -43,6 +46,17 @@ for dir in api core core/frame events memory resources/core rendering/descriptio
 			printf '%s\n' "$hits" | sed "s|^|${f}:|"
 		fi
 	done
+done
+
+# S4: the Vulkan buffer + GPU memory backend never call the C library allocator
+for f in "${ENGINE_DIR}/src/rendering/vulkan/vulkan_buffer.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_gpu_memory.c"; do
+	[ -f "$f" ] || { echo "$f: missing" >&2; fail=1; continue; }
+	hits=$(code_lines "$f" | grep -E "${ALLOC_RE}" || true)
+	if [ -n "$hits" ]; then
+		fail=1
+		printf '%s
+' "$hits" | sed "s|^|${f}:|"
+	fi
 done
 
 RENDERER="${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c"
@@ -76,6 +90,16 @@ check_body '^AbyssalReturnInfo renderer_frame_end[(]'
 # Deferred destruction (S3): retired by frame_begin, unregistered by a destroy inside a frame
 check_body '^void renderer_unregister_pipeline[(]'
 check_body '^void renderer_release_pipeline[(]'
+# Buffers (S4): commands, uploads at the head of the frame, release by the retire queue
+check_body '^void renderer_cmd_bind_vertex_buffers[(]'
+check_body '^void renderer_cmd_bind_index_buffer[(]'
+check_body '^void renderer_cmd_draw_indexed[(]'
+check_body '^void renderer_cmd_upload[(]'
+check_body '^void renderer_cmd_upload_finish[(]'
+check_body '^AbyssalReturnInfo renderer_upload_begin[(]'
+check_body '^AbyssalReturnInfo renderer_upload_submit[(]'
+check_body '^void renderer_release_buffer[(]'
+check_body '^void[*] renderer_buffer_mapped[(]'
 
 if [ "$fail" -ne 0 ]; then
 	echo "Frame-path allocation check: FAILED (allocation calls listed above)"
