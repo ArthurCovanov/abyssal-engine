@@ -1,7 +1,7 @@
 # Build AND run each test when its source is present; a failing test fails unit_tests.
 TESTS_ODIR = obj/tests
 
-unit_tests: config_tests input_tests
+unit_tests: config_tests input_tests gpu_tests
 
 config_tests:
 	@set -e; if [ -f tst/010_test_config_cli.c ]; then \
@@ -30,6 +30,25 @@ input_tests:
 		echo "skip input_tests (tst/020_test_glfw_input.c absent)"; \
 	fi
 
+# GPU test of the run-time graphics pipelines (window + Vulkan GPU, validation layer
+# when installed), then its validation negative control. Exit 77 = skipped (no
+# window system / GPU / layer): reported, not a failure.
+GPU_TEST_EXE = $(TDIR)/030_test_gpu_pipelines.exe
+
+# Built every time like the other tests (LIB_STATIC is defined after this file is included)
+gpu_tests: lib shaders
+	mkdir -p $(TESTS_ODIR) $(TDIR)
+	$(GCC) -o $(TESTS_ODIR)/030_test_gpu_pipelines.o -c tst/030_test_gpu_pipelines.c $(INCLUDES) $(PKGCCFLAGS)
+	$(GPP) -o $(GPU_TEST_EXE) $(TESTS_ODIR)/030_test_gpu_pipelines.o $(LIB_STATIC) $(ENGINE_LIB) \
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+	@mkdir -p tst/out; \
+	for mode in normal negative; do \
+		opt=""; if [ "$$mode" = negative ]; then opt="--negative-control"; fi; \
+		timeout 120 $(GPU_TEST_EXE) $$opt --log tst/out/030_test_gpu_pipelines_$$mode.log; rc=$$?; \
+		if [ $$rc -eq 77 ]; then echo "SKIPPED: $(GPU_TEST_EXE) $$opt"; \
+		elif [ $$rc -ne 0 ]; then echo "FAILED: $(GPU_TEST_EXE) $$opt"; exit 1; fi; \
+	done
+
 clean_tests:
 	rm -rf $(TESTS_ODIR)
-	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe
+	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE)

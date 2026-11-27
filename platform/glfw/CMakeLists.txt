@@ -4,6 +4,7 @@
 #   abyssal_platform_glfw              static library (window, input, config, main helpers)
 #   abyssal_glfw_demo                  demo executable (OUTPUT_NAME main)
 #   abyssal_platform_glfw_config_tests / abyssal_platform_glfw_input_tests (if sources exist)
+#   abyssal_platform_glfw_gpu_pipeline_tests (window + Vulkan GPU, skipped otherwise)
 #
 # Depends on abyssal_engine (add_subdirectory(engine) first).
 
@@ -100,6 +101,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_glfw_input.c")
 	endif()
 	target_compile_options(abyssal_platform_glfw_input_tests PRIVATE -Wall -fmessage-length=0)
 	add_test(NAME abyssal_platform_glfw_input_tests COMMAND abyssal_platform_glfw_input_tests)
+endif()
+
+# GPU test of the run-time graphics pipelines (window + Vulkan GPU): run next to the
+# demo shaders; return code 77 (no window system / GPU / shaders / validation layer)
+# = skipped, not failed. The second run is the validation negative control.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/030_test_gpu_pipelines.c")
+	add_executable(abyssal_platform_glfw_gpu_pipeline_tests tst/030_test_gpu_pipelines.c)
+	set_target_properties(abyssal_platform_glfw_gpu_pipeline_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_pipeline_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_pipeline_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_pipeline_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_pipeline_tests
+		COMMAND abyssal_platform_glfw_gpu_pipeline_tests --log 030_test_gpu_pipelines_normal.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_pipeline_negative_control
+		COMMAND abyssal_platform_glfw_gpu_pipeline_tests --negative-control --log 030_test_gpu_pipelines_negative.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_pipeline_tests abyssal_platform_glfw_gpu_pipeline_negative_control
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
