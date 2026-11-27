@@ -33,6 +33,10 @@ static pipeline_state_check rasterization_check(const abyssal_engine_rasterizati
 		return PIPELINE_STATE_CHECK_BAD_FRONT_FACE;
 	if(!flag_valid(state->rasterizer_discard))
 		return PIPELINE_STATE_CHECK_BAD_RASTERIZER_DISCARD;
+	// Discarding pipelines have no fragment stage, but the shader set requires one
+	// Un pipeline qui écarte les primitives n'a pas d'étage fragment, que le jeu de shaders exige
+	if(1u == state->rasterizer_discard)
+		return PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD;
 	return PIPELINE_STATE_CHECK_OK;
 }
 
@@ -125,6 +129,7 @@ abyssal_engine_status pipeline_state_check_status(pipeline_state_check check)
 	case PIPELINE_STATE_CHECK_OK:
 		return RETURN_SUCCESS;
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE:
+	case PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD:
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST:
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT:
 		return GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION;

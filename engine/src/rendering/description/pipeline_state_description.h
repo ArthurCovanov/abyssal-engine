@@ -41,6 +41,7 @@ typedef enum
 	PIPELINE_STATE_CHECK_BAD_CULL_MODE,              /**< cull_mode >= ABYSSAL_CULL_MODE_COUNT. */
 	PIPELINE_STATE_CHECK_BAD_FRONT_FACE,             /**< front_face >= ABYSSAL_FRONT_FACE_COUNT. */
 	PIPELINE_STATE_CHECK_BAD_RASTERIZER_DISCARD,     /**< rasterizer_discard not 0 or 1. */
+	PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD, /**< rasterizer_discard = 1: needs a pipeline without fragment stage. */
 	PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG,             /**< depth test_enable or write_enable not 0 or 1. */
 	PIPELINE_STATE_CHECK_DEPTH_WRITE_WITHOUT_TEST,   /**< write_enable = 1 with test_enable = 0. */
 	PIPELINE_STATE_CHECK_BAD_COMPARE_OP,             /**< compare_op >= ABYSSAL_COMPARE_OP_COUNT. */

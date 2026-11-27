@@ -455,8 +455,9 @@ typedef struct abyssal_engine_rasterization_state
 	abyssal_engine_polygon_mode polygon_mode;  /**< Default FILL. */
 	abyssal_engine_cull_mode cull_mode;        /**< Default BACK. */
 	abyssal_engine_front_face front_face;      /**< Default CLOCKWISE. */
-	uint32_t rasterizer_discard;               /**< 0 (default) = rasterize; 1 = primitives are discarded before
-	                                                rasterization (nothing is drawn, the vertex stage still runs). */
+	uint32_t rasterizer_discard;               /**< 0 (default) = rasterize; 1 = primitives discarded before rasterization:
+	                                                declared but rejected (such a pipeline has no fragment stage,
+	                                                while the shader set requires a FRAGMENT shader). */
 } abyssal_engine_rasterization_state;
 
 /** Comparison of a depth test. Value 0 is LESS (the usual depth test). */
@@ -566,7 +567,7 @@ typedef struct abyssal_engine_multisample_state
  * multisample sample_count 0, 1, 2, 4, 8, 16, 32 or 64.
  * Declared but not supported yet (GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION,
  * reported where the rule is met in the order above): polygon_mode LINE or
- * POINT, depth test_enable = 1, sample_count above 1.
+ * POINT, rasterizer_discard = 1, depth test_enable = 1, sample_count above 1.
  */
 typedef struct abyssal_engine_pipeline_state_desc
 {

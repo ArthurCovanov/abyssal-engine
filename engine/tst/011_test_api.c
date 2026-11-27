@@ -1162,6 +1162,9 @@ static void test_pipeline_state(int* failures)
 	f.state.rasterization.polygon_mode = ABYSSAL_POLYGON_MODE_LINE;
 	expect_state_rejected("polygon mode LINE", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
 	state_fixture_init(&f);
+	f.state.rasterization.rasterizer_discard = 1;
+	expect_state_rejected("rasterizer discard (needs a pipeline without fragment stage)", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
+	state_fixture_init(&f);
 	f.state.depth.test_enable = 1;
 	expect_state_rejected("depth test without depth attachment", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
 	state_fixture_init(&f);

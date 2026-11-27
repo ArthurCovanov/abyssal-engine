@@ -72,7 +72,11 @@ static void test_valid_inputs(int* failures)
 	desc.rasterization.rasterizer_discard = 0;
 	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "rasterizer_discard 0 -> OK");
 	desc.rasterization.rasterizer_discard = 1;
-	CHECK(PIPELINE_STATE_CHECK_OK == pipeline_state_desc_check(&desc), "rasterizer_discard 1 -> OK");
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc), "rasterizer_discard 1 -> UNSUPPORTED (no fragment-less pipeline)");
+	desc.rasterization.rasterizer_discard = 1;
+	desc.depth.write_enable = 1;
+	CHECK(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD == pipeline_state_desc_check(&desc), "order: rasterizer discard before depth write without test");
+	desc.depth.write_enable = 0;
 	desc.rasterization.rasterizer_discard = 0; /* reset */
 
 	/* 7. Blend factors and ops in an explicit blend attachment */
@@ -335,6 +339,8 @@ static void test_status_mapping(int* failures)
 	      "UNSUPPORTED_POLYGON_MODE -> UNSUPPORTED_EXCEPTION");
 	CHECK(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == pipeline_state_check_status(PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST),
 	      "UNSUPPORTED_DEPTH_TEST -> UNSUPPORTED_EXCEPTION");
+	CHECK(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == pipeline_state_check_status(PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD),
+	      "UNSUPPORTED_RASTERIZER_DISCARD -> UNSUPPORTED_EXCEPTION");
 	CHECK(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == pipeline_state_check_status(PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT),
 	      "UNSUPPORTED_SAMPLE_COUNT -> UNSUPPORTED_EXCEPTION");
 
