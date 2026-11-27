@@ -330,6 +330,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_vulkan_vertex_input_tests COMMAND abyssal_engine_vulkan_vertex_input_tests)
 	endif()
 
+	# --- Graphics descriptions: pipeline state descriptions 025 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/025_test_pipeline_state_description.c")
+		add_executable(abyssal_engine_pipeline_state_description_tests
+			tst/025_test_pipeline_state_description.c
+			src/rendering/description/pipeline_state_description.c)
+		target_include_directories(abyssal_engine_pipeline_state_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_pipeline_state_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_pipeline_state_description_tests COMMAND abyssal_engine_pipeline_state_description_tests)
+	endif()
+
 	# GLFW-free gate (sources + build files + static archive symbols)
 	find_program(ABYSSAL_BASH bash)
 	if(ABYSSAL_BASH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/check_glfw_free.sh")
