@@ -1,7 +1,7 @@
 # Abyssal Engine - external contract
 
 This document is the single schema shared by the engine (PC demo
-`platform/glfw/bin/main.exe` via `abyssal_platform_glfw_main`, or any game
+`platform/glfw/bin/main.exe` via `abyssal_platform_glfw_run_app`, or any game
 linking `libabyssal_engine`) and any external tool that drives it (the
 standalone launcher, scripts, CI). The shared surface is the file, the command
 line and the `--list-gpus` output described here. A tool that follows this
@@ -10,10 +10,12 @@ document can start, configure and query the engine. The optional library form
 
 > **Français (résumé)** : contrat entre le moteur et les outils externes
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
-> *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_main`. En
-> bibliothèque (section 8) : API frame (`create` / `frame` / `destroy`), API
-> version 9 (allocateur hôte au lieu du bloc mémoire, pipelines alloués à la
-> demande avec poignées 64 bits, Vulkan 1.1 minimum).
+> *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_run_app`. En
+> bibliothèque (section 8) : API version 10, moteur sans jeu (pas de simulation
+> ni de dessin intégré) ; primitives de frame (`frame_begin` / `frame_acquire` /
+> passes / `frame_end`), encodeur de commandes, mode piloté par l'engine
+> (`abyssal_engine_frame` + callbacks `config.app`) construit sur les mêmes
+> primitives (§8.12).
 
 ## 1. Runtime layout
 
@@ -28,13 +30,13 @@ document can start, configure and query the engine. The optional library form
     res/shaders/*.spv       app-owned compiled SPIR-V (generated at build time)
 ```
 
-With `bin/main.exe` (and `abyssal_platform_glfw_main()`), at start-up the PC
+With `bin/main.exe` (and `abyssal_platform_glfw_run_app()`), at start-up the PC
 runtime changes its working directory to the parent of the directory holding
 the executable (`<game>/`). Every relative resource path is resolved from there.
 
 When the engine is used as a library, the host chooses the working directory
-and loads the application's SPIR-V into the shader descriptions of a graphics
-pipeline description (`abyssal_engine_config.graphics_pipeline.shaders`, see section 8). The engine does **not** ship game resources and does **no file IO**:
+and the application loads its SPIR-V into the shader descriptions of the graphics
+pipelines it creates (`abyssal_engine_create_graphics_pipeline`, see section 8). The engine does **not** ship game resources and does **no file IO**:
 it installs headers and libraries only (no `share/abyssal_engine` data tree).
 The platform demo owns its own GLSL under `platform/glfw/demo/shaders/` and
 compiles them to `platform/glfw/res/shaders/*.spv`. Separate game apps keep
@@ -115,7 +117,7 @@ the usage are printed on stderr).
 
 ### PC runtime options (not part of the engine contract)
 
-These flags are parsed by `abyssal_platform_glfw_main` / the platform layer only.
+These flags are parsed by `abyssal_platform_glfw_run_app` / the platform layer only.
 They never reach the engine library and are not required of other hosts
 (Android, headless tools, in-process games).
 
@@ -196,71 +198,76 @@ with the same hexadecimal formatting as `--list-gpus`.
 ## 8. Library mode (frame API)
 
 Games and hosts link `libabyssal_engine` (`<abyssal_engine/engine.h>`) instead of
-relying only on `bin/main.exe`. The library is **passive**: no window, no main
-loop, no clock, **no file IO**. The host supplies settings, a **graphics pipeline
-description** (§8.9: shader descriptions = stage + SPIR-V + entry point, the
-**pipeline layout** of those shaders = push constant ranges + descriptor set layouts,
-their **vertex input** = vertex buffer bindings + vertex attributes, the **pipeline
-states** = topology, rasterization, depth test, blending, multisampling, and the
-colour **attachments**), memory and one `abyssal_engine_frame` call per displayed
-frame; it may create more pipelines at run time.
+relying only on `bin/main.exe`. The library is **passive**: no window, no OS
+loop, no clock, **no file IO**, **no simulation and no built-in drawing** (API v10).
+The host supplies settings, events and the time; the application creates its
+**graphics pipelines** (§8.9: shader descriptions = stage + SPIR-V + entry point,
+**pipeline layout** = push constant ranges + descriptor set layouts, **vertex
+input**, **pipeline states**, colour **attachments**) with
+`abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
+fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **9**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **10**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
-`abyssal_engine_config.pipeline_layout` (the layout is no longer fixed by the engine);
-6 added `abyssal_engine_config.vertex_input` (the app describes its own vertex layout);
-7 added `abyssal_engine_config.pipeline_state` (topology, rasterization, depth, blending,
-multisampling are no longer fixed by the engine); 8 grouped the v4-v7 fields
-(`shaders`, `shader_count`, `pipeline_layout`, `vertex_input`, `pipeline_state`) into
-`abyssal_engine_config.graphics_pipeline` (`abyssal_engine_graphics_pipeline_desc`, with
-colour attachments) and added `max_graphics_pipelines`, `graphics_pipeline_bytes` and
-the pipeline create/destroy API (§8.9); 9 replaced the host memory block by a host
-allocator (`abyssal_engine_config.allocator`; `abyssal_engine_query_memory`,
-`abyssal_engine_memory` and the `memory` argument of create removed), allocates run-time
-pipelines on demand (`max_graphics_pipelines`, `graphics_pipeline_bytes`,
-`abyssal_engine_graphics_pipeline_size` and the count limits removed), widened pipeline
-handles to 64 bits and made Vulkan 1.1 the minimum (`GRAPHICS_VULKAN_VERSION_EXCEPTION`, §8.10).
+`abyssal_engine_config.pipeline_layout`; 6 added `abyssal_engine_config.vertex_input`;
+7 added `abyssal_engine_config.pipeline_state`; 8 grouped the v4-v7 fields into
+`abyssal_engine_config.graphics_pipeline` (the pipeline the engine drew) and added the
+pipeline create/destroy API (§8.9); 9 replaced the host memory block by a host
+allocator (`abyssal_engine_config.allocator`), allocates pipelines on demand, widened
+pipeline handles to 64 bits and made Vulkan 1.1 the minimum (§8.10); **10** (DESIGN-0003
+step S2) made the engine a library without game: frame primitives, command encoder,
+engine-driven callbacks built on the same primitives (§8.12); **removed**
+`config.graphics_pipeline`, `abyssal_engine_render`, the render extracts
+(`abyssal_engine_render_extract`, `abyssal_engine_render_extract_size`),
+`abyssal_engine_state_hash`, the engine's own push constants (angle/aspect in [0, 8))
+and its built-in 3-vertex draw; the former demo simulation is application code (apps,
+demos) and a test fixture (`engine/tst/fixture/test_simulation.c`).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
-### 8.1 Config and host fields (API v9)
+> **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
+> simulation ni de dessin intégré. L'application crée ses pipelines, fait avancer sa
+> simulation sur l'ordonnanceur à pas fixe du moteur et enregistre ses commandes de
+> dessin dans des passes, soit en pilotant elle-même la frame (primitives), soit en
+> donnant ses callbacks au moteur (`config.app`), les deux modes partageant la même
+> implémentation (§8.12).
+
+### 8.1 Config and host fields (API v10)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (9). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (10). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
-| `graphics_pipeline` | `abyssal_engine_graphics_pipeline_desc` (§8.9), the pipeline the engine draws: `shaders`, `shader_count` (array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }`, 0 = no shaders, headless only), `layout` (§8.6; zero = empty), `vertex_input` (§8.7; zero = none, `gl_VertexIndex`), `state` (§8.8; zero = default states), `attachments` (§8.9; zero = one swapchain colour attachment). |
+| `app` | `const abyssal_engine_app*` (§8.12): application callbacks for the engine-driven mode (`init` inside create, `update` per fixed step, `render` per rendered frame, `shutdown` inside destroy), copied by value; NULL = application-driven mode only. |
 | `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
-| `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
+| `sim_step_ns` | Fixed timestep of the scheduler; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
 
-`resources_dir` is **removed** (API v2 field). Paths to `.spv` files are a host /
-platform concern, not an engine config field.
+`resources_dir` is **removed** (API v2 field), `graphics_pipeline` is **removed**
+(API v10): pipelines are created with `abyssal_engine_create_graphics_pipeline`.
 
 `abyssal_engine_host` callbacks: `user`, `present`, `log`, `vk_instance_extensions` /
-`vk_instance_extension_count`, `vk_create_surface`. There is **no** `read_file`
-(removed in API v3). File loading lives in the platform
+`vk_instance_extension_count`, `vk_create_surface`, `thread_id` (API v10, optional:
+identifier of the calling thread, checked only with `settings.debug`, §8.12). There is
+**no** `read_file` (removed in API v3). File loading lives in the platform
 (`abyssal_platform_glfw_read_file` / `load_shaders`) or, on Android, in the
 Android platform via `AAssetManager` → the same descriptions.
 
-### 8.2 Shader descriptions at create
+### 8.2 Shader descriptions
 
 Stages (`abyssal_engine_shader_stage`): `ABYSSAL_SHADER_STAGE_VERTEX`, `_FRAGMENT`,
 `_COMPUTE`, `_GEOMETRY`, `_TESSELLATION_CONTROL`, `_TESSELLATION_EVALUATION`
 (`ABYSSAL_SHADER_STAGE_COUNT` = 6). All are declared; only VERTEX and FRAGMENT
 are supported today.
 
-Validation of `graphics_pipeline.shaders` at `abyssal_engine_create` (before anything
-is allocated), and of the shaders of every pipeline given to `abyssal_engine_create_graphics_pipeline`
-(where `shader_count == 0` is always refused):
+Validation of the shaders of every pipeline given to
+`abyssal_engine_create_graphics_pipeline` (before anything is allocated):
 
-* `shader_count == 0` = no shaders, allowed **only** for a headless host
-  (`vk_create_surface == NULL`), else `GRAPHICS_SHADER_EXCEPTION`;
-* `shaders == NULL` with `shader_count > 0`, or
+* `shader_count == 0`, `shaders == NULL` with `shader_count > 0`, or
   `shader_count > ABYSSAL_ENGINE_MAX_SHADERS` (6) → `GRAPHICS_SHADER_EXCEPTION`;
 * each description: `stage < ABYSSAL_SHADER_STAGE_COUNT`; `code != NULL`,
   `size_bytes >= 20`, `size_bytes % 4 == 0`, first word == SPIR-V magic
@@ -275,90 +282,81 @@ is allocated), and of the shaders of every pipeline given to `abyssal_engine_cre
 * each stage at most once, and both VERTEX and FRAGMENT present (graphics
   pipeline) → otherwise `GRAPHICS_SHADER_EXCEPTION`. Array order is free.
 
-On success, create **copies** the description array, the SPIR-V words and the
-entry point strings into the engine central state (one allocation from the host
-allocator, sized for them); every pointer of the copy points into it. The host may free all
-its buffers immediately after create (`abyssal_platform_glfw_free_shaders` on PC,
+On success the engine **copies** the description, the SPIR-V words and the entry
+point strings (one allocation of the exact size, §8.9). The host may free all its
+buffers right after the call (`abyssal_platform_glfw_free_shaders` on PC,
 `android_assets_free_shaders` on Android).
-
-The GPU pipeline (`VkShaderModule`, layout, render pass, pipeline) is built from
-those copies at the first `ABYSSAL_EV_SURFACE_CREATED` (run-time pipelines: §8.9). A module the driver
-rejects fails that frame with `GRAPHICS_SHADER_EXCEPTION` (engine stays usable;
-a later surface create can retry).
 
 `GRAPHICS_SHADER_EXCEPTION` (API v3) is the last row of `ENGINE_EXCEPTIONS`
 (`core/engine_exceptions.h`). `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4)
 the pipeline layout codes (API v5), the vertex input codes (API v6), the pipeline state codes (API v7) and the pipeline codes
 (API v8: `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `_CAPACITY_EXCEPTION`, `_HANDLE_EXCEPTION`) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
-(`core/graphics_description_exceptions.h`), aggregated **last**, after
-`RESOURCES_EXCEPTIONS`. (The first API v4 build appended the stage code to
+(`core/graphics_description_exceptions.h`), aggregated after
+`RESOURCES_EXCEPTIONS`; the frame codes of API v10 are in `FRAME_EXCEPTIONS`
+(`core/frame_exceptions.h`), aggregated **last** (§8.12). (The first API v4 build appended the stage code to
 `ENGINE_EXCEPTIONS`, which shifted every `RESOURCE_*` code by one; API v5 restores
 their API v3 values.)
 
 ### 8.3 Graphics pipeline interface contract
 
-The engine draws **one** pipeline, `config.graphics_pipeline` (not a material system;
-run-time pipelines of §8.9 are built but not drawn yet). Its shaders must match this contract; the canonical text is the "INTERFACE CONTRACT of
-the graphics pipeline" comment in `engine/src/api/engine.h`. Summary:
+The engine draws **nothing by itself** (API v10): the application binds its
+pipelines and records its draws (§8.12). The canonical text is the "INTERFACE
+CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`. Summary:
 
 * entry points: those given in the shader descriptions;
-* pipeline layout: the one the app describes (§8.6);
-* vertex input: the one the app describes (§8.7). The engine binds no vertex
-  buffer yet: with **no attribute** (empty vertex input, the default) the vertex
-  shader uses `gl_VertexIndex` and the engine draws 3 vertices, 1 instance,
-  once per rendered frame (one triangle with the default topology); with at least one
-  attribute the pipeline is built with that vertex input but **no draw** is
-  recorded (the render pass only clears), since reading unbound vertex buffers is
-  undefined;
-* push constant **values**: when the layout has a range with the VERTEX stage
-  covering bytes [0, 8), the engine pushes
-  `layout(push_constant) uniform Push { float angle; float aspect; };`
-  (`angle` = interpolated sim angle in radians, `aspect` = swapchain width/height)
-  before the draw; nothing is pushed otherwise;
+* pipeline layout: the one the app describes (§8.6); push constant **values** come
+  from the application (`abyssal_engine_cmd_push_constants`): the engine pushes
+  nothing;
+* vertex input: the one the app describes (§8.7). No vertex/index buffer binding
+  command exists yet (S4): `abyssal_engine_cmd_draw` is refused
+  (`GRAPHICS_COMMAND_EXCEPTION`) on a pipeline that declares vertex attributes, so
+  drawable pipelines use `gl_VertexIndex`;
 * no descriptor set is allocated or bound (only their layouts exist): shaders must
-  not statically use a descriptor binding yet;
+  not statically use a descriptor binding yet (S6);
 * one colour attachment (location 0) in the swapchain format, cleared with the
-  simulation clear colour, no depth/stencil attachment, 1 sample;
+  colour of the pass, no depth/stencil attachment, 1 sample;
 * topology, rasterization, depth test, blending, multisampling: the states the app
   describes (§8.8; all zero = triangle list, fill, cull back, front face
   **clockwise**, no depth test, no blending, 1 sample);
-* dynamic viewport and scissor = whole swapchain extent.
+* dynamic viewport and scissor: set to the whole image by
+  `abyssal_engine_pass_begin`, changed with `abyssal_engine_cmd_set_viewport` /
+  `_set_scissor`.
 
 ### 8.4 Typical PC sequence
 
-Typical PC sequence with `libabyssal_platform_glfw`:
+Engine-driven executable (the usual case, `platform/glfw/demo/main.c`):
 
-1. **Settings**: `abyssal_platform_glfw_load_settings` (defaults < INI < CLI) fills
-   `abyssal_engine_settings`; then `abyssal_engine_config_init` and copy settings
-   into `abyssal_engine_config` (timestep knobs, ...).
-2. **Shaders**: `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads one
-   `abyssal_platform_glfw_shader_file { stage, path, entry_point }` per SPIR-V file
-   into `abyssal_engine_shader_desc shaders[count]` (paths relative to `<game>/`,
-   e.g. `res/shaders/triangle.vert.spv`); then `config.graphics_pipeline.shaders = shaders`,
-   `.shader_count = count`, `.layout` = the layout of those shaders (plain data, e.g.
-   one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range),
-   `.vertex_input` (plain data; zero = none), `.state` (zero = defaults) and
-   `.attachments` (zero = one swapchain colour attachment).
-3. **Memory**: nothing to do with the default allocator (`config.allocator` zero);
-   a host that owns its memory sets `config.allocator` (§8.11).
-4. **Create**: `abyssal_engine_create(host, config, &engine)` — CPU state
-   only; no Vulkan call, no file IO; ONE allocation (the central state) holding the
-   copies of the settings strings and of the graphics pipeline description. Host callbacks (`present`, `log`, `vk_create_surface`,
-   instance extensions) are copied by value. Then
-   `abyssal_platform_glfw_free_shaders(shaders, count)`.
-5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
-   `abyssal_engine_frame(engine, now_ns, events, count, &stats)`. The engine
-   processes surface lifecycle (`ABYSSAL_EV_SURFACE_*`), quit, input; advances
-   the fixed timestep; builds the pipeline on first `SURFACE_CREATED`; renders
-   and presents inside the call (Vulkan hosts leave `host.present` NULL).
-6. **Teardown**: `abyssal_engine_destroy(engine)` while the native window still
-   exists (it releases every engine allocation), then `abyssal_platform_glfw_shutdown`.
+```c
+triangle_scene scene; abyssal_engine_app app; abyssal_platform_glfw_app_desc desc = { "My game" };
+triangle_scene_app(&scene, "res/shaders/triangle.vert.spv", "res/shaders/base.frag.spv", 0, &app);
+return abyssal_platform_glfw_run_app(argc, argv, &desc, &app);
+```
 
-Or, for a self-contained executable: pass
-`abyssal_platform_glfw_app { title, shaders, shader_count, pipeline }` (array of
-`abyssal_platform_glfw_shader_file` + the pipeline description, whose `shaders` /
-`shader_count` stay zero: the platform fills them from the files) to
-`abyssal_platform_glfw_main(argc, argv, &app)`.
+`abyssal_platform_glfw_run_app` does: CLI (`--help`, `--list-gpus`, contract options,
+platform options), chdir `<game>/`, settings (defaults < INI < CLI), window,
+`abyssal_engine_create` with `config.app = app` (**app->init** runs inside create:
+it reads its SPIR-V with `abyssal_platform_glfw_load_shaders` and calls
+`abyssal_engine_create_graphics_pipeline`), `abyssal_platform_glfw_run` (poll events →
+`abyssal_engine_frame(now_ns)`: events, `app->update` per fixed step, acquire,
+`app->render` when the frame is not skipped, submit + present), then
+`abyssal_engine_destroy` (**app->shutdown**) and the window teardown. Exit codes
+0 / 1 / 2.
+
+Lower level, the same mode by hand (apps 00/01, which show a launcher first):
+`abyssal_platform_glfw_load_settings` → `abyssal_engine_config_init` +
+`config.app = &app` → `abyssal_platform_glfw_init` → `abyssal_platform_glfw_fill_host`
+→ `abyssal_engine_create` → `abyssal_platform_glfw_run` → `abyssal_engine_destroy`
+(while the native window still exists) → `abyssal_platform_glfw_shutdown`.
+
+Application-driven host: the same, but instead of `abyssal_platform_glfw_run` it calls
+`abyssal_platform_glfw_poll_events` and the frame primitives itself (§8.12).
+
+**Run loop stop rule** (`abyssal_platform_glfw_run`): the loop stops on the first frame
+whose **status** is not `RETURN_SUCCESS` (surface, device, submit / present, an
+application command error, a misuse). Skipped frames (no surface, minimized, swapchain
+recreated) and a **deferred pipeline build failure** (reported once in
+`stats.pipeline_failure` with a frame status `RETURN_SUCCESS`, §8.12) do not stop it:
+the latter prints one warning and is counted in `summary.pipeline_failures`.
 
 GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 `abyssal_platform_glfw_print_gpus` (PC `--list-gpus` formatting, section 5).
@@ -367,11 +365,17 @@ GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
   process**: the launcher UI runs first, then the engine runs in the same process.
 * Status vocabulary is `AbyssalReturnCode` / `abyssal_engine_status`
   (`RETURN_SUCCESS` and the X-macro tables). Process exit codes 0/1/2 remain an
-  app / `abyssal_platform_glfw_main` concern.
+  app / `abyssal_platform_glfw_run_app` concern.
 * Config keys (section 3) and engine-facing command-line options (section 4) are
   unchanged; PC-only flags are listed under "PC runtime options".
 
 ### 8.5 Graphics API: intermediate state (Mission 0003, phases 1-5)
+
+> **History (API v5-v9).** Sections 8.5 to 8.11 were written for the phases before
+> API v10 and are kept as the reference of the description rules. Where they mention
+> `config.graphics_pipeline` ("the pipeline the engine draws"), the engine push of
+> angle/aspect or `abyssal_platform_glfw_main`, read §8.12: since API v10 every pipeline
+> is created with `abyssal_engine_create_graphics_pipeline` and drawn by the application.
 
 Phase 1 made the shader **description** generic, phase 2 the **pipeline layout**,
 phase 3 the **vertex input**, phase 4 the **pipeline states**, phase 5 grouped them in
@@ -758,3 +762,111 @@ state, simulation, extracts, input queue, settings strings, copy of
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).
+
+### 8.12 Frame API (API v10)
+
+> **Français** : deux modes de frame, une seule implémentation. Le mode piloté par
+> l'application est la base (`frame_begin` → pas fixes → `frame_acquire` → passes →
+> `frame_end`, toujours appelé) ; `abyssal_engine_frame` + `config.app` est une fine
+> couche écrite uniquement avec ces primitives. Les frames ignorées sont signalées
+> explicitement, la première erreur de commande d'une passe est gardée et renvoyée,
+> le contrat de thread est vérifié en mode debug.
+
+**Application-driven mode (the base).** One frame:
+
+```c
+abyssal_engine_frame_info info;
+abyssal_engine_acquired_frame* frame = NULL;
+abyssal_engine_frame_skip skip;
+abyssal_engine_frame_begin(engine, now_ns, events, n, &info);    /* events, scheduler */
+for(uint32_t s = 0; s < info.steps; s++)                         /* the app's fixed steps */
+    my_update(info.first_step_index + s, info.step_ns, 0 == s ? info.inputs : NULL, 0 == s ? info.input_count : 0);
+abyssal_engine_frame_acquire(engine, &frame, &skip);
+if(ABYSSAL_FRAME_RENDERED == skip)
+{
+    abyssal_engine_cmd* cmd = NULL;
+    abyssal_engine_pass_begin(frame, &pass /* or NULL: clear to opaque black */, &cmd);
+    abyssal_engine_cmd_bind_pipeline(cmd, pipeline);
+    abyssal_engine_cmd_push_constants(cmd, stages, 0, sizeof push, &push);
+    abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+    abyssal_engine_pass_end(cmd);                                /* first command error of the pass */
+}
+abyssal_engine_frame_end(engine, &stats);                        /* ALWAYS: submit + present */
+```
+
+**Engine-driven mode.** `config.app` = `abyssal_engine_app { user, init, update, render,
+shutdown }`; `abyssal_engine_frame(engine, now_ns, events, n, &stats)` is written in
+`api/engine.c` with the public primitives above only (begin; `update` per step with the
+inputs on the first step; acquire; `render(user, engine, frame, alpha)` when not skipped;
+end), so both modes give the same backend commands and statistics (test 034).
+`init` runs inside `abyssal_engine_create` once the engine is usable (create fails if it
+fails, `shutdown` is then not called); `shutdown` runs inside `abyssal_engine_destroy`
+before the GPU teardown. `abyssal_engine_step(engine, events, n)` runs one fixed step
+(`update`) outside a frame (replay, tests). `abyssal_engine_request_quit(engine)` is sticky
+and reported in `info.quit_requested` / `stats.quit_requested`.
+`abyssal_engine_handle_events(engine, events, n)` processes surface and input events
+outside a frame (no step, no rendering): Android uses it for `APP_CMD_TERM_WINDOW`.
+
+**State machine.** IDLE → `frame_begin` → UPDATING → `frame_acquire` → ACQUIRED →
+(`pass_begin` → RECORDING → `pass_end`)* → `frame_end` → IDLE.
+
+| Call | IDLE | UPDATING | ACQUIRED | RECORDING |
+|---|---|---|---|---|
+| `frame_begin`, `frame`, `step`, `handle_events` | ok | refused | refused | refused |
+| `frame_acquire` | refused | ok | refused | refused |
+| `pass_begin` | refused | refused | ok (rendered frame) | refused (no nesting) |
+| `cmd_*`, `pass_end` | no effect / refused | idem | idem | ok |
+| `frame_end` | refused | ok (`SKIP_NOT_ACQUIRED`) | ok (default pass if none) | ok (closes the pass, reports the misuse) |
+| `create_` / `destroy_graphics_pipeline` | ok | ok | refused | refused |
+
+A refused call returns `ENGINE_STATE_EXCEPTION`, has no effect, and the first refusal of
+the frame is returned again by `frame_end`.
+
+**Skipped frames** (`abyssal_engine_frame_skip`, `stats.skip_reason`):
+`ABYSSAL_FRAME_RENDERED`, `_SKIP_NO_SURFACE`, `_SKIP_MINIMIZED`,
+`_SKIP_SWAPCHAIN_RECREATED`, `_SKIP_HEADLESS`, `_SKIP_ERROR` (acquire failed: its status
+is returned by `frame_acquire` and `frame_end`), `_SKIP_NOT_ACQUIRED` (`frame_end` without
+`frame_acquire`). Skipped frames other than `_SKIP_ERROR` return `RETURN_SUCCESS`; `render`
+is not called.
+
+**Command encoder.** No command list: each command is checked in O(1) against the bound
+pipeline and translated at once (no allocation). The **first** invalid command of a pass
+is kept (`stats.command_error`, `stats.command_error_index`), the following commands of
+that pass have no effect, `pass_end` and `frame_end` return it; the frame is still
+submitted and presented. Rules: a pipeline must be bound (handle valid:
+`GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; built: `GRAPHICS_PIPELINE_UNBUILT_EXCEPTION`); push
+constants: offset and size multiples of 4, inside 128 bytes, the stage mask names exactly
+the stages of the layout ranges covering those bytes; viewport finite with a positive size;
+scissor offsets ≥ 0 without overflow; `cmd_draw` refused on a pipeline with vertex
+attributes (no vertex buffer command before S4); any other violation →
+`GRAPHICS_COMMAND_EXCEPTION`. Pass descriptions (S2): only the swapchain image
+(`texture {0}`), one colour target, `ABYSSAL_LOAD_CLEAR` / `ABYSSAL_STORE_KEEP`, no depth;
+anything else → `GRAPHICS_PASS_EXCEPTION`.
+
+**Pipelines and deferred builds.** A pipeline created before the first surface is built
+with the swapchain. If that **deferred** build fails, the frame reports it **once** in
+`stats.pipeline_failure` + `stats.failed_pipeline` with a frame status `RETURN_SUCCESS`
+(and `abyssal_engine_last_error`); `abyssal_engine_graphics_pipeline_status` keeps the
+status, binding it gives `GRAPHICS_PIPELINE_UNBUILT_EXCEPTION`. A build made at create
+time with a live swapchain that fails makes the create fail (nothing kept).
+
+**Thread contract (Q12).** Every engine function is called from one thread, the engine
+thread (the thread that called create). With `settings.debug` and `host.thread_id` set,
+the engine checks it at every entry point; a call from another thread returns
+`ENGINE_THREAD_EXCEPTION` with no effect. GLFW fills `thread_id` with
+`GetCurrentThreadId` / `pthread_self`, Android with `gettid`.
+
+**New status codes** (appended **last**, in `FRAME_EXCEPTIONS`, existing values
+unchanged): `ENGINE_THREAD_EXCEPTION`, `GRAPHICS_COMMAND_EXCEPTION`,
+`GRAPHICS_PIPELINE_UNBUILT_EXCEPTION`, `GRAPHICS_PASS_EXCEPTION`.
+
+**Hosts.** PC: `abyssal_platform_glfw_run_app` (§8.4). Android: the bridge owns the loop
+(`android_main`); the application provides
+`abyssal_engine_status abyssal_android_app(const abyssal_android_context* context /* APK assets */, abyssal_engine_app* app)`
+(`platform/android/src/android_app.h`, demo: `platform/android/demo/android_demo_app.c`).
+
+**Zero allocation on the frame path.** Static gate `engine/tst/check_frame_alloc.sh`
+(directories `api core core/frame events memory rendering/description rendering/pipeline
+rendering/cmd` + the bodies of the per-frame backend functions of `vulkan_renderer.c`;
+swapchain recreation is the documented exception); runtime gates: test 016 (headless,
+both modes) and test 033 (rendered frames with passes on a fake renderer, both modes).
