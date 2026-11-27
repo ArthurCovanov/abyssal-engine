@@ -30,7 +30,7 @@ abyssal_engine_status pipeline_table_add(pipeline_table* table, const abyssal_en
 	for(i = PIPELINE_TABLE_FRAME_SLOT + 1u; i < table->count; i++)
 	{
 		pipeline_slot* candidate = &(table->slots[i]);
-		if(candidate->live)
+		if(candidate->live || candidate->retired)
 			continue;
 		// Every run-time slot has the same storage: a description that does not fit one fits none
 		// Tous les emplacements ont le même stockage : une description trop grande n'entre nulle part
@@ -46,12 +46,23 @@ abyssal_engine_status pipeline_table_add(pipeline_table* table, const abyssal_en
 	return GRAPHICS_PIPELINE_CAPACITY_EXCEPTION;
 }
 
-void pipeline_table_remove(pipeline_table* table, uint32_t slot)
+void pipeline_table_rollback(pipeline_table* table, uint32_t slot)
 {
 	pipeline_slot* entry = &(table->slots[slot]);
 	memset(&(entry->desc), 0, sizeof(entry->desc));
 	entry->live = 0;
-	entry->generation++;
+}
+
+void pipeline_table_remove(pipeline_table* table, uint32_t slot)
+{
+	pipeline_slot* entry = &(table->slots[slot]);
+	pipeline_table_rollback(table, slot);
+	// A wrapped generation would make an old handle valid again: retire the slot
+	// Une génération qui reboucle rendrait une ancienne poignée valide : emplacement retiré
+	if(UINT16_MAX == entry->generation)
+		entry->retired = 1;
+	else
+		entry->generation++;
 }
 
 abyssal_engine_graphics_pipeline pipeline_table_handle(const pipeline_table* table, uint32_t slot)

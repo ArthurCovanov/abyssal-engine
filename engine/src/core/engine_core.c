@@ -377,7 +377,9 @@ abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const 
 	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, slot, &(engine->pipelines.slots[slot].desc));
 	if(RETURN_SUCCESS != info.code)
 	{
-		pipeline_table_remove(&(engine->pipelines), slot);
+		// No handle was returned: the slot is freed without spending a generation
+		// Aucune poignée rendue : emplacement libéré sans consommer de génération
+		pipeline_table_rollback(&(engine->pipelines), slot);
 		return engine_fail(engine, info);
 	}
 	*out = pipeline_table_handle(&(engine->pipelines), slot);

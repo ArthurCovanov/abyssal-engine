@@ -421,6 +421,71 @@ static void test_pipeline_table(int* failures)
 	printf("  ok pipeline table operations\n");
 }
 
+/* Generation exhaustion: a slot released 65 535 times is retired, so no handle value
+ * repeats (a wrapped 16-bit generation would accept a stale handle again). A failed
+ * create (rollback) frees the slot without spending a generation. */
+static void test_pipeline_table_generation(int* failures)
+{
+	abyssal_engine_shader_desc shaders[2] = {
+		desc_of(ABYSSAL_SHADER_STAGE_VERTEX),
+		desc_of(ABYSSAL_SHADER_STAGE_FRAGMENT)
+	};
+	abyssal_engine_graphics_pipeline_desc desc = { shaders, 2, { 0 }, { 0 }, { 0 }, { 0 } };
+	alignas(max_align_t) unsigned char storage1[512];
+	alignas(max_align_t) unsigned char storage2[512];
+	pipeline_slot slots[3] = {
+		{ { 0 }, NULL, 0, 0, 1 },
+		{ { 0 }, storage1, sizeof(storage1), 0, 0 },
+		{ { 0 }, storage2, sizeof(storage2), 0, 0 }
+	};
+	pipeline_table table = { slots, 2 }; /* one run-time slot first */
+	uint32_t slot_idx = 0;
+	uint32_t found = 0;
+	uint32_t i = 0;
+	int all_ok = 1;
+
+	/* Rollback: slot freed, generation kept */
+	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "add before rollback");
+	pipeline_table_rollback(&table, 1);
+	CHECK(0 == slots[1].live && 0u == slots[1].generation && NULL == slots[1].desc.shaders,
+	      "rollback: slot free, description cleared, generation unchanged");
+
+	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "first add after rollback");
+	const abyssal_engine_graphics_pipeline first = pipeline_table_handle(&table, 1);
+	CHECK(0x00000001u == first.id, "first handle = generation 0, slot 1");
+	pipeline_table_remove(&table, 1);
+	/* 65 534 more add/remove cycles: generation 1 .. 65 534 -> 65 535 (0xFFFF) */
+	for(i = 1; i < 0xFFFFu; i++)
+	{
+		if(RETURN_SUCCESS != pipeline_table_add(&table, &desc, &slot_idx) || 1u != slot_idx)
+			all_ok = 0;
+		pipeline_table_remove(&table, 1);
+	}
+	CHECK(all_ok, "slot 1 reused until its generation reaches 0xFFFF");
+	CHECK(0xFFFFu == slots[1].generation && 0 == slots[1].retired, "generation 0xFFFF reached, slot not retired yet");
+
+	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "last generation still usable");
+	const abyssal_engine_graphics_pipeline last = pipeline_table_handle(&table, 1);
+	CHECK(0xFFFF0001u == last.id, "last handle = generation 0xFFFF, slot 1");
+	CHECK(1 == pipeline_table_find(&table, last, &found) && 1u == found, "last handle found");
+	CHECK(0 == pipeline_table_find(&table, first, &found), "first handle stale while the slot is live");
+	pipeline_table_remove(&table, 1);
+	CHECK(1 == slots[1].retired && 0 == slots[1].live && 0xFFFFu == slots[1].generation,
+	      "remove at generation 0xFFFF retires the slot (no wrap to 0)");
+	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&table, &desc, &slot_idx),
+	      "a retired slot is never reused: only slot retired -> CAPACITY_EXCEPTION");
+	CHECK(0 == pipeline_table_find(&table, first, &found), "first handle (generation 0) still refused");
+	CHECK(0 == pipeline_table_find(&table, last, &found), "last handle refused after remove");
+
+	/* Another free slot: used instead of the retired one */
+	table.count = 3;
+	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 2u == slot_idx,
+	      "retired slot skipped: next free slot used");
+	CHECK(0 == pipeline_table_find(&table, first, &found) && 0 == slots[1].live, "retired slot stays free");
+
+	printf("  ok pipeline table generation exhaustion\n");
+}
+
 int main(void)
 {
 	int failure_count = 0;
@@ -432,6 +497,7 @@ int main(void)
 	test_desc_validate(failures);
 	test_desc_copy(failures);
 	test_pipeline_table(failures);
+	test_pipeline_table_generation(failures);
 
 	if(0 != failure_count)
 	{

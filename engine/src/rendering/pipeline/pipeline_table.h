@@ -10,8 +10,10 @@
  *          config.graphics_pipeline_bytes of storage for its copy. No
  *          allocation, no Vulkan: the renderer builds the GPU objects of a
  *          slot from slot.desc (rendering/renderer.h). Handles encode the slot
- *          index and a generation, so a destroyed handle is detected after
- *          its slot is reused.
+ *          index and a 16-bit generation, so a destroyed handle is detected
+ *          after its slot is reused. A slot whose generation would wrap
+ *          (65 535 releases) is retired instead: never reused, so a stale
+ *          handle can never become valid again (the table loses that slot).
  *
  * @par Français
  *          Table de capacité fixe des descriptions de pipelines graphiques
@@ -40,10 +42,12 @@ extern "C"
 typedef struct pipeline_slot
 {
 	abyssal_engine_graphics_pipeline_desc desc;  /**< Copy; every pointer points into storage (or the block for slot 0). */
-	unsigned char* storage;                      /**< Copy area of a run-time slot (NULL for slot 0). */
+	unsigned char* storage;                      /**< Copy area of a run-time slot, fixed for the engine
+	                                                  lifetime and reused by every pipeline of the slot (NULL for slot 0). */
 	size_t storage_size;                         /**< Bytes of storage. */
 	uint16_t generation;                         /**< Bumped on every release (stale handle detection). */
 	uint8_t live;                                /**< 1 while the slot holds a pipeline. */
+	uint8_t retired;                             /**< 1 once the generation is exhausted: never reused. */
 } pipeline_slot;
 
 /** The table: count slots carved in the engine block. */
@@ -61,17 +65,30 @@ typedef struct pipeline_table
  *
  * @param[out] slot  Index of the slot used (>= 1).
  * @return  RETURN_SUCCESS or GRAPHICS_PIPELINE_CAPACITY_EXCEPTION (no free
- *          slot, or the copy needs more than the slot storage).
+ *          slot (retired slots are never free), or the copy needs more than
+ *          the slot storage).
  */
 abyssal_engine_status pipeline_table_add(pipeline_table* table, const abyssal_engine_graphics_pipeline_desc* desc, uint32_t* slot);
 
 /**
- * @brief   Free a slot: its description is cleared, its generation bumped.
+ * @brief   Free a slot whose handle was published: its description is
+ *          cleared and its generation bumped; at generation 0xFFFF the slot
+ *          is retired instead (never reused, so no handle value repeats).
  *
  * @par Français
- *          Libère un emplacement (description effacée, génération incrémentée).
+ *          Libère un emplacement (description effacée, génération
+ *          incrémentée ; retiré définitivement quand elle est épuisée).
  */
 void pipeline_table_remove(pipeline_table* table, uint32_t slot);
+
+/**
+ * @brief   Free a slot whose handle was never returned (failed create):
+ *          description cleared, generation unchanged.
+ *
+ * @par Français
+ *          Libère un emplacement dont la poignée n'a jamais été rendue.
+ */
+void pipeline_table_rollback(pipeline_table* table, uint32_t slot);
 
 /** Handle of a live run-time slot. / Poignée d'un emplacement vivant. */
 abyssal_engine_graphics_pipeline pipeline_table_handle(const pipeline_table* table, uint32_t slot);
