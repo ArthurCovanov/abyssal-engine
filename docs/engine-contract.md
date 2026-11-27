@@ -381,8 +381,12 @@ later phases:
   or drawn: no draw-command API and no per-frame app callback (phase 6);
   `abyssal_platform_glfw_main` cannot create them;
 * run-time pipeline capacity and per-pipeline bytes are fixed at create (no growth);
-  a pipeline whose build fails while no render pass existed fails every swapchain
-  creation until destroyed (§8.9);
+  a run-time pipeline whose later build fails (next swapchain, rebuild) is reported
+  once by `abyssal_engine_frame` and stays unbuilt until destroyed; the status does
+  not name the handle (the log line does) and there is no per-pipeline status query
+  (§8.9);
+* a slot whose handle generation is exhausted (65 535 destroys) is retired: the
+  capacity shrinks by one rather than letting a stale handle become valid (§8.9);
 * the only colour format is the swapchain format, one colour attachment, no
   render-target description (phase 8);
 * push-constant **values** (simulation angle, aspect) and the draw call
@@ -656,7 +660,10 @@ table is checked by `check_frame_alloc.sh`).
 bits) + generation (high 16 bits), id 0 never valid. Destroying a pipeline bumps the
 generation of its slot, so a stale handle (destroyed, or slot reused) is refused with
 `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; the drawn pipeline (slot 0) has no handle and
-cannot be destroyed.
+cannot be destroyed. A handle value is never given twice: when a slot is destroyed at
+generation 0xFFFF (its 65 536th handle) it is **retired** (never reused, so the
+capacity shrinks by one) instead of wrapping to generation 0. A failed create gives
+no handle and does not spend a generation.
 
 **create_graphics_pipeline**: arguments (`NULL_POINTER_EXCEPTION`, `ENGINE_STATE_EXCEPTION`
 after destroy), description rules in the order above (`shader_count` 0 →
@@ -668,9 +675,22 @@ the copy needs more than `graphics_pipeline_bytes`), then:
   `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION` / `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` /
   `GRAPHICS_INIT_EXCEPTION` and nothing is kept (slot freed, `*out` = { 0 });
 * no device or render pass yet (before the first `SURFACE_CREATED`, headless host): the
-  description is registered and built with the next swapchain. A build failure then
-  fails that `abyssal_engine_frame` with the same statuses as the drawn pipeline, on
-  every swapchain creation until the app destroys the pipeline.
+  description is registered, `RETURN_SUCCESS` and a handle are returned, and the
+  pipeline is built with the next swapchain.
+
+**Later build failure** (the deferred build above, or a rebuild after a format or device
+change) of a run-time pipeline: it never takes the surface, the swapchain or the other
+pipelines down. The `abyssal_engine_frame` during which the build failed returns its
+status **once** (`GRAPHICS_SHADER_EXCEPTION` / `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION` /
+`GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` / `GRAPHICS_INIT_EXCEPTION`, also in
+`abyssal_engine_last_error`; the error log names the handle); that frame is rendered and
+the next frames return `RETURN_SUCCESS`. The pipeline stays unbuilt and is never retried
+(a later swapchain or format change skips it) until the app destroys it with its handle,
+which needs no surface event. A failure of the **drawn** pipeline (`config.graphics_pipeline`)
+is different: no frame can be drawn without it, so the swapchain creation fails (the
+first `SURFACE_CREATED` returns the status and drops the surface; a failed rebuild
+inside a frame or a resize returns the status and drops the swapchain until the next
+non-zero resize or `SURFACE_CREATED`).
 
 **destroy_graphics_pipeline**: waits until the device is idle (in-flight command
 buffers), destroys the `VkPipeline`, then its pipeline layout and set layouts, then

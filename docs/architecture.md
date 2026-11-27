@@ -289,23 +289,33 @@ one `abyssal_engine_frame` per iteration) and is the only thread calling the eng
 | surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_render`'s record/submit/present path has none. Kept as-is in v0. |
 
 `query_memory` returns 0 size when the config is invalid (NULL, bad `api_version`,
-`max_pending_events`, or invalid shader set). The host frees its shader buffers
-right after a successful create (the engine kept copies).
+`max_pending_events`, `max_graphics_pipelines`, `graphics_pipeline_bytes`, an invalid
+`config.graphics_pipeline`, or a total above `SIZE_MAX`). The host frees its shader
+buffers right after a successful create (the engine kept copies).
 
 Block layout, carved in this order (`engine_memory_carve`; each piece zeroed):
 
 ```
-[ struct abyssal_engine ]     magic, state, host copy, config copy, last_error,
-                              timing, pending-queue header, pointers to the sim and extracts,
-                              drawable size, quit flag, pointer to the copied shader descriptions
-[ struct renderer ]           VulkanDatas + desc (size = renderer_state_size())
+[ struct abyssal_engine ]     magic, state, host copy, config copy (graphics_pipeline = the block
+                              copy below), last_error, timing, pending-queue header, pipeline table
+                              header, pointers to the renderer, the sim and the extracts,
+                              drawable size, quit flag
+[ struct renderer ]           VulkanDatas + desc, then N renderer_pipeline (description pointer +
+                              Vulkan objects + build failure), N = 1 + max_graphics_pipelines
+                              (size = renderer_state_size(N))
+[ pipeline_slot x N ]         pipeline table: slot 0 = drawn pipeline, slots 1..N-1 = run-time
+                              pipelines (description copy, storage pointer, generation, flags)
 [ engine_sim_state ]          tick, input state, angle, speed, colour index, flags
 [ render extract A ]          abyssal_engine_render_extract (previous)
 [ render extract B ]          abyssal_engine_render_extract (current)
 [ pending events ]            max_pending_events x 32-byte abyssal_engine_event
 [ strings ]                   settings.version, settings.gpu (copied)
-[ shader descriptions ]       shader_count abyssal_engine_shader_desc, then per description its
-                              SPIR-V words and its entry point string (pointers patched to them)
+[ drawn pipeline copy ]       deep copy of config.graphics_pipeline at its exact size: shader
+                              descriptions + SPIR-V words + entry points, layout ranges / set
+                              layouts / bindings, vertex bindings / attributes, blend states,
+                              colour formats (pointers patched to them)
+[ run-time slot storage ]     max_graphics_pipelines x graphics_pipeline_bytes (each <= 64 MiB):
+                              the same deep copy for every abyssal_engine_create_graphics_pipeline
 ```
 
 - Alignment: `_Alignof(max_align_t)` (16 on this build), so `malloc` is enough.
@@ -403,6 +413,10 @@ Engine (`make -C engine unit_tests`, or CMake + `ctest`):
 Platform (`make -C platform/glfw unit_tests`, or `ctest`):
 - `abyssal_platform_glfw_config_tests` = `tst/010_test_config_cli.c`.
 - `abyssal_platform_glfw_input_tests` = `tst/020_test_glfw_input.c`.
+- `abyssal_platform_glfw_gpu_pipeline_tests` / `..._gpu_pipeline_negative_control` = `tst/030_test_gpu_pipelines.c`
+  (window + Vulkan GPU, run next to the demo shaders; `SKIP_RETURN_CODE` 77 when no window
+  system, GPU, shaders or, for the negative control, validation layer). Also run by
+  `make -C platform/glfw unit_tests` (`gpu_tests`, logs in `tst/out/`).
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
@@ -461,4 +475,4 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
 - Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`,
   Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
-- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/smoke_pc.sh`.
+- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/030_test_gpu_pipelines.c` (run-time pipelines on a real GPU + validation negative control; exit 77 = skipped without window system / Vulkan GPU), `tst/smoke_pc.sh`.

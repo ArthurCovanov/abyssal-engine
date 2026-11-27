@@ -647,7 +647,9 @@ typedef struct abyssal_engine_graphics_pipeline_desc
 
 /** Handle of a pipeline created with abyssal_engine_create_graphics_pipeline;
  *  id 0 is never a valid handle. Stale handles (destroyed pipeline, slot
- *  reused) are detected. */
+ *  reused) are detected: a handle value is never given twice (a slot
+ *  destroyed 65 535 times is retired, i.e. never reused, which lowers the
+ *  capacity by one instead of letting an old handle become valid again). */
 typedef struct abyssal_engine_graphics_pipeline
 {
 	uint32_t id;
@@ -907,7 +909,10 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
  * host->present. Zero allocation unless a surface event is processed.
  * stats may be NULL. Errors: GRAPHICS_* (the frame is not rendered; the
  * engine stays usable, e.g. a later SURFACE_CREATED retries),
- * ENGINE_STATE_EXCEPTION (call after destroy).
+ * ENGINE_STATE_EXCEPTION (call after destroy). Exception: the build status
+ * of a run-time pipeline that failed to build during this frame (see
+ * abyssal_engine_create_graphics_pipeline) is returned once while the frame
+ * is rendered normally.
  */
 abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
                                            uint64_t now_ns,
@@ -943,16 +948,22 @@ size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipel
  * config.graphics_pipeline; shader_count 0 is invalid), COPY it into a free
  * slot of the engine block (no allocation; the host may free its buffers on
  * return) and, when the device and the swapchain render pass exist, build
- * its Vulkan objects now; otherwise they are built with the next swapchain
- * (then a driver/GPU-limit failure fails that frame like the drawn pipeline,
- * until the pipeline is destroyed). Pipelines are rebuilt from their copy
- * when the device or the swapchain format changes: the handle stays valid.
+ * its Vulkan objects now; otherwise they are built with the next swapchain.
+ * Pipelines are rebuilt from their copy when the device or the swapchain
+ * format changes: the handle stays valid. A build made after this call
+ * returned (next swapchain, rebuild) that fails never affects the surface,
+ * the swapchain or the other pipelines: the abyssal_engine_frame that built
+ * it returns the build status once (also in abyssal_engine_last_error; the
+ * log names the handle), the frame is rendered, and the pipeline stays
+ * unbuilt (never retried) until the app destroys it (the handle stays valid
+ * for destroy).
  * They are not drawn yet (no draw command API). Not on the frame path.
  * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, the description
  * statuses (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_EXCEPTION, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,
  * GRAPHICS_PIPELINE_STATE_*), GRAPHICS_PIPELINE_CAPACITY_EXCEPTION (no free
- * slot, or the copy needs more than graphics_pipeline_bytes), and the build
+ * slot (retired slots are never free), or the copy needs more than
+ * graphics_pipeline_bytes), and the build
  * statuses (GRAPHICS_SHADER_EXCEPTION for a module the driver rejects,
  * GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,
  * GRAPHICS_INIT_EXCEPTION). On error *out is { 0 } and nothing is kept.
