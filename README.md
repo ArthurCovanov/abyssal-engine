@@ -5,14 +5,14 @@ library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 `platform/glfw` (`libabyssal_platform_glfw` + demo `bin/main.exe`): window,
 surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
 window toolkit dependency and does **no file IO**. The application owns the
-shader code (one shader description per SPIR-V module: stage, code, entry point,
-in `abyssal_engine_config.shaders`) and describes their pipeline layout (push
-constant ranges, descriptor set layouts, in `abyssal_engine_config.pipeline_layout`)
-and their vertex input (vertex buffer bindings + attributes, in
-`abyssal_engine_config.vertex_input`) and the pipeline states (topology,
-rasterization, depth test, blending, multisampling, in
-`abyssal_engine_config.pipeline_state`); the engine owns the graphics pipeline built
-from them (API version 7). The GTK launcher is a
+shader code (one shader description per SPIR-V module: stage, code, entry point)
+and describes the whole graphics pipeline in one
+`abyssal_engine_graphics_pipeline_desc` (`abyssal_engine_config.graphics_pipeline`:
+shaders, pipeline layout = push constant ranges + descriptor set layouts, vertex
+input = vertex buffer bindings + attributes, pipeline states = topology,
+rasterization, depth test, blending, multisampling, colour attachments); the engine
+owns the Vulkan pipeline built from it, and more pipelines can be created / destroyed
+at run time from descriptions (`abyssal_engine_create_graphics_pipeline`, API version 8). The GTK launcher is a
 separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
@@ -84,6 +84,7 @@ int main(void)
 		{ ABYSSAL_SHADER_STAGE_FRAGMENT, "res/shaders/base.frag.spv", "main" },
 	};
 	abyssal_engine_shader_desc shaders[2];
+	const abyssal_engine_push_constant_range push = { ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8 };
 
 	abyssal_platform_glfw_load_settings(NULL, 0, NULL, &settings); /* defaults < INI < CLI */
 	abyssal_engine_config_init(&config);
@@ -92,8 +93,10 @@ int main(void)
 	st = abyssal_platform_glfw_load_shaders(files, 2, shaders);
 	if (st != RETURN_SUCCESS)
 		return 1;
-	config.shaders = shaders;
-	config.shader_count = 2;
+	config.graphics_pipeline.shaders = shaders;
+	config.graphics_pipeline.shader_count = 2;
+	config.graphics_pipeline.layout.push_constant_ranges = &push; /* { VERTEX bit, 0, 8 } */
+	config.graphics_pipeline.layout.push_constant_range_count = 1;
 
 	req = abyssal_engine_query_memory(&config);
 	memory.base = malloc(req.size);
@@ -115,8 +118,9 @@ int main(void)
 
 Core calls: load SPIR-V → `abyssal_engine_query_memory` (pure; size includes
 shader copies) → host-allocated block → `abyssal_engine_create` (no Vulkan call,
-no allocation, no file IO; **copies** the shader descriptions into the block;
-validates stage, SPIR-V magic/size, entry point, VERTEX + FRAGMENT) → free host
+no allocation, no file IO; validates and **copies** the pipeline description
+into the block: stage, SPIR-V magic/size, entry point, VERTEX + FRAGMENT, layout,
+vertex input, attachments, states) → free host
 shader buffers → loop `poll_events` +
 `abyssal_engine_frame(now_ns, events)` (pipeline built from the copies at the
 first `ABYSSAL_EV_SURFACE_CREATED`; render + present inside; a module the driver
@@ -128,7 +132,7 @@ The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constant
 values `{angle, aspect}`, …) is documented in `engine.h` and summarised in
 [docs/engine-contract.md](docs/engine-contract.md) §8.3; the shader description
 rules are in §8.2, the pipeline layout rules in §8.6, the vertex input rules in §8.7, the pipeline state
-rules in §8.8
+rules in §8.8, the pipeline description and create/destroy API in §8.9
 and the remaining limitations
 of this intermediate state in §8.5.
 

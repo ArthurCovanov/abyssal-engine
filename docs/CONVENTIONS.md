@@ -99,7 +99,7 @@ Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
 Rationale: one source of truth (GLSL); no stale committed `.spv` in the engine.
 The host loads SPIR-V (PC: `abyssal_platform_glfw_load_shaders`; Android:
 `AAssetManager`) and passes one `abyssal_engine_shader_desc` per SPIR-V module
-in `abyssal_engine_config.shaders` / `shader_count`.
+in `abyssal_engine_config.graphics_pipeline.shaders` / `shader_count`.
 See §6 for the full SPIR-V build policy (tools, missing-tool behaviour, gitignore).
 
 Source trees (headers beside sources):
@@ -116,9 +116,11 @@ engine/src/
 ├── rendering/
 │   ├── renderer.h
 │   ├── description/  shader_description, pipeline_layout_description, vertex_input_description,
-│   │                 pipeline_state_description
-│   │                 (pure validation of the app descriptions)
-│   ├── vulkan/       vulkan_renderer (pipeline from the app descriptions), vulkan_shader (modules + stages),
+│   │                 pipeline_state_description, graphics_pipeline_description
+│   │                 (pure validation of the app descriptions, deep copy of a pipeline description)
+│   ├── pipeline/     pipeline_table (pipeline description slots + handles in the engine block)
+│   ├── vulkan/       vulkan_renderer (render pass, frame, pipeline slots), vulkan_graphics_pipeline
+│   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
 │   │                 (pure translation of the vertex input state), vulkan_pipeline_state (pure
 │   │                 translation of the fixed-function states)
@@ -152,7 +154,7 @@ platform/android/src/   (nested repo; Vulkan host of the same engine.h API)
 ├── android_bridge.c      android_main, lifecycle -> engine events, frame loop
 ├── android_surface.c/.h  VK_KHR_surface + android_surface, vkCreateAndroidSurfaceKHR
 ├── android_input.c/.h    key/pointer -> abyssal_engine_event (unit-tested on PC)
-├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> shader descriptions -> config.shaders
+├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> shader descriptions -> config.graphics_pipeline.shaders
 └── android_stdio.c/.h    Debug: stdout/stderr -> logcat
 launcher/src/
 ├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
@@ -219,10 +221,10 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 |---|---|
 | Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
 | Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
-| Engine | Does **not** compile, ship, or install shaders; consumes `abyssal_engine_config.shaders` descriptions only (API v4) and the app-described `pipeline_layout` (API v5) `vertex_input` (API v6) and `pipeline_state` (API v7) |
+| Engine | Does **not** compile, ship, or install shaders; consumes app-described graphics pipeline descriptions only (`abyssal_engine_config.graphics_pipeline` and `abyssal_engine_create_graphics_pipeline`, API v8: shaders (v4), `layout` (v5), `vertex_input` (v6), `state` (v7), `attachments`) |
 | PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
 | Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
-| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); `abyssal_engine_config.pipeline_layout` must declare every push constant block and descriptor binding the shaders use and `abyssal_engine_config.vertex_input` one attribute per vertex shader input location with a matching type, and a vertex shader that writes `gl_PointSize` when `pipeline_state.topology` is `ABYSSAL_PRIMITIVE_TOPOLOGY_POINT_LIST` (not checked by the engine: SPIR-V is not reflected) |
+| Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); the pipeline description's `layout` must declare every push constant block and descriptor binding the shaders use and its `vertex_input` one attribute per vertex shader input location with a matching type, and a vertex shader that writes `gl_PointSize` when `state.topology` is `ABYSSAL_PRIMITIVE_TOPOLOGY_POINT_LIST` (not checked by the engine: SPIR-V is not reflected) |
 
 ### How the tool is found (PC)
 
@@ -244,7 +246,7 @@ Examples: `platform/glfw/demo/shaders/triangle.vert` → `platform/glfw/res/shad
 
 Gitignore: `platform/glfw/res/shaders/` in this repo; apps use `**/*.spv`. Do not force-add generated SPIR-V.
 
-At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.shaders` / `shader_count`); `abyssal_engine_create` **copies** descriptions, words and entry points into the engine memory block.
+At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.graphics_pipeline.shaders` / `shader_count`); `abyssal_engine_create` (and `abyssal_engine_create_graphics_pipeline`) **copies** the pipeline description, words and entry points included, into the engine memory block.
 
 ### Cross-links
 

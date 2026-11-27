@@ -4,8 +4,8 @@
  *
  * @details The engine does no file IO (docs/architecture.md): the PC
  *          platform reads the application's SPIR-V files here and the app
- *          hands the bytes to abyssal_engine_config.shaders (one shader
- *          description per file). The Android platform does the same with
+ *          hands the bytes to abyssal_engine_config.graphics_pipeline.shaders
+ *          (one shader description per file). The Android platform does the same with
  *          AAssetManager. Buffers come from
  *          malloc, so they are aligned for uint32_t (SPIR-V words).
  *

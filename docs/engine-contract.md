@@ -33,8 +33,8 @@ runtime changes its working directory to the parent of the directory holding
 the executable (`<game>/`). Every relative resource path is resolved from there.
 
 When the engine is used as a library, the host chooses the working directory
-and loads the application's SPIR-V into `abyssal_engine_config.shaders` (see
-section 8). The engine does **not** ship game resources and does **no file IO**:
+and loads the application's SPIR-V into the shader descriptions of a graphics
+pipeline description (`abyssal_engine_config.graphics_pipeline.shaders`, see section 8). The engine does **not** ship game resources and does **no file IO**:
 it installs headers and libraries only (no `share/abyssal_engine` data tree).
 The platform demo owns its own GLSL under `platform/glfw/demo/shaders/` and
 compiles them to `platform/glfw/res/shaders/*.spv`. Separate game apps keep
@@ -197,35 +197,39 @@ with the same hexadecimal formatting as `--list-gpus`.
 
 Games and hosts link `libabyssal_engine` (`<abyssal_engine/engine.h>`) instead of
 relying only on `bin/main.exe`. The library is **passive**: no window, no main
-loop, no clock, **no file IO**. The host supplies settings, **shader
-descriptions** (stage + SPIR-V + entry point), the **pipeline layout** of those
-shaders (push constant ranges + descriptor set layouts), their **vertex input**
-(vertex buffer bindings + vertex attributes), the **pipeline states** (topology,
-rasterization, depth test, blending, multisampling), memory and one
-`abyssal_engine_frame` call per displayed frame.
+loop, no clock, **no file IO**. The host supplies settings, a **graphics pipeline
+description** (§8.9: shader descriptions = stage + SPIR-V + entry point, the
+**pipeline layout** of those shaders = push constant ranges + descriptor set layouts,
+their **vertex input** = vertex buffer bindings + vertex attributes, the **pipeline
+states** = topology, rasterization, depth test, blending, multisampling, and the
+colour **attachments**), memory and one `abyssal_engine_frame` call per displayed
+frame; it may create more pipelines at run time.
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **7**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **8**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
 `abyssal_engine_config.pipeline_layout` (the layout is no longer fixed by the engine);
 6 added `abyssal_engine_config.vertex_input` (the app describes its own vertex layout);
 7 added `abyssal_engine_config.pipeline_state` (topology, rasterization, depth, blending,
-multisampling are no longer fixed by the engine).
+multisampling are no longer fixed by the engine); 8 grouped the v4-v7 fields
+(`shaders`, `shader_count`, `pipeline_layout`, `vertex_input`, `pipeline_state`) into
+`abyssal_engine_config.graphics_pipeline` (`abyssal_engine_graphics_pipeline_desc`, with
+colour attachments) and added `max_graphics_pipelines`, `graphics_pipeline_bytes` and
+the pipeline create/destroy API (§8.9).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
-### 8.1 Config and host fields (API v7)
+### 8.1 Config and host fields (API v8)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (7). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (8). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
-| `shaders`, `shader_count` | Array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }` and its length (0 = no shaders, headless only). |
-| `pipeline_layout` | `abyssal_engine_pipeline_layout_desc { push_constant_ranges, push_constant_range_count, set_layouts, set_layout_count }` (§8.6); all zero = empty layout. |
-| `vertex_input` | `abyssal_engine_vertex_input_desc { bindings, binding_count, attributes, attribute_count }` (§8.7); all zero = no vertex input (`gl_VertexIndex`). |
-| `pipeline_state` | `abyssal_engine_pipeline_state_desc { topology, rasterization, depth, color_blend_attachments, color_blend_attachment_count, multisample }` (§8.8); all zero = default states (the API v6 pipeline). |
+| `graphics_pipeline` | `abyssal_engine_graphics_pipeline_desc` (§8.9), the pipeline the engine draws: `shaders`, `shader_count` (array of `abyssal_engine_shader_desc { abyssal_engine_shader_stage stage; const uint32_t* code; size_t size_bytes; const char* entry_point; }`, 0 = no shaders, headless only), `layout` (§8.6; zero = empty), `vertex_input` (§8.7; zero = none, `gl_VertexIndex`), `state` (§8.8; zero = default states), `attachments` (§8.9; zero = one swapchain colour attachment). |
+| `max_graphics_pipelines` | Run-time pipelines alive at once (§8.9); 0 = none. |
+| `graphics_pipeline_bytes` | Bytes reserved per run-time pipeline copy (§8.9); required when `max_graphics_pipelines` > 0. |
 | `sim_step_ns` | Fixed timestep; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
@@ -246,8 +250,10 @@ Stages (`abyssal_engine_shader_stage`): `ABYSSAL_SHADER_STAGE_VERTEX`, `_FRAGMEN
 (`ABYSSAL_SHADER_STAGE_COUNT` = 6). All are declared; only VERTEX and FRAGMENT
 are supported today.
 
-Validation at `abyssal_engine_create` (and reflected in `query_memory` size = 0
-when invalid, except the headless-only rule which needs the host):
+Validation of `graphics_pipeline.shaders` at `abyssal_engine_create` (and reflected in
+`query_memory` size = 0 when invalid, except the headless-only rule which needs the
+host), and of the shaders of every pipeline given to `abyssal_engine_create_graphics_pipeline`
+(where `shader_count == 0` is always refused):
 
 * `shader_count == 0` = no shaders, allowed **only** for a headless host
   (`vk_create_surface == NULL`), else `GRAPHICS_SHADER_EXCEPTION`;
@@ -273,13 +279,14 @@ its buffers immediately after create (`abyssal_platform_glfw_free_shaders` on PC
 `android_assets_free_shaders` on Android).
 
 The GPU pipeline (`VkShaderModule`, layout, render pass, pipeline) is built from
-those copies at the first `ABYSSAL_EV_SURFACE_CREATED`. A module the driver
+those copies at the first `ABYSSAL_EV_SURFACE_CREATED` (run-time pipelines: §8.9). A module the driver
 rejects fails that frame with `GRAPHICS_SHADER_EXCEPTION` (engine stays usable;
 a later surface create can retry).
 
 `GRAPHICS_SHADER_EXCEPTION` (API v3) is the last row of `ENGINE_EXCEPTIONS`
 (`core/engine_exceptions.h`). `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4)
-the pipeline layout codes (API v5), the vertex input codes (API v6) and the pipeline state codes (API v7) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
+the pipeline layout codes (API v5), the vertex input codes (API v6), the pipeline state codes (API v7) and the pipeline codes
+(API v8: `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `_CAPACITY_EXCEPTION`, `_HANDLE_EXCEPTION`) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
 (`core/graphics_description_exceptions.h`), aggregated **last**, after
 `RESOURCES_EXCEPTIONS`. (The first API v4 build appended the stage code to
 `ENGINE_EXCEPTIONS`, which shifted every `RESOURCE_*` code by one; API v5 restores
@@ -287,8 +294,8 @@ their API v3 values.)
 
 ### 8.3 Graphics pipeline interface contract
 
-The engine still builds **one** fixed pipeline shape (not a material system).
-Apps must match this contract; the canonical text is the "INTERFACE CONTRACT of
+The engine draws **one** pipeline, `config.graphics_pipeline` (not a material system;
+run-time pipelines of §8.9 are built but not drawn yet). Its shaders must match this contract; the canonical text is the "INTERFACE CONTRACT of
 the graphics pipeline" comment in `engine/src/api/engine.h`. Summary:
 
 * entry points: those given in the shader descriptions;
@@ -324,16 +331,16 @@ Typical PC sequence with `libabyssal_platform_glfw`:
 2. **Shaders**: `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads one
    `abyssal_platform_glfw_shader_file { stage, path, entry_point }` per SPIR-V file
    into `abyssal_engine_shader_desc shaders[count]` (paths relative to `<game>/`,
-   e.g. `res/shaders/triangle.vert.spv`); then `config.shaders = shaders`,
-   `config.shader_count = count`, and `config.pipeline_layout` = the layout of
-   those shaders (plain data, e.g. one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range),
-   `config.vertex_input` = their vertex input (plain data; zero = none) and
-   `config.pipeline_state` = the pipeline states (plain data; zero = defaults).
+   e.g. `res/shaders/triangle.vert.spv`); then `config.graphics_pipeline.shaders = shaders`,
+   `.shader_count = count`, `.layout` = the layout of those shaders (plain data, e.g.
+   one `{ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8}` range),
+   `.vertex_input` (plain data; zero = none), `.state` (zero = defaults) and
+   `.attachments` (zero = one swapchain colour attachment).
 3. **Memory**: `abyssal_engine_query_memory(&config)` (pure: no OS/Vulkan call) →
    host allocates one block → `abyssal_engine_memory { base, size }`.
 4. **Create**: `abyssal_engine_create(host, config, memory, &engine)` — CPU state
-   only; no Vulkan call, no allocation, no file IO; copies settings strings,
-   shader descriptions, pipeline layout, vertex input and pipeline states. Host callbacks (`present`, `log`, `vk_create_surface`,
+   only; no Vulkan call, no allocation, no file IO; copies settings strings and
+   the graphics pipeline description. Host callbacks (`present`, `log`, `vk_create_surface`,
    instance extensions) are copied by value. Then
    `abyssal_platform_glfw_free_shaders(shaders, count)`.
 5. **Loop**: platform `poll_events` → build `abyssal_engine_event[]` →
@@ -345,8 +352,10 @@ Typical PC sequence with `libabyssal_platform_glfw`:
    exists, then `abyssal_platform_glfw_shutdown`, then free the host memory block.
 
 Or, for a self-contained executable: pass
-`abyssal_platform_glfw_app { title, shaders, shader_count, pipeline_layout, vertex_input, pipeline_state }` (array of
-`abyssal_platform_glfw_shader_file` + layout, vertex input and state descriptions) to `abyssal_platform_glfw_main(argc, argv, &app)`.
+`abyssal_platform_glfw_app { title, shaders, shader_count, pipeline }` (array of
+`abyssal_platform_glfw_shader_file` + the pipeline description, whose `shaders` /
+`shader_count` stay zero: the platform fills them from the files) to
+`abyssal_platform_glfw_main(argc, argv, &app)`.
 
 GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 `abyssal_platform_glfw_print_gpus` (PC `--list-gpus` formatting, section 5).
@@ -359,15 +368,23 @@ GPU enumeration without a window: `abyssal_engine_list_gpus` (engine) or
 * Config keys (section 3) and engine-facing command-line options (section 4) are
   unchanged; PC-only flags are listed under "PC runtime options".
 
-### 8.5 Graphics API: intermediate state (Mission 0003, phases 1-4)
+### 8.5 Graphics API: intermediate state (Mission 0003, phases 1-5)
 
 Phase 1 made the shader **description** generic, phase 2 the **pipeline layout**,
-phase 3 the **vertex input**, phase 4 the **pipeline states**; the pipeline object,
-draw and attachments are still fixed by the engine. Remaining limitations, to be
-lifted by later phases:
+phase 3 the **vertex input**, phase 4 the **pipeline states**, phase 5 grouped them in
+one **graphics pipeline description** with a create/destroy API; the draw and the
+attachments are still fixed by the engine. Remaining limitations, to be lifted by
+later phases:
 
-* one graphics pipeline per engine, built at the first surface and rebuilt from
-  the copied descriptions when the swapchain format changes;
+* the engine draws one pipeline, `config.graphics_pipeline`; pipelines created with
+  `abyssal_engine_create_graphics_pipeline` are built (and rebuilt) but never bound
+  or drawn: no draw-command API and no per-frame app callback (phase 6);
+  `abyssal_platform_glfw_main` cannot create them;
+* run-time pipeline capacity and per-pipeline bytes are fixed at create (no growth);
+  a pipeline whose build fails while no render pass existed fails every swapchain
+  creation until destroyed (§8.9);
+* the only colour format is the swapchain format, one colour attachment, no
+  render-target description (phase 8);
 * push-constant **values** (simulation angle, aspect) and the draw call
   (3 vertices, 1 instance) are produced by the engine, not the app: the only bytes
   ever pushed are the engine's 8 bytes, at offset 0, when a VERTEX range covers
@@ -399,8 +416,8 @@ lifted by later phases:
 
 ### 8.6 Pipeline layout at create (API v5)
 
-`abyssal_engine_config.pipeline_layout` describes what the shaders read outside
-their vertex input. Types (all in `engine.h`, no Vulkan type):
+`abyssal_engine_graphics_pipeline_desc.layout` (`config.graphics_pipeline.layout` for
+the drawn pipeline) describes what the shaders read outside their vertex input. Types (all in `engine.h`, no Vulkan type):
 
 * `abyssal_engine_push_constant_range { stage_flags, offset, size }`;
 * `abyssal_engine_descriptor_binding { binding, type, count, stage_flags }`, `type`
@@ -410,8 +427,9 @@ their vertex input. Types (all in `engine.h`, no Vulkan type):
   the shaders = `set_layouts[n]`; an empty set is allowed);
 * stage masks are built with `ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_*)`.
 
-Validation at `abyssal_engine_create` (and `query_memory` size = 0), after the shader
-set rules, first broken rule reported:
+Validation (`abyssal_engine_create` with `query_memory` size = 0, and
+`abyssal_engine_create_graphics_pipeline`), after the shader set rules, first broken
+rule reported:
 
 * `push_constant_ranges` / `set_layouts` / `bindings` NULL with a count > 0;
   `push_constant_range_count > ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_RANGES` (6);
@@ -431,15 +449,17 @@ set rules, first broken rule reported:
 * binding: number < 16 and unique in its set, known type, count >= 1
   → `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`.
 
-On success create **copies** the ranges, the set layouts and their bindings into the
-engine block (`query_memory` accounts for them); the host may free its arrays right
-after create. At the first `ABYSSAL_EV_SURFACE_CREATED` the engine checks the
+On success the engine **copies** the ranges, the set layouts and their bindings into
+the engine block with the pipeline description (§8.9); the host may free its arrays
+right after the call. When the pipeline is built (first `ABYSSAL_EV_SURFACE_CREATED`
+for the drawn pipeline) the engine checks the
 descriptor counts against the picked GPU (per stage and type, resources per stage
 with the colour attachment counted for the fragment stage, per layout and type:
 `maxPerStageDescriptor*`, `maxPerStageResources`, `maxDescriptorSet*`), then creates
-one `VkDescriptorSetLayout` per set and the `VkPipelineLayout` (device level, kept
-until destroy; destroyed after the pipeline). Over a limit → that frame fails with
-`GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION` (engine stays usable).
+one `VkDescriptorSetLayout` per set and the `VkPipelineLayout` of that pipeline
+(destroyed after its pipeline, rebuilt with it). Over a limit → the build fails with
+`GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION` (that frame, or the
+`create_graphics_pipeline` call; engine stays usable).
 
 Push at record time: the engine's 8 bytes (`angle`, `aspect`), at offset 0, with the
 stage flags = union of the stage masks of the ranges overlapping [0, 8) (exactly what
@@ -453,7 +473,7 @@ engine).
 
 ### 8.7 Vertex input at create (API v6)
 
-`abyssal_engine_config.vertex_input` describes how the vertex shader inputs are read
+`abyssal_engine_graphics_pipeline_desc.vertex_input` describes how the vertex shader inputs are read
 from vertex buffers; the app defines its own vertex structure (positions, normals,
 UVs, colours, per-instance data...), the engine knows none. Types (all in
 `engine.h`, no Vulkan type):
@@ -469,7 +489,7 @@ UVs, colours, per-instance data...), the engine knows none. Types (all in
   vertex buffer support of all of them on every device (`VK_FORMAT_R32*_SFLOAT /
   _UINT / _SINT`, `VK_FORMAT_R8G8B8A8_UNORM`), so no device format query is needed.
 
-Validation at `abyssal_engine_create` (and `query_memory` size = 0), after the
+Validation (create / `query_memory`, and `create_graphics_pipeline`), after the
 pipeline layout rules, first broken rule reported, all
 → `GRAPHICS_VERTEX_INPUT_EXCEPTION`:
 
@@ -485,14 +505,13 @@ A binding no attribute reads is accepted. Bindings are checked before attributes
 16 is the `maxVertexInputBindings` / `maxVertexInputAttributes` every Vulkan device
 supports.
 
-On success create **copies** the bindings and the attributes into the engine block
-(`query_memory` accounts for them); the host may free its arrays right after create.
-At the first `ABYSSAL_EV_SURFACE_CREATED` (device creation, right after the pipeline
-layout) the engine checks strides against `maxVertexInputBindingStride`, offsets
+On success the engine **copies** the bindings and the attributes with the pipeline
+description; the host may free its arrays right after the call. When the pipeline is
+built (before its layout) the engine checks strides against `maxVertexInputBindingStride`, offsets
 against `maxVertexInputAttributeOffset`, binding numbers / locations against
 `maxVertexInputBindings` / `maxVertexInputAttributes` (only a non-conformant driver
-can fail these two). Over a limit → that frame fails with
-`GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` (device step code 25; engine stays usable).
+can fail these two). Over a limit → the build fails with
+`GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` (step code 25; engine stays usable).
 The pipeline (built and rebuilt from the copy) gets the translated
 `VkPipelineVertexInputStateCreateInfo` (`rendering/vulkan/vulkan_vertex_input.c`,
 pure translation into fixed arrays, tested without GPU by test 024).
@@ -503,13 +522,13 @@ validation layer reports a shader input with no attribute
 (`VUID-VkGraphicsPipelineCreateInfo-Input-07904`) or a type mismatch; an attribute
 the shader does not consume is valid Vulkan.
 
-Apps 00/01, the platform demo and the Android bridge leave `vertex_input` zero:
+Apps 00/01, the platform demo and the Android bridge leave `graphics_pipeline.vertex_input` zero:
 their vertex shader uses `gl_VertexIndex`.
 
 ### 8.8 Pipeline states at create (API v7)
 
-`abyssal_engine_config.pipeline_state` (`abyssal_engine_pipeline_state_desc`) describes
-the fixed-function states of the graphics pipeline. Types (all in `engine.h`, no Vulkan
+`abyssal_engine_graphics_pipeline_desc.state` (`abyssal_engine_pipeline_state_desc`) describes
+the fixed-function states of a graphics pipeline. Types (all in `engine.h`, no Vulkan
 type); every enum has its **default as value 0**, so an all-zero description
 (`config_init`) reproduces the API v6 pipeline exactly:
 
@@ -540,11 +559,11 @@ primitive restart, no sample shading / alpha-to-coverage, no logic operation, bl
 constants 0, no stencil test, one dynamic viewport and one dynamic scissor covering the
 swapchain extent.
 
-Validation at `abyssal_engine_create` (and `query_memory` size = 0), after the vertex
-input rules, first broken rule reported, in this order: topology; polygon mode, cull
+Validation (create / `query_memory`, and `create_graphics_pipeline`), after the vertex
+input and attachment rules, first broken rule reported, in this order: topology; polygon mode, cull
 mode, front face, `rasterizer_discard` (0 or 1); depth flags (0 or 1), write without
 test, compare op; blend array (NULL with a count, count neither 0 nor the number of
-colour attachments = 1), each state (`blend_enable` 0 or 1, factors, operations, mask
+colour attachments of the pipeline, today 1), each state (`blend_enable` 0 or 1, factors, operations, mask
 bits above `ABYSSAL_COLOR_WRITE_ALL`); sample count (0, 1, 2, 4, 8, 16, 32 or 64).
 Invalid → `GRAPHICS_PIPELINE_STATE_EXCEPTION`.
 
@@ -566,8 +585,7 @@ its place in the order above):
   swapchain image (multisampled attachments + resolve: phase 8).
 
 No GPU limit is involved (every accepted state is core Vulkan without device feature).
-On success create **copies** the blend array into the engine block (`query_memory`
-accounts for it); the translation into `VkPipeline*StateCreateInfo`
+On success the engine **copies** the blend array with the pipeline description; the translation into `VkPipeline*StateCreateInfo`
 (`rendering/vulkan/vulkan_pipeline_state.c`, pure, tested without GPU by test 026)
 happens each time the pipeline is (re)built.
 
@@ -576,7 +594,114 @@ Shader-side responsibilities (not checked by the engine): with
 (the validation layer reports it with `--debug`); with the engine's 3-vertex draw a
 line list draws one line, a line strip two, a triangle strip one triangle.
 
-Apps 00/01, the platform demo and the Android bridge leave `pipeline_state` zero.
+Apps 00/01, the platform demo and the Android bridge leave `graphics_pipeline.state` zero.
+
+### 8.9 Graphics pipelines (API v8)
+
+API v8 groups everything a graphics pipeline is built from in **one** description,
+`abyssal_engine_graphics_pipeline_desc`:
+
+| Member | Type | All zero |
+|---|---|---|
+| `shaders`, `shader_count` | shader descriptions (§8.2) | no shaders (headless config only) |
+| `layout` | `abyssal_engine_pipeline_layout_desc` (§8.6) | empty layout |
+| `vertex_input` | `abyssal_engine_vertex_input_desc` (§8.7) | no vertex input (`gl_VertexIndex`) |
+| `state` | `abyssal_engine_pipeline_state_desc` (§8.8) | default states |
+| `attachments` | `abyssal_engine_pipeline_attachments_desc { color_formats, color_attachment_count }` | one `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` colour attachment |
+
+`attachments` is the render-pass compatibility information. Today the swapchain image
+is the only render target, so the only format is `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`
+(= whatever surface format the engine picked, 0) and at most
+`ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (1) colour attachment; no depth/stencil
+attachment, 1 sample. Rules (→ `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`):
+`color_formats` not NULL when the count is > 0, count <= 1, known format.
+
+**One validation order for every pipeline** (`rendering/description/graphics_pipeline_description.c`),
+first broken rule reported: shader set (§8.2) → layout (§8.6) → vertex input (§8.7) →
+attachments → states (§8.8; an explicit blend array has one state per colour
+attachment of the pipeline). GPU limits (§8.6, §8.7) are checked when the pipeline is
+built.
+
+**Two ways to get a pipeline, one build path.**
+
+* `abyssal_engine_config.graphics_pipeline` is the pipeline the engine **draws** each
+  frame (the interface contract of §8.3 applies to it). It is copied at create at its
+  exact size and is "a pipeline created from a description" like the others: same
+  validation, same copy, same Vulkan build code
+  (`rendering/vulkan/vulkan_graphics_pipeline.c`).
+* `abyssal_engine_create_graphics_pipeline(engine, &desc, &handle)` creates more
+  pipelines at run time; `abyssal_engine_destroy_graphics_pipeline(engine, handle)`
+  destroys one. They are **built but not drawn**: there is no draw-command API yet
+  (Mission 0003 phase 6). `abyssal_engine_graphics_pipeline_size(&desc)` (pure) gives
+  the bytes the copy of `desc` needs (0 = NULL or invalid description).
+
+**Memory model (no allocation, single block).** The engine keeps the single host block
+of §8: capacities are declared at create and `query_memory` accounts for them.
+
+| Config field | Meaning |
+|---|---|
+| `max_graphics_pipelines` | run-time pipelines alive at once; 0 = none (default), at most `ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES` (1024) |
+| `graphics_pipeline_bytes` | bytes reserved for the copy of **each** run-time pipeline: at least `abyssal_engine_graphics_pipeline_size` of every description created; required (> 0) when `max_graphics_pipelines` > 0, at most 64 MiB |
+
+The block grows by `max_graphics_pipelines` x (`graphics_pipeline_bytes` + slot state);
+a total above `SIZE_MAX` (32-bit hosts) makes `query_memory` return 0 and create
+`INVALID_PARAMETER_EXCEPTION`. Each slot holds a deep copy of its description (SPIR-V
+words, entry points and every array), so the host may free its buffers as soon as
+`create_graphics_pipeline` returns. The Vulkan objects (`VkPipelineLayout`, set
+layouts, `VkPipeline`) are driver objects; `VkShaderModule`s live only during a build.
+Nothing is allocated on the frame path (zero-allocation gates unchanged; the pipeline
+table is checked by `check_frame_alloc.sh`).
+
+**Handles.** `abyssal_engine_graphics_pipeline { uint32_t id }`: slot index (low 16
+bits) + generation (high 16 bits), id 0 never valid. Destroying a pipeline bumps the
+generation of its slot, so a stale handle (destroyed, or slot reused) is refused with
+`GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; the drawn pipeline (slot 0) has no handle and
+cannot be destroyed.
+
+**create_graphics_pipeline**: arguments (`NULL_POINTER_EXCEPTION`, `ENGINE_STATE_EXCEPTION`
+after destroy), description rules in the order above (`shader_count` 0 →
+`GRAPHICS_SHADER_EXCEPTION`), `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no free slot, or
+the copy needs more than `graphics_pipeline_bytes`), then:
+
+* render pass exists (a surface has been created): the pipeline is built **at once**;
+  a driver/GPU-limit failure returns `GRAPHICS_SHADER_EXCEPTION` /
+  `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION` / `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` /
+  `GRAPHICS_INIT_EXCEPTION` and nothing is kept (slot freed, `*out` = { 0 });
+* no device or render pass yet (before the first `SURFACE_CREATED`, headless host): the
+  description is registered and built with the next swapchain. A build failure then
+  fails that `abyssal_engine_frame` with the same statuses as the drawn pipeline, on
+  every swapchain creation until the app destroys the pipeline.
+
+**destroy_graphics_pipeline**: waits until the device is idle (in-flight command
+buffers), destroys the `VkPipeline`, then its pipeline layout and set layouts, then
+frees the slot. Not on the frame path. Pipelines still alive at `abyssal_engine_destroy`
+are destroyed with the device.
+
+**Lifetimes and rebuilds** (evaluated for Phase 5, see `rendering/renderer.h`):
+
+* the render pass depends only on the swapchain format; every pipeline is compatible
+  with it (`ABYSSAL_COLOR_FORMAT_SWAPCHAIN`). A swapchain rebuilt with the **same**
+  format (resize, surface destroyed/created, `--surface-cycle`) keeps the render pass
+  and every pipeline: nothing to rebuild;
+* swapchain **format change**: every pipeline (drawn and run-time), then the render
+  pass, are destroyed and rebuilt from their copies before the next frame; handles
+  stay valid. Pipeline layouts are rebuilt with their pipeline (they do not depend on
+  the format, but keeping one build path is simpler and it is not a frame-path cost);
+* device recreation (GPU change, device-level failure): same, after the new device;
+* destruction order: pipeline before its layout and set layouts, all pipelines before
+  the render pass, everything before the device.
+
+Because rebuilds use the engine's copies, the application never has to re-create its
+pipelines after a surface or format change; the cost is one deep copy per pipeline in
+the block. A future render-target description (Mission 0003 phase 8) will add formats
+other than `SWAPCHAIN` and non-swapchain render passes; the per-pipeline attachment
+description is where that compatibility information will live.
+
+Apps 00/01, the platform demo and the Android bridge describe their drawn pipeline in
+`config.graphics_pipeline` (shaders + one VERTEX push range [0, 8), everything else
+zero) and create no run-time pipeline (`max_graphics_pipelines` 0).
+`abyssal_platform_glfw_main` has no hook to create one (no per-frame app callback
+before phase 6); hosts that drive the engine themselves can.
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).

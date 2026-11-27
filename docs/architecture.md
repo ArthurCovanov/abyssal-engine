@@ -69,9 +69,12 @@ abyssal_engine_host (api/engine.h)
 There is no `host.read_file`: the engine never opens files. The host loads SPIR-V
 (PC: `abyssal_platform_glfw_load_shaders`; Android uses `AAssetManager`) and
 passes one `abyssal_engine_shader_desc` per shader (stage, SPIR-V, entry point) in
-`abyssal_engine_config.shaders` / `shader_count`; create **copies** the
-descriptions, words and entry points into the engine memory block so the host may
-free its buffers immediately after create.
+`abyssal_engine_config.graphics_pipeline.shaders` / `shader_count` (API v8: one
+`abyssal_engine_graphics_pipeline_desc` with the layout, vertex input, states and
+attachments); create **copies** the whole description (words and entry points
+included) into the engine memory block so the host may free its buffers immediately
+after create. `abyssal_engine_create_graphics_pipeline` does the same for run-time
+pipelines (one slot per pipeline, capacities declared in the config).
 
 Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 (enforced, §8). `platform/*` depends on `engine`, never the reverse.
@@ -80,19 +83,22 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 
 | Module (directory) | Main files | Responsibility |
 |---|---|---|
-| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument and state checks, then delegation: `abyssal_engine_query_memory`, `_create`, `_frame`, `_destroy`, `_step`, `_render`, `_state_hash`, `_list_gpus`, `_version`, `_config_init`, `_status_string`, `_last_error`, `_render_extract_size`. API version 7: `config.shaders` / `shader_count` (generic shader descriptions, v4), `config.pipeline_layout` (v5), `config.vertex_input` (v6), `config.pipeline_state` (v7). |
+| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument and state checks, then delegation: `abyssal_engine_query_memory`, `_create`, `_frame`, `_destroy`, `_step`, `_render`, `_state_hash`, `_list_gpus`, `_version`, `_config_init`, `_status_string`, `_last_error`, `_render_extract_size`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_size`. API version 8: `config.graphics_pipeline` (`abyssal_engine_graphics_pipeline_desc`: shaders (v4), `layout` (v5), `vertex_input` (v6), `state` (v7), `attachments` (v8)), `max_graphics_pipelines`, `graphics_pipeline_bytes`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; memory carving (`engine_memory_carve`, including the copy of the shader descriptions, words and entry points); event processing (`engine_process_events`); steps and frame (`engine_core_step`, `engine_core_render`, `engine_core_frame`); `engine_core_destroy`; `engine_fail`, `engine_log`. |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
 | core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is the last row of `ENGINE_EXCEPTIONS`; `core/graphics_description_exceptions.h` (aggregated last, after `RESOURCES_EXCEPTIONS`) holds `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`. |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
 | simulation | `simulation/sim_state.{h,c}` | `engine_sim_state` (POD), `sim_step` (applies input events, advances the demo rotation), `sim_state_hash` (FNV-1a). |
 | simulation | `simulation/render_extract.{h,c}` | `abyssal_engine_render_extract` (POD), `engine_build_render_extract`, `render_extract_angle_radians` (interpolation). |
-| memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/used`). Never calls `malloc`. |
+| memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
 | rendering | `rendering/renderer.h` | Internal boundary: `renderer_*` functions, `renderer_desc`, `renderer_frame_result`. Receives extracts and sizes only: never `SimState`, never a window type. |
 | rendering | `rendering/description/shader_description.{h,c}` | Pure, backend-neutral validation of the app shader descriptions (`shader_desc_check`, `shader_set_check`, `shader_check_status`). No Vulkan, no allocation. |
 | rendering | `rendering/description/pipeline_layout_description.{h,c}` | Pure validation of the app pipeline layout (`pipeline_layout_desc_check`), check against backend-neutral GPU descriptor limits (`pipeline_layout_check_limits`), stages of the engine push (`pipeline_layout_engine_push_stages`). No Vulkan, no allocation. |
 | rendering | `rendering/description/vertex_input_description.{h,c}` | Pure validation of the app vertex input (`vertex_input_desc_check`), check against backend-neutral GPU vertex input limits (`vertex_input_check_limits`), byte size of each engine vertex format (`vertex_format_size`). No Vulkan, no allocation. |
 | rendering | `rendering/description/pipeline_state_description.{h,c}` | Pure validation of the app pipeline states (`pipeline_state_desc_check`: invalid vs declared-but-unsupported results, `pipeline_state_check_status`). No Vulkan, no allocation, no GPU limit. |
+| rendering | `rendering/description/graphics_pipeline_description.{h,c}` | Pure validation of a whole pipeline description in the documented order (shaders, layout, vertex input, attachments, states) and its deep copy into an arena (`graphics_pipeline_desc_copy`, the same code measures). No Vulkan, no allocation. |
+| rendering | `rendering/pipeline/pipeline_table.{h,c}` | Fixed-capacity table of pipeline descriptions in the engine block: slot 0 = `config.graphics_pipeline` (drawn), slots 1.. = run-time pipelines with fixed storage; handles = slot + generation. No Vulkan, no allocation. |
+| rendering | `rendering/vulkan/vulkan_graphics_pipeline.{h,c}` | The single Vulkan build path of a pipeline: GPU-limit checks, set layouts + pipeline layout, shader modules (destroyed after the build), translated vertex input and states, `VkPipeline`; destroy = pipeline then layout. |
 | rendering | `rendering/vulkan/vulkan_renderer.{h,c}` | Vulkan backend: instance, debug report, device, surface, swapchain, render pass and pipeline **from the copied shader descriptions**, command recording, synchronisation. |
 | rendering | `rendering/vulkan/vulkan_shader.{h,c}` | Vulkan translation of the descriptions: one `VkShaderModule` + `VkPipelineShaderStageCreateInfo` per description (stage bit, entry point), destroyed after pipeline creation; stage masks to `VkShaderStageFlags`. |
 | rendering | `rendering/vulkan/vulkan_pipeline_layout.{h,c}` | Vulkan translation of the layout: one `VkDescriptorSetLayout` per set + the `VkPipelineLayout` (fixed arrays, no allocation), GPU limits from `VkPhysicalDeviceLimits`. Device level. |
@@ -259,7 +265,7 @@ would not be connected to anything. The Android host passes
 `vk_instance_extensions = {VK_KHR_surface, VK_KHR_android_surface}`,
 `vk_create_surface` = `vkCreateAndroidSurfaceKHR` on the current `ANativeWindow`,
 `present = NULL`, and `log` -> logcat. Shaders: SPIR-V compiled at build time from the app's GLSL
-(NDK `glslc`), read with `AAssetManager`, passed in `abyssal_engine_config.shaders`.
+(NDK `glslc`), read with `AAssetManager`, passed in `abyssal_engine_config.graphics_pipeline.shaders`.
 
 | Android (native_app_glue) | Android host sends / does |
 |---|---|
@@ -307,7 +313,17 @@ Block layout, carved in this order (`engine_memory_carve`; each piece zeroed):
 - `create` checks `memory->size` and the base alignment. The host frees the block after `abyssal_engine_destroy`.
 
 There is no `resources_dir` and no engine-owned shader path string: shaders are
-in-memory descriptions only (API v4); the pipeline layout (API v5), the vertex input (API v6) and the pipeline states (API v7) are in-memory descriptions too.
+in-memory descriptions only (API v4); the pipeline layout (API v5), the vertex input (API v6) and the pipeline states (API v7) are in-memory descriptions too,
+grouped in one graphics pipeline description since API v8.
+
+Pipelines (API v8): the block also holds the pipeline table: slot 0 = the copy of
+`config.graphics_pipeline` at its exact size, then `max_graphics_pipelines` slots of
+`graphics_pipeline_bytes` each for `abyssal_engine_create_graphics_pipeline`. The
+renderer state is followed by one `renderer_pipeline` (description pointer + Vulkan
+objects) per slot. Vulkan lifetimes: every registered pipeline is built with the
+render pass (first swapchain, or at once when created later), rebuilt from its copy
+when the swapchain format or the device changes, destroyed pipeline-then-layout before
+the render pass and the device (`docs/engine-contract.md` §8.9).
 
 ## 6. Headless and determinism
 
@@ -422,8 +438,9 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 - Shader descriptions (API v4: stage + SPIR-V + entry point per shader), the pipeline layout
   (API v5: push constant ranges + descriptor set layouts), the vertex input (API v6: vertex buffer
   bindings + attributes) and the fixed-function states (API v7: topology, rasterization, depth,
-  blending, multisampling) are described by the app, but the pipeline object, draw and attachments are
-  still fixed (intermediate state, not a material system): one 3-vertex draw, `gl_VertexIndex` (no vertex
+  blending, multisampling) are described by the app, grouped since API v8 in one pipeline description
+  from which the engine builds its drawn pipeline and any run-time pipeline, but the draw and the attachments are
+  still fixed (intermediate state, not a material system): run-time pipelines are built, never drawn; one 3-vertex draw, `gl_VertexIndex` (no vertex
   buffer is bound: a pipeline with attributes is built but not drawn), push constant VALUES `{float angle; float aspect;}` produced by the engine
   (pushed only when the app layout has a VERTEX range over [0, 8)), no descriptor set allocated or
   bound, one colour attachment (no depth attachment, 1 sample), dynamic viewport/scissor. Canonical text:
@@ -440,8 +457,8 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 
 - Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/*_exceptions.h`, `events/event_queue.{h,c}`, `simulation/{sim_state,render_extract}.{h,c}`, `memory/arena.{h,c}`.
-- Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description}.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
+- Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description}.{h,c}`, `rendering/pipeline/pipeline_table.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
-- Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`,
+- Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`,
   Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
 - Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/smoke_pc.sh`.
