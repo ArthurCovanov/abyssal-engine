@@ -122,7 +122,6 @@ int vulkan_graphics_pipeline_create(VkDevice device, const VkPhysicalDeviceLimit
 		vulkan_graphics_pipeline_destroy(device, out);
 		return code;
 	}
-	out->engine_push_stages = vulkan_shader_stage_flags(pipeline_layout_engine_push_stages(&(desc->layout)));
 	return 0;
 }
 
@@ -133,5 +132,4 @@ void vulkan_graphics_pipeline_destroy(VkDevice device, vulkan_graphics_pipeline*
 		vkDestroyPipeline(device, pipeline->pipeline, NULL);
 	pipeline->pipeline = VK_NULL_HANDLE;
 	vulkan_pipeline_layout_destroy(device, &(pipeline->layout));
-	pipeline->engine_push_stages = 0;
 }

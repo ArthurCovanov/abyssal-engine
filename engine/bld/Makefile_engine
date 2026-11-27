@@ -27,12 +27,13 @@ RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipelin
 # Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
 RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_store.o
 RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o
-CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o
-SIM_OBJS      = $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
+CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o
+# Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
+RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/memory_accounting.o $(ENGINE_ODIR)/allocator.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -46,11 +47,11 @@ $(ENGINE_ODIR)/timing.o: $(SDIR)/core/timing.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ENGINE_ODIR)/sim_state.o: $(SDIR)/simulation/sim_state.c
+$(ENGINE_ODIR)/engine_frame.o: $(SDIR)/core/frame/engine_frame.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
-$(ENGINE_ODIR)/render_extract.o: $(SDIR)/simulation/render_extract.c
+$(ENGINE_ODIR)/command_encoder.o: $(SDIR)/rendering/cmd/command_encoder.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

@@ -3,10 +3,13 @@
  * @brief   INTERNAL renderer boundary (never installed).
  *
  * @details Implemented by rendering/vulkan/vulkan_renderer.c (the only
- *          backend; no backend switch). `struct renderer` wraps the existing
- *          VulkanDatas. The renderer sees: render extracts, drawable sizes,
- *          the Vulkan surface bridge of abyssal_engine_host (extension names
- *          + create callback), settings. It never sees the simulation state,
+ *          backend; no backend switch; tests link a fake one,
+ *          engine/tst/fixture/fake_renderer.c). `struct renderer` wraps the
+ *          existing VulkanDatas. The renderer sees: drawable sizes, the
+ *          Vulkan surface bridge of abyssal_engine_host (extension names +
+ *          create callback), settings, the registered pipeline descriptions
+ *          and the already validated commands of the encoder
+ *          (rendering/cmd/command_encoder.c). It never sees the application,
  *          window toolkit, Android or OS window types.
  *
  *          Object lifetimes (groups):
@@ -22,28 +25,34 @@
  *                      built with the first swapchain, rebuilt when the swapchain format
  *                      changes or the device is recreated, destroyed before the device.
  *            PIPELINE  renderer_add_pipeline registers a renderer_pipeline (storage owned by
- *                      the engine: central state for the frame pipeline, pool slot for the
- *                      run-time ones; never moves while registered) with its description
- *                      (copy owned by the engine) and builds it at once when the render
- *                      pass exists; renderer_remove_pipeline waits for the GPU and destroys
- *                      it. The FRAME pipeline is the one recorded every frame.
+ *                      the engine: pool slot; never moves while registered) with its
+ *                      description (copy owned by the engine) and builds it at once when the
+ *                      render pass exists; renderer_remove_pipeline waits for the GPU and
+ *                      destroys it. A later failed build never fails the swapchain.
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
  *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
  *                      per-image command buffers + render-finished semaphores —
  *                      destroyed/recreated by resize, OUT_OF_DATE/SUBOPTIMAL, destroy_resources.
+ *            FRAME     renderer_frame_wait (fence of the frame slot) -> renderer_frame_acquire
+ *                      (image + begin of its command buffer) -> renderer_pass_begin /
+ *                      renderer_cmd_* / renderer_pass_end -> renderer_frame_end (end, submit,
+ *                      present, recreation when SUBOPTIMAL / OUT_OF_DATE). The engine calls
+ *                      them in order (core/frame/engine_frame.c checks the sequence).
  *            renderer_setup             no Vulkan call (abyssal_engine_create)
  *            renderer_resize            store drawable size; 0x0 = minimized (keep resources,
  *                                       skip render); else recreate swapchain-level objects
  *            renderer_destroy_resources swapchain-level + surface ONLY (device kept)
  *            renderer_shutdown          destroy_resources + device + instance (idempotent)
- *          Allocations happen in init/create/resize/destroy only;
- *          renderer_render never allocates (may recreate swapchain on OUT_OF_DATE).
+ *          Allocations happen in init/create/resize/destroy only; the FRAME
+ *          functions never allocate (they may recreate the swapchain on
+ *          OUT_OF_DATE / SUBOPTIMAL: documented creation-path exception).
  *
  * @par Français
- *          Frontière interne du renderer : extraits de rendu, tailles du
- *          drawable, pont de surface Vulkan de l'hôte ; jamais d'état de
- *          simulation ni de type fenêtre/Android.
+ *          Frontière interne du renderer : tailles du drawable, pont de
+ *          surface Vulkan de l'hôte, pipelines enregistrés, commandes déjà
+ *          validées par l'encodeur ; jamais l'application ni un type
+ *          fenêtre/Android.
  *
  * @note    Abyssal Engine
  */
@@ -64,13 +73,6 @@ typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_rende
  *  storage of renderer_pipeline_size() bytes owned by the engine, zeroed before registration. */
 typedef struct renderer_pipeline renderer_pipeline;
 
-/** Role of a registered pipeline. / Rôle d'un pipeline enregistré. */
-typedef enum renderer_pipeline_role
-{
-	RENDERER_PIPELINE_FRAME = 0,  /**< config.graphics_pipeline: recorded every frame; a failed build fails the swapchain. */
-	RENDERER_PIPELINE_RUNTIME     /**< Created at run time: built, not drawn; a later failed build is reported once. */
-} renderer_pipeline_role;
-
 /** Everything the renderer needs from the outside, fixed at engine create. */
 typedef struct renderer_desc
 {
@@ -78,6 +80,24 @@ typedef struct renderer_desc
 	GpuSelection gpu_selection;       /**< From settings (gpu_id / gpu_instance / gpu); name points into the engine state. */
 	int debug;                        /**< settings.debug: validation layers + debug report. */
 } renderer_desc;
+
+/** Outcome of renderer_frame_acquire. / Résultat de l'acquisition. */
+typedef enum renderer_acquire_status
+{
+	RENDERER_ACQUIRED = 0,          /**< Image acquired, its command buffer is recording. */
+	RENDERER_SKIP_NO_SURFACE,       /**< No swapchain. */
+	RENDERER_SKIP_MINIMIZED,        /**< Drawable 0x0. */
+	RENDERER_SKIP_RECREATED,        /**< OUT_OF_DATE: swapchain recreated, nothing acquired. */
+	RENDERER_SKIP_ERROR             /**< Acquire / begin failed (status returned). */
+} renderer_acquire_status;
+
+/** Result of renderer_frame_acquire. */
+typedef struct renderer_acquire_result
+{
+	renderer_acquire_status status;
+	uint32_t width_px, height_px;   /**< Extent of the acquired image (0 when not acquired). */
+	uint8_t swapchain_recreated;    /**< The swapchain was recreated during the call. */
+} renderer_acquire_result;
 
 typedef struct renderer_frame_result
 {
@@ -88,7 +108,7 @@ typedef struct renderer_frame_result
 /** Bytes of the renderer state, for the engine central state layout. */
 size_t renderer_state_size(void);
 
-/** Bytes of one renderer_pipeline (frame pipeline storage, pool slot backend part). */
+/** Bytes of one renderer_pipeline (pool slot backend part). */
 size_t renderer_pipeline_size(void);
 
 /** Zero the state (renderer_state_size() bytes) and keep desc. No Vulkan call. */
@@ -97,22 +117,28 @@ void renderer_setup(renderer* r, const renderer_desc* desc);
 /**
  * Register pipeline (zeroed storage that must not move until
  * renderer_remove_pipeline) with the validated description desc (must stay
- * valid as long), in role (at most one FRAME pipeline); tag identifies it in
- * renderer_take_pipeline_failure (the engine passes the handle id). When the
- * render pass exists its Vulkan objects are built now; otherwise with the next
- * swapchain. On a build failure now the pipeline is left unregistered.
+ * valid as long); tag identifies it in renderer_take_pipeline_failure (the
+ * engine passes the handle id). When the render pass exists its Vulkan
+ * objects are built now; otherwise with the next swapchain. On a build
+ * failure now the pipeline is left unregistered.
  * Errors: GRAPHICS_SHADER_EXCEPTION, GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION, GRAPHICS_INIT_EXCEPTION.
  *
- * Later builds (next swapchain, format change): a failure of the FRAME
- * pipeline fails the swapchain (create_resources / resize / render return its
- * status); a failure of a RUNTIME pipeline never does: it stays registered but
- * unbuilt, is skipped by every later build until renderer_remove_pipeline,
- * and is returned once by renderer_take_pipeline_failure.
- * No allocation (intrusive registration list).
+ * Later builds (next swapchain, format change) never fail the swapchain: a
+ * failed pipeline stays registered but unbuilt, is skipped by every later
+ * build until renderer_remove_pipeline, and is returned once by
+ * renderer_take_pipeline_failure. No allocation (intrusive registration list).
  */
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
-                                        renderer_pipeline_role role, uint64_t tag);
+                                        uint64_t tag);
+
+/** Build state of a registered pipeline: RETURN_SUCCESS when built or not
+ *  built yet (no render pass), the status of its failed build otherwise.
+ *  No allocation, no Vulkan call. */
+AbyssalReturnCode renderer_pipeline_status(const renderer_pipeline* pipeline);
+
+/** 1 when the Vulkan pipeline object exists (it can be bound). */
+int renderer_pipeline_is_built(const renderer_pipeline* pipeline);
 
 /** Wait until the GPU is idle, destroy the Vulkan objects of pipeline (pipeline, then layout) and unregister it. */
 void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline);
@@ -144,14 +170,40 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 /** Wait idle, destroy swapchain-level objects and the surface; keep the device. */
 void renderer_destroy_resources(renderer* r);
 
-/** acquire -> record from extracts (clear, bind the FRAME pipeline, engine push constants when
- *  its layout declares them + the 3-vertex draw when its vertex input has no attribute) -> submit -> present.
- *  No allocation unless the swapchain has to be recreated (OUT_OF_DATE/SUBOPTIMAL). */
-AbyssalReturnInfo renderer_render(renderer* r,
-                                  const abyssal_engine_render_extract* previous,
-                                  const abyssal_engine_render_extract* current,
-                                  float alpha,
-                                  renderer_frame_result* result);
+/* ---- Frame path (no allocation; swapchain recreation is the documented exception) ---- */
+
+/** Wait for the fence of the current frame slot (previous submit of this
+ *  slot) when a device exists; no-op otherwise.
+ *  Errors: GRAPHICS_DEVICE_LOST_EXCEPTION, GRAPHICS_RENDER_EXCEPTION. */
+AbyssalReturnInfo renderer_frame_wait(renderer* r);
+
+/** Skip (no swapchain / minimized), or acquire the next image (recreating the
+ *  swapchain on OUT_OF_DATE: SKIP_RECREATED) and begin its command buffer.
+ *  result->status = RENDERER_SKIP_ERROR with an error status on failure. */
+AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* result);
+
+/** Begin the swapchain render pass on the acquired image with clear colour
+ *  clear (RGBA), viewport and scissor = the whole image. Called only after a
+ *  successful acquire, never twice without renderer_pass_end. */
+void renderer_pass_begin(renderer* r, const float clear[4]);
+
+/** End the render pass opened by renderer_pass_begin. */
+void renderer_pass_end(renderer* r);
+
+/* Commands, already validated by the encoder (rendering/cmd/command_encoder.c) */
+void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline);
+/** stage_flags = ABYSSAL_SHADER_STAGE_BIT mask; layout = the one of pipeline. */
+void renderer_cmd_push_constants(renderer* r, const renderer_pipeline* pipeline, uint32_t stage_flags,
+                                 uint32_t offset, uint32_t size, const void* data);
+void renderer_cmd_set_viewport(renderer* r, float x, float y, float width, float height);
+void renderer_cmd_set_scissor(renderer* r, int32_t x, int32_t y, uint32_t width, uint32_t height);
+void renderer_cmd_draw(renderer* r, uint32_t vertex_count, uint32_t instance_count,
+                       uint32_t first_vertex, uint32_t first_instance);
+
+/** When an image is acquired: end its command buffer, submit, present, and
+ *  recreate the swapchain on SUBOPTIMAL / OUT_OF_DATE. No-op otherwise
+ *  (result zeroed). */
+AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result);
 
 /** destroy_resources if needed, then device-level objects, debug callback, instance. */
 void renderer_shutdown(renderer* r);

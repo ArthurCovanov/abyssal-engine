@@ -43,18 +43,6 @@ static pipeline_layout_check push_range_check(const abyssal_engine_push_constant
 	return PIPELINE_LAYOUT_CHECK_OK;
 }
 
-/** 1 when the range (valid) contains every engine push byte [0, 8). */
-static int push_range_covers_engine_bytes(const abyssal_engine_push_constant_range* range)
-{
-	return 0 == range->offset && PIPELINE_LAYOUT_ENGINE_PUSH_BYTES <= range->size;
-}
-
-/** 1 when the range (valid, size > 0) shares at least one byte with [0, 8). */
-static int push_range_overlaps_engine_bytes(const abyssal_engine_push_constant_range* range)
-{
-	return range->offset < PIPELINE_LAYOUT_ENGINE_PUSH_BYTES;
-}
-
 static pipeline_layout_check push_ranges_check(const abyssal_engine_pipeline_layout_desc* desc)
 {
 	uint32_t seen = 0; // stages already in a range / étages déjà dans une plage
@@ -74,17 +62,6 @@ static pipeline_layout_check push_ranges_check(const abyssal_engine_pipeline_lay
 		if(0 != (seen & range->stage_flags))
 			return PIPELINE_LAYOUT_CHECK_SHARED_STAGE;
 		seen |= range->stage_flags;
-	}
-	// The engine push must be valid for every stage that sees one of its bytes
-	// L'envoi du moteur doit être valide pour chaque étage qui voit l'un de ses octets
-	if(0 != pipeline_layout_engine_push_stages(desc))
-	{
-		for(i = 0; i < desc->push_constant_range_count; i++)
-		{
-			const abyssal_engine_push_constant_range* range = &(desc->push_constant_ranges[i]);
-			if(push_range_overlaps_engine_bytes(range) && !push_range_covers_engine_bytes(range))
-				return PIPELINE_LAYOUT_CHECK_ENGINE_PUSH_SPLIT;
-		}
 	}
 	return PIPELINE_LAYOUT_CHECK_OK;
 }
@@ -187,23 +164,6 @@ pipeline_layout_check pipeline_layout_check_limits(const abyssal_engine_pipeline
 			return PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT;
 	}
 	return PIPELINE_LAYOUT_CHECK_OK;
-}
-
-uint32_t pipeline_layout_engine_push_stages(const abyssal_engine_pipeline_layout_desc* desc)
-{
-	const uint32_t vertex = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
-	uint32_t stages = 0;
-	int vertex_covered = 0;
-	uint32_t i = 0;
-	for(i = 0; i < desc->push_constant_range_count; i++)
-	{
-		const abyssal_engine_push_constant_range* range = &(desc->push_constant_ranges[i]);
-		if(0 != (range->stage_flags & vertex) && push_range_covers_engine_bytes(range))
-			vertex_covered = 1;
-		if(push_range_overlaps_engine_bytes(range))
-			stages |= range->stage_flags;
-	}
-	return vertex_covered ? stages : 0u;
 }
 
 abyssal_engine_status pipeline_layout_check_status(pipeline_layout_check check)

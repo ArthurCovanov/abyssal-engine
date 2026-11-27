@@ -45,7 +45,6 @@ typedef struct vulkan_graphics_pipeline
 {
 	vulkan_pipeline_layout layout;        /**< Set layouts + pipeline layout. */
 	VkPipeline pipeline;                  /**< Pipeline object (depends on the render pass). */
-	VkShaderStageFlags engine_push_stages; /**< Stages of the engine push (0 = no push), from the layout. */
 } vulkan_graphics_pipeline;
 
 /**

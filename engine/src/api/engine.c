@@ -2,14 +2,19 @@
  * @file    engine.c
  * @brief   Public entry points of libabyssal_engine (api/engine.h).
  *
- * @details Thin layer: argument and state checks, then forwards to the
- *          private core (core/engine_core.c) and renderer, which allocate
- *          only through the host allocator (memory/allocator.h). No platform
- *          call.
+ * @details Thin layer: argument, liveness and thread checks, then forwards to
+ *          the private core (core/engine_core.c), the frame orchestrator
+ *          (core/frame/engine_frame.c) and the command encoder
+ *          (rendering/cmd/command_encoder.c), which allocate only through
+ *          the host allocator (memory/allocator.h). No platform call.
+ *          abyssal_engine_frame (engine-driven mode) is written here with
+ *          the PUBLIC frame primitives only: the two modes share one
+ *          implementation.
  *
  * @par Français
- *          Points d'entrée publics : contrôles d'arguments et d'état, puis
- *          délégation au cœur privé. Aucun appel plateforme.
+ *          Points d'entrée publics : contrôles d'arguments, d'état et de
+ *          thread, puis délégation au cœur privé. abyssal_engine_frame est
+ *          écrit ici uniquement avec les primitives publiques.
  *
  * @note    Abyssal Engine
  */
@@ -19,6 +24,7 @@
 
 #include "api/engine.h"
 #include "core/engine_core.h"
+#include "core/frame/engine_frame.h"
 
 #ifndef ABYSSAL_ENGINE_VERSION
 #define ABYSSAL_ENGINE_VERSION "1.0.0"
@@ -30,6 +36,16 @@ _Static_assert(sizeof(abyssal_engine_event) == 32, "abyssal_engine_event must st
 static int is_live(const abyssal_engine* engine)
 {
 	return NULL != engine && ENGINE_MAGIC == engine->magic && ENGINE_STATE_DESTROYED != engine->state;
+}
+
+/** Status refusing a call on engine: NULL, destroyed or another thread; RETURN_SUCCESS to proceed. */
+static abyssal_engine_status entry_check(const abyssal_engine* engine)
+{
+	if(NULL == engine)
+		return NULL_POINTER_EXCEPTION;
+	if(!is_live(engine))
+		return ENGINE_STATE_EXCEPTION;
+	return engine_check_thread(engine);
 }
 
 const char* abyssal_engine_status_string(abyssal_engine_status status)
@@ -61,33 +77,9 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	// The layout of the rest of config depends on its version / la disposition dépend de la version
 	if(ABYSSAL_ENGINE_API_VERSION != config->api_version)
 		return INVALID_PARAMETER_EXCEPTION;
-	// Drawn pipeline: every description rule in order; no shaders only for a headless host
-	// Pipeline dessiné : toutes les règles dans l'ordre ; sans shaders seulement en headless
-	abyssal_engine_status pipeline_status = graphics_pipeline_desc_validate(&(config->graphics_pipeline));
-	if(RETURN_SUCCESS != pipeline_status)
-		return pipeline_status;
-	if(0 == config->graphics_pipeline.shader_count && NULL != host->vk_create_surface)
-		return GRAPHICS_SHADER_EXCEPTION;
 	if(0 != host->vk_instance_extension_count && NULL == host->vk_instance_extensions)
 		return INVALID_PARAMETER_EXCEPTION;
 	return engine_core_create(host, config, out);
-}
-
-abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
-                                           uint64_t now_ns,
-                                           const abyssal_engine_event* events,
-                                           uint32_t event_count,
-                                           abyssal_engine_frame_stats* stats)
-{
-	abyssal_engine_frame_stats local;
-	if(!is_live(engine))
-		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
-	if(0 != event_count && NULL == events)
-		return NULL_POINTER_EXCEPTION;
-	if(NULL == stats)
-		stats = &local;
-	memset(stats, 0, sizeof(*stats));
-	return engine_core_frame(engine, now_ns, events, event_count, stats);
 }
 
 void abyssal_engine_destroy(abyssal_engine* engine)
@@ -104,47 +96,6 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine)
 	return engine->last_error;
 }
 
-size_t abyssal_engine_render_extract_size(const abyssal_engine* engine)
-{
-	(void)engine; // fixed size in this binary / taille fixe pour ce binaire
-	return sizeof(abyssal_engine_render_extract);
-}
-
-abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
-                                          const abyssal_engine_event* events,
-                                          uint32_t event_count,
-                                          abyssal_engine_render_extract* extract_out)
-{
-	abyssal_engine_frame_stats stats;
-	if(!is_live(engine))
-		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
-	if(0 != event_count && NULL == events)
-		return NULL_POINTER_EXCEPTION;
-	memset(&stats, 0, sizeof(stats));
-	abyssal_engine_status status = engine_process_events(engine, events, event_count, &stats);
-	engine_core_step(engine);
-	if(NULL != extract_out)
-		*extract_out = *(engine->current);
-	return status;
-}
-
-abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
-                                            const abyssal_engine_render_extract* previous,
-                                            const abyssal_engine_render_extract* current,
-                                            float alpha)
-{
-	if(!is_live(engine))
-		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
-	return engine_core_render(engine, previous, current, alpha, NULL);
-}
-
-uint64_t abyssal_engine_state_hash(const abyssal_engine* engine)
-{
-	if(!is_live(engine))
-		return 0;
-	return sim_state_hash(engine->sim);
-}
-
 abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
 {
 	if(NULL == count || (NULL == gpus && 0 < capacity))
@@ -152,6 +103,10 @@ abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t 
 	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
 	return info.code;
 }
+
+/* ------------------------------------------------------------------ */
+/* Graphics pipelines                                                  */
+/* ------------------------------------------------------------------ */
 
 abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* engine,
                                                               const abyssal_engine_graphics_pipeline_desc* desc,
@@ -161,15 +116,242 @@ abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* en
 		out->id = 0;
 	if(NULL == desc || NULL == out)
 		return NULL_POINTER_EXCEPTION;
-	if(!is_live(engine))
-		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// The command buffer being recorded must not see the pool change / pas pendant une frame acquise
+	if(!engine_frame_allows_resources(engine))
+		return ENGINE_STATE_EXCEPTION;
 	return engine_core_create_pipeline(engine, desc, out);
 }
 
 abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
                                                                abyssal_engine_graphics_pipeline pipeline)
 {
-	if(!is_live(engine))
-		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// Immediate destruction (deferred destruction comes with the retire queue): never while
+	// a command buffer that may use it is being recorded
+	// Destruction immédiate : jamais pendant l'enregistrement d'un command buffer qui peut l'utiliser
+	if(!engine_frame_allows_resources(engine))
+		return ENGINE_STATE_EXCEPTION;
 	return engine_core_destroy_pipeline(engine, pipeline);
+}
+
+abyssal_engine_status abyssal_engine_graphics_pipeline_status(const abyssal_engine* engine,
+                                                              abyssal_engine_graphics_pipeline pipeline)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_pipeline_status(engine, pipeline);
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame primitives                                                    */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status abyssal_engine_handle_events(abyssal_engine* engine,
+                                                   const abyssal_engine_event* events,
+                                                   uint32_t event_count)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	return engine_frame_handle_events(engine, events, event_count);
+}
+
+abyssal_engine_status abyssal_engine_frame_begin(abyssal_engine* engine,
+                                                 uint64_t now_ns,
+                                                 const abyssal_engine_event* events,
+                                                 uint32_t event_count,
+                                                 abyssal_engine_frame_info* info)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	return engine_frame_begin(engine, now_ns, events, event_count, info);
+}
+
+abyssal_engine_status abyssal_engine_frame_acquire(abyssal_engine* engine,
+                                                   abyssal_engine_acquired_frame** frame,
+                                                   abyssal_engine_frame_skip* skip)
+{
+	if(NULL != frame)
+		*frame = NULL;
+	if(NULL != skip)
+		*skip = ABYSSAL_FRAME_SKIP_ERROR;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == frame || NULL == skip)
+		return NULL_POINTER_EXCEPTION;
+	return engine_frame_acquire(engine, frame, skip);
+}
+
+void abyssal_engine_frame_extent(const abyssal_engine_acquired_frame* frame, uint32_t* width_px, uint32_t* height_px)
+{
+	const int usable = NULL != frame && frame->live;
+	if(NULL != width_px)
+		*width_px = usable ? frame->width_px : 0u;
+	if(NULL != height_px)
+		*height_px = usable ? frame->height_px : 0u;
+}
+
+abyssal_engine_status abyssal_engine_pass_begin(abyssal_engine_acquired_frame* frame,
+                                                const abyssal_engine_pass_desc* pass,
+                                                abyssal_engine_cmd** cmd)
+{
+	if(NULL != cmd)
+		*cmd = NULL;
+	if(NULL == frame)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(frame->engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == cmd)
+		return NULL_POINTER_EXCEPTION;
+	return engine_frame_pass_begin(frame, pass, cmd);
+}
+
+abyssal_engine_status abyssal_engine_pass_end(abyssal_engine_cmd* cmd)
+{
+	if(NULL == cmd)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(cmd->engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_frame_pass_end(cmd);
+}
+
+abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_frame_end(engine, stats);
+}
+
+/* ------------------------------------------------------------------ */
+/* Command encoder                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Count the command and tell whether it may run; misuse is routed to the frame. */
+static int command_begin(abyssal_engine_cmd* cmd)
+{
+	if(NULL == cmd || !is_live(cmd->engine))
+		return 0;
+	if(!cmd->open)
+	{
+		// Command after pass_end (stale encoder): no effect, reported by frame_end
+		// Commande après pass_end : sans effet, signalée par frame_end
+		engine_frame_misuse(cmd->engine, ENGINE_STATE_EXCEPTION);
+		return 0;
+	}
+	if(!command_encoder_count(cmd))
+		return 0;
+	abyssal_engine_status thread = engine_check_thread(cmd->engine);
+	if(RETURN_SUCCESS != thread)
+	{
+		command_encoder_fail(cmd, thread);
+		return 0;
+	}
+	return 1;
+}
+
+void abyssal_engine_cmd_bind_pipeline(abyssal_engine_cmd* cmd, abyssal_engine_graphics_pipeline pipeline)
+{
+	if(command_begin(cmd))
+		command_encoder_bind_pipeline(cmd, pipeline);
+}
+
+void abyssal_engine_cmd_push_constants(abyssal_engine_cmd* cmd, uint32_t stage_flags,
+                                       uint32_t offset, uint32_t size, const void* data)
+{
+	if(command_begin(cmd))
+		command_encoder_push_constants(cmd, stage_flags, offset, size, data);
+}
+
+void abyssal_engine_cmd_set_viewport(abyssal_engine_cmd* cmd, float x, float y, float width, float height)
+{
+	if(command_begin(cmd))
+		command_encoder_set_viewport(cmd, x, y, width, height);
+}
+
+void abyssal_engine_cmd_set_scissor(abyssal_engine_cmd* cmd, int32_t x, int32_t y, uint32_t width, uint32_t height)
+{
+	if(command_begin(cmd))
+		command_encoder_set_scissor(cmd, x, y, width, height);
+}
+
+void abyssal_engine_cmd_draw(abyssal_engine_cmd* cmd, uint32_t vertex_count, uint32_t instance_count,
+                             uint32_t first_vertex, uint32_t first_instance)
+{
+	if(command_begin(cmd))
+		command_encoder_draw(cmd, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+/* ------------------------------------------------------------------ */
+/* Engine-driven mode: built on the public primitives ONLY             */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
+                                           uint64_t now_ns,
+                                           const abyssal_engine_event* events,
+                                           uint32_t event_count,
+                                           abyssal_engine_frame_stats* stats)
+{
+	abyssal_engine_frame_info info;
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
+	uint32_t step = 0;
+
+	abyssal_engine_status status = abyssal_engine_frame_begin(engine, now_ns, events, event_count, &info);
+	if(RETURN_SUCCESS != status)
+		return status; // frame not opened / frame non ouverte
+	// The callbacks are the copy of config.app: same calls as an application-driven loop
+	// Les callbacks sont la copie de config.app : mêmes appels qu'une boucle pilotée par l'application
+	const abyssal_engine_app* app = &(engine->app);
+	for(step = 0; step < info.steps && NULL != app->update; step++)
+	{
+		abyssal_engine_step_info step_info;
+		memset(&step_info, 0, sizeof(step_info));
+		step_info.index = info.first_step_index + step;
+		step_info.step_ns = info.step_ns;
+		if(0u == step)
+		{
+			step_info.inputs = info.inputs;
+			step_info.input_count = info.input_count;
+		}
+		app->update(app->user, engine, &step_info);
+	}
+	// An acquire error is kept by the frame: frame_end returns it / l'erreur est rendue par frame_end
+	(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
+	if(ABYSSAL_FRAME_RENDERED == skip && NULL != app->render)
+		app->render(app->user, engine, frame, info.alpha);
+	return abyssal_engine_frame_end(engine, stats);
+}
+
+abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
+                                          const abyssal_engine_event* events,
+                                          uint32_t event_count)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	return engine_frame_step(engine, events, event_count);
+}
+
+void abyssal_engine_request_quit(abyssal_engine* engine)
+{
+	if(RETURN_SUCCESS != entry_check(engine))
+		return;
+	engine->quit_requested = 1;
 }

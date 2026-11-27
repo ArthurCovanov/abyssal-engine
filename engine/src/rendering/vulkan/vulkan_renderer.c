@@ -24,9 +24,8 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_shader.h"
 #include "rendering/vulkan/vulkan_version.h"
-#include "rendering/description/pipeline_layout_description.h"
-#include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
 _Static_assert(sizeof(VkSurfaceKHR) <= sizeof(uint64_t), "VkSurfaceKHR must fit in uint64_t");
@@ -1579,9 +1578,6 @@ static int createRenderPass(VulkanDatas *vulkanDatas)
 /* Graphics pipelines (EN / FR)                                       */
 /* ------------------------------------------------------------------ */
 
-_Static_assert(sizeof(RendererPushConstants) == PIPELINE_LAYOUT_ENGINE_PUSH_BYTES,
-               "engine push constants must match the bytes covered by the layout check");
-
 /**
  * @brief	Public status of a failed device/swapchain/pipeline step code.
  *
@@ -1711,100 +1707,6 @@ static int allocateCommandBuffers(VulkanDatas *vulkanDatas)
 		vulkanDatas->commandBuffers = NULL;
 		vulkanDatas->commandBuffersCount = 0;
 		return 21;
-	}
-	return 0;
-}
-
-/**
- * @brief	Record one frame into the command buffer for imageIndex.
- */
-static int recordCommandBuffer(VulkanDatas *vulkanDatas,
-                               uint32_t imageIndex,
-                               const abyssal_engine_render_extract* previous,
-                               const abyssal_engine_render_extract* current,
-                               float alpha)
-{
-	VkCommandBuffer cmd = vulkanDatas->commandBuffers[imageIndex];
-	VkCommandBufferBeginInfo beginInfo = {};
-	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-	if(vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to begin command buffer!\n");
-		return 22;
-	}
-
-	VkClearValue clearColor = { 0 };
-	if(NULL != current)
-	{
-		clearColor.color.float32[0] = current->clear_color[0];
-		clearColor.color.float32[1] = current->clear_color[1];
-		clearColor.color.float32[2] = current->clear_color[2];
-		clearColor.color.float32[3] = current->clear_color[3];
-	}
-	else
-	{
-		clearColor.color.float32[3] = 1.0f;
-	}
-
-	VkRenderPassBeginInfo renderPassInfo = { 0 };
-	renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-	renderPassInfo.renderPass = vulkanDatas->renderPass;
-	renderPassInfo.framebuffer = vulkanDatas->swapChainFramebuffers[imageIndex];
-	renderPassInfo.renderArea.offset.x = 0;
-	renderPassInfo.renderArea.offset.y = 0;
-	renderPassInfo.renderArea.extent = vulkanDatas->swapChainExtent;
-	renderPassInfo.clearValueCount = 1;
-	renderPassInfo.pClearValues = &clearColor;
-
-	vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-	// The FRAME pipeline = the one the engine draws (config.graphics_pipeline); a surface
-	// host always has one (create refuses no shaders with vk_create_surface)
-	// Le pipeline FRAME = celui que le moteur dessine
-	const renderer_pipeline* frame = vulkanDatas->framePipeline;
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frame->gpu.pipeline);
-
-	VkViewport viewport = {};
-	viewport.x = 0.0f;
-	viewport.y = 0.0f;
-	viewport.width = (float)vulkanDatas->swapChainExtent.width;
-	viewport.height = (float)vulkanDatas->swapChainExtent.height;
-	viewport.minDepth = 0.0f;
-	viewport.maxDepth = 1.0f;
-	vkCmdSetViewport(cmd, 0, 1, &viewport);
-
-	VkRect2D scissor = { 0 };
-	scissor.offset.x = 0;
-	scissor.offset.y = 0;
-	scissor.extent = vulkanDatas->swapChainExtent;
-	vkCmdSetScissor(cmd, 0, 1, &scissor);
-
-	// Engine data only when the app layout declares it (stages = every range over [0, 8))
-	// Données du moteur seulement si le layout de l'application les déclare
-	if(0 != frame->gpu.engine_push_stages)
-	{
-		RendererPushConstants push = { 0 };
-		push.angle = render_extract_angle_radians(previous, current, alpha);
-		push.aspect = (vulkanDatas->swapChainExtent.height > 0)
-			? ((float)vulkanDatas->swapChainExtent.width / (float)vulkanDatas->swapChainExtent.height)
-			: 1.0f;
-		vkCmdPushConstants(cmd, frame->gpu.layout.layout, frame->gpu.engine_push_stages,
-		                   0, sizeof(push), &push);
-	}
-
-	// Intermediate state: no vertex buffer is bound yet, so a pipeline that reads
-	// vertex attributes is not drawn (reading unbound buffers is undefined)
-	// État intermédiaire : aucun vertex buffer n'est lié, un pipeline qui lit des
-	// attributs n'est donc pas dessiné (lire des buffers non liés est indéfini)
-	if(0 == frame->desc->vertex_input.attribute_count)
-		vkCmdDraw(cmd, 3, 1, 0, 0);
-	vkCmdEndRenderPass(cmd);
-
-	if(vkEndCommandBuffer(cmd) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to record command buffer!\n");
-		return 22;
 	}
 	return 0;
 }
@@ -2012,18 +1914,17 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
  * @details	Format change: every pipeline and the render pass are destroyed
  *		and rebuilt from the copied descriptions. Same format: only the
  *		pipelines registered while no render pass existed are built.
- *		A RUNTIME pipeline whose build fails never fails the swapchain: it
- *		is marked (build_failure, reported once by
- *		renderer_take_pipeline_failure) and skipped until removed. Only
- *		the FRAME pipeline (the one drawn every frame) fails it.
+ *		A pipeline whose build fails never fails the swapchain: it is
+ *		marked (build_failure, reported once by
+ *		renderer_take_pipeline_failure) and skipped until removed.
  *
  * @par Français
  *		Render pass au format de la swapchain et pipelines enregistrés
  *		construits pour elle (tous reconstruits si le format change). Un
- *		pipeline créé à l'exécution en échec est marqué et ignoré, il ne
- *		fait jamais échouer la swapchain ; seul le pipeline dessiné le fait.
+ *		pipeline en échec est marqué et ignoré, il ne fait jamais échouer
+ *		la swapchain.
  *
- * @return	0 on success; the step code of the render pass or frame slot failure.
+ * @return	0 on success; the step code of the render pass failure.
  */
 static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
@@ -2042,10 +1943,7 @@ static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 			continue;
 		if(0 == (code = buildPipeline(vulkanDatas, pipeline)))
 			continue;
-		if(RENDERER_PIPELINE_FRAME == pipeline->role)
-			return code;
-		// Run-time pipeline: keep the swapchain, report the failure once
-		// Pipeline créé à l'exécution : la swapchain reste, échec signalé une fois
+		// Keep the swapchain, report the failure once / la swapchain reste, échec signalé une fois
 		fprintf(stderr, "graphics pipeline 0x%016llx build failed (step code %d): not built until destroyed.\n",
 		        (unsigned long long)pipeline->tag, code);
 		pipeline->build_failure = code;
@@ -2188,8 +2086,6 @@ static void linkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 	if(NULL != vulkanDatas->pipelines)
 		vulkanDatas->pipelines->previous = pipeline;
 	vulkanDatas->pipelines = pipeline;
-	if(RENDERER_PIPELINE_FRAME == pipeline->role)
-		vulkanDatas->framePipeline = pipeline;
 }
 
 /** Remove a pipeline from the registration list. */
@@ -2203,17 +2099,14 @@ static void unlinkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline
 		pipeline->next->previous = pipeline->previous;
 	pipeline->previous = NULL;
 	pipeline->next = NULL;
-	if(vulkanDatas->framePipeline == pipeline)
-		vulkanDatas->framePipeline = NULL;
 }
 
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
-                                        renderer_pipeline_role role, uint64_t tag)
+                                        uint64_t tag)
 {
 	pipeline->desc = desc;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
-	pipeline->role = role;
 	pipeline->tag = tag;
 	linkPipeline(&(r->vk), pipeline);
 	// No render pass yet (no device, no swapchain): built with the next swapchain
@@ -2243,6 +2136,16 @@ void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline)
 	pipeline->desc = NULL;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
+}
+
+AbyssalReturnCode renderer_pipeline_status(const renderer_pipeline* pipeline)
+{
+	return (0 == pipeline->build_failure) ? RETURN_SUCCESS : stepFailureStatus(pipeline->build_failure);
+}
+
+int renderer_pipeline_is_built(const renderer_pipeline* pipeline)
+{
+	return VK_NULL_HANDLE != pipeline->gpu.pipeline;
 }
 
 AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint64_t* tag)
@@ -2514,50 +2417,84 @@ static AbyssalReturnInfo mapFenceWaitResult(VkResult waitResult, const char *wha
 	return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 }
 
-AbyssalReturnInfo renderer_render(renderer* r,
-                                  const abyssal_engine_render_extract* previous,
-                                  const abyssal_engine_render_extract* current,
-                                  float alpha,
-                                  renderer_frame_result* result)
+/* ------------------------------------------------------------------ */
+/* Frame path: wait, acquire, passes, commands, submit + present      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Rebuild the swapchain-level objects after OUT_OF_DATE / SUBOPTIMAL
+ *		(device idle first: the presentation engine is not covered by the
+ *		fences). Documented creation-path exception of the frame path.
+ *
+ * @par Français
+ *		Reconstruit la swapchain (device inactif d'abord) ; exception
+ *		documentée du chemin de frame.
+ */
+static AbyssalReturnInfo recreateSwapchainInFrame(renderer* r)
+{
+	VulkanDatas* vk = &(r->vk);
+	vkDeviceWaitIdle(vk->logicalDevice);
+	int code = createSwapchainLevelObjects(vk);
+	if(SWAPCHAIN_DEFERRED == code)
+	{
+		r->swapchainReady = 0;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(0 != code)
+	{
+		// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
+		destroySwapchainLevelObjects(vk, 1);
+		r->swapchainReady = 0;
+		return CREATE_RETURN_INFO(stepFailureStatus(code));
+	}
+	r->swapchainReady = 1;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo renderer_frame_wait(renderer* r)
+{
+	VulkanDatas* vk = &(r->vk);
+	if(!r->deviceReady || VK_NULL_HANDLE == vk->logicalDevice)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	// The fence is created signalled and re-signalled by the submit of this slot
+	// La fence est créée signalée puis re-signalée par la soumission de ce créneau
+	VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[vk->currentFrame], VK_TRUE, UINT64_MAX);
+	return mapFenceWaitResult(waitResult, "inFlight");
+}
+
+AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* result)
 {
 	VulkanDatas* vk = &(r->vk);
 	uint32_t imageIndex = 0;
-	VkResult acquireResult;
-	VkResult presentResult;
-	VkResult submitResult;
-	VkResult waitResult;
-	uint32_t frame = 0;
-	int needRecreateAfterPresent = 0;
+	const uint32_t frame = vk->currentFrame;
 	AbyssalReturnInfo waitInfo;
 
-	result->rendered = 0;
-	result->swapchain_recreated = 0;
-
-	if(!r->swapchainReady || 0 == vk->drawableExtent.width || 0 == vk->drawableExtent.height)
+	memset(result, 0, sizeof(*result));
+	if(!r->swapchainReady)
+	{
+		result->status = RENDERER_SKIP_NO_SURFACE;
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
-
-	frame = vk->currentFrame;
+	}
+	if(0 == vk->drawableExtent.width || 0 == vk->drawableExtent.height)
+	{
+		result->status = RENDERER_SKIP_MINIMIZED;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
 
 	/*
 	 * Frame-loop order (imageCount may be <= ABYSSAL_MAX_FRAMES_IN_FLIGHT):
-	 *  1) wait this slot's fence (created signalled; becomes signalled after its submit)
+	 *  1) the fence of this slot was waited by renderer_frame_wait
 	 *  2) acquire
 	 *  3) wait imagesInFlight[image] if it is another frame's fence
-	 *  4) claim the image with this frame fence
-	 *  5) record
-	 *  6) reset the fence only immediately before vkQueueSubmit
+	 *  4) claim the image with this frame fence, begin its command buffer
+	 *  5) (passes and commands) 6) renderer_frame_end resets the fence only
+	 *     immediately before vkQueueSubmit
 	 * Resetting before the image wait deadlocks when the same fence owns the
 	 * image (common with 2 images and 2 frames in flight).
 	 */
-	waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[frame],
-	                             VK_TRUE, UINT64_MAX);
-	waitInfo = mapFenceWaitResult(waitResult, "inFlight");
-	if(RETURN_SUCCESS != waitInfo.code)
-		return waitInfo;
-
-	acquireResult = vkAcquireNextImageKHR(vk->logicalDevice, vk->swapChain, UINT64_MAX,
-	                                      vk->imageAvailableSemaphores[frame], VK_NULL_HANDLE, &imageIndex);
-
+	result->status = RENDERER_SKIP_ERROR;
+	VkResult acquireResult = vkAcquireNextImageKHR(vk->logicalDevice, vk->swapChain, UINT64_MAX,
+	                                               vk->imageAvailableSemaphores[frame], VK_NULL_HANDLE, &imageIndex);
 	if(VK_ERROR_OUT_OF_DATE_KHR == acquireResult)
 	{
 		/*
@@ -2568,24 +2505,11 @@ AbyssalReturnInfo renderer_render(renderer* r,
 		vkDeviceWaitIdle(vk->logicalDevice);
 		if(0 != recreateImageAvailableSemaphore(vk, frame))
 			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
-		int code = createSwapchainLevelObjects(vk);
-		if(SWAPCHAIN_DEFERRED == code)
-		{
-			result->swapchain_recreated = 1;
-			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(RETURN_SUCCESS);
-		}
-		if(0 != code)
-		{
-			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
-			destroySwapchainLevelObjects(vk, 1);
-			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(stepFailureStatus(code));
-		}
 		result->swapchain_recreated = 1;
-		result->rendered = 0;
-		r->swapchainReady = 1;
-		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+		AbyssalReturnInfo info = recreateSwapchainInFrame(r);
+		if(RETURN_SUCCESS == info.code)
+			result->status = RENDERER_SKIP_RECREATED;
+		return info;
 	}
 	if(VK_ERROR_SURFACE_LOST_KHR == acquireResult)
 		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
@@ -2596,16 +2520,13 @@ AbyssalReturnInfo renderer_render(renderer* r,
 		fprintf(stderr, "vkAcquireNextImageKHR failed (%d)\n", (int)acquireResult);
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
-	if(VK_SUBOPTIMAL_KHR == acquireResult)
-		needRecreateAfterPresent = 1;
 
 	/* Image may still be owned by another in-flight frame's submit. */
 	if(NULL != vk->imagesInFlight
 	   && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex]
 	   && vk->imagesInFlight[imageIndex] != vk->inFlightFences[frame])
 	{
-		waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex],
-		                             VK_TRUE, UINT64_MAX);
+		VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
 		waitInfo = mapFenceWaitResult(waitResult, "imagesInFlight");
 		if(RETURN_SUCCESS != waitInfo.code)
 		{
@@ -2617,88 +2538,173 @@ AbyssalReturnInfo renderer_render(renderer* r,
 	if(NULL != vk->imagesInFlight)
 		vk->imagesInFlight[imageIndex] = vk->inFlightFences[frame];
 
-	vkResetCommandBuffer(vk->commandBuffers[imageIndex], 0);
-	if(0 != recordCommandBuffer(vk, imageIndex, previous, current, alpha))
+	VkCommandBuffer cmd = vk->commandBuffers[imageIndex];
+	VkCommandBufferBeginInfo beginInfo = { 0 };
+	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	vkResetCommandBuffer(cmd, 0);
+	if(VK_SUCCESS != vkBeginCommandBuffer(cmd, &beginInfo))
 	{
+		fprintf(stderr, "failed to begin command buffer!\n");
 		/* Acquire succeeded but no submit will consume the semaphore. */
-		if(0 != recreateImageAvailableSemaphore(vk, frame))
-			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+		(void)recreateImageAvailableSemaphore(vk, frame);
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
 
+	vk->frameAcquired = 1;
+	vk->framePassOpen = 0;
+	vk->frameRecreateAfterPresent = (VK_SUBOPTIMAL_KHR == acquireResult) ? 1u : 0u;
+	vk->frameImageIndex = imageIndex;
+	vk->frameCommandBuffer = cmd;
+	result->status = RENDERER_ACQUIRED;
+	result->width_px = vk->swapChainExtent.width;
+	result->height_px = vk->swapChainExtent.height;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_pass_begin(renderer* r, const float clear[4])
+{
+	VulkanDatas* vk = &(r->vk);
+	VkClearValue clearColor = { 0 };
+	clearColor.color.float32[0] = clear[0];
+	clearColor.color.float32[1] = clear[1];
+	clearColor.color.float32[2] = clear[2];
+	clearColor.color.float32[3] = clear[3];
+
+	VkRenderPassBeginInfo renderPassInfo = { 0 };
+	renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+	renderPassInfo.renderPass = vk->renderPass;
+	renderPassInfo.framebuffer = vk->swapChainFramebuffers[vk->frameImageIndex];
+	renderPassInfo.renderArea.extent = vk->swapChainExtent;
+	renderPassInfo.clearValueCount = 1;
+	renderPassInfo.pClearValues = &clearColor;
+	vkCmdBeginRenderPass(vk->frameCommandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+	vk->framePassOpen = 1;
+
+	// Whole target by default (dynamic states of every pipeline) / cible entière par défaut
+	renderer_cmd_set_viewport(r, 0.0f, 0.0f, (float)vk->swapChainExtent.width, (float)vk->swapChainExtent.height);
+	renderer_cmd_set_scissor(r, 0, 0, vk->swapChainExtent.width, vk->swapChainExtent.height);
+}
+
+void renderer_pass_end(renderer* r)
+{
+	vkCmdEndRenderPass(r->vk.frameCommandBuffer);
+	r->vk.framePassOpen = 0;
+}
+
+void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline)
+{
+	vkCmdBindPipeline(r->vk.frameCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->gpu.pipeline);
+}
+
+void renderer_cmd_push_constants(renderer* r, const renderer_pipeline* pipeline, uint32_t stage_flags,
+                                 uint32_t offset, uint32_t size, const void* data)
+{
+	vkCmdPushConstants(r->vk.frameCommandBuffer, pipeline->gpu.layout.layout, vulkan_shader_stage_flags(stage_flags),
+	                   offset, size, data);
+}
+
+void renderer_cmd_set_viewport(renderer* r, float x, float y, float width, float height)
+{
+	VkViewport viewport = { 0 };
+	viewport.x = x;
+	viewport.y = y;
+	viewport.width = width;
+	viewport.height = height;
+	viewport.minDepth = 0.0f;
+	viewport.maxDepth = 1.0f;
+	vkCmdSetViewport(r->vk.frameCommandBuffer, 0, 1, &viewport);
+}
+
+void renderer_cmd_set_scissor(renderer* r, int32_t x, int32_t y, uint32_t width, uint32_t height)
+{
+	VkRect2D scissor = { 0 };
+	scissor.offset.x = x;
+	scissor.offset.y = y;
+	scissor.extent.width = width;
+	scissor.extent.height = height;
+	vkCmdSetScissor(r->vk.frameCommandBuffer, 0, 1, &scissor);
+}
+
+void renderer_cmd_draw(renderer* r, uint32_t vertex_count, uint32_t instance_count,
+                       uint32_t first_vertex, uint32_t first_instance)
+{
+	vkCmdDraw(r->vk.frameCommandBuffer, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
+{
+	VulkanDatas* vk = &(r->vk);
+	const uint32_t frame = vk->currentFrame;
+	const uint32_t imageIndex = vk->frameImageIndex;
+	VkResult presentResult;
+
+	result->rendered = 0;
+	result->swapchain_recreated = 0;
+	if(!vk->frameAcquired)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	vk->frameAcquired = 0;
+	if(vk->framePassOpen)
+		renderer_pass_end(r);
+	if(VK_SUCCESS != vkEndCommandBuffer(vk->frameCommandBuffer))
 	{
-		VkSubmitInfo submitInfo = { };
-		VkSemaphore waitSemaphores[] = { vk->imageAvailableSemaphores[frame] };
-		VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-		VkSemaphore signalSemaphores[] = { vk->renderFinishedSemaphores[imageIndex] };
-
-		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-		submitInfo.waitSemaphoreCount = 1;
-		submitInfo.pWaitSemaphores = waitSemaphores;
-		submitInfo.pWaitDstStageMask = waitStages;
-		submitInfo.commandBufferCount = 1;
-		submitInfo.pCommandBuffers = &vk->commandBuffers[imageIndex];
-		submitInfo.signalSemaphoreCount = 1;
-		submitInfo.pSignalSemaphores = signalSemaphores;
-
-		/* Reset only immediately before submit; on failure restore signalled. */
-		vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
-		submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
-		if(VK_SUCCESS != submitResult)
-		{
-			/*
-			 * Fence was reset but never queued: leave it signalled again so the
-			 * next frame cannot hang on vkWaitForFences. Acquire semaphore was
-			 * not waited — recreate it.
-			 */
-			if(0 != recreateInFlightFenceSignaled(vk, frame))
-				return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
-			if(0 != recreateImageAvailableSemaphore(vk, frame))
-				return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
-			if(VK_ERROR_DEVICE_LOST == submitResult)
-				return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
-			fprintf(stderr, "failed to submit draw command buffer!\n");
-			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
-		}
-
-		{
-			VkPresentInfoKHR presentInfo = { };
-			VkSwapchainKHR swapChains[] = { vk->swapChain };
-
-			presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-			presentInfo.waitSemaphoreCount = 1;
-			presentInfo.pWaitSemaphores = signalSemaphores;
-			presentInfo.swapchainCount = 1;
-			presentInfo.pSwapchains = swapChains;
-			presentInfo.pImageIndices = &imageIndex;
-
-			presentResult = vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
-		}
+		fprintf(stderr, "failed to record command buffer!\n");
+		/* Acquire succeeded but no submit will consume the semaphore. */
+		(void)recreateImageAvailableSemaphore(vk, frame);
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
+
+	VkSubmitInfo submitInfo = { 0 };
+	VkSemaphore waitSemaphores[] = { vk->imageAvailableSemaphores[frame] };
+	VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+	VkSemaphore signalSemaphores[] = { vk->renderFinishedSemaphores[imageIndex] };
+	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submitInfo.waitSemaphoreCount = 1;
+	submitInfo.pWaitSemaphores = waitSemaphores;
+	submitInfo.pWaitDstStageMask = waitStages;
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &vk->frameCommandBuffer;
+	submitInfo.signalSemaphoreCount = 1;
+	submitInfo.pSignalSemaphores = signalSemaphores;
+
+	/* Reset only immediately before submit; on failure restore signalled. */
+	vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
+	VkResult submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
+	if(VK_SUCCESS != submitResult)
+	{
+		/*
+		 * Fence was reset but never queued: leave it signalled again so the
+		 * next frame cannot hang on vkWaitForFences. Acquire semaphore was
+		 * not waited — recreate it.
+		 */
+		if(0 != recreateInFlightFenceSignaled(vk, frame))
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+		if(0 != recreateImageAvailableSemaphore(vk, frame))
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+		if(VK_ERROR_DEVICE_LOST == submitResult)
+			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+		fprintf(stderr, "failed to submit draw command buffer!\n");
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+
+	VkPresentInfoKHR presentInfo = { 0 };
+	VkSwapchainKHR swapChains[] = { vk->swapChain };
+	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+	presentInfo.waitSemaphoreCount = 1;
+	presentInfo.pWaitSemaphores = signalSemaphores;
+	presentInfo.swapchainCount = 1;
+	presentInfo.pSwapchains = swapChains;
+	presentInfo.pImageIndices = &imageIndex;
+	presentResult = vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
 
 	result->rendered = 1;
 	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
 
-	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || needRecreateAfterPresent)
+	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || vk->frameRecreateAfterPresent)
 	{
-		vkDeviceWaitIdle(vk->logicalDevice);
-		int code = createSwapchainLevelObjects(vk);
-		if(SWAPCHAIN_DEFERRED == code)
-		{
-			result->swapchain_recreated = 1;
-			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(RETURN_SUCCESS);
-		}
-		if(0 != code)
-		{
-			// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
-			destroySwapchainLevelObjects(vk, 1);
-			r->swapchainReady = 0;
-			return CREATE_RETURN_INFO(stepFailureStatus(code));
-		}
+		vk->frameRecreateAfterPresent = 0;
 		result->swapchain_recreated = 1;
-		r->swapchainReady = 1;
-		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+		return recreateSwapchainInFrame(r);
 	}
 	if(VK_ERROR_SURFACE_LOST_KHR == presentResult)
 		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
@@ -2709,7 +2715,6 @@ AbyssalReturnInfo renderer_render(renderer* r,
 		fprintf(stderr, "vkQueuePresentKHR failed (%d)\n", (int)presentResult);
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
-
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 

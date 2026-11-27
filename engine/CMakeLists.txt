@@ -101,13 +101,12 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_core.c
 	src/core/engine_tuning.c
 	src/core/timing.c
+	src/core/frame/engine_frame.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
 	src/memory/allocator.c
 	src/resources/core/resource_pool.c
-	src/simulation/sim_state.c
-	src/simulation/render_extract.c
 	src/api/engine.c
 	src/core/threads_manager.c
 	${ABYSSAL_RESOURCE_CORE_SOURCES}
@@ -126,6 +125,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/description/pipeline_state_description.c
 	src/rendering/description/graphics_pipeline_description.c
 	src/rendering/pipeline/pipeline_store.c
+	src/rendering/cmd/command_encoder.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
@@ -162,6 +162,7 @@ install(FILES
 	src/core/engine_exceptions.h
 	src/core/resources_exceptions.h
 	src/core/graphics_description_exceptions.h
+	src/core/frame_exceptions.h
 	DESTINATION include/abyssal_engine/core)
 # Drop the obsolete public header name and the old share/ shader tree if a
 # previous install left them behind.

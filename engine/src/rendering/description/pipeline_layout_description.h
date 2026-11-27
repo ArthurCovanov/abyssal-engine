@@ -33,9 +33,6 @@ extern "C"
 {
 #endif
 
-/** Bytes the engine pushes at offset 0 for the VERTEX stage: float angle, float aspect. */
-#define PIPELINE_LAYOUT_ENGINE_PUSH_BYTES 8u
-
 /** Outcome of a pipeline layout check, first rule broken. / Première règle enfreinte. */
 typedef enum
 {
@@ -46,7 +43,6 @@ typedef enum
 	PIPELINE_LAYOUT_CHECK_UNSUPPORTED_STAGE,   /**< Stage mask with a declared stage the engine cannot build yet. */
 	PIPELINE_LAYOUT_CHECK_BAD_RANGE,           /**< Offset/size not a multiple of 4, size 0 or end > ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES. */
 	PIPELINE_LAYOUT_CHECK_SHARED_STAGE,        /**< Same stage in two push constant ranges. */
-	PIPELINE_LAYOUT_CHECK_ENGINE_PUSH_SPLIT,   /**< A range overlaps the engine push bytes without covering them. */
 	PIPELINE_LAYOUT_CHECK_TOO_MANY_SETS,       /**< set_layout_count > ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS. */
 	PIPELINE_LAYOUT_CHECK_TOO_MANY_BINDINGS,   /**< binding_count > ABYSSAL_ENGINE_MAX_SET_BINDINGS. */
 	PIPELINE_LAYOUT_CHECK_BAD_BINDING,         /**< Binding number >= ABYSSAL_ENGINE_MAX_SET_BINDINGS. */
@@ -71,8 +67,8 @@ typedef struct pipeline_layout_limits
 
 /**
  * @brief   Check the structural rules of a layout (api/engine.h): array
- *          pointers, counts, stage masks, push constant ranges, engine push
- *          coverage, set layouts and bindings.
+ *          pointers, counts, stage masks, push constant ranges, set layouts
+ *          and bindings.
  *
  * @par Français
  *          Contrôle les règles structurelles d'un layout (tableaux, nombres,
@@ -97,20 +93,6 @@ pipeline_layout_check pipeline_layout_desc_check(const abyssal_engine_pipeline_l
  */
 pipeline_layout_check pipeline_layout_check_limits(const abyssal_engine_pipeline_layout_desc* desc,
                                                    const pipeline_layout_limits* limits);
-
-/**
- * @brief   Stages the engine pushes its PIPELINE_LAYOUT_ENGINE_PUSH_BYTES to:
- *          when a range with the VERTEX stage covers [0, 8), the union of the
- *          stage masks of every range overlapping [0, 8) (exactly what the
- *          push command must name); 0 = the engine pushes nothing.
- *
- * @par Français
- *          Étages destinataires des 8 octets poussés par le moteur (0 = aucun envoi).
- *
- * @param[in] desc  Layout accepted by pipeline_layout_desc_check.
- * @return  ABYSSAL_SHADER_STAGE_BIT mask, 0 when the layout has no such range.
- */
-uint32_t pipeline_layout_engine_push_stages(const abyssal_engine_pipeline_layout_desc* desc);
 
 /**
  * @brief   Status reported for a check result: RETURN_SUCCESS,

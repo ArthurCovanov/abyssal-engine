@@ -8,19 +8,35 @@
  *          write `#include <abyssal_engine/engine.h>`.
  *
  *          The engine is a passive library: no window, no main loop, no
- *          thread, no clock, no platform dependency (no window toolkit, no NDK). The
- *          host (platform layer) calls abyssal_engine_frame() once per
- *          displayed frame with a monotonic time and a batch of normalized
- *          events. Simulation (fixed timestep), rendering and presentation
- *          happen inside that call; the host never presents after it.
+ *          thread, no clock, no platform dependency (no window toolkit, no NDK)
+ *          and no game: the application owns its simulation and draws through
+ *          its own pipelines. Two ways to drive a frame, ONE implementation:
+ *            - application-driven (the base): the application calls the frame
+ *              primitives frame_begin -> (its fixed steps) -> frame_acquire ->
+ *              pass_begin / cmd_* / pass_end -> frame_end itself;
+ *            - engine-driven: the platform loop calls abyssal_engine_frame()
+ *              once per displayed frame, which is written with those public
+ *              primitives only and calls the callbacks of config.app
+ *              (update once per fixed step, render when the frame is not
+ *              skipped).
+ *          The engine keeps the deterministic fixed-timestep scheduler (number
+ *          of steps, interpolation factor, input batching), the surface
+ *          lifecycle and the presentation; the host never presents after it.
  *
  *          Status vocabulary = AbyssalReturnCode (core/return_codes.h and the
  *          *_exceptions.h X-macro tables).
  *
- *          Threading: every function of an engine instance must be called
- *          from the same thread (the one that delivers the surface events and
- *          owns the graphics context). No function locks; the normal frame
- *          path does not allocate.
+ *          Threading contract: the ENGINE THREAD is the thread that calls
+ *          abyssal_engine_create. Every function of an instance runs on it,
+ *          the app callbacks included (they are called from inside the call
+ *          that triggers them). No function locks. Each function below is
+ *          tagged [engine thread] (any engine state allowed by its
+ *          documentation), [engine thread, outside a pass] (creation and
+ *          destruction functions) or [in a pass] (cmd_*). With
+ *          settings.debug and host.thread_id set, every entry point compares
+ *          the calling thread with the engine thread and refuses a call from
+ *          another one with ENGINE_THREAD_EXCEPTION (no check otherwise: zero
+ *          cost). The steady-state frame path does not allocate.
  *
  *          Memory: every host byte of the engine state (central state, copies
  *          of descriptions, pools of run-time objects) is obtained from the
@@ -29,10 +45,12 @@
  *          (create, create_* / destroy_*, surface events), never per frame.
  *
  * @par Français
- *          Contrat public de libabyssal_engine : bibliothèque passive appelée
- *          frame par frame par la plateforme (temps monotone + événements
- *          normalisés) ; simulation à pas fixe, rendu et présentation dans
- *          abyssal_engine_frame().
+ *          Contrat public de libabyssal_engine : bibliothèque passive, sans
+ *          jeu. Mode piloté par l'application (primitives de frame) et mode
+ *          piloté par l'engine (abyssal_engine_frame + callbacks), le second
+ *          écrit uniquement avec les primitives publiques du premier.
+ *          L'engine garde l'ordonnanceur à pas fixe, la surface et la
+ *          présentation ; un seul thread engine (vérifié en debug).
  *
  * @note    Abyssal Engine
  */
@@ -62,8 +80,13 @@ extern "C"
  *  (query_memory and the memory argument of create removed), pipelines
  *  allocated on demand (max_graphics_pipelines, graphics_pipeline_bytes and
  *  abyssal_engine_graphics_pipeline_size removed), 64-bit pipeline handles,
- *  Vulkan 1.1 required (GRAPHICS_VULKAN_VERSION_EXCEPTION)). */
-#define ABYSSAL_ENGINE_API_VERSION 9
+ *  Vulkan 1.1 required (GRAPHICS_VULKAN_VERSION_EXCEPTION)), 10 = frame
+ *  primitives (frame_begin / frame_acquire / pass_begin / pass_end /
+ *  frame_end), command encoder (cmd_*), handle_events, engine-driven
+ *  callbacks (config.app); the engine no longer simulates nor draws by itself
+ *  (config.graphics_pipeline, render extracts, abyssal_engine_render and
+ *  abyssal_engine_state_hash removed), host.thread_id. */
+#define ABYSSAL_ENGINE_API_VERSION 10
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -85,8 +108,15 @@ const char* abyssal_engine_status_string(abyssal_engine_status status);
 
 typedef struct abyssal_engine abyssal_engine;
 
-/** Render data produced by one simulation step (opaque, POD, fixed size). */
-typedef struct abyssal_engine_render_extract abyssal_engine_render_extract;
+/** A frame whose swapchain image was acquired (abyssal_engine_frame_acquire):
+ *  valid until abyssal_engine_frame_end. (Named apart from the function
+ *  abyssal_engine_frame: C has one name space for types and functions.) */
+typedef struct abyssal_engine_acquired_frame abyssal_engine_acquired_frame;
+
+/** Command encoder of one pass (abyssal_engine_pass_begin): valid until
+ *  abyssal_engine_pass_end. Its state (bound pipeline, first error) lives in
+ *  the encoder, not in the engine. */
+typedef struct abyssal_engine_cmd abyssal_engine_cmd;
 
 /* ------------------------------------------------------------------ */
 /* Configuration                                                       */
@@ -176,43 +206,31 @@ typedef struct abyssal_engine_shader_desc
  * Shader set of a graphics pipeline (abyssal_engine_graphics_pipeline_desc.shaders,
  * .shader_count). The application owns the shader CODE; the engine owns the
  * Vulkan objects (VkShaderModule, layout, render pass, pipeline object, rebuilt
- * on device/swapchain recreation). Order of the array is free.
+ * on device/swapchain recreation). Order of the array is free: at most
+ * ABYSSAL_ENGINE_MAX_SHADERS valid descriptions, each stage at most once, and a
+ * VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
  *
- * shader_count == 0 = no shaders: allowed only for config.graphics_pipeline
- * of a headless host (host.vk_create_surface == NULL). Otherwise: at most
- * ABYSSAL_ENGINE_MAX_SHADERS valid descriptions, each stage at most once,
- * and a VERTEX plus a FRAGMENT shader (the graphics pipeline needs both).
- *
- * INTERFACE CONTRACT of the pipeline the engine draws, config.graphics_pipeline
- * (intermediate state: the draw call and push-constant values are still fixed
- * by the engine; pipelines created with abyssal_engine_create_graphics_pipeline
- * are built but not drawn until the application can record draws):
+ * INTERFACE CONTRACT of a pipeline the application draws (the engine records
+ * only the commands the application gives, see "Command encoder" below):
  *   - entry points: those given in the descriptions;
- *   - pipeline layout: the one described in its layout
- *     (see "Pipeline layout" below);
- *   - vertex input: the one described in its vertex_input
- *     (see "Vertex input" below). The engine binds no vertex buffer yet:
- *     with NO attribute (empty vertex input, the default) the vertex shader
- *     produces the positions from gl_VertexIndex and the engine draws 3
- *     vertices, 1 instance, once per rendered frame (one triangle with the
- *     default topology TRIANGLE_LIST); with at least one attribute the pipeline is built with
- *     that vertex input but the engine records NO draw (the render pass only
- *     clears), since reading unbound vertex buffers is undefined;
- *   - push-constant VALUES: when the layout has a range with the VERTEX stage
- *     covering bytes [0, 8), the engine pushes before the draw
- *       layout(push_constant) uniform Push { float angle; float aspect; };
- *     angle = interpolated simulation angle in radians, aspect = swapchain
- *     width / height (1 when the height is 0); nothing is pushed otherwise;
+ *   - pipeline layout: the one described in its layout (see "Pipeline
+ *     layout" below); push-constant VALUES come only from
+ *     abyssal_engine_cmd_push_constants (the engine pushes nothing itself);
+ *   - vertex input: the one described in its vertex_input (see "Vertex
+ *     input" below). No vertex buffer can be bound yet: a pipeline WITHOUT
+ *     attribute is drawn with abyssal_engine_cmd_draw (the vertex shader
+ *     produces positions from gl_VertexIndex / gl_InstanceIndex); a draw with
+ *     a pipeline that reads attributes is refused (GRAPHICS_COMMAND_EXCEPTION)
+ *     since reading unbound vertex buffers is undefined;
  *   - no descriptor set is allocated or bound (only their LAYOUTS exist):
  *     shaders must not statically use a descriptor binding yet;
- *   - one colour attachment (location 0) in the swapchain format, cleared
- *     with the simulation clear colour, no depth/stencil attachment, 1 sample;
+ *   - one colour attachment (location 0) in the swapchain format, no
+ *     depth/stencil attachment, 1 sample;
  *   - topology, rasterization, depth test, blending and multisampling: the
- *     states described in its state (see "Pipeline
- *     states" below; all zero = triangle list, fill, back-face culling, front
- *     face CLOCKWISE in Vulkan framebuffer space (Y down), no depth test, no
- *     blending, 1 sample);
- *   - dynamic viewport and scissor = whole swapchain extent.
+ *     states described in its state (see "Pipeline states" below);
+ *   - dynamic viewport and scissor: set to the whole target by
+ *     abyssal_engine_pass_begin, changed with abyssal_engine_cmd_set_viewport /
+ *     abyssal_engine_cmd_set_scissor.
  */
 
 /* ------------------------------------------------------------------ */
@@ -286,9 +304,6 @@ typedef struct abyssal_engine_descriptor_set_layout_desc
  *     each range: stage_flags != 0 and only stage bits, offset and size
  *     multiples of 4, size > 0, offset + size <= ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES;
  *     no stage in two ranges (byte ranges of different stages may overlap);
- *   - while the engine pushes its 8 bytes (VERTEX range covering [0, 8), see
- *     the interface contract above), every range overlapping [0, 8) covers
- *     it entirely (the push must be valid for all the stages that see it);
  *   - set_layout_count <= ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS;
  *     each set: binding_count <= ABYSSAL_ENGINE_MAX_SET_BINDINGS; each
  *     binding: binding < ABYSSAL_ENGINE_MAX_SET_BINDINGS and unique in the
@@ -415,8 +430,9 @@ typedef struct abyssal_engine_vertex_input_desc
  * (config_init) reproduces the pipeline of API v6: triangle list, fill,
  * back-face culling, front face clockwise, rasterization on, no depth test,
  * no blending with every colour channel written, 1 sample. Viewport and
- * scissor are not described: they stay dynamic, one each, set by the engine
- * to the whole swapchain extent.
+ * scissor are not described: they stay dynamic, one each, set to the whole
+ * target by abyssal_engine_pass_begin (abyssal_engine_cmd_set_viewport /
+ * abyssal_engine_cmd_set_scissor change them).
  */
 
 /** How the vertices of a draw are assembled into primitives. */
@@ -625,11 +641,9 @@ typedef struct abyssal_engine_pipeline_attachments_desc
 
 /**
  * Complete description of a graphics pipeline: the shaders and everything
- * Vulkan needs to build the pipeline object from them. Used for the pipeline
- * the engine draws (abyssal_engine_config.graphics_pipeline) and for the
- * pipelines created with abyssal_engine_create_graphics_pipeline. The engine
- * validates it, COPIES it (every array, SPIR-V word and string) into one
- * allocation of its exact size, so the host may free its buffers as soon as
+ * Vulkan needs to build the pipeline object from them, given to
+ * abyssal_engine_create_graphics_pipeline. The engine validates it, COPIES
+ * it (every array, SPIR-V word and string) into one allocation of its exact size, so the host may free its buffers as soon as
  * the call returns, and builds the Vulkan objects from the copy (pipeline layout,
  * shader modules, pipeline), again whenever the device or the swapchain
  * format changes. All zero except shaders = the default pipeline (empty
@@ -642,7 +656,7 @@ typedef struct abyssal_engine_pipeline_attachments_desc
 typedef struct abyssal_engine_graphics_pipeline_desc
 {
 	const abyssal_engine_shader_desc* shaders;    /**< shader_count descriptions (see "Shaders" above). */
-	uint32_t shader_count;                        /**< VERTEX + FRAGMENT required (0 only in the config of a headless host). */
+	uint32_t shader_count;                        /**< VERTEX + FRAGMENT required. */
 	abyssal_engine_pipeline_layout_desc layout;   /**< Zero = empty layout. */
 	abyssal_engine_vertex_input_desc vertex_input; /**< Zero = no vertex input (gl_VertexIndex). */
 	abyssal_engine_pipeline_state_desc state;     /**< Zero = default states. */
@@ -687,23 +701,6 @@ typedef struct abyssal_engine_allocator
 	void* (*allocate)(void* user, size_t size, size_t alignment);
 	void (*release)(void* user, void* pointer, size_t size, size_t alignment);
 } abyssal_engine_allocator;
-
-typedef struct abyssal_engine_config
-{
-	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
-	abyssal_engine_settings settings;  /**< Resolved settings. */
-	abyssal_engine_allocator allocator; /**< Host allocator; all zero = engine default. */
-	abyssal_engine_graphics_pipeline_desc graphics_pipeline; /**< Pipeline the engine draws each frame, copied at create;
-	                                     shader_count 0 = none (headless host only). */
-	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
-	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
-	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256, at most 65536. */
-} abyssal_engine_config;
-
-/** Fill config with the defaults above (api_version set, strings NULL,
- *  default allocator, graphics_pipeline all zero: no shaders, empty layout,
- *  no vertex input, default states, one swapchain colour attachment). */
-void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
 /* Events (POD, timestamped, 32 bytes)                                 */
@@ -841,28 +838,136 @@ typedef struct abyssal_engine_host
 	 *  The engine destroys the surface (vkDestroySurfaceKHR) when it
 	 *  processes ABYSSAL_EV_SURFACE_DESTROYED or in abyssal_engine_destroy. */
 	abyssal_engine_status (*vk_create_surface)(void* user, void* vk_instance, uint64_t* vk_surface);
+
+	/** Identifier of the calling thread (e.g. GetCurrentThreadId, gettid).
+	 *  NULL = no thread check. With settings.debug, called at create (the
+	 *  engine thread) and at every entry point: another value refuses the call
+	 *  with ENGINE_THREAD_EXCEPTION. Never called without settings.debug. */
+	uint64_t (*thread_id)(void* user);
 } abyssal_engine_host;
 
 /* ------------------------------------------------------------------ */
-/* Frame statistics                                                    */
+/* Engine-driven mode: application callbacks                           */
 /* ------------------------------------------------------------------ */
 
+/** One fixed simulation step, given to abyssal_engine_app.update. */
+typedef struct abyssal_engine_step_info
+{
+	uint64_t index;                      /**< 0-based number of this step since create (frames and abyssal_engine_step). */
+	uint64_t step_ns;                    /**< Fixed step duration (config.sim_step_ns resolved). */
+	const abyssal_engine_event* inputs;  /**< Input events applied by this step (only the first step of a frame has
+	                                          some), valid during the call; NULL when input_count is 0. */
+	uint32_t input_count;
+} abyssal_engine_step_info;
+
+/**
+ * Callbacks of an application driven by the engine (config.app). Every
+ * callback is optional (NULL = nothing to do) and is called on the engine
+ * thread from inside the engine call that triggers it:
+ *   - init: at the end of abyssal_engine_create, once the instance is
+ *     complete (create the pipelines, load what the application needs). A
+ *     failure makes create fail with that status: init must then undo its own
+ *     work (shutdown is not called); objects it created are destroyed by the
+ *     engine (one WARNING each);
+ *   - update: once per fixed step, from abyssal_engine_frame (0 ..
+ *     max_steps_per_frame times) and from abyssal_engine_step;
+ *   - render: once per abyssal_engine_frame whose frame is not skipped
+ *     (ABYSSAL_FRAME_RENDERED), with the acquired frame and the
+ *     interpolation factor alpha in [0, 1); it opens its passes itself
+ *     (abyssal_engine_pass_begin(frame, NULL, &cmd) ... pass_end);
+ *   - shutdown: at the start of abyssal_engine_destroy when init succeeded
+ *     (destroy what init created).
+ * The application-driven mode uses no callback: config.app NULL.
+ */
+typedef struct abyssal_engine_app
+{
+	void* user;  /**< Passed back to every callback. */
+	abyssal_engine_status (*init)(void* user, abyssal_engine* engine);
+	void (*update)(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step);
+	void (*render)(void* user, abyssal_engine* engine, abyssal_engine_acquired_frame* frame, float alpha);
+	void (*shutdown)(void* user, abyssal_engine* engine);
+} abyssal_engine_app;
+
+typedef struct abyssal_engine_config
+{
+	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
+	abyssal_engine_settings settings;  /**< Resolved settings. */
+	abyssal_engine_allocator allocator; /**< Host allocator; all zero = engine default. */
+	const abyssal_engine_app* app;     /**< Engine-driven callbacks, copied at create; NULL = none (application-driven). */
+	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
+	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
+	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256, at most 65536. */
+} abyssal_engine_config;
+
+/** Fill config with the defaults above (api_version set, strings NULL,
+ *  default allocator, no app callbacks). */
+void abyssal_engine_config_init(abyssal_engine_config* config);
+
+/* ------------------------------------------------------------------ */
+/* Frames: information, skip reasons, statistics                       */
+/* ------------------------------------------------------------------ */
+
+/** Why nothing will be rendered in a frame (abyssal_engine_frame_acquire,
+ *  abyssal_engine_frame_stats.skip_reason). A skipped frame still runs its
+ *  fixed steps and still ends with abyssal_engine_frame_end. */
+typedef enum abyssal_engine_frame_skip
+{
+	ABYSSAL_FRAME_RENDERED = 0,              /**< Not skipped: an image is acquired, passes may be recorded. */
+	ABYSSAL_FRAME_SKIP_NO_SURFACE,           /**< No surface/swapchain (before SURFACE_CREATED, after SURFACE_DESTROYED,
+	                                              or after a swapchain failure). */
+	ABYSSAL_FRAME_SKIP_MINIMIZED,            /**< Drawable size 0x0. */
+	ABYSSAL_FRAME_SKIP_SWAPCHAIN_RECREATED,  /**< The swapchain was out of date and has been recreated in this frame. */
+	ABYSSAL_FRAME_SKIP_HEADLESS,             /**< Headless host (host.vk_create_surface NULL): never renders. */
+	ABYSSAL_FRAME_SKIP_ERROR,                /**< frame_acquire failed (its status is also returned by frame_end). */
+	ABYSSAL_FRAME_SKIP_NOT_ACQUIRED          /**< frame_end without frame_acquire (the application chose not to render). */
+} abyssal_engine_frame_skip;
+
+/** What abyssal_engine_frame_begin computed for this frame. */
+typedef struct abyssal_engine_frame_info
+{
+	uint64_t frame_index;        /**< 0-based count of opened frames. */
+	uint64_t frame_dt_ns;        /**< now_ns - previous now_ns (0 on the first frame or if time went back). */
+	uint64_t step_ns;            /**< Fixed step duration. */
+	uint64_t first_step_index;   /**< abyssal_engine_step_info.index of the first step of this frame. */
+	uint32_t steps;              /**< Fixed steps to simulate now (0..max_steps_per_frame). */
+	uint32_t steps_dropped;      /**< Steps discarded by the catch-up clamp. */
+	float alpha;                 /**< Interpolation factor for the render, [0, 1). */
+	const abyssal_engine_event* inputs; /**< Input events of the FIRST step (NULL when steps == 0: they stay queued
+	                                         for the next frame); valid until frame_end. */
+	uint32_t input_count;
+	uint32_t events_received;    /**< event_count of frame_begin. */
+	uint32_t events_dropped;     /**< Input events lost (pending queue full), handle_events calls included. */
+	uint8_t surface_changed;     /**< A surface event was processed since the previous frame. */
+	uint8_t quit_requested;      /**< EV_QUIT received or abyssal_engine_request_quit called (sticky). */
+} abyssal_engine_frame_info;
+
+/** Statistics of one frame, filled by abyssal_engine_frame_end (and
+ *  abyssal_engine_frame). Identical in both modes for the same events, times
+ *  and commands. */
 typedef struct abyssal_engine_frame_stats
 {
-	uint64_t frame_index;      /**< 0-based count of abyssal_engine_frame calls. */
+	uint64_t frame_index;      /**< Same as abyssal_engine_frame_info.frame_index. */
 	uint64_t frame_dt_ns;      /**< now_ns - previous now_ns (0 on the first frame or if time went back). */
-	uint32_t steps;            /**< Simulation steps run in this frame (0..max_steps_per_frame). */
+	uint32_t steps;            /**< Simulation steps of this frame (0..max_steps_per_frame). */
 	uint32_t steps_dropped;    /**< Steps discarded by the catch-up clamp. */
-	float alpha;               /**< Interpolation factor used by the render, [0, 1). */
-	uint32_t events_received;  /**< event_count of this call. */
+	float alpha;               /**< Interpolation factor given to the render, [0, 1). */
+	uint32_t events_received;  /**< event_count of frame_begin. */
 	uint32_t events_dropped;   /**< Input events lost (pending queue full). */
-	uint8_t rendered;          /**< A frame was submitted (0: headless, no surface, minimized). */
+	uint32_t skip_reason;      /**< abyssal_engine_frame_skip: ABYSSAL_FRAME_RENDERED when an image was acquired. */
+	uint32_t passes;           /**< Passes recorded (the default clear pass frame_end adds included). */
+	uint32_t commands;         /**< cmd_* calls of the frame, refused ones included. */
+	abyssal_engine_status command_error; /**< First command error of the frame (RETURN_SUCCESS if none). */
+	uint32_t command_error_index;        /**< 0-based index of that command among the frame's cmd_* calls. */
+	abyssal_engine_status pipeline_failure; /**< Build status of a run-time pipeline whose later build failed in this
+	                                             frame (reported once, never a frame error), RETURN_SUCCESS if none. */
+	abyssal_engine_graphics_pipeline failed_pipeline; /**< Handle of that pipeline ({0} if none). */
+	uint8_t rendered;          /**< An image was submitted and presented. */
 	uint8_t has_surface;       /**< A presentable swapchain exists after this frame (0 headless, before
 	                                SURFACE_CREATED, after SURFACE_DESTROYED, or while minimized
 	                                when the surface was (re)created at 0x0). */
-	uint8_t surface_changed;   /**< Surface created/destroyed/resized or swapchain recreated
-	                                in this frame: exclude it from performance statistics. */
-	uint8_t quit_requested;    /**< EV_QUIT received or the game asked to exit: the host stops calling frame. */
+	uint8_t surface_changed;   /**< Surface created/destroyed/resized or swapchain recreated since the
+	                                previous frame: exclude it from performance statistics. */
+	uint8_t quit_requested;    /**< EV_QUIT received or abyssal_engine_request_quit called: the host stops. */
 } abyssal_engine_frame_stats;
 
 /* ------------------------------------------------------------------ */
@@ -870,61 +975,31 @@ typedef struct abyssal_engine_frame_stats
 /* ------------------------------------------------------------------ */
 
 /**
+ * [engine thread: the calling thread becomes the engine thread]
  * Prepare CPU state only: no Vulkan call, no file IO. ONE allocation from
  * config.allocator holds the central state with the copies of the settings
- * strings and of config.graphics_pipeline; the allocator is kept for every
- * later allocation of the instance. On success *out points to that state.
- * The Vulkan objects of the pipeline are built from the copy at
- * the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver rejects
- * fails that frame with GRAPHICS_SHADER_EXCEPTION, a layout above the GPU
- * limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, a vertex input above
- * them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION, a Vulkan loader or GPU
- * below Vulkan 1.1 with GRAPHICS_VULKAN_VERSION_EXCEPTION).
- * Errors (config.graphics_pipeline rules in the documented order):
- * NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
- * (a declared stage the engine cannot build yet, in a shader description or
- * in a stage mask of the layout), GRAPHICS_SHADER_EXCEPTION
- * (any other shader set rule: shaders NULL with shader_count > 0, too many,
- * unknown or repeated stage, invalid SPIR-V, missing / empty / too long entry
- * point or one the module does not declare for the stage, VERTEX or FRAGMENT
- * missing, or no shaders with host.vk_create_surface set),
- * GRAPHICS_PIPELINE_LAYOUT_EXCEPTION (any other pipeline layout rule, checked
- * after the shader set), GRAPHICS_VERTEX_INPUT_EXCEPTION (any vertex input
- * rule, checked after the pipeline layout), GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION
- * (attachment rules, checked after the vertex input),
- * GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION (a declared state the engine
- * cannot build yet) and GRAPHICS_PIPELINE_STATE_EXCEPTION (any other pipeline
- * state rule), checked last, INVALID_PARAMETER_EXCEPTION (api_version,
+ * strings; the allocator is kept for every later allocation of the instance.
+ * Then config.app->init runs (when set). On success *out points to the state.
+ * Vulkan objects are created at the first ABYSSAL_EV_SURFACE_CREATED (a
+ * Vulkan loader or GPU below Vulkan 1.1 fails that event with
+ * GRAPHICS_VULKAN_VERSION_EXCEPTION).
+ * Errors: NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION (api_version,
  * max_pending_events > 65536, allocator with only one callback set, state
- * size overflow, extension count without names),
- * MEMORY_ALLOCATION_EXCEPTION (the allocator returned NULL; nothing is kept).
+ * size overflow, extension count without names), MEMORY_ALLOCATION_EXCEPTION
+ * (the allocator returned NULL; nothing is kept), or the status of a failed
+ * app->init (the instance is then destroyed, nothing is kept).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,
                                             abyssal_engine** out);
 
 /**
- * One frame: process events (surface lifecycle, quit, input queue), advance
- * the fixed timestep (0..max_steps_per_frame steps), interpolate, render once,
- * host->present. Zero allocation unless a surface event is processed.
- * stats may be NULL. Errors: GRAPHICS_* (the frame is not rendered; the
- * engine stays usable, e.g. a later SURFACE_CREATED retries),
- * ENGINE_STATE_EXCEPTION (call after destroy). Exception: the build status
- * of a run-time pipeline that failed to build during this frame (see
- * abyssal_engine_create_graphics_pipeline) is returned once while the frame
- * is rendered normally.
- */
-abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
-                                           uint64_t now_ns,
-                                           const abyssal_engine_event* events,
-                                           uint32_t event_count,
-                                           abyssal_engine_frame_stats* stats);
-
-/**
- * Release every GPU object (swapchain, surface, device, instance), destroy
- * the pipelines still alive (one WARNING log line each: a leak of the
- * application), then release every host allocation through config.allocator,
- * the central state last. Call it while the native window still exists. The
+ * [engine thread, any state] config.app->shutdown (when init succeeded),
+ * then release every GPU object (swapchain, surface, device, instance),
+ * destroy the pipelines still alive (one WARNING log line each: a leak of the
+ * application), then release every host allocation through
+ * config.allocator, the central state last. A frame left open is abandoned
+ * (nothing presented). Call it while the native window still exists. The
  * engine pointer is invalid afterwards (like a freed pointer). NULL is a no-op.
  */
 void abyssal_engine_destroy(abyssal_engine* engine);
@@ -937,24 +1012,27 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
 /* ------------------------------------------------------------------ */
 
 /**
- * Create a graphics pipeline from desc: validate (same rules and order as
- * config.graphics_pipeline; shader_count 0 is invalid), take a slot of the
- * pipeline pool (grown on demand by one block of slots through
+ * [engine thread, outside an acquired frame: IDLE, or inside the update
+ * phase of a frame]
+ * Create a graphics pipeline from desc: validate (shader set with VERTEX +
+ * FRAGMENT, layout, vertex input, attachments, states, in that order), take a
+ * slot of the pipeline pool (grown on demand by one block of slots through
  * config.allocator), COPY desc into one allocation of its exact size (the
  * host may free its buffers on return) and, when the device and the
- * swapchain render pass exist, build
- * its Vulkan objects now; otherwise they are built with the next swapchain.
- * Pipelines are rebuilt from their copy when the device or the swapchain
- * format changes: the handle stays valid. A build made after this call
- * returned (next swapchain, rebuild) that fails never affects the surface,
- * the swapchain or the other pipelines: the abyssal_engine_frame that built
- * it returns the build status once (also in abyssal_engine_last_error; the
- * log names the handle), the frame is rendered, and the pipeline stays
- * unbuilt (never retried) until the app destroys it (the handle stays valid
- * for destroy).
- * They are not drawn yet (no draw command API). Not on the frame path.
- * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, the description
- * statuses (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
+ * swapchain render pass exist, build its Vulkan objects now; otherwise they
+ * are built with the next swapchain. Pipelines are rebuilt from their copy
+ * when the device or the swapchain format changes: the handle stays valid.
+ * A build made after this call returned (next swapchain, rebuild) that fails
+ * never affects the surface, the swapchain or the other pipelines: it is
+ * reported once in abyssal_engine_frame_stats.pipeline_failure /
+ * failed_pipeline of the frame that built it (also in
+ * abyssal_engine_last_error and the log), never as a frame error; the
+ * pipeline stays unbuilt (never retried, abyssal_engine_graphics_pipeline_status
+ * returns the build status, binding it is a GRAPHICS_PIPELINE_UNBUILT_EXCEPTION
+ * command error) until the app destroys it. Not on the frame path.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (during an acquired
+ * frame), ENGINE_THREAD_EXCEPTION, the description statuses
+ * (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_EXCEPTION, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,
  * GRAPHICS_PIPELINE_STATE_*), MEMORY_ALLOCATION_EXCEPTION (the allocator
  * returned NULL for a block of slots or for the copy), and the build
@@ -967,52 +1045,285 @@ abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* en
                                                               abyssal_engine_graphics_pipeline* out);
 
 /**
- * Destroy a pipeline created with abyssal_engine_create_graphics_pipeline:
- * waits until the GPU is idle, destroys its Vulkan pipeline then its layout
- * (shader modules live only during a build), releases its copy and frees its
- * slot (never allocates). Not on the
- * frame path. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION,
+ * [engine thread, outside an acquired frame] Destroy a pipeline created with
+ * abyssal_engine_create_graphics_pipeline: waits until the GPU is idle,
+ * destroys its Vulkan pipeline then its layout (shader modules live only
+ * during a build), releases its copy and frees its slot (never allocates).
+ * Not on the frame path (refused while a frame is acquired: the command
+ * buffer being recorded may use it). Errors: NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
  * GRAPHICS_PIPELINE_HANDLE_EXCEPTION (0, unknown or already destroyed).
  * Pipelines still alive are destroyed by abyssal_engine_destroy.
  */
 abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
                                                                abyssal_engine_graphics_pipeline pipeline);
 
+/**
+ * [engine thread] Usability of a pipeline: RETURN_SUCCESS when it is built
+ * or will be built with the next swapchain, the status of its failed build
+ * otherwise (GRAPHICS_SHADER_EXCEPTION, GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION,
+ * GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION, GRAPHICS_INIT_EXCEPTION),
+ * GRAPHICS_PIPELINE_HANDLE_EXCEPTION for an invalid handle,
+ * NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation.
+ */
+abyssal_engine_status abyssal_engine_graphics_pipeline_status(const abyssal_engine* engine,
+                                                              abyssal_engine_graphics_pipeline pipeline);
+
 /* ------------------------------------------------------------------ */
-/* Advanced: drive simulation and rendering separately                  */
-/* (tests, replays, tools). abyssal_engine_frame is built on them.      */
+/* Frame primitives (application-driven mode)                          */
 /* ------------------------------------------------------------------ */
 
-/** Size of one render extract (to allocate extract buffers for step/render). */
-size_t abyssal_engine_render_extract_size(const abyssal_engine* engine);
+/*
+ * State machine of an instance: IDLE -> frame_begin -> UPDATING ->
+ * frame_acquire -> ACQUIRED -> (pass_begin -> RECORDING -> pass_end ->
+ * ACQUIRED)* -> frame_end -> IDLE. frame_acquire may be skipped
+ * (UPDATING -> frame_end). A call out of sequence is refused with
+ * ENGINE_STATE_EXCEPTION and has no effect (no GPU work). frame_end must be
+ * called after EVERY successful frame_begin, rendered or not. The first
+ * error of a frame (surface event, acquire, command, submit or present) is
+ * kept and returned by frame_end; frame_begin and frame_acquire never leave
+ * the frame unfinished. No call of this section allocates in steady state
+ * (surface events and swapchain recreation are the documented exceptions).
+ *
+ * Typical application-driven loop:
+ *
+ *   for(;;) {
+ *       abyssal_engine_frame_info fi;
+ *       if(abyssal_engine_frame_begin(e, now_ns, events, n, &fi) != RETURN_SUCCESS) break;
+ *       for(uint32_t s = 0; s < fi.steps; s++)
+ *           game_step(&game, s == 0 ? fi.inputs : NULL, s == 0 ? fi.input_count : 0);
+ *       abyssal_engine_acquired_frame* f; abyssal_engine_frame_skip skip;
+ *       if(abyssal_engine_frame_acquire(e, &f, &skip) == RETURN_SUCCESS && skip == ABYSSAL_FRAME_RENDERED) {
+ *           abyssal_engine_cmd* cmd;
+ *           if(abyssal_engine_pass_begin(f, NULL, &cmd) == RETURN_SUCCESS) {
+ *               abyssal_engine_cmd_bind_pipeline(cmd, game.pipeline);
+ *               abyssal_engine_cmd_push_constants(cmd, ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX),
+ *                                                 0, sizeof game.push, &game.push);
+ *               abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+ *               abyssal_engine_pass_end(cmd);
+ *           }
+ *       }
+ *       abyssal_engine_frame_stats stats;
+ *       if(abyssal_engine_frame_end(e, &stats) != RETURN_SUCCESS || fi.quit_requested) break;
+ *   }
+ */
 
 /**
- * Process events (same rules as frame), then run exactly ONE simulation step
- * applying the input events, and copy the resulting render data to
- * extract_out (may be NULL; abyssal_engine_render_extract_size() bytes).
- * Does not touch the frame clock (replays, tests, tools). Deterministic: same
- * binary + same machine + same sequence of step calls => bit-identical
- * simulation state (see abyssal_engine_state_hash).
+ * [engine thread, IDLE] Process events WITHOUT a frame: SURFACE_* -> surface
+ * lifecycle (SURFACE_DESTROYED releases the swapchain and the VkSurfaceKHR
+ * before returning: Android TERM_WINDOW), QUIT -> quit flag, input -> pending
+ * queue of the next step. Same processing as frame_begin; the drops and the
+ * surface change are reported by the next frame. Allocates only for surface
+ * events. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (inside a
+ * frame), ENGINE_THREAD_EXCEPTION, the first error of an event (GRAPHICS_*,
+ * INVALID_PARAMETER_EXCEPTION for SURFACE_CREATED on a headless host); the
+ * other events are still processed.
+ */
+abyssal_engine_status abyssal_engine_handle_events(abyssal_engine* engine,
+                                                   const abyssal_engine_event* events,
+                                                   uint32_t event_count);
+
+/**
+ * [engine thread, IDLE] Open a frame: process the events (as
+ * abyssal_engine_handle_events), advance the fixed timestep to now_ns
+ * (0..max_steps_per_frame steps, interpolation factor), wait until the GPU
+ * finished the previous use of this frame slot (when a device exists). info
+ * (may be NULL) receives the result; the application simulates info->steps
+ * steps, the inputs going to the first one.
+ * Returns non-success ONLY when the frame is NOT opened (no frame_end then):
+ * NULL_POINTER_EXCEPTION (events NULL with event_count > 0),
+ * ENGINE_STATE_EXCEPTION (a frame is already open), ENGINE_THREAD_EXCEPTION.
+ * An event or fence error opens the frame anyway and is returned by frame_end.
+ */
+abyssal_engine_status abyssal_engine_frame_begin(abyssal_engine* engine,
+                                                 uint64_t now_ns,
+                                                 const abyssal_engine_event* events,
+                                                 uint32_t event_count,
+                                                 abyssal_engine_frame_info* info);
+
+/**
+ * [engine thread, after frame_begin, at most once per frame] Acquire the next
+ * swapchain image and begin recording, or report why the frame is skipped.
+ * *skip receives the reason (ABYSSAL_FRAME_RENDERED = acquired); *frame the
+ * acquired frame (valid until frame_end), NULL when skipped. Swapchain out of
+ * date: recreated now (creation path), skip = SWAPCHAIN_RECREATED.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION
+ * (nothing done); GRAPHICS_SURFACE_EXCEPTION, GRAPHICS_DEVICE_LOST_EXCEPTION,
+ * GRAPHICS_RENDER_EXCEPTION or a swapchain recreation status (skip = ERROR;
+ * also returned by frame_end).
+ */
+abyssal_engine_status abyssal_engine_frame_acquire(abyssal_engine* engine,
+                                                   abyssal_engine_acquired_frame** frame,
+                                                   abyssal_engine_frame_skip* skip);
+
+/** [engine thread] Size in pixels of the acquired image (the default pass
+ *  target), e.g. for an aspect ratio. 0x0 for NULL or a frame that ended. */
+void abyssal_engine_frame_extent(const abyssal_engine_acquired_frame* frame, uint32_t* width_px, uint32_t* height_px);
+
+/** Texture handle (index + generation, 0 never valid). No texture can be
+ *  created yet: { 0 } names the swapchain image of the frame. */
+typedef struct abyssal_engine_texture
+{
+	uint64_t id;
+} abyssal_engine_texture;
+
+/** What a pass does with a target before drawing. */
+typedef enum abyssal_engine_load_op
+{
+	ABYSSAL_LOAD_CLEAR = 0,  /**< Cleared to the clear value (the only op supported yet). */
+	ABYSSAL_LOAD_KEEP,       /**< Previous content kept (declared, not supported yet). */
+	ABYSSAL_LOAD_DONT_CARE   /**< Content undefined (declared, not supported yet). */
+} abyssal_engine_load_op;
+
+/** What a pass does with a target after drawing. */
+typedef enum abyssal_engine_store_op
+{
+	ABYSSAL_STORE_KEEP = 0,  /**< Stored (required for the swapchain image, which is presented). */
+	ABYSSAL_STORE_DONT_CARE  /**< Discarded (declared, not supported yet). */
+} abyssal_engine_store_op;
+
+/** One colour target of a pass. */
+typedef struct abyssal_engine_color_target
+{
+	abyssal_engine_texture texture;  /**< { 0 } = the swapchain image of the frame (the only target yet). */
+	abyssal_engine_load_op load;
+	abyssal_engine_store_op store;
+	float clear[4];                  /**< RGBA clear value when load == ABYSSAL_LOAD_CLEAR. */
+} abyssal_engine_color_target;
+
+/**
+ * Targets of a pass. NULL pass description = the swapchain image cleared to
+ * opaque black. Supported today (GRAPHICS_PASS_EXCEPTION otherwise): colors
+ * not NULL, color_count == 1, colors[0].texture { 0 }, load CLEAR, store
+ * KEEP, depth NULL. Render targets, depth and several colour targets come
+ * with textures.
+ */
+typedef struct abyssal_engine_pass_desc
+{
+	const abyssal_engine_color_target* colors;
+	uint32_t color_count;
+	const void* depth;  /**< Depth target (reserved): must be NULL. */
+} abyssal_engine_pass_desc;
+
+/**
+ * [engine thread, acquired frame, no pass open] Begin a pass on frame
+ * (pass NULL = swapchain image cleared to black) and give its command
+ * encoder in *cmd (valid until pass_end). The viewport and the scissor are
+ * set to the whole target. One pass at a time; several passes per frame are
+ * allowed (each one clears its target). frame_end records a black clear pass
+ * when the frame recorded none (the acquired image must be presented).
+ * Errors (nothing recorded, *cmd NULL): NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION (frame not acquired or already ended, pass already
+ * open), ENGINE_THREAD_EXCEPTION, GRAPHICS_PASS_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_pass_begin(abyssal_engine_acquired_frame* frame,
+                                                const abyssal_engine_pass_desc* pass,
+                                                abyssal_engine_cmd** cmd);
+
+/**
+ * [engine thread, open pass] End the pass. Returns the FIRST command error of
+ * the pass (the following commands of the pass had no effect), RETURN_SUCCESS
+ * when every command was valid; the error is also kept for frame_end and the
+ * frame stats (command_error, command_error_index).
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (pass not open),
+ * ENGINE_THREAD_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_pass_end(abyssal_engine_cmd* cmd);
+
+/**
+ * [engine thread, after frame_begin] Close the frame: when an image was
+ * acquired, end the recording (closing a pass left open and adding the
+ * default clear pass if none was recorded), submit, present (recreate the
+ * swapchain when SUBOPTIMAL / OUT_OF_DATE); release the inputs of the frame
+ * when it had steps; fill stats (may be NULL). Returns the FIRST error of the
+ * frame: event or fence error of frame_begin, acquire error, command error,
+ * ENGINE_STATE_EXCEPTION for a pass left open or a command out of a pass,
+ * submit or present error; RETURN_SUCCESS otherwise (skipped frames
+ * included). The engine stays usable after any of them (e.g. a later
+ * SURFACE_CREATED retries). Refused without a frame: ENGINE_STATE_EXCEPTION,
+ * NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION (stats untouched).
+ */
+abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats);
+
+/* ------------------------------------------------------------------ */
+/* Command encoder [in a pass]                                         */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Commands return nothing: each is validated (integer comparisons, no
+ * allocation) then translated at once (no command list). The FIRST invalid
+ * command of a pass is kept with its index and returned by pass_end and
+ * frame_end; the following commands of that pass have no effect. A command on
+ * an encoder whose pass ended (or NULL) has no effect and makes frame_end
+ * return ENGINE_STATE_EXCEPTION (or sets abyssal_engine_last_error when no
+ * frame is open). Statuses: GRAPHICS_PIPELINE_HANDLE_EXCEPTION (invalid
+ * pipeline handle), GRAPHICS_PIPELINE_UNBUILT_EXCEPTION (its build failed),
+ * GRAPHICS_COMMAND_EXCEPTION (any other rule below), ENGINE_THREAD_EXCEPTION.
+ */
+
+/** Bind a graphics pipeline for the next push constants and draws. */
+void abyssal_engine_cmd_bind_pipeline(abyssal_engine_cmd* cmd, abyssal_engine_graphics_pipeline pipeline);
+
+/** Set push constant bytes [offset, offset + size) for the stages of
+ *  stage_flags, read from data, with the layout of the bound pipeline.
+ *  Rules (Vulkan's): a pipeline is bound; data not NULL; stage_flags not 0,
+ *  only stage bits; offset and size multiples of 4, size > 0, offset + size
+ *  <= ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_BYTES; every byte is covered, for every
+ *  stage of stage_flags, by a range of the layout with that stage; every
+ *  range of the layout that overlaps the bytes has all its stages in
+ *  stage_flags. */
+void abyssal_engine_cmd_push_constants(abyssal_engine_cmd* cmd, uint32_t stage_flags,
+                                       uint32_t offset, uint32_t size, const void* data);
+
+/** Viewport (pixels, origin top-left, depth range [0, 1]): width and height
+ *  > 0, every value finite. pass_begin sets it to the whole target. */
+void abyssal_engine_cmd_set_viewport(abyssal_engine_cmd* cmd, float x, float y, float width, float height);
+
+/** Scissor rectangle (pixels): x, y >= 0, x + width and y + height <= INT32_MAX.
+ *  pass_begin sets it to the whole target. */
+void abyssal_engine_cmd_set_scissor(abyssal_engine_cmd* cmd, int32_t x, int32_t y, uint32_t width, uint32_t height);
+
+/** Draw vertex_count vertices x instance_count instances with the bound
+ *  pipeline (no vertex buffer: the pipeline must declare no vertex
+ *  attribute). A count of 0 records nothing and is valid. */
+void abyssal_engine_cmd_draw(abyssal_engine_cmd* cmd, uint32_t vertex_count, uint32_t instance_count,
+                             uint32_t first_vertex, uint32_t first_instance);
+
+/* ------------------------------------------------------------------ */
+/* Engine-driven mode (built on the primitives above)                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * [engine thread, IDLE] One complete frame driven by the engine, written with
+ * the public primitives only: frame_begin(now_ns, events) ; config.app->update
+ * once per fixed step (inputs to the first one) ; frame_acquire ;
+ * config.app->render when the frame is not skipped ; frame_end(stats).
+ * Same results as the same sequence in application-driven mode (stats
+ * included). stats may be NULL. Returns the status of frame_begin when it
+ * refuses to open the frame, the status of frame_end otherwise (first error
+ * of the frame; skipped frames are not errors).
+ */
+abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
+                                           uint64_t now_ns,
+                                           const abyssal_engine_event* events,
+                                           uint32_t event_count,
+                                           abyssal_engine_frame_stats* stats);
+
+/**
+ * [engine thread, IDLE] Process events (as handle_events), then run exactly
+ * ONE fixed step: config.app->update with the pending inputs (then released),
+ * without touching the frame clock (replays, tests, tools). Returns the first
+ * event error (the step runs anyway), NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION (inside a frame), ENGINE_THREAD_EXCEPTION.
  */
 abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
                                           const abyssal_engine_event* events,
-                                          uint32_t event_count,
-                                          abyssal_engine_render_extract* extract_out);
+                                          uint32_t event_count);
 
-/**
- * Render previous/current interpolated with alpha in [0, 1], then host->present.
- * No-op (RETURN_SUCCESS) without a surface (headless) or when minimized.
- */
-abyssal_engine_status abyssal_engine_render(abyssal_engine* engine,
-                                            const abyssal_engine_render_extract* previous,
-                                            const abyssal_engine_render_extract* current,
-                                            float alpha);
-
-/**
- * 64-bit FNV-1a hash of the simulation state (replay / determinism checks):
- * equal hashes after the same event log on the same binary and machine.
- */
-uint64_t abyssal_engine_state_hash(const abyssal_engine* engine);
+/** [engine thread] Ask the host to stop: quit_requested is set in the info and
+ *  stats of the current (or next) frame and stays set. The engine itself keeps
+ *  working. NULL is a no-op. */
+void abyssal_engine_request_quit(abyssal_engine* engine);
 
 /* ------------------------------------------------------------------ */
 /* Stateless utilities                                                 */

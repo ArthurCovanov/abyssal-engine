@@ -91,14 +91,6 @@ typedef struct
 /** Frames in flight (device-level fences + acquire semaphores). */
 #define ABYSSAL_MAX_FRAMES_IN_FLIGHT 2
 
-/** Engine push constants (bytes [0, 8), pushed only when the app layout has a
- *  VERTEX range covering them): interpolated angle + drawable aspect. */
-typedef struct
-{
-	float angle;
-	float aspect;
-} RendererPushConstants;
-
 /**
  * @brief   Backend state of one registered graphics pipeline: its
  *          description (copy owned by the engine) and its Vulkan objects.
@@ -113,10 +105,9 @@ struct renderer_pipeline
 {
 	const abyssal_engine_graphics_pipeline_desc* desc; /**< Registered description, not owned; NULL = not registered. */
 	vulkan_graphics_pipeline gpu;                      /**< Built objects (VK_NULL_HANDLE = not built). */
-	int build_failure;     /**< Step code of a failed build of a RUNTIME pipeline made with a swapchain
-	                            (0 = none): it is skipped until it is removed. */
+	int build_failure;     /**< Step code of a failed build made with a swapchain (0 = none): it is
+	                            skipped until it is removed. */
 	uint8_t failure_reported; /**< build_failure already returned by renderer_take_pipeline_failure. */
-	renderer_pipeline_role role;      /**< FRAME (recorded every frame) or RUNTIME. */
 	uint64_t tag;                     /**< Identifier returned by renderer_take_pipeline_failure (handle id). */
 	struct renderer_pipeline* previous; /**< Registration list links. */
 	struct renderer_pipeline* next;
@@ -141,8 +132,7 @@ typedef struct
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	renderer_pipeline* pipelines;     /**< First registered pipeline (intrusive list) / premier pipeline enregistré. */
-	renderer_pipeline* framePipeline; /**< The FRAME pipeline (recorded every frame), NULL when none. */
-	uint8_t pipelineFailurePending;   /**< A RUNTIME pipeline has a build_failure not reported yet / échec non signalé. */
+	uint8_t pipelineFailurePending;   /**< A pipeline has a build_failure not reported yet / échec non signalé. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
@@ -180,6 +170,13 @@ typedef struct
 	VkSemaphore imageAvailableSemaphores[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Acquire signal per in-flight frame. */
 	VkFence inFlightFences[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< CPU wait per in-flight frame. */
 	uint32_t currentFrame; /**< Round-robin index into the frames-in-flight slots. */
+
+	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */
+	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
+	uint8_t frameRecreateAfterPresent; /**< Acquire returned SUBOPTIMAL: recreate after present. */
+	uint8_t framePassOpen;        /**< A render pass is open in frameCommandBuffer. */
+	uint32_t frameImageIndex;     /**< Acquired swapchain image. */
+	VkCommandBuffer frameCommandBuffer; /**< Command buffer of that image (recording). */
 
 	/* Swapchain-level present-complete signal (one per image; avoids semaphore reuse). */
 	VkSemaphore* renderFinishedSemaphores; /**< Signal before present, indexed by swapchain image. */
