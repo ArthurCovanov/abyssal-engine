@@ -11,13 +11,14 @@
  *          above the GPU limit: the frame reports the status once, the
  *          surface and the swapchain stay, frames keep rendering, destroying
  *          the pipeline needs no surface cycle), an immediate build failure
- *          (status returned, nothing kept, slot reusable), an immediate
- *          build, the rebuild of every pipeline when the render pass format
+ *          (status returned, nothing kept, pool live_count and allocator unchanged),
+ *          an immediate build, the rebuild of every pipeline when the render pass format
  *          changes (white-box: the stored format is invalidated, then a
- *          surface cycle), destroy / double destroy / stale handle, and an
+ *          surface cycle), destroy / double destroy / stale handle,
+ *          host allocator balance check, leak warnings at destroy, and an
  *          engine destroyed with live pipelines. Every Vulkan object is
  *          checked through the engine internals (struct abyssal_engine,
- *          struct renderer).
+ *          struct renderer, pipeline_store).
  *
  *          Validation: settings.debug = 1 when VK_LAYER_KHRONOS_validation
  *          is installed; the validation messages (printed on stdout by the
@@ -41,6 +42,7 @@
  * @note    Abyssal Engine
  */
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +53,8 @@
 #include "platform_glfw.h"
 #include "core/engine_core.h"
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/pipeline/pipeline_store.h"
+#include "memory/memory_accounting.h"
 
 /** Exit code of a skipped test (CTest SKIP_RETURN_CODE). */
 #define TEST_SKIPPED 77
@@ -141,7 +145,7 @@ static int count_validation_messages(const char* path)
 
 static const renderer_pipeline* gpu_slot(const abyssal_engine* engine, abyssal_engine_graphics_pipeline handle)
 {
-	return &(engine->renderer->pipelines[handle.id & 0xFFFFu]);
+	return (const renderer_pipeline*)pipeline_store_backend(&engine->pipelines, (uint32_t)(handle.id & 0xFFFFFFFFu));
 }
 
 static int run_frames(abyssal_platform_glfw* platform, abyssal_engine* engine, uint64_t frames, uint64_t surface_cycle,
@@ -155,6 +159,65 @@ static int run_frames(abyssal_platform_glfw* platform, abyssal_engine* engine, u
 	fprintf(stderr, "  run: frames=%llu rendered=%llu status=%d (%s)\n", (unsigned long long)summary->frames,
 	        (unsigned long long)summary->rendered, (int)status, abyssal_engine_status_string(status));
 	return (int)status;
+}
+
+/* ------------------------------------------------------------------ */
+/* Counting test allocator                                              */
+/* ------------------------------------------------------------------ */
+
+typedef struct test_allocator_user {
+	uint64_t live_blocks;
+	uint64_t live_bytes;
+	uint64_t total_allocations;
+} test_allocator_user;
+
+static void* test_allocate(void* user, size_t size, size_t alignment)
+{
+	test_allocator_user* u = (test_allocator_user*)user;
+	(void)alignment;
+	void* ptr = malloc(size);
+	if(ptr != NULL)
+	{
+		u->live_blocks++;
+		u->live_bytes += size;
+		u->total_allocations++;
+	}
+	return ptr;
+}
+
+static void test_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	test_allocator_user* u = (test_allocator_user*)user;
+	(void)alignment;
+	if(pointer != NULL)
+	{
+		u->live_blocks--;
+		u->live_bytes -= size;
+		free(pointer);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Log context wrapper                                                  */
+/* ------------------------------------------------------------------ */
+
+typedef struct test_log_context {
+	void* orig_user;
+	void (*orig_log)(void* user, abyssal_engine_log_level level, const char* message);
+	int leak_warning_count;
+} test_log_context;
+
+static void test_log_callback(void* user, abyssal_engine_log_level level, const char* message)
+{
+	test_log_context* ctx = (test_log_context*)user;
+	if(NULL != ctx->orig_log)
+	{
+		ctx->orig_log(ctx->orig_user, level, message);
+	}
+	if(level >= ABYSSAL_LOG_WARNING && NULL != strstr(message, "still alive at destroy"))
+	{
+		ctx->leak_warning_count++;
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -204,7 +267,7 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	}
 	CHECK(1 == r->swapchainReady && VK_NULL_HANDLE != r->vk.surface && VK_NULL_HANDLE != r->vk.swapChain,
 	      "surface and swapchain kept after a run-time pipeline build failure");
-	CHECK(VK_NULL_HANDLE != r->pipelines[0].gpu.pipeline, "drawn pipeline built");
+	CHECK(VK_NULL_HANDLE != engine->frame_pipeline->gpu.pipeline, "drawn pipeline built");
 	CHECK(VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.layout.layout,
 	      "deferred pipeline with vertex attributes built with the first swapchain");
 
@@ -223,20 +286,25 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 
 	/* 5. Immediate build with a live swapchain, in the freed slot */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &late) && 0 != late.id
-	      && (late.id & 0xFFFFu) == (bad.id & 0xFFFFu) && late.id != bad.id, "freed slot reused with a new handle");
+	      && (late.id & 0xFFFFFFFFu) == (bad.id & 0xFFFFFFFFu) && late.id != bad.id, "freed slot reused with a new handle");
 	CHECK(VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "pipeline created with a live swapchain is built at once");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, bad), "stale handle refused after reuse");
 
-	/* 6. Immediate build failure (last free slot, left free until the rebuild below):
-	 *    status returned, nothing kept, nothing left registered in the renderer */
+	/* 6. Immediate build failure (no capacity limit now; pool live_count and host accounting unchanged):
+	 *    status returned, nothing kept, nothing left registered in the pool, and next create works. */
 	if(limit_exceeded)
 	{
-		const uint32_t last_slot = engine->pipelines.count - 1u;
+		uint32_t live_count_before = engine->pipelines.pool.live_count;
+		uint64_t host_current_before = engine->memory.accounting.category[MEMORY_CATEGORY_HOST].current;
+		abyssal_engine_graphics_pipeline success_after_fail = { 0 };
 		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, bad_desc, &again) && 0 == again.id,
 		      "immediate build failure returns the status and handle 0");
 		CHECK(1 == r->swapchainReady, "swapchain kept after an immediate build failure");
-		CHECK(NULL == r->pipelines[last_slot].desc && VK_NULL_HANDLE == r->pipelines[last_slot].gpu.pipeline
-		      && 0 == engine->pipelines.slots[last_slot].live, "failed immediate build leaves its slot unregistered and free");
+		CHECK(engine->pipelines.pool.live_count == live_count_before, "live_count unchanged after immediate build failure");
+		CHECK(engine->memory.accounting.category[MEMORY_CATEGORY_HOST].current == host_current_before, "HOST accounting current unchanged (copy released)");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &success_after_fail) && 0 != success_after_fail.id,
+		      "next successful create still works after an immediate build failure");
+		abyssal_engine_destroy_graphics_pipeline(engine, success_after_fail);
 	}
 
 	/* 7. Render pass format change (white-box): every pipeline rebuilt from its copy, handles unchanged */
@@ -245,7 +313,7 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	      "surface cycle after the format change renders");
 	CHECK(VK_FORMAT_UNDEFINED != r->vk.renderPassFormat && r->vk.renderPassFormat == r->vk.swapChainImageFormat,
 	      "render pass rebuilt for the swapchain format");
-	CHECK(VK_NULL_HANDLE != r->pipelines[0].gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline
+	CHECK(VK_NULL_HANDLE != engine->frame_pipeline->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline
 	      && VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "every pipeline rebuilt after the format change");
 
 	/* 8. Same-format surface cycles keep everything */
@@ -255,7 +323,7 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	      "destroyed pipeline and layout released");
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &attr) && 0 != attr.id,
 	      "create again after destroy");
-	/* 9. abyssal_engine_destroy with live pipelines (attr, late): checked by the validation layer */
+	/* 9. abyssal_engine_destroy with live pipelines (attr, late): checked for leak warnings */
 }
 
 int main(int argc, char** argv)
@@ -318,6 +386,12 @@ int main(int argc, char** argv)
 	}
 	abyssal_engine_host host;
 	abyssal_platform_glfw_fill_host(platform, &host);
+	test_log_context log_ctx;
+	memset(&log_ctx, 0, sizeof(log_ctx));
+	log_ctx.orig_user = host.user;
+	log_ctx.orig_log = host.log;
+	host.user = &log_ctx;
+	host.log = test_log_callback;
 
 	/* Drawn pipeline = the demo one (the negative control drops its push-constant range) */
 	abyssal_engine_graphics_pipeline_desc frame;
@@ -367,17 +441,14 @@ int main(int argc, char** argv)
 	memset(&(config.settings), 0, sizeof(config.settings));
 	config.settings.debug = validation;
 	config.graphics_pipeline = frame;
-	config.max_graphics_pipelines = 3;
-	size_t attr_size = abyssal_engine_graphics_pipeline_size(&attr_desc);
-	size_t bad_size = abyssal_engine_graphics_pipeline_size(&bad_desc);
-	config.graphics_pipeline_bytes = (attr_size > bad_size) ? attr_size : bad_size;
-	CHECK(0 != attr_size && 0 != bad_size, "run-time descriptions are valid");
+	test_allocator_user test_alloc;
+	memset(&test_alloc, 0, sizeof(test_alloc));
+	config.allocator.user = &test_alloc;
+	config.allocator.allocate = test_allocate;
+	config.allocator.release = test_release;
 
-	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
-	abyssal_engine_memory memory = { malloc(req.size), req.size };
 	abyssal_engine* engine = NULL;
-	abyssal_engine_status status = (NULL != memory.base) ? abyssal_engine_create(&host, &config, &memory, &engine)
-	                                                     : MEMORY_ALLOCATION_EXCEPTION;
+	abyssal_engine_status status = abyssal_engine_create(&host, &config, &engine);
 	CHECK(RETURN_SUCCESS == status, "engine created");
 	if(RETURN_SUCCESS == status)
 	{
@@ -388,10 +459,15 @@ int main(int argc, char** argv)
 		}
 		else
 			scenario_pipelines(platform, engine, &attr_desc, &bad_desc);
+
+		CHECK(engine->memory.accounting.category[MEMORY_CATEGORY_HOST].current == test_alloc.live_bytes,
+		      "HOST memory accounting current matches allocator live_bytes");
 		abyssal_engine_destroy(engine);
+		CHECK(0 == test_alloc.live_blocks && 0 == test_alloc.live_bytes, "every engine host allocation released at destroy");
+		CHECK(test_alloc.total_allocations > 0, "allocator recorded allocations");
+		CHECK(log_ctx.leak_warning_count == 2, "exactly 2 leak warnings counted at destroy");
 	}
 	abyssal_platform_glfw_shutdown(platform);
-	free(memory.base);
 	abyssal_platform_glfw_free_shaders(shaders, 2);
 	fflush(stdout);
 
