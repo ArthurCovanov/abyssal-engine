@@ -205,13 +205,29 @@ static void test_release(void* user, void* pointer, size_t size, size_t alignmen
 /* Log context wrapper                                                  */
 /* ------------------------------------------------------------------ */
 
-/** host.log wrapper: forwards to the platform sink and counts the leak warnings of destroy. */
+/** Host wrapper: host.user becomes this context, so EVERY platform callback that takes
+ *  user (log, vk_create_surface, present) is forwarded with the platform's own user;
+ *  the log also counts the leak warnings of destroy. */
 typedef struct test_log_context
 {
 	void* orig_user;
 	void (*orig_log)(void* user, abyssal_engine_log_level level, const char* message);
+	abyssal_engine_status (*orig_create_surface)(void* user, void* vk_instance, uint64_t* vk_surface);
+	void (*orig_present)(void* user);
 	int leak_warning_count;
 } test_log_context;
+
+static abyssal_engine_status test_create_surface(void* user, void* vk_instance, uint64_t* vk_surface)
+{
+	test_log_context* ctx = (test_log_context*)user;
+	return ctx->orig_create_surface(ctx->orig_user, vk_instance, vk_surface);
+}
+
+static void test_present(void* user)
+{
+	test_log_context* ctx = (test_log_context*)user;
+	ctx->orig_present(ctx->orig_user);
+}
 
 static void test_log_callback(void* user, abyssal_engine_log_level level, const char* message)
 {
@@ -398,8 +414,12 @@ int main(int argc, char** argv)
 	memset(&log_ctx, 0, sizeof(log_ctx));
 	log_ctx.orig_user = host.user;
 	log_ctx.orig_log = host.log;
+	log_ctx.orig_create_surface = host.vk_create_surface;
+	log_ctx.orig_present = host.present;
 	host.user = &log_ctx;
 	host.log = test_log_callback;
+	host.vk_create_surface = (NULL != host.vk_create_surface) ? test_create_surface : NULL;
+	host.present = (NULL != host.present) ? test_present : NULL;
 
 	/* Drawn pipeline = the demo one (the negative control drops its push-constant range) */
 	abyssal_engine_graphics_pipeline_desc frame;
