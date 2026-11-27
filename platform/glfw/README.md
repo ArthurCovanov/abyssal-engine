@@ -23,23 +23,25 @@ Generated `.spv` are gitignored (`platform/glfw/res/shaders/`) and **must not**
 be committed. Canonical policy, missing-tool behaviour, and Android `glslc`
 notes: [docs/CONVENTIONS.md §6](../../docs/CONVENTIONS.md#6-spir-v-build-policy-canonical).
 
-At run time `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads each
-`abyssal_platform_glfw_shader_file` (stage, `.spv` path, entry point) into one
-`abyssal_engine_shader_desc`; the array goes to the graphics pipeline description
-(engine API v8: `abyssal_engine_config.graphics_pipeline.shaders` / `shader_count`), and
-create copies descriptions, words and entry points into the engine block (free with
-`abyssal_platform_glfw_free_shaders(shaders, count)`). The rest of the pipeline is plain
-data in the same description: the caller fills `abyssal_engine_config.graphics_pipeline`
-(or `abyssal_platform_glfw_app.pipeline` for `abyssal_platform_glfw_main`, whose
-`shaders` / `shader_count` stay zero: the runtime fills them from the shader files), and
-create copies it. The demo declares one VERTEX push constant range of 8 bytes (`angle`,
-`aspect` of `triangle.vert`) and no descriptor set in `layout`; it leaves `vertex_input`
-zero (no vertex input: `triangle.vert` uses `gl_VertexIndex`), `state` zero (default
-states: triangle list, fill, back-face culling, front face clockwise, no depth test, no
-blending, 1 sample) and `attachments` zero (one swapchain colour attachment).
-`abyssal_platform_glfw_main` creates no run-time pipeline (no hook before the draw API);
-hosts using `abyssal_platform_glfw_run` themselves can call
-`abyssal_engine_create_graphics_pipeline`.
+At run time the APPLICATION reads its shaders (engine API v10): in its `init` callback
+(run inside `abyssal_engine_create`) `abyssal_platform_glfw_load_shaders(files, count, shaders)`
+reads each `abyssal_platform_glfw_shader_file` (stage, `.spv` path, entry point) into one
+`abyssal_engine_shader_desc`, the descriptions go to `abyssal_engine_create_graphics_pipeline`
+(which copies them) and `abyssal_platform_glfw_free_shaders(shaders, count)` frees the buffers.
+The demo (`demo/main.c` + `demo/triangle_scene.c`) is such an application: one VERTEX push
+constant range of 8 bytes (`angle`, `aspect` of `triangle.vert`, pushed by its `render`
+callback), no descriptor set, no vertex input (`gl_VertexIndex`), default states, one
+swapchain colour attachment; `update` runs its fixed-step simulation (arrows: speed, Space:
+pause, Enter: colour, Escape: quit); `render` records one pass (clear, bind, push, draw 3).
+
+Entry points: `abyssal_platform_glfw_run_app(argc, argv, &desc, &app)` (whole executable in
+engine-driven mode: CLI, `--help`, `--list-gpus`, chdir `<game>/`, settings, window, engine
+with `config.app`, loop, teardown; exit codes 0 / 1 / 2) or, lower level,
+`abyssal_platform_glfw_init` / `fill_host` (`host.thread_id` included) / `run` / `shutdown`.
+`abyssal_platform_glfw_run` stops on the first frame status that is not `RETURN_SUCCESS`;
+skipped frames and a deferred pipeline build failure (one warning, `pipeline_failures` in
+the summary) do not stop it. An application-driven host calls `poll_events` and the engine
+frame primitives itself.
 
 ## Public API
 

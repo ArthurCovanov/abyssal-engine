@@ -99,7 +99,8 @@ Exception: `libs/c_utils` and `libs/vulkan_utils` keep `inc/` (frozen).
 Rationale: one source of truth (GLSL); no stale committed `.spv` in the engine.
 The host loads SPIR-V (PC: `abyssal_platform_glfw_load_shaders`; Android:
 `AAssetManager`) and passes one `abyssal_engine_shader_desc` per SPIR-V module
-in `abyssal_engine_config.graphics_pipeline.shaders` / `shader_count`.
+in the description given to `abyssal_engine_create_graphics_pipeline` (the
+application's `init` callback, engine API v10).
 See §6 for the full SPIR-V build policy (tools, missing-tool behaviour, gitignore).
 
 Source trees (headers beside sources):
@@ -108,13 +109,14 @@ Source trees (headers beside sources):
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
 ├── core/             engine_core, timing, threads_manager, return_codes + *_exceptions.h
-│                     (incl. engine_exceptions.h, graphics_description_exceptions.h: aggregated last)
+│                     (incl. engine_exceptions.h, graphics_description_exceptions.h, frame_exceptions.h: aggregated last)
+│   └── frame/        engine_frame (frame state machine of the v10 primitives)
 ├── events/           event_queue (pending input)
-├── simulation/       sim_state, render_extract
 ├── memory/           allocator (host allocator hook + default), memory_accounting, arena (carves the central state)
 ├── audio/            audio_engine (OpenAL)
 ├── rendering/
 │   ├── renderer.h
+│   ├── cmd/          command_encoder (validates and translates each command, no list)
 │   ├── description/  shader_description, pipeline_layout_description, vertex_input_description,
 │   │                 pipeline_state_description, graphics_pipeline_description
 │   │                 (pure validation of the app descriptions, deep copy of a pipeline description)
@@ -144,9 +146,10 @@ platform/glfw/
 │   ├── input/        glfw_input
 │   ├── config/       config + cli (INI/CLI -> abyssal_engine_settings)
 │   ├── resources/    file_loader (read_file, load_shaders: N files -> shader descriptions)
-│   └── runtime/      glfw_main (abyssal_platform_glfw_main)
+│   └── runtime/      glfw_main (abyssal_platform_glfw_run_app)
 ├── demo/
-│   ├── main.c        generic demo entry point
+│   ├── main.c        generic demo entry point (run_app + the scene callbacks)
+│   ├── triangle_scene.c/.h  the demo application (simulation, pipeline, draws)
 │   └── shaders/      GLSL owned by the demo
 ├── res/shaders/      generated *.spv (gitignored)
 └── tst/              010_test_config_cli, 020_test_glfw_input, ...
@@ -154,7 +157,8 @@ platform/android/src/   (nested repo; Vulkan host of the same engine.h API)
 ├── android_bridge.c      android_main, lifecycle -> engine events, frame loop
 ├── android_surface.c/.h  VK_KHR_surface + android_surface, vkCreateAndroidSurfaceKHR
 ├── android_input.c/.h    key/pointer -> abyssal_engine_event (unit-tested on PC)
-├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> shader descriptions -> config.graphics_pipeline.shaders
+├── android_app.h         abyssal_android_app: the symbol the application provides (its engine callbacks)
+├── android_assets.c/.h   SPIR-V from APK assets (AAssetManager) -> shader descriptions -> create_graphics_pipeline
 └── android_stdio.c/.h    Debug: stdout/stderr -> logcat
 launcher/src/
 ├── api/              public API: launcher_api.{c,h} (installed as abyssal_launcher/abyssal_launcher_api.h)
@@ -166,8 +170,9 @@ launcher/src/
 └── main.c            launcher executable entry point
 ```
 
-`simulation/`, `memory/`, `events/` hold the phase B code (simulation state and render
-extracts, memory arena, pending input queue). The former `engine/src/rendering/shaders/`
+`memory/`, `events/` hold the phase B code (memory arena, pending input queue). The
+former `simulation/` (demo simulation, render extracts) left the engine with API v10: it
+is application code (apps, demos) and a test fixture (`engine/tst/fixture/`). The former `engine/src/rendering/shaders/`
 tree and `engine/bld/Makefile_shaders` were removed with API v3.
 
 ## 4. File naming
@@ -221,7 +226,7 @@ cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 |---|---|
 | Source of truth | Tracked **GLSL** (`.vert`, `.frag`) owned by the **app** or the **platform demo** |
 | Output | `res/shaders/<name>.spv` (PC apps/demo) or generated APK `assets/shaders/<name>.spv` (Android) |
-| Engine | Does **not** compile, ship, or install shaders; consumes app-described graphics pipeline descriptions only (`abyssal_engine_config.graphics_pipeline` and `abyssal_engine_create_graphics_pipeline`, API v8: shaders (v4), `layout` (v5), `vertex_input` (v6), `state` (v7), `attachments`) |
+| Engine | Does **not** compile, ship, or install shaders; consumes app-described graphics pipeline descriptions only (`abyssal_engine_create_graphics_pipeline`: shaders (v4), `layout` (v5), `vertex_input` (v6), `state` (v7), `attachments` (v8); `config.graphics_pipeline` removed in v10) |
 | PC tool | **`glslangValidator`** (MSYS2: `mingw-w64-ucrt-x86_64-glslang`) |
 | Android tool | NDK **`glslc`** (`shader-tools/<host>/glslc`, `--target-env=vulkan1.0`) |
 | Interface | App shaders must match the "INTERFACE CONTRACT of the graphics pipeline" in `engine/src/api/engine.h`; each description names its stage and entry point (no default); the pipeline description's `layout` must declare every push constant block and descriptor binding the shaders use and its `vertex_input` one attribute per vertex shader input location with a matching type, and a vertex shader that writes `gl_PointSize` when `state.topology` is `ABYSSAL_PRIMITIVE_TOPOLOGY_POINT_LIST` (not checked by the engine: SPIR-V is not reflected) |
@@ -246,7 +251,7 @@ Examples: `platform/glfw/demo/shaders/triangle.vert` → `platform/glfw/res/shad
 
 Gitignore: `platform/glfw/res/shaders/` in this repo; apps use `**/*.spv`. Do not force-add generated SPIR-V.
 
-At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`config.graphics_pipeline.shaders` / `shader_count`); `abyssal_engine_create` (and `abyssal_engine_create_graphics_pipeline`) **copies** the pipeline description, words and entry points included, into the engine (central state for the drawn pipeline, one exact-size allocation per run-time pipeline).
+At runtime the host loads bytes (PC: `abyssal_platform_glfw_load_shaders`; Android: `android_assets.c`) as one shader description per module (`desc.shaders` / `shader_count` of `abyssal_engine_create_graphics_pipeline`, called by the application, typically in its `init` callback); the engine **copies** the pipeline description, words and entry points included (one exact-size allocation per pipeline), so the host frees its buffers right after.
 
 ### Cross-links
 

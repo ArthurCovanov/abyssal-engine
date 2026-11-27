@@ -6,13 +6,14 @@ library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
 window toolkit dependency and does **no file IO**. The application owns the
 shader code (one shader description per SPIR-V module: stage, code, entry point)
-and describes the whole graphics pipeline in one
-`abyssal_engine_graphics_pipeline_desc` (`abyssal_engine_config.graphics_pipeline`:
+and describes its graphics pipelines (`abyssal_engine_graphics_pipeline_desc`:
 shaders, pipeline layout = push constant ranges + descriptor set layouts, vertex
 input = vertex buffer bindings + attributes, pipeline states = topology,
-rasterization, depth test, blending, multisampling, colour attachments); the engine
-owns the Vulkan pipeline built from it, and more pipelines can be created / destroyed
-at run time from descriptions (`abyssal_engine_create_graphics_pipeline`, API version 8). The GTK launcher is a
+rasterization, depth test, blending, multisampling, colour attachments) created with
+`abyssal_engine_create_graphics_pipeline`; the engine owns the Vulkan pipelines. Since
+engine API v10 the engine has **no simulation and draws nothing by itself**: the
+application runs its simulation on the engine's fixed-step scheduler and records its
+draws (frame primitives + command encoder, or callbacks run by `abyssal_engine_frame`). The GTK launcher is a
 separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
@@ -67,66 +68,35 @@ Frame API sketch (PC host = `libabyssal_platform_glfw`):
 #include <abyssal_engine/engine.h>
 #include <abyssal_platform_glfw/platform_glfw.h>
 
-int main(void)
+int main(int argc, char** argv)
 {
-	abyssal_engine_settings settings;
-	abyssal_engine_config config;
-	abyssal_engine_host host = {0};
-	abyssal_engine *engine = NULL;
-	abyssal_platform_glfw *platform = NULL;
-	abyssal_platform_glfw_run_options run = {0};
-	abyssal_engine_status st;
-	const abyssal_platform_glfw_shader_file files[] = {
-		{ ABYSSAL_SHADER_STAGE_VERTEX, "res/shaders/triangle.vert.spv", "main" },
-		{ ABYSSAL_SHADER_STAGE_FRAGMENT, "res/shaders/base.frag.spv", "main" },
-	};
-	abyssal_engine_shader_desc shaders[2];
-	const abyssal_engine_push_constant_range push = { ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8 };
-
-	abyssal_platform_glfw_load_settings(NULL, 0, NULL, &settings); /* defaults < INI < CLI */
-	abyssal_engine_config_init(&config);
-	config.settings = settings;
-	/* App-owned SPIR-V (compiled next to the game under res/shaders/) */
-	st = abyssal_platform_glfw_load_shaders(files, 2, shaders);
-	if (st != RETURN_SUCCESS)
-		return 1;
-	config.graphics_pipeline.shaders = shaders;
-	config.graphics_pipeline.shader_count = 2;
-	config.graphics_pipeline.layout.push_constant_ranges = &push; /* { VERTEX bit, 0, 8 } */
-	config.graphics_pipeline.layout.push_constant_range_count = 1;
-
-	/* host.vk_* filled by the platform layer for a real window;
-	   config.allocator zero = engine default allocator (API v9) */
-	st = abyssal_engine_create(&host, &config, &engine);
-	abyssal_platform_glfw_free_shaders(shaders, 2); /* engine kept a copy */
-	if (st == RETURN_SUCCESS) {
-		/* platform init omitted: see platform_glfw.h */
-		abyssal_platform_glfw_run(platform, engine, &run, NULL);
-		abyssal_engine_destroy(engine);
-		abyssal_platform_glfw_shutdown(platform);
-	}
-	return st == RETURN_SUCCESS ? 0 : 1;
+	/* The application: init creates its pipeline (load_shaders + create_graphics_pipeline),
+	   update runs one fixed step, render records a pass (bind, push constants, draw),
+	   shutdown destroys the pipeline. See platform/glfw/demo/triangle_scene.c. */
+	triangle_scene scene;
+	abyssal_engine_app app;
+	abyssal_platform_glfw_app_desc desc = { "My game" };
+	triangle_scene_app(&scene, "res/shaders/triangle.vert.spv", "res/shaders/base.frag.spv", 0, &app);
+	/* CLI, settings, window, engine (config.app = app), loop, teardown */
+	return abyssal_platform_glfw_run_app(argc, argv, &desc, &app);
 }
 ```
 
-Core calls: load SPIR-V → `abyssal_engine_create` (no Vulkan call, no file IO;
-validates, then ONE allocation through the host allocator, and **copies** the
-pipeline description into it: stage, SPIR-V magic/size, entry point, VERTEX + FRAGMENT, layout,
-vertex input, attachments, states) → free host
-shader buffers → loop `poll_events` +
-`abyssal_engine_frame(now_ns, events)` (pipeline built from the copies at the
-first `ABYSSAL_EV_SURFACE_CREATED`; render + present inside; a module the driver
-rejects → `GRAPHICS_SHADER_EXCEPTION`) → `abyssal_engine_destroy` before
-platform shutdown. GPU list: `abyssal_engine_list_gpus` /
-`abyssal_platform_glfw_print_gpus`.
+Core calls: `abyssal_engine_create` (no Vulkan call, no file IO; ONE allocation through the
+host allocator; then `app->init`, which loads the SPIR-V and calls
+`abyssal_engine_create_graphics_pipeline`, the engine copying the description) → loop
+`poll_events` + `abyssal_engine_frame(now_ns, events)` (events, `app->update` per fixed step,
+image acquired, `app->render` records the passes, submit + present; pipelines built at the
+first `ABYSSAL_EV_SURFACE_CREATED`) → `abyssal_engine_destroy` (`app->shutdown`) before
+platform shutdown. Application-driven hosts call the frame primitives themselves
+(`frame_begin`, steps, `frame_acquire`, passes, `frame_end`). GPU list:
+`abyssal_engine_list_gpus` / `abyssal_platform_glfw_print_gpus`.
 
-The graphics pipeline interface (one triangle, `gl_VertexIndex`, push constant
-values `{angle, aspect}`, …) is documented in `engine.h` and summarised in
-[docs/engine-contract.md](docs/engine-contract.md) §8.3; the shader description
-rules are in §8.2, the pipeline layout rules in §8.6, the vertex input rules in §8.7, the pipeline state
-rules in §8.8, the pipeline description and create/destroy API in §8.9
-and the remaining limitations
-of this intermediate state in §8.5.
+The frame API (two modes, state machine, skipped frames, command encoder rules, thread
+contract) is in [docs/engine-contract.md](docs/engine-contract.md) §8.12; the pipeline
+interface in `engine.h` and §8.3; the shader description rules in §8.2, the pipeline layout
+rules in §8.6, the vertex input rules in §8.7, the pipeline state rules in §8.8, the pipeline
+description and create/destroy API in §8.9.
 
 Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or
 `-lstdc++`): `Libs.private` needs the C++ runtime for the static library. At run
@@ -136,10 +106,9 @@ time, `libabyssal_engine.dll` must be found next to the game executable (or in
 ## Usage: PC demo `platform/glfw/bin/main.exe`
 
 `bin/main.exe` is built by `platform/glfw`. Its entry point is
-`abyssal_platform_glfw_main(argc, argv, &app)` with
-`abyssal_platform_glfw_app { title, shaders, shader_count }` (table of
-`abyssal_platform_glfw_shader_file { stage, path, entry_point }`):
-fullscreen GLFW window on the primary monitor, Vulkan triangle until closed.
+`abyssal_platform_glfw_run_app(argc, argv, &desc, &app)` with the demo's scene callbacks
+(`platform/glfw/demo/triangle_scene.c`): fullscreen GLFW window on the primary monitor,
+the application's rotating triangle until closed.
 The demo owns GLSL under `platform/glfw/demo/shaders/`; the build compiles them
 to `platform/glfw/res/shaders/*.spv` (**glslangValidator** required). From
 `engine/`, `./launch.sh` / `launch.bat` forward to that demo.
