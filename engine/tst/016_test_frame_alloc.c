@@ -7,14 +7,18 @@
  *          library) goes through the __wrap_* functions below, which count the
  *          calls while g_counting is set and forward to the real allocator.
  *          The engine is created before counting starts. Then 1000 headless
- *          abyssal_engine_frame calls, with input events in every frame, must
- *          perform 0 malloc, calloc and realloc. A sanity check proves that an
+ *          frames, with input events in every frame, must perform 0 malloc,
+ *          calloc, realloc and free, in BOTH frame modes: engine-driven
+ *          (abyssal_engine_frame + config.app->update) and application-driven
+ *          (frame_begin / steps / frame_acquire / frame_end). The rendered
+ *          path (passes, commands) is gated without a GPU by test 033 on the
+ *          fake renderer, and on a real GPU by the GLFW test 030. A sanity check proves that an
  *          allocation made while counting is indeed counted.
  *
  * @par Français
  *          Vérifie que la frame headless n'alloue pas : malloc/calloc/realloc
  *          sont interceptés (--wrap) ; 1000 frames avec événements d'entrée
- *          doivent produire 0 allocation. Un contrôle de cohérence vérifie que
+ *          doivent produire 0 allocation, dans les deux modes de frame. Un contrôle de cohérence vérifie que
  *          le compteur voit bien une allocation faite pendant le comptage.
  *
  * @note    Abyssal Engine
@@ -95,21 +99,49 @@ static void test_counter_sanity(int* failures)
 }
 
 /** Headless engine: 1000 frames with input events in every frame => 0 allocations. */
-static void test_frame_path_no_allocation(int* failures)
+/** Application of the engine-driven run: counts its updates (no allocation). */
+typedef struct fa_app
+{
+	uint32_t updates;
+	uint32_t inputs;
+} fa_app;
+
+static void fa_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
+{
+	fa_app* app = (fa_app*)user;
+	(void)engine;
+	app->updates++;
+	app->inputs += step->input_count;
+}
+
+/**
+ * mode 0: engine-driven (abyssal_engine_frame + config.app->update);
+ * mode 1: application-driven (frame_begin / steps / frame_acquire / frame_end).
+ */
+static void test_frame_path_no_allocation(int mode, int* failures)
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
 	abyssal_engine* engine = NULL;
+	abyssal_engine_app callbacks;
+	fa_app app;
 	uint32_t i = 0;
 	uint32_t stepping_frames = 0;
 	uint32_t total_steps = 0;
+	uint32_t app_steps = 0;
 	abyssal_engine_status failed_status = RETURN_SUCCESS;
 	abyssal_engine_status status;
 	unsigned long malloc_before, calloc_before, realloc_before, free_before;
+	const char* name = (0 == mode) ? "engine-driven" : "application-driven";
 
 	memset(&host, 0, sizeof(host));
+	memset(&app, 0, sizeof(app));
+	memset(&callbacks, 0, sizeof(callbacks));
+	callbacks.user = &app;
+	callbacks.update = fa_update;
 	abyssal_engine_config_init(&config);
 	config.sim_step_ns = FA_STEP_NS;
+	config.app = (0 == mode) ? &callbacks : NULL;
 	// Default host allocator: create allocates through malloc, outside counting
 	// Allocateur hôte par défaut : create alloue via malloc, hors comptage
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
@@ -134,7 +166,31 @@ static void test_frame_path_no_allocation(int* failures)
 		events[n].type = (i & 1u) ? ABYSSAL_EV_KEY_DOWN : ABYSSAL_EV_KEY_UP;
 		events[n].data.key.key = (i % 3u == 0u) ? ABYSSAL_KEY_RIGHT : ABYSSAL_KEY_LEFT;
 		n++;
-		status = abyssal_engine_frame(engine, (uint64_t)i * FA_STEP_NS, events, n, &stats);
+		if(0 == mode)
+			status = abyssal_engine_frame(engine, (uint64_t)i * FA_STEP_NS, events, n, &stats);
+		else
+		{
+			abyssal_engine_frame_info info;
+			abyssal_engine_acquired_frame* frame = NULL;
+			abyssal_engine_frame_skip skip = ABYSSAL_FRAME_RENDERED;
+			status = abyssal_engine_frame_begin(engine, (uint64_t)i * FA_STEP_NS, events, n, &info);
+			if(RETURN_SUCCESS == status)
+			{
+				uint32_t s = 0;
+				for(s = 0; s < info.steps; s++)
+				{
+					abyssal_engine_step_info step;
+					memset(&step, 0, sizeof(step));
+					step.index = info.first_step_index + s;
+					step.step_ns = info.step_ns;
+					step.inputs = (0u == s) ? info.inputs : NULL;
+					step.input_count = (0u == s) ? info.input_count : 0u;
+					fa_update(&app, engine, &step);
+				}
+				(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
+				status = abyssal_engine_frame_end(engine, &stats);
+			}
+		}
 		if(RETURN_SUCCESS != status && RETURN_SUCCESS == failed_status)
 			failed_status = status;
 		total_steps += stats.steps;
@@ -142,13 +198,15 @@ static void test_frame_path_no_allocation(int* failures)
 			stepping_frames++;
 	}
 	g_counting = 0;
+	app_steps = app.updates;
 
 	CHECK(RETURN_SUCCESS == failed_status, "all 1000 frames succeed");
 	CHECK(total_steps > 0 && stepping_frames > 0, "frames actually run simulation steps");
-	printf("  frames %u, stepping frames %u, total steps %u\n", FA_FRAMES, stepping_frames, total_steps);
-	printf("  malloc %lu, calloc %lu, realloc %lu (free %lu)\n",
+	CHECK(total_steps == app_steps && 0u < app.inputs, "one application update per step, inputs delivered");
+	printf("  %s: frames %u, stepping frames %u, total steps %u, inputs %u\n", name, FA_FRAMES, stepping_frames, total_steps, app.inputs);
+	printf("  %s: malloc %lu, calloc %lu, realloc %lu, free %lu\n", name,
 	       g_malloc_calls - malloc_before, g_calloc_calls - calloc_before,
-	       g_realloc_calls - realloc_before, g_free_calls);
+	       g_realloc_calls - realloc_before, g_free_calls - free_before);
 	CHECK(g_malloc_calls - malloc_before == 0, "0 malloc in 1000 headless frames");
 	CHECK(g_calloc_calls - calloc_before == 0, "0 calloc in 1000 headless frames");
 	CHECK(g_realloc_calls - realloc_before == 0, "0 realloc in 1000 headless frames");
@@ -164,7 +222,8 @@ int main(void)
 
 	printf("Abyssal Engine frame allocation tests\n");
 	test_counter_sanity(failures);
-	test_frame_path_no_allocation(failures);
+	test_frame_path_no_allocation(0, failures);
+	test_frame_path_no_allocation(1, failures);
 	if(0 != failure_count)
 	{
 		printf("%d failure(s)\n", failure_count);

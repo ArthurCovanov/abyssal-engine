@@ -4,17 +4,18 @@
  *
  * @details Plain C, no window, no GPU, no libm. Links only the engine core
  *          sources: core/timing.c (fixed-step accumulator), events/event_queue.c
- *          (pending input queue), memory/arena.c (linear arena),
- *          simulation/sim_state.c (demo step) and simulation/render_extract.c
- *          (angle interpolation). Covers the first-frame and clamp rules, the
+ *          (pending input queue), memory/arena.c (linear arena), plus
+ *          the test fixture simulation tst/fixture/test_simulation.c (the
+ *          former engine demo step, application-side since API v10, and its
+ *          angle interpolation). Covers the first-frame and clamp rules, the
  *          non-monotonic clock re-base, the queue capacity and FIFO order,
  *          the arena measure/carve equivalence, the demo key and pad rules and
  *          the wrap-aware angle interpolation.
  *
  * @par Français
  *          Tests unitaires headless des blocs cœur du moteur : accumulateur de
- *          pas fixe, file d'événements en attente, arène mémoire, pas de
- *          simulation de démo et interpolation d'angle. Sans fenêtre, sans GPU,
+ *          pas fixe, file d'événements en attente, arène mémoire, simulation
+ *          de la fixture de test (ex-démo de l'engine) et interpolation d'angle. Sans fenêtre, sans GPU,
  *          sans libm : seulement les sources cœur du moteur.
  *
  * @note    Abyssal Engine
@@ -30,8 +31,7 @@
 #include "core/timing.h"
 #include "events/event_queue.h"
 #include "memory/arena.h"
-#include "simulation/render_extract.h"
-#include "simulation/sim_state.h"
+#include "fixture/test_simulation.h"
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
@@ -438,13 +438,13 @@ static void test_arena_overflow_near_size_max(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
-/* Simulation step (simulation/sim_state.c)                            */
+/* Fixture simulation step (tst/fixture/test_simulation.c)             */
 /* ------------------------------------------------------------------ */
 
 static void test_sim_init(int* failures)
 {
-	engine_sim_state sim;
-	sim_state_init(&sim, 16666666u);
+	fixture_sim sim;
+	fixture_sim_init(&sim, 16666666u);
 	CHECK(0 == sim.tick, "sim init tick 0");
 	CHECK(16666666u == sim.step_ns, "sim init step_ns");
 	CHECK(sim.speed_q32_per_step > 0, "sim init speed positive");
@@ -454,110 +454,102 @@ static void test_sim_init(int* failures)
 
 static void test_sim_key_right_speed(int* failures)
 {
-	engine_sim_state sim;
+	fixture_sim sim;
 	abyssal_engine_event ev;
 	int32_t base = 0;
 	int32_t delta = 0;
-	sim_state_init(&sim, 16666666u);
+	fixture_sim_init(&sim, 16666666u);
 	base = sim.speed_q32_per_step;
 	delta = base / 4;
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_RIGHT);
 	ev.data.key.repeat = 0;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(base + delta == sim.speed_q32_per_step, "KEY_RIGHT down increases speed by base/4");
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_RIGHT);
 	ev.data.key.repeat = 1;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(base + delta == sim.speed_q32_per_step, "KEY_RIGHT repeat ignored");
 
 	ev = key_event(ABYSSAL_EV_KEY_UP, ABYSSAL_KEY_RIGHT);
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(base + delta == sim.speed_q32_per_step, "KEY_RIGHT up does not change speed");
 }
 
 static void test_sim_space_pause(int* failures)
 {
-	engine_sim_state sim;
+	fixture_sim sim;
 	abyssal_engine_event ev;
 	uint32_t angle_before = 0;
-	sim_state_init(&sim, 16666666u);
+	fixture_sim_init(&sim, 16666666u);
 
-	sim_step(&sim, NULL, 0);
+	fixture_sim_step(&sim, NULL, 0);
 	CHECK(0 != sim.angle_q32, "sim advances angle when running");
 	CHECK(1 == sim.tick, "sim tick advances");
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_SPACE);
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(1 == sim.paused, "SPACE pauses");
 	angle_before = sim.angle_q32;
-	sim_step(&sim, NULL, 0);
-	sim_step(&sim, NULL, 0);
+	fixture_sim_step(&sim, NULL, 0);
+	fixture_sim_step(&sim, NULL, 0);
 	CHECK(angle_before == sim.angle_q32, "angle frozen while paused");
 	CHECK(4 == sim.tick, "tick advances while paused");
 
 	ev.data.key.repeat = 1;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(1 == sim.paused, "SPACE repeat does not toggle pause");
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_SPACE);
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(0 == sim.paused, "SPACE again resumes");
 }
 
 static void test_sim_escape_and_ignored_input(int* failures)
 {
-	engine_sim_state sim;
+	fixture_sim sim;
 	abyssal_engine_event ev;
 	int32_t speed = 0;
 	uint8_t zero_keys[ABYSSAL_KEY_COUNT / 8u];
-	sim_state_init(&sim, 16666666u);
+	fixture_sim_init(&sim, 16666666u);
 	speed = sim.speed_q32_per_step;
 	memset(zero_keys, 0, sizeof(zero_keys));
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_COUNT);
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(0 == memcmp(sim.input.keys, zero_keys, sizeof(zero_keys)), "out-of-range key ignored (keys)");
 	CHECK(speed == sim.speed_q32_per_step && 0 == sim.exit_requested, "out-of-range key ignored (effects)");
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, 0xFFFFu);
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(speed == sim.speed_q32_per_step && 0 == sim.paused, "huge key code ignored");
 
 	ev = key_event(ABYSSAL_EV_GAMEPAD_CONNECTED, 0u);
 	ev.device = ABYSSAL_PAD_SLOTS;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(0 == sim.input.pads_connected, "out-of-range pad slot ignored (connect)");
 
 	ev = key_event(ABYSSAL_EV_GAMEPAD_BUTTON_DOWN, ABYSSAL_PAD_BUTTON_COUNT);
 	ev.device = 0;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(0 == sim.input.pad_buttons[0], "out-of-range pad button ignored");
 
 	ev = key_event(ABYSSAL_EV_GAMEPAD_AXIS, 0u);
 	ev.device = ABYSSAL_PAD_SLOTS + 3u;
 	ev.data.gamepad_axis.value = 0.5f;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(0.0f == sim.input.pad_axes[0][0], "out-of-range pad axis slot ignored");
 
 	ev = key_event(ABYSSAL_EV_KEY_DOWN, ABYSSAL_KEY_ESCAPE);
 	ev.data.key.repeat = 0;
-	sim_step(&sim, &ev, 1);
+	fixture_sim_step(&sim, &ev, 1);
 	CHECK(1 == sim.exit_requested, "ESCAPE sets exit_requested");
 }
 
 /* ------------------------------------------------------------------ */
-/* Render extract interpolation (simulation/render_extract.c)          */
+/* Angle interpolation (tst/fixture/test_simulation.c)                 */
 /* ------------------------------------------------------------------ */
-
-static abyssal_engine_render_extract extract_at(uint32_t angle_q32)
-{
-	abyssal_engine_render_extract e;
-	memset(&e, 0, sizeof(e));
-	e.angle_q32 = angle_q32;
-	return e;
-}
 
 /** Distance from value to the nearest multiple of 2*pi (value >= 0). */
 static double distance_to_turn_zero(double value)
@@ -567,40 +559,42 @@ static double distance_to_turn_zero(double value)
 	return (rem < TWO_PI - rem) ? rem : TWO_PI - rem;
 }
 
-static void test_extract_interpolation(int* failures)
+static void test_angle_interpolation(int* failures)
 {
-	abyssal_engine_render_extract prev = extract_at(1u << 30);  /* quarter turn = pi/2 */
-	abyssal_engine_render_extract cur = extract_at(1u << 31);   /* half turn = pi */
-	float a0 = render_extract_angle_radians(&prev, &cur, 0.0f);
-	float a1 = render_extract_angle_radians(&prev, &cur, 1.0f);
-	float ah = render_extract_angle_radians(&prev, &cur, 0.5f);
-	float anull = render_extract_angle_radians(NULL, &cur, 0.5f);
+	const uint32_t prev = 1u << 30;  /* quarter turn = pi/2 */
+	const uint32_t cur = 1u << 31;   /* half turn = pi */
+	float a0 = fixture_sim_angle_radians(prev, cur, 0.0f);
+	float a1 = fixture_sim_angle_radians(prev, cur, 1.0f);
+	float ah = fixture_sim_angle_radians(prev, cur, 0.5f);
 	CHECK(NEAR(a0, 1.5707963f, 1e-5f), "alpha 0 gives previous angle");
 	CHECK(NEAR(a1, 3.1415927f, 1e-5f), "alpha 1 gives current angle");
 	CHECK(NEAR(ah, 2.3561945f, 1e-5f), "alpha 0.5 gives midpoint");
-	CHECK(NEAR(anull, 3.1415927f, 1e-5f), "NULL previous gives current");
-	CHECK(0.0f == render_extract_angle_radians(&prev, NULL, 0.5f), "NULL current gives 0");
 }
 
-static void test_extract_wrap_short_way(int* failures)
+static void test_angle_wrap_short_way(int* failures)
 {
 	/* -16 units then +16 units across 2^32: the short way is through 0 (2*pi), not through pi */
-	abyssal_engine_render_extract prev = extract_at(0xFFFFFFF0u);
-	abyssal_engine_render_extract cur = extract_at(0x00000010u);
-	float mid = render_extract_angle_radians(&prev, &cur, 0.5f);
-	float a1 = render_extract_angle_radians(&prev, &cur, 1.0f);
-	float a0 = render_extract_angle_radians(&prev, &cur, 0.0f);
+	float mid = fixture_sim_angle_radians(0xFFFFFFF0u, 0x00000010u, 0.5f);
+	float a1 = fixture_sim_angle_radians(0xFFFFFFF0u, 0x00000010u, 1.0f);
+	float a0 = fixture_sim_angle_radians(0xFFFFFFF0u, 0x00000010u, 0.0f);
 	CHECK(distance_to_turn_zero((double)mid) < 1e-5, "wrap short way: midpoint at the 0/2pi boundary");
 	CHECK(distance_to_turn_zero((double)a1) < 1e-5, "wrap alpha 1 reaches current across 0");
 	CHECK(distance_to_turn_zero((double)a0) < 1e-5 && a0 > 0.0f, "wrap alpha 0 is previous angle (-16 units)");
-
 	/* Reverse direction: +16 to -16 across 0 also takes the short way */
-	{
-		abyssal_engine_render_extract p2 = extract_at(0x00000010u);
-		abyssal_engine_render_extract c2 = extract_at(0xFFFFFFF0u);
-		float m2 = render_extract_angle_radians(&p2, &c2, 0.5f);
-		CHECK(distance_to_turn_zero((double)m2) < 1e-5, "wrap reverse short way: midpoint at 0");
-	}
+	float m2 = fixture_sim_angle_radians(0x00000010u, 0xFFFFFFF0u, 0.5f);
+	CHECK(distance_to_turn_zero((double)m2) < 1e-5, "wrap reverse short way: midpoint at 0");
+}
+
+static void test_clear_color(int* failures)
+{
+	fixture_sim sim;
+	float c[4];
+	fixture_sim_init(&sim, 16666666u);
+	fixture_sim_clear_color(&sim, c);
+	CHECK(0.0f == c[0] && 0.0f == c[1] && 0.0f == c[2] && 1.0f == c[3], "palette 0 is opaque black");
+	sim.color_index = 1;
+	fixture_sim_clear_color(&sim, c);
+	CHECK(0.05f == c[0] && 0.20f == c[2], "palette 1 is abyssal blue");
 }
 
 int main(void)
@@ -629,8 +623,9 @@ int main(void)
 	test_sim_key_right_speed(failures);
 	test_sim_space_pause(failures);
 	test_sim_escape_and_ignored_input(failures);
-	test_extract_interpolation(failures);
-	test_extract_wrap_short_way(failures);
+	test_angle_interpolation(failures);
+	test_angle_wrap_short_way(failures);
+	test_clear_color(failures);
 	if(0 != failure_count)
 	{
 		printf("%d failure(s)\n", failure_count);

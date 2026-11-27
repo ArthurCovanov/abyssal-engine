@@ -20,9 +20,9 @@ UNIT_ODIR	= $(ODIR)/unit
 UNIT_TEST	= $(TST_TDIR)/unit_tests
 UNIT_OBJS	= $(UNIT_ODIR)/012_test_gpu_selection.o $(ENGINE_ODIR)/gpu_selection.o
 
-# Core blocks unit tests: timing, event queue, arena, sim step, extract interpolation
+# Core blocks unit tests: timing, event queue, arena, fixture simulation step and angle interpolation
 CORE_UNIT_TEST	= $(TST_TDIR)/core_tests
-CORE_UNIT_OBJS	= $(UNIT_ODIR)/013_test_core.o $(ENGINE_ODIR)/timing.o $(ENGINE_ODIR)/event_queue.o $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
+CORE_UNIT_OBJS	= $(UNIT_ODIR)/013_test_core.o $(ENGINE_ODIR)/timing.o $(ENGINE_ODIR)/event_queue.o $(ENGINE_ODIR)/arena.o $(UNIT_ODIR)/test_simulation.o
 
 
 $(TST_ODIR)/000_test_main.o: $(TST_SDIR)/000_test_main.cpp
@@ -59,7 +59,7 @@ $(UNIT_TEST): $(UNIT_OBJS)
 
 $(UNIT_ODIR)/013_test_core.o: $(TST_SDIR)/013_test_core.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(TST_SDIR)
 
 $(CORE_UNIT_TEST): $(CORE_UNIT_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -97,21 +97,21 @@ B3_WRAP_LDFLAGS	= -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
 
 $(UNIT_ODIR)/014_test_determinism.o: $(TST_SDIR)/014_test_determinism.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api -I $(TST_SDIR)
 
 $(UNIT_ODIR)/015_test_headless.o: $(TST_SDIR)/015_test_headless.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api -I $(TST_SDIR)
 
 $(UNIT_ODIR)/016_test_frame_alloc.o: $(TST_SDIR)/016_test_frame_alloc.c
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
 
-$(DET_TEST): $(UNIT_ODIR)/014_test_determinism.o $(LDIR)/libabyssal_engine.a
+$(DET_TEST): $(UNIT_ODIR)/014_test_determinism.o $(UNIT_ODIR)/test_simulation.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
-$(HEADLESS_TEST): $(UNIT_ODIR)/015_test_headless.o $(LDIR)/libabyssal_engine.a
+$(HEADLESS_TEST): $(UNIT_ODIR)/015_test_headless.o $(UNIT_ODIR)/test_simulation.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
@@ -303,7 +303,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -312,6 +312,9 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(RES_TESTS) 
 	$(DET_TEST)
 	$(HEADLESS_TEST)
 	$(FRAME_ALLOC_TEST)
+	# Frame primitives on the fake renderer (033 state machine + both-mode allocation gate, 034 mode equivalence)
+	$(FRAME_STATE_TEST)
+	$(FRAME_MODES_TEST)
 	# Resource manager (017-020); 019/020 read fixtures relative to engine/ (the make directory)
 	$(RES_REGISTRY_TEST)
 	$(RES_MANAGER_TEST)
@@ -346,7 +349,7 @@ clean_tests:
 	rm -f tst/*.exe
 	rm -rf $(UNIT_ODIR) tst/out
 	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(CXX_HEADERS_TEST)
-	rm -f $(B3_TESTS)
+	rm -f $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST)
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
 	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST)

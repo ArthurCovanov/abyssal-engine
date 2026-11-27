@@ -1,24 +1,29 @@
 /**
  * @file    014_test_determinism.c
- * @brief   Replay / determinism tests of the public engine API (api/engine.h).
+ * @brief   Replay / determinism tests of the engine scheduler (api/engine.h)
+ *          driving an application simulation (test fixture).
  *
- * @details Public API only (abyssal_engine_step, abyssal_engine_frame,
- *          abyssal_engine_state_hash). A scripted event log of 1200 steps mixes
+ * @details Since API v10 the engine has no simulation: it keeps the fixed-step
+ *          scheduler and calls config.app->update once per step with the
+ *          inputs of that step. The application here is the test fixture
+ *          tst/fixture/test_simulation.c (the former demo scene) and the state
+ *          hash is fixture_sim_hash. A scripted event log of 1200 steps mixes
  *          keys (repeat 0 and 1), gamepad connect/buttons/axes, mouse moves and
- *          buttons, and wheel events. It is replayed on two engines (two separate
- *          central states from the default host allocator):
- *          - step API: hashes equal after EVERY step, extracts byte-identical;
+ *          buttons, and wheel events. It is replayed on two engines (two
+ *          separate central states, two application states):
+ *          - abyssal_engine_step: hashes equal after EVERY step, application
+ *            states byte-identical, step indices 0, 1, 2...;
  *          - the hash changes at every step (the simulation always advances);
  *          - a log differing by ONE wheel event gives another final hash;
- *          - frame API: same synthetic now_ns sequence (k * step + jitter, the
- *            jitter identical in both runs), events batched per frame: hashes
- *            and frame stats identical on every frame.
+ *          - abyssal_engine_frame: same synthetic now_ns sequence (k * step +
+ *            jitter, the jitter identical in both runs), events batched per
+ *            frame: hashes, step indices and frame stats identical on every
+ *            frame; the inputs of a frame reach only its first step.
  *
  * @par Français
- *          Tests de rejeu / déterminisme de l'API publique : seule l'API
- *          publique est utilisée. Un journal d'événements scripté (1200 pas)
- *          rejoué sur deux moteurs distincts (deux états centraux) : hash et
- *          extraits identiques à chaque pas, hash modifié par un seul événement
+ *          Tests de rejeu / déterminisme de l'ordonnanceur de l'engine pilotant
+ *          une simulation applicative (fixture de test) : hash et états
+ *          identiques à chaque pas, hash modifié par un seul événement
  *          différent, et rejeu via abyssal_engine_frame avec le même temps.
  *
  * @note    Abyssal Engine
@@ -31,6 +36,7 @@
 #include <string.h>
 
 #include "engine.h"
+#include "fixture/test_simulation.h"
 
 #define DET_STEP_NS         16666667ull /* default 60 Hz step, set explicitly */
 #define DET_STEPS           1200u
@@ -147,57 +153,88 @@ static void build_log(event_log* log, uint64_t seed)
 }
 
 /* ------------------------------------------------------------------ */
-/* Engine helpers                                                      */
+/* Application (fixture simulation) and engine helpers                 */
 /* ------------------------------------------------------------------ */
 
-static abyssal_engine* create_engine(const abyssal_engine_host* host, int* failures)
+/** Application state behind config.app: the simulation plus what the scheduler gave it. */
+typedef struct det_app
 {
-	abyssal_engine_config config;
-	abyssal_engine_config_init(&config);
-	config.sim_step_ns = DET_STEP_NS;
-	abyssal_engine* engine = NULL;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create(host, &config, &engine) && NULL != engine,
-	      "create engine");
-	return engine;
+	fixture_sim sim;
+	uint64_t next_index;      /**< Expected step index (0, 1, 2...). */
+	uint32_t index_errors;    /**< Steps received with an unexpected index or step_ns. */
+	uint32_t updates;
+	uint32_t inputs;          /**< Inputs received (sum of input_count). */
+} det_app;
+
+static void det_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
+{
+	det_app* app = (det_app*)user;
+	(void)engine;
+	if(step->index != app->next_index || DET_STEP_NS != step->step_ns)
+		app->index_errors++;
+	app->next_index = step->index + 1u;
+	app->updates++;
+	app->inputs += step->input_count;
+	fixture_sim_step(&(app->sim), step->inputs, step->input_count);
 }
 
-static void zero_host(abyssal_engine_host* host)
+/** Engine + its application, both owned by the test. */
+typedef struct det_run
 {
-	memset(host, 0, sizeof(*host));
+	abyssal_engine* engine;
+	det_app app;
+	abyssal_engine_app callbacks;
+} det_run;
+
+static void det_open(det_run* run, int* failures)
+{
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	memset(run, 0, sizeof(*run));
+	memset(&host, 0, sizeof(host));
+	fixture_sim_init(&(run->app.sim), DET_STEP_NS);
+	run->callbacks.user = &(run->app);
+	run->callbacks.update = det_update;
+	abyssal_engine_config_init(&config);
+	config.sim_step_ns = DET_STEP_NS;
+	config.app = &(run->callbacks);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(run->engine)) && NULL != run->engine,
+	      "create engine");
+}
+
+static uint64_t det_hash(const det_run* run)
+{
+	return fixture_sim_hash(&(run->app.sim));
 }
 
 /* ------------------------------------------------------------------ */
 /* Tests                                                               */
 /* ------------------------------------------------------------------ */
 
-/** Step API: two engines, identical log, hash and extract equal after every step. */
+/** Step API: two engines, identical log, hash and state equal after every step. */
 static void test_step_replay_identical(const event_log* log, int* failures)
 {
-	abyssal_engine_host host;
-	abyssal_engine *a, *b;
-	size_t ext_size;
-	unsigned char *ext_a, *ext_b;
+	det_run* a = (det_run*)calloc(1u, sizeof(det_run));
+	det_run* b = (det_run*)calloc(1u, sizeof(det_run));
 	uint64_t hash_prev;
 	uint32_t k = 0;
 	uint32_t hash_changes = 0;
+	uint32_t log_inputs = 0;
 
-	zero_host(&host);
-	a = create_engine(&host, failures);
-	b = create_engine(&host, failures);
-	ext_size = abyssal_engine_render_extract_size(a);
-	CHECK(ext_size > 0 && ext_size == abyssal_engine_render_extract_size(b), "extract size equal");
-	ext_a = malloc(ext_size);
-	ext_b = malloc(ext_size);
-	CHECK(NULL != ext_a && NULL != ext_b, "malloc extract buffers");
-	CHECK(abyssal_engine_state_hash(a) == abyssal_engine_state_hash(b), "hash equal after create");
-	hash_prev = abyssal_engine_state_hash(a);
+	det_open(a, failures);
+	det_open(b, failures);
+	CHECK(det_hash(a) == det_hash(b), "hash equal after create");
+	hash_prev = det_hash(a);
 
 	for(k = 0; k < DET_STEPS; k++)
 	{
-		abyssal_engine_status sa = abyssal_engine_step(a, log->ev[k], log->n[k], (abyssal_engine_render_extract*)ext_a);
-		abyssal_engine_status sb = abyssal_engine_step(b, log->ev[k], log->n[k], (abyssal_engine_render_extract*)ext_b);
-		uint64_t ha = abyssal_engine_state_hash(a);
-		uint64_t hb = abyssal_engine_state_hash(b);
+		abyssal_engine_status sa = abyssal_engine_step(a->engine, log->ev[k], log->n[k]);
+		abyssal_engine_status sb = abyssal_engine_step(b->engine, log->ev[k], log->n[k]);
+		uint64_t ha = det_hash(a);
+		uint64_t hb = det_hash(b);
+		uint32_t j = 0;
+		for(j = 0; j < log->n[k]; j++)
+			log_inputs += (ABYSSAL_EV_NONE != log->ev[k][j].type);
 		if(RETURN_SUCCESS != sa || RETURN_SUCCESS != sb)
 		{
 			fprintf(stderr, "  step %u status %d/%d\n", k, (int)sa, (int)sb);
@@ -210,10 +247,10 @@ static void test_step_replay_identical(const event_log* log, int* failures)
 			CHECK(0, "hash equal after every step");
 			break;
 		}
-		if(0 != memcmp(ext_a, ext_b, ext_size))
+		if(0 != memcmp(&(a->app.sim), &(b->app.sim), sizeof(fixture_sim)))
 		{
-			fprintf(stderr, "  step %u extract differs\n", k);
-			CHECK(0, "extract byte-identical after every step");
+			fprintf(stderr, "  step %u state differs\n", k);
+			CHECK(0, "state byte-identical after every step");
 			break;
 		}
 		if(ha != hash_prev)
@@ -222,49 +259,55 @@ static void test_step_replay_identical(const event_log* log, int* failures)
 	}
 	/* The simulation always advances (tick), so every step must change the state hash. */
 	CHECK(hash_changes == DET_STEPS, "hash changes at every step (state advances)");
-	printf("  ok step replay: %u steps, hash %016llx, hash changed %u times\n",
-	       DET_STEPS, (unsigned long long)abyssal_engine_state_hash(a), hash_changes);
+	CHECK(DET_STEPS == a->app.updates && DET_STEPS == a->app.sim.tick, "one update per step");
+	CHECK(0u == a->app.index_errors, "step indices 0, 1, 2... with the configured step");
+	CHECK(log_inputs == a->app.inputs, "every input event of the log reached its step (EV_NONE dropped)");
+	printf("  ok step replay: %u steps, hash %016llx, hash changed %u times, %u inputs\n",
+	       DET_STEPS, (unsigned long long)det_hash(a), hash_changes, a->app.inputs);
 
-	free(ext_a);
-	free(ext_b);
-	abyssal_engine_destroy(a);
-	abyssal_engine_destroy(b);
+	abyssal_engine_destroy(a->engine);
+	abyssal_engine_destroy(b->engine);
+	free(a);
+	free(b);
 }
 
 /** A log differing by one event (one extra wheel delta) gives a different final hash. */
 static void test_one_event_difference(const event_log* log, int* failures)
 {
-	event_log mutated = *log;
-	abyssal_engine_host host;
-	abyssal_engine *a, *m;
+	event_log* mutated = (event_log*)malloc(sizeof(event_log));
+	det_run* a = (det_run*)calloc(1u, sizeof(det_run));
+	det_run* m = (det_run*)calloc(1u, sizeof(det_run));
 	uint32_t k = 0, j = 0;
 	int found = 0;
 	uint64_t ha, hm;
 
+	*mutated = *log;
 	for(k = 0; k < DET_STEPS && !found; k++)
-		for(j = 0; j < mutated.n[k] && !found; j++)
-			if(ABYSSAL_EV_MOUSE_WHEEL == mutated.ev[k][j].type)
+		for(j = 0; j < mutated->n[k] && !found; j++)
+			if(ABYSSAL_EV_MOUSE_WHEEL == mutated->ev[k][j].type)
 			{
 				/* Wheel is an accumulator: the difference persists to the end */
-				mutated.ev[k][j].data.wheel.dy += 0.5f;
+				mutated->ev[k][j].data.wheel.dy += 0.5f;
 				found = 1;
 			}
 	CHECK(found, "log contains a wheel event to mutate");
 
-	zero_host(&host);
-	a = create_engine(&host, failures);
-	m = create_engine(&host, failures);
+	det_open(a, failures);
+	det_open(m, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
-		abyssal_engine_step(a, log->ev[k], log->n[k], NULL);
-		abyssal_engine_step(m, mutated.ev[k], mutated.n[k], NULL);
+		(void)abyssal_engine_step(a->engine, log->ev[k], log->n[k]);
+		(void)abyssal_engine_step(m->engine, mutated->ev[k], mutated->n[k]);
 	}
-	ha = abyssal_engine_state_hash(a);
-	hm = abyssal_engine_state_hash(m);
+	ha = det_hash(a);
+	hm = det_hash(m);
 	CHECK(ha != hm, "log differing by one event gives a different final hash");
 	printf("  ok one-event difference: %016llx != %016llx\n", (unsigned long long)ha, (unsigned long long)hm);
-	abyssal_engine_destroy(a);
-	abyssal_engine_destroy(m);
+	abyssal_engine_destroy(a->engine);
+	abyssal_engine_destroy(m->engine);
+	free(a);
+	free(m);
+	free(mutated);
 }
 
 /**
@@ -273,57 +316,68 @@ static void test_one_event_difference(const event_log* log, int* failures)
  */
 static void test_frame_replay_identical(const event_log* log, int* failures)
 {
-	abyssal_engine_host host;
-	abyssal_engine *a, *b;
+	det_run* a = (det_run*)calloc(1u, sizeof(det_run));
+	det_run* b = (det_run*)calloc(1u, sizeof(det_run));
 	uint64_t now[DET_STEPS];
 	rng jitter_rng = { 0x5EEDull };
 	uint32_t k = 0;
 	uint32_t frames_with_steps = 0;
 	uint32_t zero_step_frames = 0;
+	uint32_t multi_step_frames = 0;
+	uint32_t steps_total = 0;
+	uint32_t inputs_lost_on_zero_step = 0;
 
 	for(k = 0; k < DET_STEPS; k++)
 		now[k] = (uint64_t)k * DET_STEP_NS + (uint64_t)rng_u32(&jitter_rng, (uint32_t)(DET_STEP_NS / 4u));
 
-	zero_host(&host);
-	a = create_engine(&host, failures);
-	b = create_engine(&host, failures);
+	det_open(a, failures);
+	det_open(b, failures);
 	for(k = 0; k < DET_STEPS; k++)
 	{
 		abyssal_engine_frame_stats sa, sb;
-		abyssal_engine_status ra = abyssal_engine_frame(a, now[k], log->ev[k], log->n[k], &sa);
-		abyssal_engine_status rb = abyssal_engine_frame(b, now[k], log->ev[k], log->n[k], &sb);
-		uint64_t ha = abyssal_engine_state_hash(a);
-		uint64_t hb = abyssal_engine_state_hash(b);
+		const uint32_t inputs_before = a->app.inputs;
+		abyssal_engine_status ra = abyssal_engine_frame(a->engine, now[k], log->ev[k], log->n[k], &sa);
+		abyssal_engine_status rb = abyssal_engine_frame(b->engine, now[k], log->ev[k], log->n[k], &sb);
 		if(RETURN_SUCCESS != ra || RETURN_SUCCESS != rb)
 		{
 			fprintf(stderr, "  frame %u status %d/%d\n", k, (int)ra, (int)rb);
 			CHECK(0, "frame status success");
 			break;
 		}
-		if(ha != hb)
+		if(det_hash(a) != det_hash(b) || 0 != memcmp(&(a->app.sim), &(b->app.sim), sizeof(fixture_sim)))
 		{
 			fprintf(stderr, "  frame %u hash differs\n", k);
 			CHECK(0, "frame hash identical every frame");
 			break;
 		}
-		if(sa.steps != sb.steps || sa.steps_dropped != sb.steps_dropped || sa.frame_dt_ns != sb.frame_dt_ns
-		   || 0 != memcmp(&sa.alpha, &sb.alpha, sizeof(sa.alpha)))
+		if(0 != memcmp(&sa, &sb, sizeof(sa)))
 		{
 			fprintf(stderr, "  frame %u stats differ\n", k);
-			CHECK(0, "frame stats identical every frame");
+			CHECK(0, "frame stats byte-identical every frame");
 			break;
 		}
+		CHECK(ABYSSAL_FRAME_SKIP_HEADLESS == sa.skip_reason && 0u == sa.rendered, "headless frames are reported skipped");
+		steps_total += sa.steps;
 		if(sa.steps > 0)
 			frames_with_steps++;
 		else
 			zero_step_frames++;
+		if(sa.steps > 1)
+			multi_step_frames++;
+		/* Inputs reach only the first step of a frame; a 0-step frame keeps them for the next step */
+		if(0u == sa.steps)
+			inputs_lost_on_zero_step += a->app.inputs - inputs_before;
 	}
-	/* The jitter makes the step count vary, so both 0-step and stepping frames are exercised */
-	CHECK(frames_with_steps > 0 && zero_step_frames > 0, "replay mixes stepping and 0-step frames");
-	printf("  ok frame replay: %u stepping frames, %u 0-step frames, identical hashes\n",
-	       frames_with_steps, zero_step_frames);
-	abyssal_engine_destroy(a);
-	abyssal_engine_destroy(b);
+	/* The jitter makes the step count vary, so 0-step, stepping and multi-step frames are exercised */
+	CHECK(frames_with_steps > 0 && zero_step_frames > 0 && multi_step_frames > 0, "replay mixes 0-step, 1-step and multi-step frames");
+	CHECK(0u == inputs_lost_on_zero_step, "no update on a 0-step frame");
+	CHECK(steps_total == a->app.updates && 0u == a->app.index_errors, "one update per scheduled step, continuous indices");
+	printf("  ok frame replay: %u stepping frames (%u multi-step), %u 0-step frames, identical hashes and stats\n",
+	       frames_with_steps, multi_step_frames, zero_step_frames);
+	abyssal_engine_destroy(a->engine);
+	abyssal_engine_destroy(b->engine);
+	free(a);
+	free(b);
 }
 
 int main(void)
