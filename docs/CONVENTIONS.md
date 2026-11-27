@@ -109,7 +109,8 @@ Source trees (headers beside sources):
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
 ├── core/             engine_core, timing, threads_manager, return_codes + *_exceptions.h
-│                     (incl. engine_exceptions.h, graphics_description_exceptions.h, frame_exceptions.h: aggregated last)
+│                     (incl. engine_exceptions.h, graphics_description_exceptions.h, frame_exceptions.h,
+│                     gpu_resource_exceptions.h: aggregated last, in that order), engine_buffers (S4)
 │   └── frame/        engine_frame (frame state machine of the v10 primitives)
 ├── events/           event_queue (pending input)
 ├── memory/           allocator (host allocator hook + default), memory_accounting, arena (carves the central state)
@@ -118,14 +119,17 @@ engine/src/
 │   ├── renderer.h
 │   ├── cmd/          command_encoder (validates and translates each command, no list)
 │   ├── description/  shader_description, pipeline_layout_description, vertex_input_description,
-│   │                 pipeline_state_description, graphics_pipeline_description
+│   │                 pipeline_state_description, graphics_pipeline_description, buffer_description
 │   │                 (pure validation of the app descriptions, deep copy of a pipeline description)
 │   ├── pipeline/     pipeline_store (run-time pipelines in a resource pool, 64-bit handles)
+│   ├── buffer/       buffer_store (run-time buffers in a resource pool, upload records, DYNAMIC dirty list)
+│   ├── gpu_memory/   gpu_alloc (engine GPU memory allocator, pure, behind the gpu_memory_backend seam)
 │   ├── vulkan/       vulkan_renderer (render pass, frame, pipeline slots), vulkan_graphics_pipeline
 │   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
 │   │                 (pure translation of the vertex input state), vulkan_pipeline_state (pure
-│   │                 translation of the fixed-function states)
+│   │                 translation of the fixed-function states), vulkan_gpu_memory (backend of the GPU
+│   │                 allocator), vulkan_buffer (VkBuffer + memory per buffer kind)
 │   └── gpu/          gpu_selection (pure GPU id parsing/selection)
 └── resources/        resource manager (internal, synchronous; Phase 3 CPU loaders)
     ├── resource_types.h   shared vocabulary (ids, types, states, flags, allocator, log sink)

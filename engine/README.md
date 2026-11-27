@@ -21,13 +21,13 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **10** (library without game: frame primitives, command encoder, engine-driven callbacks; see [docs/engine-contract.md §8.12](../docs/engine-contract.md)).
+`ABYSSAL_ENGINE_API_VERSION` is **11** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md)).
 
 | Function | Purpose |
 |---|---|
 | `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `app` NULL (application-driven); `allocator` all zero (engine default allocator: C library, aligned). |
 | `abyssal_engine_create(host, config, out)` | Validates, then ONE allocation from `config.allocator` (the central state). No Vulkan call, **no file IO**. Copies the settings strings and `config.app` (by value). Then calls `app->init` (it typically creates the application's pipelines); if init fails, create fails, nothing is kept and `shutdown` is not called. Allocator failure → `MEMORY_ALLOCATION_EXCEPTION`; allocator with one callback only → `INVALID_PARAMETER_EXCEPTION`. |
-| `abyssal_engine_destroy(engine)` | Calls `app->shutdown`, destroys the pipelines still alive (one leak WARNING each), releases the GPU objects then every host allocation, the central state last. Call it while the native window still exists. |
+| `abyssal_engine_destroy(engine)` | Calls `app->shutdown`, destroys the pipelines and buffers still alive (one leak WARNING each, with the buffer debug name), releases the GPU objects (GPU allocator before the device) then every host allocation, the central state last. Call it while the native window still exists. |
 | `abyssal_engine_create_graphics_pipeline(engine, desc, out)` | Validates (shaders → layout → vertex input → attachments → states), takes a pool slot and copies `desc` at its exact size; builds it at once when a swapchain exists (else with the next one); 64-bit handle (generation << 32 \| slot). Refused during an acquired frame. |
 | `abyssal_engine_destroy_graphics_pipeline(engine, handle)` / `_graphics_pipeline_status` | Destroy, deferred: handle invalid at once, Vulkan objects + copy + slot released once the GPU finished the frames that may use it (no device wait, no allocation, allowed in a pass; contract §8.13) / status of a pipeline (`GRAPHICS_SHADER_EXCEPTION`-family after a failed deferred build). Stale handle → `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`. |
 | `abyssal_engine_handle_events(engine, events, n)` | Surface / quit / input events outside a frame (no step, no rendering). |
@@ -35,7 +35,8 @@ The public API is `engine/src/api/engine.h`, installed as
 | `abyssal_engine_frame_acquire(engine, &frame, &skip)` | Waits for the frame slot and acquires the image; `skip` = `ABYSSAL_FRAME_RENDERED` or the explicit skip reason (no surface, minimized, swapchain recreated, headless, error). |
 | `abyssal_engine_frame_extent(frame, &w, &h)` | Size of the acquired image. |
 | `abyssal_engine_pass_begin(frame, pass, &cmd)` / `abyssal_engine_pass_end(cmd)` | Opens / closes a pass on the swapchain image (`pass` NULL = clear to opaque black); `pass_end` returns the first command error of the pass. |
-| `abyssal_engine_cmd_bind_pipeline` / `_push_constants` / `_set_viewport` / `_set_scissor` / `_draw` | Commands, validated in O(1) and translated at once (no list, no allocation); the first error of a pass is kept, the following commands of that pass have no effect. |
+| `abyssal_engine_create_buffer(engine, desc, out)` / `_destroy_buffer` / `_update_buffer` / `_buffer_status` | API v11 buffers (VERTEX / INDEX usage, STATIC or DYNAMIC): central lifecycle with rollback, memory from the engine GPU allocator, STATIC data copied at the head of the next frame, DYNAMIC written into the copy of the current frame slot (no allocation), destroy deferred like pipelines. Contract §8.14. |
+| `abyssal_engine_cmd_bind_pipeline` / `_push_constants` / `_set_viewport` / `_set_scissor` / `_draw` / `_bind_vertex_buffers` / `_bind_index_buffer` / `_draw_indexed` | Commands, validated in O(1) and translated at once (no list, no allocation); draws are checked against the pipeline vertex input and the bound buffer ranges; the first error of a pass is kept, the following commands of that pass have no effect. |
 | `abyssal_engine_frame_end(engine, stats)` | ALWAYS called: default pass if none, submit, present, statistics (`skip_reason`, `passes`, `commands`, `command_error`, `pipeline_failure` / `failed_pipeline`, `steps`, ...). Returns the first error of the frame. |
 | `abyssal_engine_frame(engine, now_ns, events, n, stats)` | Engine-driven frame, written with the primitives above only: begin, `app->update` per step, acquire, `app->render` when not skipped, end. |
 | `abyssal_engine_step(engine, events, n)` | One fixed step (`app->update`) outside a frame (replay, tests). |
@@ -198,7 +199,8 @@ libraries it lists, next to the executable or in `PATH`.
 
 - `make -C engine` builds `lib/libabyssal_engine.a`, the DLL and `lib/pkgconfig/abyssal_engine.pc`.
 - `make -C engine unit_tests` runs the gpu selection and API tests, then `check_glfw_free`
-  (and related plain C tests / `check_frame_alloc` as wired by the Makefile).
+  (and related plain C tests / `check_frame_alloc` as wired by the Makefile), including
+  037 (GPU allocator on a simulated backend) and 038 (buffers on the fake renderer).
 - `make -C engine check_glfw_free` runs the GLFW-free gate on the static library.
 - CMake: `cmake -S engine -B build && ctest --test-dir build` (tests `abyssal_engine_unit_tests`,
   `abyssal_engine_api_tests`, `abyssal_engine_glfw_free`, frame-alloc check when registered).

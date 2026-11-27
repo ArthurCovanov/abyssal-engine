@@ -307,10 +307,11 @@ CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`. Summary
 * pipeline layout: the one the app describes (§8.6); push constant **values** come
   from the application (`abyssal_engine_cmd_push_constants`): the engine pushes
   nothing;
-* vertex input: the one the app describes (§8.7). No vertex/index buffer binding
-  command exists yet (S4): `abyssal_engine_cmd_draw` is refused
-  (`GRAPHICS_COMMAND_EXCEPTION`) on a pipeline that declares vertex attributes, so
-  drawable pipelines use `gl_VertexIndex`;
+* vertex input: the one the app describes (§8.7). Since API v11 (S4) its vertex
+  buffers are bound with `abyssal_engine_cmd_bind_vertex_buffers` (and an index buffer
+  with `abyssal_engine_cmd_bind_index_buffer`); a draw that reads an unbound binding or
+  past a buffer end is refused (`GRAPHICS_VERTEX_BINDING_EXCEPTION`, §8.14). A pipeline
+  without attribute still draws from `gl_VertexIndex` with no buffer;
 * no descriptor set is allocated or bound (only their layouts exist): shaders must
   not statically use a descriptor binding yet (S6);
 * one colour attachment (location 0) in the swapchain format, cleared with the
@@ -839,8 +840,9 @@ submitted and presented. Rules: a pipeline must be bound (handle valid:
 `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`; built: `GRAPHICS_PIPELINE_UNBUILT_EXCEPTION`); push
 constants: offset and size multiples of 4, inside 128 bytes, the stage mask names exactly
 the stages of the layout ranges covering those bytes; viewport finite with a positive size;
-scissor offsets ≥ 0 without overflow; `cmd_draw` refused on a pipeline with vertex
-attributes (no vertex buffer command before S4); any other violation →
+scissor offsets ≥ 0 without overflow; vertex / index bindings and draw ranges as in
+§8.14 (`GRAPHICS_VERTEX_BINDING_EXCEPTION`, API v11; before it `cmd_draw` was refused on a
+pipeline with vertex attributes); any other violation →
 `GRAPHICS_COMMAND_EXCEPTION`. Pass descriptions (S2): only the swapchain image
 (`texture {0}`), one colour target, `ABYSSAL_LOAD_CLEAR` / `ABYSSAL_STORE_KEEP`, no depth;
 anything else → `GRAPHICS_PASS_EXCEPTION`.
@@ -868,10 +870,14 @@ unchanged): `ENGINE_THREAD_EXCEPTION`, `GRAPHICS_COMMAND_EXCEPTION`,
 (`platform/android/src/android_app.h`, demo: `platform/android/demo/android_demo_app.c`).
 
 **Zero allocation on the frame path.** Static gate `engine/tst/check_frame_alloc.sh`
-(directories `api core core/frame events memory rendering/description rendering/pipeline
-rendering/cmd` + the bodies of the per-frame backend functions of `vulkan_renderer.c`;
-swapchain recreation is the documented exception); runtime gates: test 016 (headless,
-both modes) and test 033 (rendered frames with passes on a fake renderer, both modes).
+(directories `api core core/frame events memory resources/core rendering/description
+rendering/pipeline rendering/cmd rendering/buffer rendering/gpu_memory`, the Vulkan buffer and
+GPU memory backend files, and the bodies of the per-frame backend functions of
+`vulkan_renderer.c`, buffer commands / uploads / buffer release included since S4; swapchain
+recreation is the documented exception; member calls such as `backend.free(...)` are hooks,
+not the C library); runtime gates: test 016 (headless, both modes), test 033 (rendered frames
+with passes on a fake renderer, both modes) and test 038 (DYNAMIC updates, binds and indexed
+draws, both modes, + flat GPU allocation counter).
 
 ### 8.13 Frame lifecycle and deferred destruction (S3, API v10)
 
@@ -946,3 +952,126 @@ pass without device wait, 100+ minimized frames with a destroy until the queue d
 format change, teardown with a queued pipeline and live ones, every engine allocation
 released, `--debug` with 0 validation messages, plus a negative control that releases
 in flight through a test-only switch and must produce validation messages).
+
+### 8.14 Buffers and the engine GPU memory allocator (S4, API v11)
+
+> **Français** : l'application crée des buffers (sommets, indices) décrits sans type
+> Vulkan ; leur mémoire vient de l'allocateur GPU du moteur (écrit en C, inspiré des
+> principes de VMA sans son code) : blocs de tailles variables, best-fit avec fusion,
+> allocations dédiées, limite du nombre d'allocations. STATIC = mémoire GPU remplie par
+> copies enregistrées en tête de frame ; DYNAMIC = mémoire visible du CPU, une copie par
+> frame en vol. Nouvelles commandes : liaison de vertex/index buffers, draw indexé et
+> instancié. Comptabilité GPU/STAGING en mode libre (les budgets arrivent en S5).
+
+API **v11**, additive (v10 sources compile unchanged).
+
+**Public surface** (`engine.h`, no Vulkan type):
+
+| Function | Rule |
+|---|---|
+| `abyssal_engine_create_buffer(engine, desc, &buffer)` | IDLE or update phase (not once acquired): `ENGINE_STATE_EXCEPTION`. `desc`: `size` (> 0, ≤ 2^56), `usage` (`ABYSSAL_BUFFER_USAGE_VERTEX` and/or `_INDEX`, nothing else), `update_rate` (`ABYSSAL_UPDATE_STATIC` / `_DYNAMIC`), optional `initial_data` (copied), optional `debug_name` (copied, named in the leak report). Invalid → `GRAPHICS_BUFFER_EXCEPTION`; out `{0}` on any failure. |
+| `abyssal_engine_destroy_buffer(engine, buffer)` | Any frame state, never allocates; handle stale at once, GPU part retired by serial (§8.13). Destroyed inside a pass: a later draw that reads it fails with `RESOURCE_INVALID_HANDLE_EXCEPTION`. |
+| `abyssal_engine_update_buffer(engine, buffer, offset, data, size)` | `data` NULL → `NULL_POINTER_EXCEPTION`; size 0 or outside the buffer → `GRAPHICS_BUFFER_EXCEPTION`. STATIC: IDLE or update phase, staged and copied at the head of the next recorded frame (allocates a staging range: creation path). DYNAMIC: update phase or acquired frame outside a pass (`ENGINE_STATE_EXCEPTION` otherwise), written directly into the copy of the current frame slot, **no allocation**. |
+| `abyssal_engine_buffer_status(engine, buffer)` | `RETURN_SUCCESS`, `RESOURCE_INVALID_HANDLE_EXCEPTION`, or the creation status of a buffer whose GPU part failed (FAILED, see below). |
+| `cmd_bind_vertex_buffers(cmd, first, count, buffers, offsets)` | `count` ≥ 1, `first + count ≤ ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS`, each buffer READY with VERTEX usage, `offset < size`. All or nothing. |
+| `cmd_bind_index_buffer(cmd, buffer, offset, type)` | `type` UINT16/UINT32, INDEX usage, `offset` multiple of the index size and `< size`. |
+| `cmd_draw_indexed(cmd, index_count, instance_count, first_index, vertex_offset, first_instance)` | A pipeline bound, an index buffer bound, `(first_index + index_count) × index size ≤ size − offset`; the vertex bindings as below. |
+
+**Draw validation** (`cmd_draw` and `cmd_draw_indexed`, replaces the S2 rule "a pipeline
+with attributes is refused"): every binding of the bound pipeline that an attribute
+reads must be bound (`GRAPHICS_VERTEX_BINDING_EXCEPTION`, or `RESOURCE_INVALID_HANDLE_EXCEPTION`
+when its buffer was destroyed in the pass). Range: the last element read must end
+inside the buffer — per-vertex bindings: `first_vertex + vertex_count` elements for
+`cmd_draw`, one element for `cmd_draw_indexed` (index values are not read by the CPU);
+per-instance bindings: `first_instance + instance_count` elements. Count 0 is a valid
+no-op. A binding no attribute reads may stay unbound. Bindings do not survive the pass.
+The first-error semantic of §8.12 (Q8) is unchanged: first error kept with its index,
+the rest of the pass recorded nothing.
+
+**New statuses** (own X-macro table `core/gpu_resource_exceptions.h`, aggregated **last**
+after `FRAME_EXCEPTIONS`, existing values unchanged; shared with Android through
+`abyssal_engine_status_string`): `GPU_OUT_OF_MEMORY_EXCEPTION`, `GRAPHICS_BUFFER_EXCEPTION`,
+`GRAPHICS_BUFFER_UNREADY_EXCEPTION`, `GRAPHICS_VERTEX_BINDING_EXCEPTION`.
+
+**Central resource lifecycle** (`core/engine_buffers.c`, DESIGN-0003 A.3): validate (no
+allocation) → slot (pool block grown on demand, debug name copied) → GPU part: driver
+size queried (`vkGetBufferMemoryRequirements2`, Vulkan 1.1 core) → **reserve** that
+logical size in category GPU (STAGING for staging buffers) → allocate + bind → **commit**.
+Every failure undoes every earlier step in reverse order (reservation cancelled, failure
+counted in its category, `last_error` set) and returns no handle; only pool capacity
+grown by the attempt is kept for reuse (as for pipelines), released at destroy. Handles
+are 64-bit (generation high, slot low). The retire link lives in the slot record.
+
+**Buffers created before the device** (application init, Android before `INIT_WINDOW`):
+kept as a CPU copy (`PENDING_DEVICE`, HOST category), updates go to that copy; the GPU
+part is created when the first surface brings the device. If that fails the buffer is
+**FAILED**: `buffer_status` returns the creation status (e.g. `GPU_OUT_OF_MEMORY_EXCEPTION`),
+binding it is the command error `GRAPHICS_BUFFER_UNREADY_EXCEPTION`, an ERROR is logged,
+destroying it is the only operation.
+
+**Memory placement.**
+* STATIC: device-local memory, filled by staging copies; on an integrated GPU (host-visible
+  device-local memory) the initial data is written directly, later updates still stage.
+* DYNAMIC: host-visible coherent memory, `RENDERER_FRAMES_IN_FLIGHT` (2) copies in one
+  `VkBuffer`, the bind selects the copy of the current frame slot. A write goes to the
+  current copy only (the other may be in flight); at the next `frame_begin`, after the
+  fence wait, the written ranges are copied to the copy of the new slot (dirty list, no
+  allocation). Device-local + host-visible (ReBAR) memory is preferred when the heap is
+  UMA or a BAR of at least `gpu_bar_min_heap_bytes` within `gpu_bar_max_usage_percent`.
+* Staging: host-visible coherent, category STAGING, released by serial after its copy.
+
+**Uploads** are recorded right after the acquire, before any pass (barrier
+vertex-input/transfer → transfer before the first copy, transfer → transfer between
+copies, transfer → vertex input after the last), in FIFO order (overlapping updates keep
+their order). A frame without an image (minimized, no surface) submits the pending uploads
+alone on its slot: it **counts as a submit** for the serials, so the staging ranges retire
+normally; if that command buffer cannot begin, `frame_end` reports the error and the uploads
+stay pending.
+
+**GPU memory allocator** (`rendering/gpu_memory/gpu_alloc.c`, pure, behind the
+`gpu_memory_backend` seam; Vulkan backend `rendering/vulkan/vulkan_gpu_memory.c`):
+* memory type chosen from the heap/type properties per intent (GPU_ONLY, UPLOAD, DYNAMIC);
+  types with flags outside DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT | HOST_CACHED are
+  never used; a heap that refuses is excluded and the next type tried;
+* one pool per (memory type, category GPU|STAGING, LINEAR|OPTIMAL): exact per-category
+  physical metrics, `bufferImageGranularity` moot;
+* **no fixed block size**: each new block is sized from the heap and the request
+  (`engine_tuning`: target 256 MiB on heaps ≥ 1 GiB, heap/8 below; first block target/8,
+  then doubling up to the target; bounded by `maxMemoryAllocationSize` and the heap);
+  a pool holds blocks of different sizes; a driver refusal retries half the size down to
+  the request, then an exact dedicated allocation;
+* best fit over the free ranges, aligned, split in at most two nodes; free merges with free
+  neighbours in O(1) and **never allocates**; at most `gpu_empty_blocks_kept` empty blocks
+  per pool are kept (hysteresis), the others go back to the driver;
+* dedicated allocations (Vulkan 1.1 core `VkMemoryDedicatedAllocateInfo`) when the driver
+  requires/prefers it or the request is ≥ target / `gpu_dedicated_threshold_div`, unless
+  the live count is above `gpu_alloc_count_soft_percent` of `maxMemoryAllocationCount`;
+  reaching the limit fails cleanly (`GPU_OUT_OF_MEMORY_EXCEPTION`);
+* metrics: the allocator keeps the **physical** side (committed, used, peaks, blocks,
+  dedicated, per heap, live `VkDeviceMemory` count); the **logical** side (what S5 budgets
+  will count) is `memory_accounting` (GPU = sum of the driver sizes of live buffers,
+  STAGING = live staging buffers). The two are never mixed (Q9).
+* Deliberately absent: defragmentation, `VK_EXT_memory_budget` (hook returns "unknown"),
+  buddy/TLSF, aliasing, non-coherent, lazily allocated or protected memory, sparse,
+  threads, `VK_KHR_buffer_device_address`. No VMA, no new dependency.
+
+**Steady state.** After warm-up, frames with DYNAMIC updates, binds and indexed draws make
+no host allocation and no `vkAllocateMemory` (tests 038 both modes, 041 on a GPU: the driver
+allocation counter stays flat, STATIC re-uploads sub-allocate from the kept staging block).
+
+**Not in S4** (later steps): budgets and refusal (S5: accounting stays FREE), textures,
+samplers, uniform/storage buffers and descriptor sets (S6), render targets (S7), assets (S8),
+device-lost recovery.
+
+**Tests.** 037 (allocator on a simulated backend: discrete / UMA / ReBAR type choice, best
+fit, coalescing, alignment padding reuse, varying block sizes, growth/trim hysteresis,
+dedicated, count limit, halving on refusal, failure injected at every backend call and
+every host allocation with unchanged state, balance 0); 038 (fake renderer: lifecycle and
+rollback under every injected host and GPU failure, upload order and contents, DYNAMIC
+copies, update rules, pending-device and FAILED buffers, destroy in flight / in a pass,
+uploads submitted alone, 41 encoder cases with first-error semantic, zero allocation both
+modes, leak report; mutation-checked); 041 (GLFW, real GPU, exit 77 without one): indexed
+instanced quad with vertex attributes, buffers created before the device, DYNAMIC per frame,
+flat driver allocation counter, `VK_ERROR_OUT_OF_DEVICE_MEMORY` injected through the seam
+(clean status, nothing kept), destroy in flight without device wait, leak listed, `--debug`
+0 validation messages, negative control (buffer released in flight must be reported).

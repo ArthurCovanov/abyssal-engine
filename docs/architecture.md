@@ -108,18 +108,24 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 |---|---|---|
 | api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; central state carving (`engine_memory_carve`: one allocation from the host allocator); pipeline store of the pipelines; event processing (`engine_process_events`); `engine_core_destroy`; `engine_fail`, `engine_log`. The frame itself is `core/frame/engine_frame.c`. |
-| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64) and `retire_per_frame` (64, deferred destructions released per `frame_begin`). |
+| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64), `retire_per_frame` (64, deferred destructions released per `frame_begin`) and the GPU allocator start values (S4: block target 256 MiB on heaps ≥ 1 GiB else heap/8, first block target/8, dedicated threshold target/2, BAR heap ≥ 256 MiB used ≤ 80 %, allocation-count soft limit 90 %, 1 empty block kept per pool, 16 range nodes per new block). |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
 | core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is the last row of `ENGINE_EXCEPTIONS`; `core/graphics_description_exceptions.h` (aggregated last, after `RESOURCES_EXCEPTIONS`) holds `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no longer returned since API v9, row kept so later values do not move), `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, `GRAPHICS_VULKAN_VERSION_EXCEPTION` (API v9). |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
 | frame | `core/frame/engine_frame.{h,c}` | Frame state machine of the v10 primitives (IDLE, UPDATING, ACQUIRED, RECORDING), skip reasons, first error of the frame, default pass, stats; feeds the frame serials and runs the bounded retirement at `frame_begin`. |
+| core | `core/engine_buffers.{h,c}` | Buffers through the central resource lifecycle (S4): validate → slot → driver size → reserve GPU/STAGING → allocate + bind → commit, symmetric rollback; buffers created before the device (CPU copy, GPU part created with the surface, FAILED state); STATIC uploads recorded at the head of the frame (or submitted alone on frames without image); DYNAMIC copies synchronised at `frame_begin`; retire handlers BUFFER / UPLOAD; leak report at teardown. |
 | frame | `core/frame/frame_serial.{h,c}` | GPU frame serials (S3, DESIGN-0003 A.4): recording / submitted / per-slot / completed (monotonic); a frame without submit completes with the previous one. Pure bookkeeping, no Vulkan (test 035). |
 | command encoder | `rendering/cmd/command_encoder.{h,c}` | `abyssal_engine_cmd`: O(1) validation against the bound pipeline (handle, built, push ranges, viewport, scissor, draw) and immediate translation through `renderer_cmd_*`; first error of the pass kept. |
 | memory | `memory/allocator.{h,c}` | The single host allocation point: `engine_memory` (host allocator + accounting), `engine_memory_alloc/free`; the engine default allocator (C library, aligned) is the only engine code calling `malloc`/`free` (allow-listed by `check_frame_alloc.sh`). |
-| memory | `memory/memory_accounting.{h,c}` | Per-category byte accounting (HOST, GPU, STAGING, AUDIO: pending, current, peak, allocations, failures); policy FREE in API v9 (every request accepted, budgets later). |
+| memory | `memory/memory_accounting.{h,c}` | Per-category byte accounting (HOST, GPU, STAGING, AUDIO: pending, current, peak, allocations, failures); policy FREE (every request accepted, budgets in S5). Since S4, GPU = driver sizes of live buffers, STAGING = live staging buffers (the LOGICAL side; the physical side is the GPU allocator's). |
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
 | resources | `resources/core/resource_pool.{h,c}` | Generic pool of fixed-size slots grown by blocks that never move (directory doubled by copy, no reallocate); 64-bit ids = generation (high 32, from 1) + index (low 32), id 0 never valid; FIFO reuse; a slot whose generation would wrap is retired; allocation only in `resource_pool_acquire`. `resource_pool_defer` / `_reclaim`: the handle dies at destroy, the slot is reused only after the deferred release. |
-| resources | `resources/core/retire_queue.{h,c}` | Deferred destruction queue (S3): intrusive `retire_link` stored in each resource's slot record (push never allocates, never fails), FIFO = serial order, release by completed serial with a per-call bound, one handler per resource kind (graphics pipelines today), flush at teardown. No Vulkan, no allocation. |
+| resources | `resources/core/retire_queue.{h,c}` | Deferred destruction queue (S3): intrusive `retire_link` stored in each resource's slot record (push never allocates, never fails), FIFO = serial order, release by completed serial with a per-call bound, one handler per resource kind (graphics pipelines, buffers, uploads), flush at teardown. No Vulkan, no allocation. |
+| rendering | `rendering/buffer/buffer_store.{h,c}` | Buffer table (S4): pool slots = `buffer_entry` (size, usage, rate, state, logical bytes, retire link, DYNAMIC stale ranges) + backend `renderer_buffer`; upload records (one host allocation with the staging backend part) in a FIFO; dirty DYNAMIC list. CPU side only, no Vulkan. |
+| rendering | `rendering/description/buffer_description.{h,c}` | Pure validation of buffer descriptions and update ranges, index sizes. |
+| rendering | `rendering/gpu_memory/gpu_alloc.{h,c}` | The engine GPU memory allocator (S4a, pure C, VMA principles without its code) behind the `gpu_memory_backend` seam: memory type choice per intent, pools per (type, category, kind), blocks of variable size, best fit + O(1) coalescing, dedicated allocations, `maxMemoryAllocationCount` awareness, physical metrics. Free never allocates. Tested with a simulated backend (037). |
+| rendering | `rendering/vulkan/vulkan_gpu_memory.{h,c}` | Vulkan backend of the seam: memory properties (1.1 `vkGetPhysicalDeviceProperties2` + maintenance3), `vkAllocateMemory` (+ 1.1 dedicated info), persistent map, free; test-only OOM injection. One allocator per device, destroyed before the device. |
+| rendering | `rendering/vulkan/vulkan_buffer.{h,c}` | `VkBuffer` per kind (STATIC / DYNAMIC × frames in flight / STAGING), driver requirements (1.1 `vkGetBufferMemoryRequirements2` + dedicated), memory from the GPU allocator, bind, release. |
 | rendering | `rendering/renderer.h` | Internal boundary: `renderer_*` functions, `renderer_desc`, `renderer_frame_result`. Receives extracts and sizes only: never `SimState`, never a window type. |
 | rendering | `rendering/description/shader_description.{h,c}` | Pure, backend-neutral validation of the app shader descriptions (`shader_desc_check`, `shader_set_check`, `shader_check_status`). No Vulkan, no allocation. |
 | rendering | `rendering/description/pipeline_layout_description.{h,c}` | Pure validation of the app pipeline layout (`pipeline_layout_desc_check`), check against backend-neutral GPU descriptor limits (`pipeline_layout_check_limits`), stages of the engine push (`pipeline_layout_engine_push_stages`). No Vulkan, no allocation. |
@@ -340,7 +346,16 @@ Central state layout, carved in this order (`engine_memory_carve`; each piece ze
 
 Outside the central state (allocated on demand, API v9): the pipeline pool blocks
 (`pool_chunk_slots` slots of `pipeline_entry` + `renderer_pipeline` each, never moved), its
-block directory, and one exact-size deep copy per run-time pipeline.
+block directory, and one exact-size deep copy per run-time pipeline. Since S4 (API v11): the
+buffer pool blocks (`buffer_entry` + `renderer_buffer`), one copy per buffer debug name, a CPU
+copy per buffer created before the device (freed when its GPU part exists), one record per
+pending upload, and the GPU allocator metadata (pools, blocks, range nodes), all HOST category.
+
+GPU memory (S4): every `VkDeviceMemory` comes from the engine GPU allocator
+(`rendering/gpu_memory/gpu_alloc.c`). Logical bytes (driver sizes of live buffers / staging)
+are accounted in GPU / STAGING; the allocator keeps the physical side (committed blocks,
+used ranges). Creation, STATIC update and destroy are creation-path operations; DYNAMIC
+updates, binds, draws, upload recording and the retirement never allocate (host or GPU).
 
 - Alignment: `_Alignof(max_align_t)` (16 on this build) for every engine allocation.
 - The measuring pass and the carving pass run the same code: sizes and offsets cannot diverge.
@@ -448,6 +463,12 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   with 0 validation messages; the negative control releases in flight and must be reported.
 - Deferred destruction without GPU (engine): `tst/035_test_retire_queue.c` (pure queue and
   serials) and `tst/036_test_deferred_destruction.c` (engine on the fake renderer).
+- GPU memory and buffers (S4): `tst/037_test_gpu_alloc.c` (allocator on a simulated discrete /
+  UMA / ReBAR backend with failure injection), `tst/038_test_buffers.c` (engine on the fake
+  renderer: lifecycle, uploads, DYNAMIC copies, encoder validation, zero allocation);
+  platform `abyssal_platform_glfw_gpu_buffer_tests` / `..._gpu_buffer_negative_control` =
+  `tst/041_test_gpu_buffers.c` (indexed instanced quad with vertex attributes on a real GPU,
+  demo shader `quad.vert`, same skip rules; §8.14 of `docs/engine-contract.md`).
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
@@ -487,8 +508,8 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   from which the engine builds every pipeline (`abyssal_engine_create_graphics_pipeline`); since
   API v10 the application draws them (bind, push constants, viewport, scissor, draw through the
   command encoder; the engine pushes and draws nothing). Still limited (not a material system):
-  no vertex/index buffer command (S4: `cmd_draw` refused on a pipeline with attributes,
-  `gl_VertexIndex`), no descriptor set allocated or bound (S6), passes on the swapchain image
+  vertex and index buffers since API v11 (S4, `docs/engine-contract.md` §8.14) but no uniform /
+  storage buffer, no texture, no descriptor set allocated or bound (S6), passes on the swapchain image
   only, one colour attachment (no depth attachment, 1 sample). Canonical text:
   the "INTERFACE CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`;
   frame API: `docs/engine-contract.md` §8.12.

@@ -238,11 +238,11 @@ typedef struct abyssal_engine_shader_desc
  *     layout" below); push-constant VALUES come only from
  *     abyssal_engine_cmd_push_constants (the engine pushes nothing itself);
  *   - vertex input: the one described in its vertex_input (see "Vertex
- *     input" below). No vertex buffer can be bound yet: a pipeline WITHOUT
- *     attribute is drawn with abyssal_engine_cmd_draw (the vertex shader
- *     produces positions from gl_VertexIndex / gl_InstanceIndex); a draw with
- *     a pipeline that reads attributes is refused (GRAPHICS_COMMAND_EXCEPTION)
- *     since reading unbound vertex buffers is undefined;
+ *     input" below). Its vertex buffers are bound with
+ *     abyssal_engine_cmd_bind_vertex_buffers (API v11); a draw that reads an
+ *     unbound binding or past the end of a bound buffer is refused
+ *     (GRAPHICS_VERTEX_BINDING_EXCEPTION). A pipeline WITHOUT attribute needs
+ *     no buffer (positions from gl_VertexIndex / gl_InstanceIndex);
  *   - no descriptor set is allocated or bound (only their LAYOUTS exist):
  *     shaders must not statically use a descriptor binding yet;
  *   - one colour attachment (location 0) in the swapchain format, no

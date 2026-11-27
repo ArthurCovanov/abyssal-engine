@@ -33,6 +33,9 @@ constant range of 8 bytes (`angle`, `aspect` of `triangle.vert`, pushed by its `
 callback), no descriptor set, no vertex input (`gl_VertexIndex`), default states, one
 swapchain colour attachment; `update` runs its fixed-step simulation (arrows: speed, Space:
 pause, Enter: colour, Escape: quit); `render` records one pass (clear, bind, push, draw 3).
+`demo/shaders/quad.vert` (vertex attributes: position + colour per vertex, offset per instance)
+is used by the GPU buffer test `tst/041_test_gpu_buffers.c` (engine API v11: buffers, indexed
+instanced draw), not by the demo.
 
 Entry points: `abyssal_platform_glfw_run_app(argc, argv, &desc, &app)` (whole executable in
 engine-driven mode: CLI, `--help`, `--list-gpus`, chdir `<game>/`, settings, window, engine

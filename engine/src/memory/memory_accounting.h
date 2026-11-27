@@ -38,8 +38,8 @@
 typedef enum memory_category
 {
 	MEMORY_CATEGORY_HOST = 0,  /**< Engine CPU memory: state, copies of descriptions, pools. */
-	MEMORY_CATEGORY_GPU,       /**< Device memory of persistent resources (none allocated yet). */
-	MEMORY_CATEGORY_STAGING,   /**< Uploads and per-frame rings (none allocated yet). */
+	MEMORY_CATEGORY_GPU,       /**< Device memory of persistent resources (buffers since S4: driver size of each). */
+	MEMORY_CATEGORY_STAGING,   /**< Uploads (staging buffers since S4) and, later, per-frame rings. */
 	MEMORY_CATEGORY_AUDIO,     /**< Audio data (audio not wired yet). */
 	MEMORY_CATEGORY_COUNT      /**< Number of categories, not a category. */
 } memory_category;
