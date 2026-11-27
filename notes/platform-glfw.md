@@ -1,6 +1,6 @@
 # Notes — `platform-glfw/`
 
-*Consolidé depuis les notes qui se trouvaient dans l'ancien dossier `.obsidian/` de ce composant (déplacées à la racine du coffre Obsidian). Les liens internes `[[…]]` vers les notes sœurs ont été convertis en références de section car elles partagent désormais un seul fichier.*
+*Consolidé depuis les notes qui se trouvaient dans l'ancien dossier `.obsidian/` de ce composant (déplacées à la racine du coffre Obsidian). Les liens internes entre les notes sœurs ont été convertis en références de section car elles partagent désormais un seul fichier.*
 
 
 ---
@@ -33,9 +33,9 @@ Le runtime expose aussi `abyssal_platform_glfw_main`, le point d'entrée complet
 
 ## Liens vers le workspace
 
-- [Workspace principal (vault racine)](../../.obsidian/Abyssal Engine/README.md)
+- [Workspace principal (vault racine)](../../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/notes/README.md)
 - [Moteur](../engine/README.md]
-- [Contrat externe (INI / CLI)](../docs/engine-contract.md)
+- [Contrat externe (INI / CLI)](../../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/abyssal-engine/docs/engine-contract.md)
 
 ## Graph de dépendances internes
 

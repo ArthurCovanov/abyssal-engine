@@ -14,7 +14,7 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 ## Documentation technique
 
 - [docs/architecture.md](docs/architecture.md) — architecture du moteur (API v10)
-- [docs/engine-contract.md](docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12)
+- [docs/engine-contract.md](../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/abyssal-engine/docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — règles de codage et conventions
 - [docs/design/](docs/design/) — notes de conception (phase B, resource manager)
 
