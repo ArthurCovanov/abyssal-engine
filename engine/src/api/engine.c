@@ -3,12 +3,13 @@
  * @brief   Public entry points of libabyssal_engine (api/engine.h).
  *
  * @details Thin layer: argument and state checks, then forwards to the
- *          private core (core/engine_core.c) and renderer. No allocation,
- *          no platform call.
+ *          private core (core/engine_core.c) and renderer, which allocate
+ *          only through the host allocator (memory/allocator.h). No platform
+ *          call.
  *
  * @par Français
  *          Points d'entrée publics : contrôles d'arguments et d'état, puis
- *          délégation au cœur privé. Aucune allocation ni appel plateforme.
+ *          délégation au cœur privé. Aucun appel plateforme.
  *
  * @note    Abyssal Engine
  */
@@ -49,28 +50,13 @@ void abyssal_engine_config_init(abyssal_engine_config* config)
 	config->api_version = ABYSSAL_ENGINE_API_VERSION;
 }
 
-abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config)
-{
-	abyssal_engine_memory_req req = { 0, 0 };
-	size_t required = 0;
-	(void)engine_memory_carve(config, NULL, 0, &required);
-	if(0 != required)
-	{
-		req.size = required;
-		req.alignment = engine_memory_alignment();
-	}
-	return req;
-}
-
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,
-                                            const abyssal_engine_memory* memory,
                                             abyssal_engine** out)
 {
-	size_t required = 0;
 	if(NULL != out)
 		*out = NULL;
-	if(NULL == host || NULL == config || NULL == memory || NULL == out)
+	if(NULL == host || NULL == config || NULL == out)
 		return NULL_POINTER_EXCEPTION;
 	// The layout of the rest of config depends on its version / la disposition dépend de la version
 	if(ABYSSAL_ENGINE_API_VERSION != config->api_version)
@@ -82,23 +68,9 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 		return pipeline_status;
 	if(0 == config->graphics_pipeline.shader_count && NULL != host->vk_create_surface)
 		return GRAPHICS_SHADER_EXCEPTION;
-	(void)engine_memory_carve(config, NULL, 0, &required);
-	if(0 == required)
-		return INVALID_PARAMETER_EXCEPTION;
 	if(0 != host->vk_instance_extension_count && NULL == host->vk_instance_extensions)
 		return INVALID_PARAMETER_EXCEPTION;
-	if(NULL == memory->base || memory->size < required
-		|| 0 != ((uintptr_t)memory->base % engine_memory_alignment()))
-		return ENGINE_MEMORY_EXCEPTION;
-
-	abyssal_engine* engine = engine_memory_carve(config, memory->base, memory->size, &required);
-	if(NULL == engine)
-		return ENGINE_MEMORY_EXCEPTION;
-	abyssal_engine_status status = engine_core_init(engine, host, config);
-	if(RETURN_SUCCESS != status)
-		return status;
-	*out = engine;
-	return RETURN_SUCCESS;
+	return engine_core_create(host, config, out);
 }
 
 abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
@@ -179,13 +151,6 @@ abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t 
 		return NULL_POINTER_EXCEPTION;
 	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
 	return info.code;
-}
-
-size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipeline_desc* desc)
-{
-	if(NULL == desc || RETURN_SUCCESS != graphics_pipeline_desc_validate(desc) || 0 == desc->shader_count)
-		return 0;
-	return graphics_pipeline_desc_copy_size(desc);
 }
 
 abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* engine,

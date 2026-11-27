@@ -14,6 +14,10 @@
  * @note    Abyssal Engine
  */
 
+/* ENGINE_MEMORY_EXCEPTION is no longer returned since engine API v9 (no host
+ * memory block: allocation failures are MEMORY_ALLOCATION_EXCEPTION); the row
+ * stays so that the following values do not move. */
+
 #ifndef ENGINE_EXCEPTIONS_H
 #define ENGINE_EXCEPTIONS_H
 

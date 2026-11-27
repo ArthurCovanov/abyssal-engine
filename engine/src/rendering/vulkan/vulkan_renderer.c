@@ -24,11 +24,15 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_version.h"
 #include "rendering/description/pipeline_layout_description.h"
 #include "simulation/render_extract.h"
 
 /* VkSurfaceKHR travels as uint64_t through abyssal_engine_host (engine.h has no vulkan.h). */
 _Static_assert(sizeof(VkSurfaceKHR) <= sizeof(uint64_t), "VkSurfaceKHR must fit in uint64_t");
+
+/** Step code: no device reaches Vulkan 1.1 (pickPhysicalDevice) -> GRAPHICS_VULKAN_VERSION_EXCEPTION. */
+#define RENDERER_VULKAN_VERSION_FAILURE 26
 
 
 /* ------------------------------------------------------------------ */
@@ -278,18 +282,20 @@ static void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *insta
  * @par Français
  *		Construit un VkApplicationInfo par défaut pour Abyssal / Simple Triangle.
  *
- * @return	Filled VkApplicationInfo (apiVersion 1.3.290).
+ * @param[in]	apiVersion	Negotiated instance version (negotiateInstanceVersion).
+ *
+ * @return	Filled VkApplicationInfo.
  */
-static VkApplicationInfo _initVkApplicationInfo()
+static VkApplicationInfo _initVkApplicationInfo(uint32_t apiVersion)
 {
 	VkApplicationInfo applicationInfo = {};
 	applicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
 	applicationInfo.pNext = NULL;
 	applicationInfo.pApplicationName = "Simple Triangle";
-	applicationInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+	applicationInfo.applicationVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);
 	applicationInfo.pEngineName = "Abyssal Engine";
-	applicationInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-	applicationInfo.apiVersion = VK_MAKE_VERSION(1, 3, 290); //VK_API_VERSION_1_0; //VK_MAKE_VERSION(1, 0, 0);
+	applicationInfo.engineVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);
+	applicationInfo.apiVersion = apiVersion;
 	return applicationInfo;
 }
 
@@ -301,9 +307,33 @@ static VkApplicationInfo _initVkApplicationInfo()
  *
  * @return	Filled VkApplicationInfo.
  */
-static VkApplicationInfo createVkApplicationInfo()
+static VkApplicationInfo createVkApplicationInfo(uint32_t apiVersion)
 {
-	return _initVkApplicationInfo();
+	return _initVkApplicationInfo(apiVersion);
+}
+
+/**
+ * @brief	Instance apiVersion to request: min(loader version, 1.1), 0 when the
+ *		loader is below Vulkan 1.1 (design A.7).
+ *
+ * @details	vkEnumerateInstanceVersion is a 1.1 loader entry point: it is
+ *		looked up with vkGetInstanceProcAddr, its absence means a 1.0 loader.
+ *
+ * @par Français
+ *		apiVersion à demander pour l'instance ; 0 si le loader est sous 1.1.
+ */
+static uint32_t negotiateInstanceVersion(void)
+{
+	uint32_t loaderVersion = VK_API_VERSION_1_0;
+	PFN_vkEnumerateInstanceVersion enumerateInstanceVersion =
+		(PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
+	if(NULL != enumerateInstanceVersion && VK_SUCCESS != enumerateInstanceVersion(&loaderVersion))
+		loaderVersion = VK_API_VERSION_1_0;
+	uint32_t request = vulkan_version_instance_request(loaderVersion);
+	if(0 == request)
+		fprintf(stderr, "Vulkan loader %u.%u is below 1.1: Vulkan 1.1 is required.\n",
+		        VK_API_VERSION_MAJOR(loaderVersion), VK_API_VERSION_MINOR(loaderVersion));
+	return request;
 }
 
 /**
@@ -397,8 +427,9 @@ static VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoE
  * @param[in,out]	vulkanDatas	Vulkan state to initialize.
  * @param[in]	host	Host table (extension names), may be NULL (no extension).
  * @param[in]	debug	settings.debug.
+ * @param[in]	apiVersion	Negotiated instance version.
  */
-static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug)
+static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion)
 {
 	uint32_t i = 0;
 	if(NULL != host && NULL != host->vk_instance_extensions)
@@ -423,7 +454,7 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
 		}
 	}
 	initStringArray(&(vulkanDatas->deviceExtensions), &getRequiredDeviceExtensions);
-	vulkanDatas->applicationInfo = createVkApplicationInfo();
+	vulkanDatas->applicationInfo = createVkApplicationInfo(apiVersion);
 	vulkanDatas->instanceCreateInfo = createVkInstanceCreateInfo(vulkanDatas);
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
 }
@@ -578,17 +609,27 @@ static VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice dev
 		return result;
 
 	*extensionProperties = (VkExtensionProperties*) malloc((*extensionPropertiesCount) * sizeof(VkExtensionProperties));
+	if(NULL == *extensionProperties && 0 < *extensionPropertiesCount)
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	result = vkEnumerateDeviceExtensionProperties(device, NULL, extensionPropertiesCount, *extensionProperties);
 	if(result != VK_SUCCESS)
+	{
 		free(*extensionProperties);
+		*extensionProperties = NULL;
+	}
 	return result;
 }
 
 /**
  * @brief	Verify the device exposes every required device extension.
  *
+ * @details	The enumerated array is released on every path, before the
+ *		answer is returned (it leaked when an extension was missing).
+ *		Only the required extensions are ever enabled.
+ *
  * @par Français
- *		Vérifie que le device expose chaque extension de périphérique requise.
+ *		Vérifie que le device expose chaque extension de périphérique requise ;
+ *		le tableau énuméré est libéré sur tous les chemins.
  *
  * @param[in]	device	Physical device.
  * @param[in]	vulkanDatas	Holds deviceExtensions list.
@@ -597,33 +638,18 @@ static VkResult vkuEnumerateDeviceExtensionProperties(const VkPhysicalDevice dev
  */
 static bool checkDeviceExtensionSupport(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
-	uint32_t deviceExtensionPropertiesCount;
-	VkExtensionProperties* devicExtensionProperties;
-	if(VK_SUCCESS != vkuEnumerateDeviceExtensionProperties(device, &deviceExtensionPropertiesCount, &devicExtensionProperties))
+	uint32_t deviceExtensionPropertiesCount = 0;
+	VkExtensionProperties* deviceExtensionProperties = NULL;
+	if(VK_SUCCESS != vkuEnumerateDeviceExtensionProperties(device, &deviceExtensionPropertiesCount, &deviceExtensionProperties))
 	{
-		fprintf(stderr, "failed enumerate device extension properties!");
+		fprintf(stderr, "failed enumerate device extension properties!\n");
 		return false;
 	}
-
-	//char** requiredDeviceExtensions = vulkanDatas->deviceExtensions.strings;
-	int i=0;
-	uint32_t j=0;
-	for(i=0; i < vulkanDatas->deviceExtensions.count; i++)
-	{
-		bool extensionFound = false;
-		for(j=0; j < deviceExtensionPropertiesCount; j++)
-		{
-			if(0==strcmp((devicExtensionProperties[j]).extensionName,  vulkanDatas->deviceExtensions.strings[i]))
-			{
-				extensionFound = true;
-				break;
-			}
-		}
-		if(!extensionFound)
-			return false;
-	}
-	free(devicExtensionProperties);
-	return true;
+	int missing = vulkan_extensions_missing((const char* const*)vulkanDatas->deviceExtensions.strings,
+	                                        (uint32_t)vulkanDatas->deviceExtensions.count,
+	                                        deviceExtensionProperties, deviceExtensionPropertiesCount);
+	free(deviceExtensionProperties);
+	return 0 > missing;
 }
 
 /**
@@ -762,6 +788,17 @@ static void destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSup
  */
 static bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 {
+	// Vulkan 1.1 first: below it the engine must never use the device (design A.7)
+	// Vulkan 1.1 d'abord : en dessous, le moteur n'utilise jamais le device
+	VkPhysicalDeviceProperties properties;
+	vkGetPhysicalDeviceProperties(device, &properties);
+	if(!vulkan_version_supported(vulkan_version_effective(vulkanDatas->applicationInfo.apiVersion, properties.apiVersion)))
+	{
+		fprintf(stderr, "GPU '%s': Vulkan %u.%u is below 1.1, not suitable.\n", properties.deviceName,
+		        VK_API_VERSION_MAJOR(properties.apiVersion), VK_API_VERSION_MINOR(properties.apiVersion));
+		return false;
+	}
+
 	QueueFamilyIndices indices = findRequiredQueueFamilyIndicesFromDevice(device, vulkanDatas);
 
 	bool extensionsSupported = checkDeviceExtensionSupport(device, vulkanDatas);
@@ -800,7 +837,8 @@ static bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
  *
  * @param[in,out]	vulkanDatas	Receives physicalDevices and picked index.
  *
- * @return	0 on success; 8/9 enumerate failure; 10 if none suitable.
+ * @return	0 on success; 8/9 enumerate failure; RENDERER_VULKAN_VERSION_FAILURE
+ *		if no device reaches Vulkan 1.1; 10 if none is suitable otherwise.
  */
 static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
@@ -827,12 +865,15 @@ static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 		return 8;
 	}
 	uint32_t i=0;
+	uint32_t versionSupportedCount = 0;
 	for(i = 0; i < count; i++)
 	{
 		vkGetPhysicalDeviceProperties((vulkanDatas->physicalDevices)[i], &(properties[i]));
 		descriptions[i].vendorID = properties[i].vendorID;
 		descriptions[i].deviceID = properties[i].deviceID;
 		descriptions[i].name = properties[i].deviceName;
+		if(vulkan_version_supported(vulkan_version_effective(vulkanDatas->applicationInfo.apiVersion, properties[i].apiVersion)))
+			versionSupportedCount++;
 	}
 
 	int picked = -1;
@@ -863,6 +904,11 @@ static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 	{
 		free(properties);
 		free(descriptions);
+		if(0 == versionSupportedCount)
+		{
+			fprintf(stderr, "failed to find a suitable GPU: no graphics device reaches Vulkan 1.1!\n");
+			return RENDERER_VULKAN_VERSION_FAILURE;
+		}
 		fprintf(stderr, "failed to find a suitable GPU!\n");
 		return 10;
 	}
@@ -1544,6 +1590,8 @@ _Static_assert(sizeof(RendererPushConstants) == PIPELINE_LAYOUT_ENGINE_PUSH_BYTE
  */
 static AbyssalReturnCode stepFailureStatus(int code)
 {
+	if(RENDERER_VULKAN_VERSION_FAILURE == code)
+		return GRAPHICS_VULKAN_VERSION_EXCEPTION;
 	if(VULKAN_PIPELINE_SHADER_FAILURE == code)
 		return GRAPHICS_SHADER_EXCEPTION;
 	if(VULKAN_PIPELINE_LAYOUT_LIMIT_FAILURE == code)
@@ -1711,8 +1759,10 @@ static int recordCommandBuffer(VulkanDatas *vulkanDatas,
 	renderPassInfo.pClearValues = &clearColor;
 
 	vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-	// Slot 0 = the pipeline the engine draws (config.graphics_pipeline) / le pipeline dessiné
-	const renderer_pipeline* frame = &(vulkanDatas->pipelines[RENDERER_FRAME_PIPELINE_SLOT]);
+	// The FRAME pipeline = the one the engine draws (config.graphics_pipeline); a surface
+	// host always has one (create refuses no shaders with vk_create_surface)
+	// Le pipeline FRAME = celui que le moteur dessine
+	const renderer_pipeline* frame = vulkanDatas->framePipeline;
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frame->gpu.pipeline);
 
 	VkViewport viewport = {};
@@ -1827,17 +1877,17 @@ static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Destroy the Vulkan objects of every pipeline slot (pipeline, then
- *		layout), then the render pass. The slots stay registered: their
- *		descriptions rebuild them with the next render pass / device.
+ * @brief	Destroy the Vulkan objects of every registered pipeline (pipeline,
+ *		then layout), then the render pass. The pipelines stay registered:
+ *		their descriptions rebuild them with the next render pass / device.
  */
 static void destroyRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
-	uint32_t i = 0;
+	renderer_pipeline* pipeline = NULL;
 	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
 		return;
-	for(i = 0; i < vulkanDatas->pipelineCapacity; i++)
-		vulkan_graphics_pipeline_destroy(vulkanDatas->logicalDevice, &(vulkanDatas->pipelines[i].gpu));
+	for(pipeline = vulkanDatas->pipelines; NULL != pipeline; pipeline = pipeline->next)
+		vulkan_graphics_pipeline_destroy(vulkanDatas->logicalDevice, &(pipeline->gpu));
 	if(VK_NULL_HANDLE != vulkanDatas->renderPass)
 	{
 		vkDestroyRenderPass(vulkanDatas->logicalDevice, vulkanDatas->renderPass, NULL);
@@ -1962,10 +2012,10 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
  * @details	Format change: every pipeline and the render pass are destroyed
  *		and rebuilt from the copied descriptions. Same format: only the
  *		pipelines registered while no render pass existed are built.
- *		A run-time slot whose build fails never fails the swapchain: it
+ *		A RUNTIME pipeline whose build fails never fails the swapchain: it
  *		is marked (build_failure, reported once by
  *		renderer_take_pipeline_failure) and skipped until removed. Only
- *		the frame slot (the pipeline drawn every frame) fails it.
+ *		the FRAME pipeline (the one drawn every frame) fails it.
  *
  * @par Français
  *		Render pass au format de la swapchain et pipelines enregistrés
@@ -1978,7 +2028,7 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
 	int code = 0;
-	uint32_t i = 0;
+	renderer_pipeline* pipeline = NULL;
 	if(VK_NULL_HANDLE == vulkanDatas->renderPass || vulkanDatas->renderPassFormat != vulkanDatas->swapChainImageFormat)
 	{
 		destroyRenderPassAndPipelines(vulkanDatas);
@@ -1986,18 +2036,18 @@ static int ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 			return code;
 		vulkanDatas->renderPassFormat = vulkanDatas->swapChainImageFormat;
 	}
-	for(i = 0; i < vulkanDatas->pipelineCapacity; i++)
+	for(pipeline = vulkanDatas->pipelines; NULL != pipeline; pipeline = pipeline->next)
 	{
-		renderer_pipeline* pipeline = &(vulkanDatas->pipelines[i]);
-		if(NULL == pipeline->desc || VK_NULL_HANDLE != pipeline->gpu.pipeline || 0 != pipeline->build_failure)
+		if(VK_NULL_HANDLE != pipeline->gpu.pipeline || 0 != pipeline->build_failure)
 			continue;
 		if(0 == (code = buildPipeline(vulkanDatas, pipeline)))
 			continue;
-		if(RENDERER_FRAME_PIPELINE_SLOT == i)
+		if(RENDERER_PIPELINE_FRAME == pipeline->role)
 			return code;
 		// Run-time pipeline: keep the swapchain, report the failure once
 		// Pipeline créé à l'exécution : la swapchain reste, échec signalé une fois
-		fprintf(stderr, "graphics pipeline slot %u build failed (step code %d): not built until destroyed.\n", i, code);
+		fprintf(stderr, "graphics pipeline 0x%016llx build failed (step code %d): not built until destroyed.\n",
+		        (unsigned long long)pipeline->tag, code);
 		pipeline->build_failure = code;
 		pipeline->failure_reported = 0;
 		vulkanDatas->pipelineFailurePending = 1;
@@ -2110,9 +2160,14 @@ static void destroyVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceExtensions.strings = NULL;
 }
 
-size_t renderer_state_size(uint32_t pipeline_capacity)
+size_t renderer_state_size(void)
 {
-	return sizeof(struct renderer) + (size_t)pipeline_capacity * sizeof(renderer_pipeline);
+	return sizeof(struct renderer);
+}
+
+size_t renderer_pipeline_size(void)
+{
+	return sizeof(renderer_pipeline);
 }
 
 void renderer_setup(renderer* r, const renderer_desc* desc)
@@ -2122,18 +2177,45 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.graphicsFamily = (uint32_t)-1;
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
-	memset(r->pipelines, 0, (size_t)desc->pipeline_capacity * sizeof(renderer_pipeline));
-	r->vk.pipelines = r->pipelines;
-	r->vk.pipelineCapacity = desc->pipeline_capacity;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 }
 
-AbyssalReturnInfo renderer_add_pipeline(renderer* r, uint32_t slot, const abyssal_engine_graphics_pipeline_desc* desc)
+/** Insert a pipeline at the head of the registration list (no allocation). */
+static void linkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 {
-	renderer_pipeline* pipeline = &(r->pipelines[slot]);
+	pipeline->previous = NULL;
+	pipeline->next = vulkanDatas->pipelines;
+	if(NULL != vulkanDatas->pipelines)
+		vulkanDatas->pipelines->previous = pipeline;
+	vulkanDatas->pipelines = pipeline;
+	if(RENDERER_PIPELINE_FRAME == pipeline->role)
+		vulkanDatas->framePipeline = pipeline;
+}
+
+/** Remove a pipeline from the registration list. */
+static void unlinkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
+{
+	if(NULL != pipeline->previous)
+		pipeline->previous->next = pipeline->next;
+	else
+		vulkanDatas->pipelines = pipeline->next;
+	if(NULL != pipeline->next)
+		pipeline->next->previous = pipeline->previous;
+	pipeline->previous = NULL;
+	pipeline->next = NULL;
+	if(vulkanDatas->framePipeline == pipeline)
+		vulkanDatas->framePipeline = NULL;
+}
+
+AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
+                                        renderer_pipeline_role role, uint64_t tag)
+{
 	pipeline->desc = desc;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
+	pipeline->role = role;
+	pipeline->tag = tag;
+	linkPipeline(&(r->vk), pipeline);
 	// No render pass yet (no device, no swapchain): built with the next swapchain
 	// Pas encore de render pass : construit avec la prochaine swapchain
 	if(VK_NULL_HANDLE == r->vk.renderPass)
@@ -2142,38 +2224,38 @@ AbyssalReturnInfo renderer_add_pipeline(renderer* r, uint32_t slot, const abyssa
 	if(0 != code)
 	{
 		fprintf(stderr, "graphics pipeline build failed (step code %d).\n", code);
+		unlinkPipeline(&(r->vk), pipeline);
 		pipeline->desc = NULL;
 		return CREATE_RETURN_INFO(stepFailureStatus(code));
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-void renderer_remove_pipeline(renderer* r, uint32_t slot)
+void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline)
 {
-	renderer_pipeline* pipeline = &(r->pipelines[slot]);
 	if(VK_NULL_HANDLE != r->vk.logicalDevice)
 	{
 		// In-flight command buffers may still reference it / peut encore servir en vol
 		vkDeviceWaitIdle(r->vk.logicalDevice);
 		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
 	}
+	unlinkPipeline(&(r->vk), pipeline);
 	pipeline->desc = NULL;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
 }
 
-AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint32_t* slot)
+AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint64_t* tag)
 {
-	uint32_t i = 0;
+	renderer_pipeline* pipeline = NULL;
 	if(!r->vk.pipelineFailurePending)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
-	for(i = 0; i < r->vk.pipelineCapacity; i++)
+	for(pipeline = r->vk.pipelines; NULL != pipeline; pipeline = pipeline->next)
 	{
-		renderer_pipeline* pipeline = &(r->pipelines[i]);
-		if(NULL == pipeline->desc || 0 == pipeline->build_failure || pipeline->failure_reported)
+		if(0 == pipeline->build_failure || pipeline->failure_reported)
 			continue;
 		pipeline->failure_reported = 1;
-		*slot = i;
+		*tag = pipeline->tag;
 		return CREATE_RETURN_INFO(stepFailureStatus(pipeline->build_failure));
 	}
 	r->vk.pipelineFailurePending = 0;
@@ -2195,7 +2277,10 @@ AbyssalReturnInfo renderer_init(renderer* r)
 	if(r->instanceReady)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	printf("Initialize AbyssalGraphicEngine\n");
-	_initVulkanDatas(&(r->vk), r->desc.host, r->desc.debug);
+	const uint32_t apiVersion = negotiateInstanceVersion();
+	if(0 == apiVersion)
+		return CREATE_RETURN_INFO(GRAPHICS_VULKAN_VERSION_EXCEPTION);
+	_initVulkanDatas(&(r->vk), r->desc.host, r->desc.debug, apiVersion);
 	if(0 != createInstance(&(r->vk)))
 	{
 		destroyVulkanDatas(&(r->vk));
@@ -2655,7 +2740,10 @@ void renderer_shutdown(renderer* r)
 AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
 {
 	*count = 0;
-	VkApplicationInfo applicationInfo = createVkApplicationInfo();
+	const uint32_t apiVersion = negotiateInstanceVersion();
+	if(0 == apiVersion)
+		return CREATE_RETURN_INFO(GRAPHICS_VULKAN_VERSION_EXCEPTION);
+	VkApplicationInfo applicationInfo = createVkApplicationInfo(apiVersion);
 	VkInstanceCreateInfo instanceCreateInfo = _initVkInstanceCreateInfo(&applicationInfo);
 	VkInstance instance = VK_NULL_HANDLE;
 	VkResult result = vkCreateInstance(&instanceCreateInfo, NULL, &instance);

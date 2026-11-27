@@ -3,15 +3,18 @@
  * @brief   INTERNAL: private struct abyssal_engine and frame orchestration.
  *
  * @details Never installed. api/engine.c checks the public arguments and
- *          forwards here. The engine lives entirely in the host-provided
- *          memory block, carved by memory/arena (same code to measure and to
- *          carve). No platform type and no Vulkan type appear here: the
- *          renderer is reached only through rendering/renderer.h, and it
- *          only ever receives RenderExtracts (never the SimState).
+ *          forwards here. The central state is ONE allocation from the host
+ *          allocator (memory/allocator.h, category HOST), carved by
+ *          memory/arena (same code to measure and to carve); run-time
+ *          pipelines live in a resource pool (rendering/pipeline/pipeline_store.h)
+ *          allocated through the same allocator. No platform type and no
+ *          Vulkan type appear here: the renderer is reached only through
+ *          rendering/renderer.h, and it only ever receives RenderExtracts
+ *          (never the SimState).
  *
  * @par Français
  *          Interne : struct abyssal_engine privée et orchestration de la
- *          frame. Le moteur vit entièrement dans le bloc mémoire de l'hôte.
+ *          frame. L'état central est une allocation de l'allocateur hôte.
  *
  * @note    Abyssal Engine
  */
@@ -23,11 +26,13 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "core/engine_tuning.h"
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
+#include "memory/allocator.h"
 #include "rendering/description/graphics_pipeline_description.h"
-#include "rendering/pipeline/pipeline_table.h"
+#include "rendering/pipeline/pipeline_store.h"
 #include "rendering/renderer.h"
 #include "simulation/render_extract.h"
 #include "simulation/sim_state.h"
@@ -52,8 +57,13 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings and graphics_pipeline point into the block; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings and graphics_pipeline point into the central state; tunables resolved. */
 	AbyssalReturnInfo last_error;
+
+	/* Memory */
+	engine_memory memory;                     /**< Host allocator + accounting (every host byte of the instance). */
+	size_t state_size;                        /**< Bytes of the central state allocation (this struct and its sub-blocks). */
+	engine_tuning tuning;                     /**< Tunable parameters (initial values: engine_tuning_defaults). */
 
 	/* Core */
 	engine_timing timing;                     /**< Fixed-timestep accumulator. */
@@ -65,29 +75,32 @@ struct abyssal_engine
 	uint8_t quit_requested;                   /**< EV_QUIT received. */
 
 	/* Rendering */
-	renderer* renderer;                       /**< In the block; untouched until the first surface. */
-	pipeline_table pipelines;                 /**< Pipeline descriptions (slot 0 = config.graphics_pipeline), slots in the block. */
+	renderer* renderer;                       /**< In the central state; untouched until the first surface. */
+	renderer_pipeline* frame_pipeline;        /**< Backend part of config.graphics_pipeline (central state). */
+	pipeline_store pipelines;                 /**< Pipelines created at run time (resource pool). */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
 };
 
 /* ------------------------------------------------------------------ */
-/* Memory: one block, carved once at create                            */
+/* Memory: one central state allocation, carved once at create         */
 /* ------------------------------------------------------------------ */
 
-/** Block alignment (alignof(max_align_t): malloc is enough). */
-size_t engine_memory_alignment(void);
-
 /**
- * Carve (or, with base == NULL, only measure) the engine block for config.
- * *required receives the block size (0 when config is invalid).
+ * Carve (or, with base == NULL, only measure) the central state for config.
+ * *required receives its size (0 when config is invalid).
  * @return the engine pointer (sub-blocks wired, contents zero) when base is
  *         not NULL and size is enough; NULL otherwise.
  */
 abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
 
-/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan).
- *  Returns the status of the registration of the drawn pipeline (cannot fail today: nothing is built). */
-abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
+/**
+ * Create an instance: bind the allocator (INVALID_PARAMETER_EXCEPTION when only
+ * one callback is set), allocate the central state (MEMORY_ALLOCATION_EXCEPTION),
+ * carve it and fill it (host/config copies, timing, SimState, first extract,
+ * renderer setup, registration of the drawn pipeline: no Vulkan call). config
+ * is already validated by the caller. On failure nothing is kept.
+ */
+abyssal_engine_status engine_core_create(const abyssal_engine_host* host, const abyssal_engine_config* config, abyssal_engine** out);
 
 /* ------------------------------------------------------------------ */
 /* Frame pieces (mission names)                                        */
@@ -117,17 +130,19 @@ abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
                                         const abyssal_engine_event* events, uint32_t event_count,
                                         abyssal_engine_frame_stats* stats);
 
+/** Destroy live pipelines (one WARNING each), shut the renderer down, release
+ *  every allocation (central state last). engine is invalid afterwards. */
 void engine_core_destroy(abyssal_engine* engine);
 
 /* ------------------------------------------------------------------ */
 /* Graphics pipelines created at run time                              */
 /* ------------------------------------------------------------------ */
 
-/** Validate desc, copy it into a free slot, register it with the renderer (built now when the render pass exists). */
+/** Validate desc, store it (pool slot + exact-size copy), register it with the renderer (built now when the render pass exists). */
 abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const abyssal_engine_graphics_pipeline_desc* desc,
                                                   abyssal_engine_graphics_pipeline* out);
 
-/** Release the renderer objects of a live handle (GPU idle first), then its slot. */
+/** Release the renderer objects of a live handle (GPU idle first), then its copy and slot. */
 abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline);
 
 /** Record a failure as the instance last error and return its code. */

@@ -100,20 +100,27 @@ typedef struct
 } RendererPushConstants;
 
 /**
- * @brief   One pipeline slot of the renderer: the registered description
- *          (copy in the engine block, NULL = free slot) and its Vulkan objects.
+ * @brief   Backend state of one registered graphics pipeline: its
+ *          description (copy owned by the engine) and its Vulkan objects.
+ *          Storage owned by the engine (central state or pool slot), linked
+ *          into the renderer registration list (no allocation).
  *
  * @par Français
- *          Emplacement de pipeline : description enregistrée et objets Vulkan.
+ *          État backend d'un pipeline enregistré : description et objets
+ *          Vulkan ; stockage possédé par le moteur, chaîné sans allocation.
  */
-typedef struct renderer_pipeline
+struct renderer_pipeline
 {
-	const abyssal_engine_graphics_pipeline_desc* desc; /**< Registered description, not owned; NULL = free. */
+	const abyssal_engine_graphics_pipeline_desc* desc; /**< Registered description, not owned; NULL = not registered. */
 	vulkan_graphics_pipeline gpu;                      /**< Built objects (VK_NULL_HANDLE = not built). */
-	int build_failure;     /**< Step code of a failed build of a run-time slot made with a swapchain
-	                            (0 = none): the slot is skipped until it is removed. */
+	int build_failure;     /**< Step code of a failed build of a RUNTIME pipeline made with a swapchain
+	                            (0 = none): it is skipped until it is removed. */
 	uint8_t failure_reported; /**< build_failure already returned by renderer_take_pipeline_failure. */
-} renderer_pipeline;
+	renderer_pipeline_role role;      /**< FRAME (recorded every frame) or RUNTIME. */
+	uint64_t tag;                     /**< Identifier returned by renderer_take_pipeline_failure (handle id). */
+	struct renderer_pipeline* previous; /**< Registration list links. */
+	struct renderer_pipeline* next;
+};
 
 typedef struct
 {
@@ -133,9 +140,9 @@ typedef struct
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
-	renderer_pipeline* pipelines;     /**< pipelineCapacity slots (struct renderer.pipelines); slot 0 is drawn every frame. */
-	uint32_t pipelineCapacity;        /**< Number of pipeline slots / nombre d'emplacements de pipeline. */
-	uint8_t pipelineFailurePending;   /**< A run-time slot has a build_failure not reported yet / échec non signalé. */
+	renderer_pipeline* pipelines;     /**< First registered pipeline (intrusive list) / premier pipeline enregistré. */
+	renderer_pipeline* framePipeline; /**< The FRAME pipeline (recorded every frame), NULL when none. */
+	uint8_t pipelineFailurePending;   /**< A RUNTIME pipeline has a build_failure not reported yet / échec non signalé. */
 
 	/*VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo;*/
 	VkSurfaceKHR surface; /**< Window surface (KHR), created by the host callback / Surface créée par le callback de l'hôte. */
@@ -184,14 +191,13 @@ typedef struct
 /**
  * @brief   Vulkan backend state behind rendering/renderer.h.
  *
- * @details Lives in the engine memory block (renderer_state_size, with the
- *          pipeline slots after the struct). desc is
+ * @details Lives in the engine central state (renderer_state_size). desc is
  *          the copy of renderer_desc given at setup; the flags track which
  *          object groups exist so every lifecycle entry point is idempotent.
  *
  * @par Français
  *          État du backend Vulkan derrière rendering/renderer.h, situé dans
- *          le bloc mémoire du moteur.
+ *          l'état central du moteur.
  */
 struct renderer
 {
@@ -200,7 +206,6 @@ struct renderer
 	uint8_t instanceReady;   /**< VkInstance (+ debug report) alive. */
 	uint8_t deviceReady;     /**< Physical/logical device, pool, sync objects alive. */
 	uint8_t swapchainReady;  /**< Surface + swapchain-level objects alive. */
-	renderer_pipeline pipelines[]; /**< desc.pipeline_capacity slots (renderer_state_size). */
 };
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */

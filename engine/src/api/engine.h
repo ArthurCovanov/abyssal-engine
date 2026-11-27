@@ -22,6 +22,12 @@
  *          owns the graphics context). No function locks; the normal frame
  *          path does not allocate.
  *
+ *          Memory: every host byte of the engine state (central state, copies
+ *          of descriptions, pools of run-time objects) is obtained from the
+ *          host allocator of abyssal_engine_config.allocator (default: the C
+ *          library, aligned). Allocations happen only on the creation path
+ *          (create, create_* / destroy_*, surface events), never per frame.
+ *
  * @par Français
  *          Contrat public de libabyssal_engine : bibliothèque passive appelée
  *          frame par frame par la plateforme (temps monotone + événements
@@ -51,8 +57,13 @@ extern "C"
  *  set layouts, 6 = vertex input described by the app: vertex buffer bindings
  *  + vertex attributes, 7 = pipeline states described by the app: topology,
  *  rasterization, depth, blending, multisampling, 8 = unified graphics
- *  pipeline description + create/destroy API, config.graphics_pipeline). */
-#define ABYSSAL_ENGINE_API_VERSION 8
+ *  pipeline description + create/destroy API, config.graphics_pipeline,
+ *  9 = host allocator (config.allocator) instead of the host memory block
+ *  (query_memory and the memory argument of create removed), pipelines
+ *  allocated on demand (max_graphics_pipelines, graphics_pipeline_bytes and
+ *  abyssal_engine_graphics_pipeline_size removed), 64-bit pipeline handles,
+ *  Vulkan 1.1 required (GRAPHICS_VULKAN_VERSION_EXCEPTION)). */
+#define ABYSSAL_ENGINE_API_VERSION 9
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -84,7 +95,7 @@ typedef struct abyssal_engine_render_extract abyssal_engine_render_extract;
 /**
  * Runtime settings (former config_t, same fields, docs/engine-contract.md §3).
  * Filled by the host (PC runtime: INI file + command line, defaults < INI < CLI).
- * The engine copies the strings into its memory block at create time.
+ * The engine copies the strings into its own memory at create time.
  */
 typedef struct abyssal_engine_settings
 {
@@ -141,7 +152,7 @@ typedef enum abyssal_engine_shader_stage
  * (already compiled: the engine has no GLSL compiler and does no file IO) and
  * entry point. The host loads the bytes (PC: platform helper; Android:
  * AAssetManager). The engine COPIES the description, the words and the entry
- * point string into its memory block with the pipeline description, so the
+ * point string into its own memory with the pipeline description, so the
  * host may free all of them as soon as the call returns.
  *
  * Valid description:
@@ -589,13 +600,6 @@ typedef struct abyssal_engine_pipeline_state_desc
  *  become describable). */
 #define ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS 1u
 
-/** Upper bound of abyssal_engine_config.max_graphics_pipelines. */
-#define ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES 1024u
-
-/** Upper bound of abyssal_engine_config.graphics_pipeline_bytes (64 MiB per
- *  run-time pipeline: keeps the memory block size sane). */
-#define ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64u * 1024u * 1024u)
-
 /** Format of a colour attachment of a pipeline. */
 typedef enum abyssal_engine_color_format
 {
@@ -624,9 +628,9 @@ typedef struct abyssal_engine_pipeline_attachments_desc
  * Vulkan needs to build the pipeline object from them. Used for the pipeline
  * the engine draws (abyssal_engine_config.graphics_pipeline) and for the
  * pipelines created with abyssal_engine_create_graphics_pipeline. The engine
- * validates it, COPIES it (every array, SPIR-V word and string) into its
- * memory block, so the host may free its buffers as soon as the call
- * returns, and builds the Vulkan objects from the copy (pipeline layout,
+ * validates it, COPIES it (every array, SPIR-V word and string) into one
+ * allocation of its exact size, so the host may free its buffers as soon as
+ * the call returns, and builds the Vulkan objects from the copy (pipeline layout,
  * shader modules, pipeline), again whenever the device or the swapchain
  * format changes. All zero except shaders = the default pipeline (empty
  * layout, no vertex input, default states, one swapchain colour attachment).
@@ -645,64 +649,61 @@ typedef struct abyssal_engine_graphics_pipeline_desc
 	abyssal_engine_pipeline_attachments_desc attachments; /**< Zero = one swapchain colour attachment. */
 } abyssal_engine_graphics_pipeline_desc;
 
-/** Handle of a pipeline created with abyssal_engine_create_graphics_pipeline;
+/** Handle of a pipeline created with abyssal_engine_create_graphics_pipeline:
+ *  slot index (low 32 bits) and slot generation (high 32 bits, never 0), so
  *  id 0 is never a valid handle. Stale handles (destroyed pipeline, slot
- *  reused) are detected: a handle value is never given twice (a slot
- *  destroyed 65 535 times is retired, i.e. never reused, which lowers the
- *  capacity by one instead of letting an old handle become valid again). */
+ *  reused) are detected: a handle value is never given twice (a slot whose
+ *  generation would wrap after 2^32 - 1 destroys is retired, i.e. never
+ *  reused). Pipelines have no count limit other than memory. */
 typedef struct abyssal_engine_graphics_pipeline
 {
-	uint32_t id;
+	uint64_t id;
 } abyssal_engine_graphics_pipeline;
+
+/* ------------------------------------------------------------------ */
+/* Host allocator                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Allocator through which the engine obtains EVERY host byte it owns: its
+ * central state (one allocation made by abyssal_engine_create, freed by
+ * abyssal_engine_destroy), the copies of the descriptions, the pools of
+ * run-time objects (grown by blocks, never moved: there is no reallocate).
+ * Called only from engine functions, on the engine thread, on the creation
+ * path (never during a steady-state frame).
+ *
+ * allocate and release both NULL (abyssal_engine_config_init) = the engine
+ * default (C library, aligned). Otherwise both must be set
+ * (INVALID_PARAMETER_EXCEPTION). allocate returns size bytes aligned on
+ * alignment (a power of two), or NULL on failure (the engine call then fails
+ * with MEMORY_ALLOCATION_EXCEPTION and keeps nothing). release receives the
+ * pointer with the size and alignment given to allocate, so an arena or a
+ * counter needs no per-allocation header; it is never called with NULL.
+ * Every allocation is released when abyssal_engine_destroy returns.
+ */
+typedef struct abyssal_engine_allocator
+{
+	void* user;  /**< Passed back to both callbacks. */
+	void* (*allocate)(void* user, size_t size, size_t alignment);
+	void (*release)(void* user, void* pointer, size_t size, size_t alignment);
+} abyssal_engine_allocator;
 
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
 	abyssal_engine_settings settings;  /**< Resolved settings. */
+	abyssal_engine_allocator allocator; /**< Host allocator; all zero = engine default. */
 	abyssal_engine_graphics_pipeline_desc graphics_pipeline; /**< Pipeline the engine draws each frame, copied at create;
 	                                     shader_count 0 = none (headless host only). */
-	uint32_t max_graphics_pipelines;   /**< Pipelines abyssal_engine_create_graphics_pipeline can hold at once;
-	                                     0 = none, at most ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES. */
-	size_t graphics_pipeline_bytes;    /**< Bytes reserved for the copy of each of them: at least the
-	                                     abyssal_engine_graphics_pipeline_size of every description
-	                                     created; required (> 0) when max_graphics_pipelines > 0,
-	                                     at most ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES (64 MiB). */
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
-	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256. */
+	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256, at most 65536. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings NULL,
- *  graphics_pipeline all zero: no shaders, empty layout, no vertex input,
- *  default states, one swapchain colour attachment; no created pipelines). */
+ *  default allocator, graphics_pipeline all zero: no shaders, empty layout,
+ *  no vertex input, default states, one swapchain colour attachment). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
-
-/* ------------------------------------------------------------------ */
-/* Memory                                                              */
-/* ------------------------------------------------------------------ */
-
-/** One block holds every CPU-side byte of an engine instance. */
-typedef struct abyssal_engine_memory_req
-{
-	size_t size;       /**< Bytes needed; 0 when config is invalid. */
-	size_t alignment;  /**< Required alignment, never above alignof(max_align_t): malloc() is enough. */
-} abyssal_engine_memory_req;
-
-typedef struct abyssal_engine_memory
-{
-	void* base;        /**< Host-owned, aligned, alive until abyssal_engine_destroy. */
-	size_t size;       /**< >= abyssal_engine_memory_req.size. */
-} abyssal_engine_memory;
-
-/** Pure function: no allocation, no OS or Vulkan call. The size includes the
- *  copies of the strings and of config.graphics_pipeline (see
- *  abyssal_engine_graphics_pipeline_size), and max_graphics_pipelines slots of
- *  graphics_pipeline_bytes each. size = 0 when config is invalid (NULL,
- *  api_version, max_pending_events, max_graphics_pipelines, graphics_pipeline_bytes,
- *  or any rule of config.graphics_pipeline except the headless-only rule of
- *  shader_count == 0, checked by create, and the GPU limits, checked when the
- *  pipeline is built). */
-abyssal_engine_memory_req abyssal_engine_query_memory(const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
 /* Events (POD, timestamped, 32 bytes)                                 */
@@ -869,14 +870,16 @@ typedef struct abyssal_engine_frame_stats
 /* ------------------------------------------------------------------ */
 
 /**
- * Prepare CPU state only: no Vulkan call, no file IO, no allocation. Copies
- * the settings strings and config.graphics_pipeline into memory, which must
- * satisfy abyssal_engine_query_memory(config). On success *out points inside
- * memory->base. The Vulkan objects of the pipeline are built from the copy at
+ * Prepare CPU state only: no Vulkan call, no file IO. ONE allocation from
+ * config.allocator holds the central state with the copies of the settings
+ * strings and of config.graphics_pipeline; the allocator is kept for every
+ * later allocation of the instance. On success *out points to that state.
+ * The Vulkan objects of the pipeline are built from the copy at
  * the first ABYSSAL_EV_SURFACE_CREATED (a shader module the driver rejects
  * fails that frame with GRAPHICS_SHADER_EXCEPTION, a layout above the GPU
  * limits with GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, a vertex input above
- * them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION).
+ * them with GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION, a Vulkan loader or GPU
+ * below Vulkan 1.1 with GRAPHICS_VULKAN_VERSION_EXCEPTION).
  * Errors (config.graphics_pipeline rules in the documented order):
  * NULL_POINTER_EXCEPTION, GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION
  * (a declared stage the engine cannot build yet, in a shader description or
@@ -892,15 +895,12 @@ typedef struct abyssal_engine_frame_stats
  * GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION (a declared state the engine
  * cannot build yet) and GRAPHICS_PIPELINE_STATE_EXCEPTION (any other pipeline
  * state rule), checked last, INVALID_PARAMETER_EXCEPTION (api_version,
- * max_pending_events > 65536, max_graphics_pipelines above
- * ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES, graphics_pipeline_bytes 0 with
- * max_graphics_pipelines > 0 or above ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES,
- * block size overflow, extension count without names),
- * ENGINE_MEMORY_EXCEPTION (block missing / too small / misaligned).
+ * max_pending_events > 65536, allocator with only one callback set, state
+ * size overflow, extension count without names),
+ * MEMORY_ALLOCATION_EXCEPTION (the allocator returned NULL; nothing is kept).
  */
 abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
                                             const abyssal_engine_config* config,
-                                            const abyssal_engine_memory* memory,
                                             abyssal_engine** out);
 
 /**
@@ -921,9 +921,11 @@ abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
                                            abyssal_engine_frame_stats* stats);
 
 /**
- * Release every GPU object (swapchain, surface, device, instance) and invalidate the
- * engine. Call it while the native window still exists. The host frees the
- * memory block afterwards. NULL is a no-op.
+ * Release every GPU object (swapchain, surface, device, instance), destroy
+ * the pipelines still alive (one WARNING log line each: a leak of the
+ * application), then release every host allocation through config.allocator,
+ * the central state last. Call it while the native window still exists. The
+ * engine pointer is invalid afterwards (like a freed pointer). NULL is a no-op.
  */
 void abyssal_engine_destroy(abyssal_engine* engine);
 
@@ -935,19 +937,12 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
 /* ------------------------------------------------------------------ */
 
 /**
- * Pure function: bytes the engine needs to copy desc (description, SPIR-V
- * words, entry point names, every array), i.e. the minimum
- * abyssal_engine_config.graphics_pipeline_bytes for desc. 0 when desc is NULL
- * or invalid (rules of abyssal_engine_create_graphics_pipeline, GPU limits
- * excepted).
- */
-size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipeline_desc* desc);
-
-/**
  * Create a graphics pipeline from desc: validate (same rules and order as
- * config.graphics_pipeline; shader_count 0 is invalid), COPY it into a free
- * slot of the engine block (no allocation; the host may free its buffers on
- * return) and, when the device and the swapchain render pass exist, build
+ * config.graphics_pipeline; shader_count 0 is invalid), take a slot of the
+ * pipeline pool (grown on demand by one block of slots through
+ * config.allocator), COPY desc into one allocation of its exact size (the
+ * host may free its buffers on return) and, when the device and the
+ * swapchain render pass exist, build
  * its Vulkan objects now; otherwise they are built with the next swapchain.
  * Pipelines are rebuilt from their copy when the device or the swapchain
  * format changes: the handle stays valid. A build made after this call
@@ -961,9 +956,8 @@ size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipel
  * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, the description
  * statuses (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_EXCEPTION, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,
- * GRAPHICS_PIPELINE_STATE_*), GRAPHICS_PIPELINE_CAPACITY_EXCEPTION (no free
- * slot (retired slots are never free), or the copy needs more than
- * graphics_pipeline_bytes), and the build
+ * GRAPHICS_PIPELINE_STATE_*), MEMORY_ALLOCATION_EXCEPTION (the allocator
+ * returned NULL for a block of slots or for the copy), and the build
  * statuses (GRAPHICS_SHADER_EXCEPTION for a module the driver rejects,
  * GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,
  * GRAPHICS_INIT_EXCEPTION). On error *out is { 0 } and nothing is kept.
@@ -975,7 +969,8 @@ abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* en
 /**
  * Destroy a pipeline created with abyssal_engine_create_graphics_pipeline:
  * waits until the GPU is idle, destroys its Vulkan pipeline then its layout
- * (shader modules live only during a build), frees its slot. Not on the
+ * (shader modules live only during a build), releases its copy and frees its
+ * slot (never allocates). Not on the
  * frame path. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION,
  * GRAPHICS_PIPELINE_HANDLE_EXCEPTION (0, unknown or already destroyed).
  * Pipelines still alive are destroyed by abyssal_engine_destroy.
@@ -1033,8 +1028,10 @@ typedef struct abyssal_engine_gpu
 } abyssal_engine_gpu;
 
 /** Enumerate the Vulkan physical devices (plain instance, no surface), in
- *  enumeration order; *count = total even when > capacity.
+ *  enumeration order; *count = total even when > capacity. Every device is
+ *  listed, including those below Vulkan 1.1 that the engine refuses to use.
  *  Errors: NULL_POINTER_EXCEPTION (count NULL, or gpus NULL with capacity > 0),
+ *  GRAPHICS_VULKAN_VERSION_EXCEPTION (Vulkan loader below 1.1),
  *  GRAPHICS_INIT_EXCEPTION (Vulkan unavailable). */
 abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count);
 
