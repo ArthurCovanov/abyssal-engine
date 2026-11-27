@@ -31,8 +31,9 @@
  *          the app callbacks included (they are called from inside the call
  *          that triggers them). No function locks. Each function below is
  *          tagged [engine thread] (any engine state allowed by its
- *          documentation), [engine thread, outside a pass] (creation and
- *          destruction functions) or [in a pass] (cmd_*). With
+ *          documentation), [engine thread, outside a pass] (creation
+ *          functions) or [in a pass] (cmd_*); destruction functions are
+ *          [engine thread, any state] (deferred destruction). With
  *          settings.debug and host.thread_id set, every entry point compares
  *          the calling thread with the engine thread and refuses a call from
  *          another one with ENGINE_THREAD_EXCEPTION (no check otherwise: zero
@@ -42,7 +43,16 @@
  *          of descriptions, pools of run-time objects) is obtained from the
  *          host allocator of abyssal_engine_config.allocator (default: the C
  *          library, aligned). Allocations happen only on the creation path
- *          (create, create_* / destroy_*, surface events), never per frame.
+ *          (create, create_*, surface events), never per frame; destroy_*
+ *          never allocates.
+ *
+ *          GPU lifetime: a destroyed object is released (Vulkan objects, copy,
+ *          slot) only once the GPU finished every frame that may use it
+ *          (deferred destruction by frame serial, at most
+ *          retire_per_frame = 64 per frame_begin, the rest later, never
+ *          dropped). A full device wait happens ONLY for a swapchain
+ *          recreation (resize, out of date / suboptimal), a surface loss
+ *          and abyssal_engine_destroy.
  *
  * @par Français
  *          Contrat public de libabyssal_engine : bibliothèque passive, sans
@@ -995,12 +1005,15 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 
 /**
  * [engine thread, any state] config.app->shutdown (when init succeeded),
- * then release every GPU object (swapchain, surface, device, instance),
- * destroy the pipelines still alive (one WARNING log line each: a leak of the
- * application), then release every host allocation through
+ * then wait for the device, release every destroyed object still waiting for
+ * the GPU, destroy the pipelines still alive (one WARNING log line each: a
+ * leak of the application), release every GPU object (swapchain, surface,
+ * device, instance), then release every host allocation through
  * config.allocator, the central state last. A frame left open is abandoned
  * (nothing presented). Call it while the native window still exists. The
  * engine pointer is invalid afterwards (like a freed pointer). NULL is a no-op.
+ * With the debug thread check, a call from another thread is refused (nothing
+ * is released, abyssal_engine_last_error = ENGINE_THREAD_EXCEPTION, ERROR log).
  */
 void abyssal_engine_destroy(abyssal_engine* engine);
 
@@ -1045,13 +1058,16 @@ abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* en
                                                               abyssal_engine_graphics_pipeline* out);
 
 /**
- * [engine thread, outside an acquired frame] Destroy a pipeline created with
- * abyssal_engine_create_graphics_pipeline: waits until the GPU is idle,
- * destroys its Vulkan pipeline then its layout (shader modules live only
- * during a build), releases its copy and frees its slot (never allocates).
- * Not on the frame path (refused while a frame is acquired: the command
- * buffer being recorded may use it). Errors: NULL_POINTER_EXCEPTION,
- * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * [engine thread, any state, even inside a pass] Destroy a pipeline created
+ * with abyssal_engine_create_graphics_pipeline. DEFERRED: the handle is
+ * invalid at once (status, bind and later commands of the current pass get
+ * GRAPHICS_PIPELINE_HANDLE_EXCEPTION; commands already recorded stay valid),
+ * while its Vulkan pipeline and layout, its copy and its slot are released
+ * once the GPU finished every frame that may use it (at a later frame_begin,
+ * or at once after a device wait: swapchain recreation, surface loss,
+ * abyssal_engine_destroy). Never waits for the GPU, never allocates, never
+ * fails for lack of memory. Errors: NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
  * GRAPHICS_PIPELINE_HANDLE_EXCEPTION (0, unknown or already destroyed).
  * Pipelines still alive are destroyed by abyssal_engine_destroy.
  */
