@@ -1487,10 +1487,17 @@ static void test_graphics_pipeline_api(int* failures)
 	const unsigned calls_before_destroy = allocator.calls;
 	const size_t bytes_before_destroy = allocator.live_bytes;
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1");
-	CHECK(calls_before_destroy == allocator.calls && bytes_before_destroy - complex_size == allocator.live_bytes,
-	      "destroy releases the copy and allocates nothing");
-	CHECK(NULL == pipeline_store_entry(&(engine->pipelines), 0u)->copy, "destroyed entry cleared");
+	CHECK(calls_before_destroy == allocator.calls && bytes_before_destroy == allocator.live_bytes,
+	      "destroy allocates nothing and defers the release (copy kept until retired)");
+	CHECK(NULL != pipeline_store_entry(&(engine->pipelines), 0u)->copy && 1u == engine->retire.count
+	      && resource_pool_is_deferred(&(engine->pipelines.pool), 0u), "destroyed pipeline queued for retirement");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1 twice");
+	// Headless: nothing in flight, the next frame retires it / rien en vol : la frame suivante le retire
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL)
+	      && RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL), "one headless frame");
+	CHECK(calls_before_destroy == allocator.calls && bytes_before_destroy - complex_size == allocator.live_bytes,
+	      "the frame released the copy and allocated nothing");
+	CHECK(NULL == pipeline_store_entry(&(engine->pipelines), 0u)->copy && 0u == engine->retire.count, "destroyed entry cleared");
 	/* FIFO free list: the never-used slots of the block come before the released slot 0 */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && ((1ull << 32) | 2u) == h3.id,
 	      "next pipeline takes the next never-used slot (2), not the released one");

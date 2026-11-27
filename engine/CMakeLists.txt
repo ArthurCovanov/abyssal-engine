@@ -102,11 +102,13 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_tuning.c
 	src/core/timing.c
 	src/core/frame/engine_frame.c
+	src/core/frame/frame_serial.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
 	src/memory/allocator.c
 	src/resources/core/resource_pool.c
+	src/resources/core/retire_queue.c
 	src/api/engine.c
 	src/core/threads_manager.c
 	${ABYSSAL_RESOURCE_CORE_SOURCES}
@@ -404,11 +406,13 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/engine_tuning.c
 		src/core/timing.c
 		src/core/frame/engine_frame.c
+		src/core/frame/frame_serial.c
 		src/events/event_queue.c
 		src/memory/arena.c
 		src/memory/memory_accounting.c
 		src/memory/allocator.c
 		src/resources/core/resource_pool.c
+		src/resources/core/retire_queue.c
 		src/rendering/pipeline/pipeline_store.c
 		src/rendering/cmd/command_encoder.c
 		src/rendering/description/shader_description.c
@@ -438,6 +442,32 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_compile_options(abyssal_engine_frame_modes_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_frame_modes_tests COMMAND abyssal_engine_frame_modes_tests)
+	endif()
+
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/036_test_deferred_destruction.c")
+		add_executable(abyssal_engine_deferred_destruction_tests
+			tst/036_test_deferred_destruction.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_deferred_destruction_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_compile_options(abyssal_engine_deferred_destruction_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_deferred_destruction_tests COMMAND abyssal_engine_deferred_destruction_tests)
+	endif()
+
+	# --- Deferred destruction core 035: retire queue, frame serials, deferred pool slots (pure) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/035_test_retire_queue.c")
+		add_executable(abyssal_engine_retire_queue_tests
+			tst/035_test_retire_queue.c
+			src/resources/core/retire_queue.c
+			src/resources/core/resource_pool.c
+			src/core/frame/frame_serial.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_retire_queue_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_retire_queue_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_retire_queue_tests COMMAND abyssal_engine_retire_queue_tests)
 	endif()
 
 	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---

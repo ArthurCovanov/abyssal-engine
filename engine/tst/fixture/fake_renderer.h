@@ -47,11 +47,20 @@ typedef struct fake_gpu
 	AbyssalReturnCode acquire_error;   /**< Next acquire fails with this status (one shot). */
 	AbyssalReturnCode present_error;   /**< Next present fails with this status (one shot). */
 	AbyssalReturnCode fence_error;     /**< Next frame wait fails with this status (one shot). */
+	AbyssalReturnCode submit_error;    /**< Next submit fails with this status (one shot): nothing submitted,
+	                                        the frame slot does not advance (as the Vulkan backend). */
+
+	/* Simulated GPU progress: a submit stays pending on its frame slot until the slot fence is
+	   waited (renderer_frame_wait of that slot) or read signalled (other slots, non-blocking) */
+	uint32_t hold_fences;              /**< Non-zero: the non-blocking reads of the OTHER slots report busy. */
 
 	/* Counters */
 	uint32_t surfaces_created;
 	uint32_t presents;
 	uint32_t draws;                    /**< renderer_cmd_draw calls (traced or not). */
+	uint32_t submits;                  /**< Successful submits. */
+	uint32_t releases;                 /**< renderer_release_pipeline calls (Vulkan objects destroyed). */
+	uint64_t idle_waits;               /**< Full device waits (mirror of renderer_idle_count). */
 } fake_gpu;
 
 /** host.vk_create_surface for tests: *vk_surface = 1 + surfaces created so far. */

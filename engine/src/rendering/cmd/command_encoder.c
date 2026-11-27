@@ -42,6 +42,22 @@ void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters
 	cmd->pipeline_desc = NULL;
 	cmd->error = RETURN_SUCCESS;
 	cmd->open = 1;
+	cmd->pipeline_destroyed = 0;
+}
+
+void command_encoder_forget_pipeline(struct abyssal_engine_cmd* cmd, const renderer_pipeline* pipeline)
+{
+	if(NULL == pipeline || cmd->pipeline != pipeline)
+		return;
+	cmd->pipeline = NULL;
+	cmd->pipeline_desc = NULL;
+	cmd->pipeline_destroyed = 1;
+}
+
+/** Status of a command that needs a bound pipeline when none is. */
+static abyssal_engine_status unbound_status(const struct abyssal_engine_cmd* cmd)
+{
+	return cmd->pipeline_destroyed ? GRAPHICS_PIPELINE_HANDLE_EXCEPTION : GRAPHICS_COMMAND_EXCEPTION;
 }
 
 abyssal_engine_status command_encoder_close(struct abyssal_engine_cmd* cmd)
@@ -127,13 +143,18 @@ void command_encoder_bind_pipeline(struct abyssal_engine_cmd* cmd, abyssal_engin
 	}
 	cmd->pipeline = backend;
 	cmd->pipeline_desc = &(pipeline_store_entry(cmd->pipelines, slot)->desc);
+	cmd->pipeline_destroyed = 0;
 	renderer_cmd_bind_pipeline(cmd->renderer, backend);
 }
 
 void command_encoder_push_constants(struct abyssal_engine_cmd* cmd, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* data)
 {
-	if(NULL == cmd->pipeline || NULL == data
-		|| !command_push_constants_valid(&(cmd->pipeline_desc->layout), stage_flags, offset, size))
+	if(NULL == cmd->pipeline)
+	{
+		command_encoder_fail(cmd, unbound_status(cmd));
+		return;
+	}
+	if(NULL == data || !command_push_constants_valid(&(cmd->pipeline_desc->layout), stage_flags, offset, size))
 	{
 		command_encoder_fail(cmd, GRAPHICS_COMMAND_EXCEPTION);
 		return;
@@ -166,7 +187,12 @@ void command_encoder_draw(struct abyssal_engine_cmd* cmd, uint32_t vertex_count,
 {
 	// No vertex buffer can be bound yet: a pipeline reading attributes would read unbound memory
 	// Aucun vertex buffer ne peut être lié : un pipeline à attributs lirait de la mémoire non liée
-	if(NULL == cmd->pipeline || 0u != cmd->pipeline_desc->vertex_input.attribute_count)
+	if(NULL == cmd->pipeline)
+	{
+		command_encoder_fail(cmd, unbound_status(cmd));
+		return;
+	}
+	if(0u != cmd->pipeline_desc->vertex_input.attribute_count)
 	{
 		command_encoder_fail(cmd, GRAPHICS_COMMAND_EXCEPTION);
 		return;

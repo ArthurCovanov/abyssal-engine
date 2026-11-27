@@ -86,6 +86,14 @@ void abyssal_engine_destroy(abyssal_engine* engine)
 {
 	if(!is_live(engine))
 		return;
+	// Debug thread check: refusing (leaking) is safer than tearing down under the engine thread
+	// Vérification debug : refuser (fuite) vaut mieux que démonter sous le thread engine
+	if(RETURN_SUCCESS != engine_check_thread(engine))
+	{
+		engine->last_error = CREATE_RETURN_INFO(ENGINE_THREAD_EXCEPTION);
+		engine_log(engine, ABYSSAL_LOG_ERROR, "abyssal_engine_destroy called from another thread: refused");
+		return;
+	}
 	engine_core_destroy(engine);
 }
 
@@ -131,11 +139,9 @@ abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* e
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	// Immediate destruction (deferred destruction comes with the retire queue): never while
-	// a command buffer that may use it is being recorded
-	// Destruction immédiate : jamais pendant l'enregistrement d'un command buffer qui peut l'utiliser
-	if(!engine_frame_allows_resources(engine))
-		return ENGINE_STATE_EXCEPTION;
+	// Deferred destruction (retire queue): allowed in every frame state, even inside a pass;
+	// later commands naming the handle are refused by the encoder
+	// Destruction différée : permise dans tout état de frame, même dans une passe
 	return engine_core_destroy_pipeline(engine, pipeline);
 }
 

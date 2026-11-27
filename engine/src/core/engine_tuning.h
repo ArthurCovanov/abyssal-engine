@@ -26,6 +26,9 @@
 typedef struct engine_tuning
 {
 	uint32_t pool_chunk_slots;  /**< Slots per block a resource pool grows by (start: 64). */
+	uint32_t retire_per_frame;  /**< Deferred destructions released per frame_begin at most (start: 64);
+	                                 the rest stays queued for the next frames, never dropped. 0 = none on
+	                                 the frame path (only after a device wait or at destroy). */
 } engine_tuning;
 
 /** Fill tuning with the initial values. / Valeurs initiales. */

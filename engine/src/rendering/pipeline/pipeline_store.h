@@ -32,6 +32,7 @@
 #include "api/engine.h"
 #include "memory/allocator.h"
 #include "resources/core/resource_pool.h"
+#include "resources/core/retire_queue.h"
 
 /** CPU part of a stored pipeline. / Partie CPU d'un pipeline stocké. */
 typedef struct pipeline_entry
@@ -39,6 +40,9 @@ typedef struct pipeline_entry
 	abyssal_engine_graphics_pipeline_desc desc;  /**< Copy; every pointer points into copy. */
 	void* copy;                                  /**< Allocation holding the copied arrays, words and strings. */
 	size_t copy_size;                            /**< Exact size of copy. */
+	retire_link retire;                          /**< Intrusive retire queue link: allocated with the
+	                                                  slot, so a destroy never allocates. */
+	uint32_t slot;                               /**< Own slot index (found back from retire). */
 } pipeline_entry;
 
 /** The run-time pipelines of an engine. */
@@ -77,10 +81,22 @@ int pipeline_store_find(const pipeline_store* store, abyssal_engine_graphics_pip
 /** Release the copy and free a slot whose handle was published (stale afterwards). Never allocates. */
 void pipeline_store_remove(pipeline_store* store, uint32_t index);
 
+/** Deferred destruction, first half: the handle is stale at once, the slot
+ *  (copy, backend part, retire link) stays until pipeline_store_reclaim.
+ *  Never allocates. */
+void pipeline_store_defer(pipeline_store* store, uint32_t index);
+
+/** Entry holding a retire link queued by pipeline_store_defer's caller. */
+pipeline_entry* pipeline_store_entry_of_link(retire_link* link);
+
+/** Deferred destruction, second half: release the copy, the slot becomes free. Never allocates. */
+void pipeline_store_reclaim(pipeline_store* store, uint32_t index);
+
 /** Release the copy and free a slot whose handle was never returned. Never allocates. */
 void pipeline_store_rollback(pipeline_store* store, uint32_t index);
 
-/** Release the copies of the slots still live, then the pool. */
+/** Release the copies of the slots still live or deferred, then the pool
+ *  (the owner retires its queued slots first). */
 void pipeline_store_destroy(pipeline_store* store);
 
 #endif /* _INC_PIPELINE_STORE_H_ */

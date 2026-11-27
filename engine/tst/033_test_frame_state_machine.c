@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "core/engine_core.h" /* white box: retire queue (deferred destruction) */
 #include "fixture/fake_renderer.h"
 #include "fixture/frame_test_support.h"
 
@@ -214,8 +215,10 @@ static void test_invalid_sequences(int* failures)
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_acquire(w.engine, &frame, &skip) && NULL == frame, "second acquire refused");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(w.engine, &(w.plain_desc.desc), &created) && 0u == created.id,
 	      "create_graphics_pipeline during an acquired frame refused, out {0}");
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(w.engine, w.plain), "destroy during an acquired frame refused");
-	CHECK(RETURN_SUCCESS == abyssal_engine_graphics_pipeline_status(w.engine, w.plain), "refused destroy kept the pipeline");
+	// Deferred destruction (S3): destroy is allowed in every frame state, the handle is stale at once
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, w.plain), "destroy during an acquired frame deferred (allowed)");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_graphics_pipeline_status(w.engine, w.plain)
+	      && 1u == w.engine->retire.count && 0u == frame_test_count(w.gpu, "release 0x"), "handle stale, release queued");
 	frame = NULL;
 	(void)abyssal_engine_frame_acquire(w.engine, &frame, &skip); /* refused, frame stays NULL */
 	CHECK(NULL == frame, "refused acquire gives no frame");
@@ -624,10 +627,14 @@ static void test_skipped_frames(int* failures)
 	CHECK(ABYSSAL_FRAME_SKIP_ERROR == begin_acquire_end(&w, &end, &acq, &stats, NULL, 0), "acquire error: SKIP_ERROR");
 	CHECK(GRAPHICS_SURFACE_EXCEPTION == acq && GRAPHICS_SURFACE_EXCEPTION == end, "acquire error returned by acquire and frame_end");
 	CHECK(ABYSSAL_FRAME_SKIP_ERROR == stats.skip_reason && 0u == stats.rendered, "error stats");
+	CHECK(0u == stats.has_surface, "surface lost: swapchain and surface destroyed (device kept)");
+	CHECK(ABYSSAL_FRAME_SKIP_NO_SURFACE == begin_acquire_end(&w, &end, &acq, &stats, NULL, 0) && RETURN_SUCCESS == end,
+	      "after a surface loss: SKIP_NO_SURFACE without error");
 
 	w.gpu->acquire_suboptimal = 1;
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 640, 480);
 	fake_gpu_clear_trace(w.gpu);
-	CHECK(ABYSSAL_FRAME_RENDERED == begin_acquire_end(&w, &end, &acq, &stats, NULL, 0) && RETURN_SUCCESS == end, "SUBOPTIMAL: rendered");
+	CHECK(ABYSSAL_FRAME_RENDERED == begin_acquire_end(&w, &end, &acq, &stats, &ev, 1) && RETURN_SUCCESS == end, "SUBOPTIMAL: rendered");
 	CHECK(1u == stats.rendered && 1u == stats.surface_changed && 1u == frame_test_count(w.gpu, "recreate_after_present"),
 	      "SUBOPTIMAL: presented then recreated");
 

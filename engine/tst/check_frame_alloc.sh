@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # check_frame_alloc.sh - static gate for "zero allocation in the frame path".
 # Usage: check_frame_alloc.sh <engine_dir>
-#  1. engine/src/{api,core,core/frame,events,memory,rendering/description,rendering/pipeline,rendering/cmd}/*.c:
+#  1. engine/src/{api,core,core/frame,events,memory,resources/core,rendering/description,rendering/pipeline,
+#     rendering/cmd}/*.c (resources/core = pool + retire queue, run by frame_begin since S3):
 #     no malloc/calloc/realloc/
 #     strdup/strndup/free call at all: every host byte goes through the host
 #     allocator hook (memory/allocator.h), on the creation path only. The one
@@ -9,7 +10,9 @@
 #     library behind the hook when the host gives none).
 #  2. vulkan_renderer.c: the bodies of the per-frame backend functions of
 #     engine API v10 (renderer_frame_wait, renderer_frame_acquire,
-#     renderer_pass_begin / _end, renderer_cmd_*, renderer_frame_end) call no
+#     renderer_pass_begin / _end, renderer_cmd_*, renderer_frame_end) and of
+#     the deferred destruction (renderer_unregister_pipeline,
+#     renderer_release_pipeline) call no
 #     allocator. Swapchain recreation (recreateSwapchainInFrame ->
 #     createSwapchainLevelObjects, on OUT_OF_DATE / SUBOPTIMAL / resize) is the
 #     documented exception.
@@ -29,7 +32,7 @@ fail=0
 # Drop comment-only lines (// ..., /* ..., * ...) before matching.
 code_lines() { grep -nvE '^[[:space:]]*(//|/\*|\*)' "$1" || true; }
 
-for dir in api core core/frame events memory rendering/description rendering/pipeline rendering/cmd; do
+for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd; do
 	for f in "${ENGINE_DIR}/src/${dir}"/*.c; do
 		[ -f "$f" ] || continue
 		case "$f" in */threads_manager.c) continue ;; esac  # kept, not wired in the frame (design D7)
@@ -70,6 +73,9 @@ check_body '^void renderer_cmd_set_viewport[(]'
 check_body '^void renderer_cmd_set_scissor[(]'
 check_body '^void renderer_cmd_draw[(]'
 check_body '^AbyssalReturnInfo renderer_frame_end[(]'
+# Deferred destruction (S3): retired by frame_begin, unregistered by a destroy inside a frame
+check_body '^void renderer_unregister_pipeline[(]'
+check_body '^void renderer_release_pipeline[(]'
 
 if [ "$fail" -ne 0 ]; then
 	echo "Frame-path allocation check: FAILED (allocation calls listed above)"

@@ -12,6 +12,7 @@
  * @note    Abyssal Engine
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include "memory/arena.h"
@@ -50,6 +51,7 @@ abyssal_engine_status pipeline_store_add(pipeline_store* store, const abyssal_en
 		return MEMORY_ALLOCATION_EXCEPTION;
 	}
 	entry->copy_size = size;
+	entry->slot = slot;
 	engine_arena arena;
 	engine_arena_init(&arena, entry->copy, size);
 	entry->desc = graphics_pipeline_desc_copy(&arena, desc);
@@ -83,6 +85,22 @@ void pipeline_store_remove(pipeline_store* store, uint32_t index)
 	resource_pool_release(&(store->pool), index);
 }
 
+void pipeline_store_defer(pipeline_store* store, uint32_t index)
+{
+	resource_pool_defer(&(store->pool), index);
+}
+
+pipeline_entry* pipeline_store_entry_of_link(retire_link* link)
+{
+	return (pipeline_entry*)((unsigned char*)link - offsetof(pipeline_entry, retire));
+}
+
+void pipeline_store_reclaim(pipeline_store* store, uint32_t index)
+{
+	release_copy(store, index);
+	resource_pool_reclaim(&(store->pool), index);
+}
+
 void pipeline_store_rollback(pipeline_store* store, uint32_t index)
 {
 	release_copy(store, index);
@@ -97,6 +115,8 @@ void pipeline_store_destroy(pipeline_store* store)
 	{
 		if(resource_pool_is_live(&(store->pool), i))
 			pipeline_store_remove(store, i);
+		else if(resource_pool_is_deferred(&(store->pool), i))
+			pipeline_store_reclaim(store, i);
 	}
 	resource_pool_destroy(&(store->pool));
 }

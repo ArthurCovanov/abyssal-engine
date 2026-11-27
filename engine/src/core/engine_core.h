@@ -30,6 +30,7 @@
 
 #include "api/engine.h"
 #include "core/engine_tuning.h"
+#include "core/frame/frame_serial.h"
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
@@ -38,6 +39,7 @@
 #include "rendering/description/graphics_pipeline_description.h"
 #include "rendering/pipeline/pipeline_store.h"
 #include "rendering/renderer.h"
+#include "resources/core/retire_queue.h"
 
 /** Defaults applied when the matching config field is 0 (engine.h). */
 #define ENGINE_DEFAULT_STEP_NS            16666667ull
@@ -81,6 +83,8 @@ typedef struct engine_frame
 	command_frame_counters commands;      /**< Commands and first command error. */
 	uint8_t surface_changed;              /**< A surface event or a swapchain recreation in this frame. */
 	uint8_t rendered;                     /**< The acquired image was submitted and presented. */
+	uint64_t serial;                      /**< GPU serial of the frame (frame_serial.recording): the
+	                                           destroy serial of every resource destroyed during it. */
 	struct abyssal_engine_acquired_frame acquired; /**< Handed out by frame_acquire. */
 } engine_frame;
 
@@ -123,6 +127,13 @@ struct abyssal_engine
 	renderer* renderer;                       /**< In the central state; untouched until the first surface. */
 	pipeline_store pipelines;                 /**< Pipelines created at run time (resource pool). */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
+
+	/* Deferred destruction (DESIGN-0003 A.4) */
+	frame_serial serials;                     /**< GPU frame serials (recording / submitted / completed). */
+	retire_queue retire;                      /**< Destroyed resources waiting for their serial (intrusive links). */
+	uint64_t idle_seen;                       /**< renderer_idle_count when last checked (engine_retire_after_idle). */
+	uint8_t retire_immediately;               /**< TEST ONLY, white box (never set by the API): destroy releases
+	                                               at once, the unsafe behaviour the GPU negative control needs. */
 };
 
 /* ------------------------------------------------------------------ */
@@ -178,11 +189,26 @@ void engine_core_destroy(abyssal_engine* engine);
 abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const abyssal_engine_graphics_pipeline_desc* desc,
                                                   abyssal_engine_graphics_pipeline* out);
 
-/** Release the renderer objects of a live handle (GPU idle first), then its copy and slot. */
+/** Invalidate a live handle at once and queue its slot for deferred
+ *  destruction (serial = recording serial): renderer objects, copy and slot
+ *  are released by the retire queue once the GPU finished. Never allocates,
+ *  never waits for the GPU; allowed in every frame state. */
 abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline);
 
 /** Usability of a pipeline (api/engine.h abyssal_engine_graphics_pipeline_status). */
 abyssal_engine_status engine_core_pipeline_status(const abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline);
+
+/* ------------------------------------------------------------------ */
+/* Deferred destruction                                                */
+/* ------------------------------------------------------------------ */
+
+/** Release at most limit queued resources whose serial is complete. @return released. */
+uint32_t engine_retire_collect(abyssal_engine* engine, uint32_t limit);
+
+/** After renderer calls that may wait for the whole device (surface events,
+ *  acquire, frame end): when renderer_idle_count moved, every submit is
+ *  complete and every ready entry is released, without bound. @return released. */
+uint32_t engine_retire_after_idle(abyssal_engine* engine);
 
 /** Record a failure as the instance last error and return its code. */
 abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info);

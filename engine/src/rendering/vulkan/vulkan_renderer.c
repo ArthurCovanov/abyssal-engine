@@ -1682,33 +1682,41 @@ static int createCommandPool(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Allocate one primary command buffer per swapchain image (no recording).
+ * @brief	Allocate the primary command buffer of every frame slot (device
+ *		level, fixed array: no host allocation; freed with the pool).
+ *
+ * @par Français
+ *		Un command buffer primaire par créneau de frame en vol.
  */
-static int allocateCommandBuffers(VulkanDatas *vulkanDatas)
+static int allocateFrameSlotCommandBuffers(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->commandBuffers = (VkCommandBuffer*)malloc((vulkanDatas->swapChainImagesCount) * sizeof(VkCommandBuffer));
-	if(NULL == vulkanDatas->commandBuffers)
-	{
-		fprintf(stderr, "failed to allocate command buffer array!\n");
-		return 21;
-	}
-	vulkanDatas->commandBuffersCount = vulkanDatas->swapChainImagesCount;
-
 	VkCommandBufferAllocateInfo allocInfo = {};
 	allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
 	allocInfo.commandPool = vulkanDatas->commandPool;
 	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	allocInfo.commandBufferCount = (uint32_t)vulkanDatas->commandBuffersCount;
+	allocInfo.commandBufferCount = ABYSSAL_MAX_FRAMES_IN_FLIGHT;
 
-	if(vkAllocateCommandBuffers(vulkanDatas->logicalDevice, &allocInfo, vulkanDatas->commandBuffers) != VK_SUCCESS)
+	if(vkAllocateCommandBuffers(vulkanDatas->logicalDevice, &allocInfo, vulkanDatas->frameSlotCommandBuffers) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to allocate command buffers!\n");
-		free(vulkanDatas->commandBuffers);
-		vulkanDatas->commandBuffers = NULL;
-		vulkanDatas->commandBuffersCount = 0;
+		memset(vulkanDatas->frameSlotCommandBuffers, 0, sizeof(vulkanDatas->frameSlotCommandBuffers));
 		return 21;
 	}
 	return 0;
+}
+
+/**
+ * @brief	The ONLY full device wait of the backend: swapchain recreation,
+ *		surface loss and teardown. Counted for renderer_idle_count.
+ *
+ * @par Français
+ *		Seule attente complète du device (recréation de swapchain, perte de
+ *		surface, démontage), comptée.
+ */
+static void waitDeviceIdle(VulkanDatas *vulkanDatas)
+{
+	vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+	vulkanDatas->deviceIdleWaits++;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1808,13 +1816,6 @@ static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_s
 	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
 		return;
 
-	if(NULL != vulkanDatas->commandBuffers && 0 < vulkanDatas->commandBuffersCount && VK_NULL_HANDLE != vulkanDatas->commandPool)
-		vkFreeCommandBuffers(vulkanDatas->logicalDevice, vulkanDatas->commandPool,
-		                     vulkanDatas->commandBuffersCount, vulkanDatas->commandBuffers);
-	free(vulkanDatas->commandBuffers);
-	vulkanDatas->commandBuffers = NULL;
-	vulkanDatas->commandBuffersCount = 0;
-
 	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
 		vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
 	free(vulkanDatas->swapChainFramebuffers);
@@ -1867,7 +1868,7 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	uint32_t i = 0;
 	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
 	{
-		vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+		waitDeviceIdle(vulkanDatas);
 
 		destroySwapchainLevelObjects(vulkanDatas, 1);
 		destroyRenderPassAndPipelines(vulkanDatas);
@@ -1888,9 +1889,11 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 
 		if(VK_NULL_HANDLE != vulkanDatas->commandPool)
 		{
+			// Frees the frame slot command buffers too / libère aussi les command buffers des créneaux
 			vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
 			vulkanDatas->commandPool = VK_NULL_HANDLE;
 		}
+		memset(vulkanDatas->frameSlotCommandBuffers, 0, sizeof(vulkanDatas->frameSlotCommandBuffers));
 
 		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
 		vulkanDatas->logicalDevice = VK_NULL_HANDLE;
@@ -1996,8 +1999,6 @@ static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 		return code;
 	if(0 != (code = createFramebuffers(vulkanDatas)))
 		return code;
-	if(0 != (code = allocateCommandBuffers(vulkanDatas)))
-		return code;
 	if(0 != (code = createSwapchainSyncObjects(vulkanDatas)))
 		return code;
 	return 0;
@@ -2016,6 +2017,8 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas)))
 		return code;
 	if(0 != (code = createCommandPool(vulkanDatas)))
+		return code;
+	if(0 != (code = allocateFrameSlotCommandBuffers(vulkanDatas)))
 		return code;
 	if(0 != (code = createDeviceSyncObjects(vulkanDatas)))
 		return code;
@@ -2124,18 +2127,21 @@ AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline)
+void renderer_unregister_pipeline(renderer* r, renderer_pipeline* pipeline)
 {
-	if(VK_NULL_HANDLE != r->vk.logicalDevice)
-	{
-		// In-flight command buffers may still reference it / peut encore servir en vol
-		vkDeviceWaitIdle(r->vk.logicalDevice);
-		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
-	}
+	// The Vulkan objects stay: in-flight command buffers may use them (retire queue)
+	// Les objets Vulkan restent : des command buffers en vol peuvent les utiliser
 	unlinkPipeline(&(r->vk), pipeline);
 	pipeline->desc = NULL;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
+}
+
+void renderer_release_pipeline(renderer* r, renderer_pipeline* pipeline)
+{
+	// No wait: the engine retires it once its serial is complete / pas d'attente : retiré par numéro de série
+	if(VK_NULL_HANDLE != r->vk.logicalDevice)
+		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
 }
 
 AbyssalReturnCode renderer_pipeline_status(const renderer_pipeline* pipeline)
@@ -2219,7 +2225,7 @@ static AbyssalReturnInfo renderer_fail_resources(renderer* r, int code)
 	{
 		/* Keep the device; drop only surface/swapchain leftovers. */
 		if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
-			vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+			waitDeviceIdle(vulkanDatas);
 		destroySwapchainLevelObjects(vulkanDatas, 1);
 		destroySurfaceObject(vulkanDatas);
 		r->swapchainReady = 0;
@@ -2301,7 +2307,7 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	if(!r->deviceReady || VK_NULL_HANDLE == r->vk.surface)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
-	vkDeviceWaitIdle(r->vk.logicalDevice);
+	waitDeviceIdle(&(r->vk));
 	int code = createSwapchainLevelObjects(&(r->vk));
 	if(SWAPCHAIN_DEFERRED == code)
 	{
@@ -2320,17 +2326,27 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 
 void renderer_destroy_resources(renderer* r)
 {
-	if(!r->swapchainReady && VK_NULL_HANDLE == r->vk.surface
-	   && NULL == r->vk.swapChainImages && NULL == r->vk.commandBuffers)
+	if(!r->swapchainReady && VK_NULL_HANDLE == r->vk.surface && NULL == r->vk.swapChainImages)
 		return;
 
 	if(r->deviceReady && VK_NULL_HANDLE != r->vk.logicalDevice)
-		vkDeviceWaitIdle(r->vk.logicalDevice);
+		waitDeviceIdle(&(r->vk));
 
 	destroySwapchainLevelObjects(&(r->vk), 1);
 	destroySurfaceObject(&(r->vk));
 	r->swapchainReady = 0;
 	/* deviceReady stays: device kept across SURFACE_DESTROYED. */
+}
+
+void renderer_wait_idle(renderer* r)
+{
+	if(r->deviceReady && VK_NULL_HANDLE != r->vk.logicalDevice)
+		waitDeviceIdle(&(r->vk));
+}
+
+uint64_t renderer_idle_count(const renderer* r)
+{
+	return r->vk.deviceIdleWaits;
 }
 
 /**
@@ -2433,7 +2449,7 @@ static AbyssalReturnInfo mapFenceWaitResult(VkResult waitResult, const char *wha
 static AbyssalReturnInfo recreateSwapchainInFrame(renderer* r)
 {
 	VulkanDatas* vk = &(r->vk);
-	vkDeviceWaitIdle(vk->logicalDevice);
+	waitDeviceIdle(vk);
 	int code = createSwapchainLevelObjects(vk);
 	if(SWAPCHAIN_DEFERRED == code)
 	{
@@ -2451,15 +2467,28 @@ static AbyssalReturnInfo recreateSwapchainInFrame(renderer* r)
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-AbyssalReturnInfo renderer_frame_wait(renderer* r)
+AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask)
 {
 	VulkanDatas* vk = &(r->vk);
+	uint32_t slot = 0;
+	*signalled_mask = (1u << ABYSSAL_MAX_FRAMES_IN_FLIGHT) - 1u;
 	if(!r->deviceReady || VK_NULL_HANDLE == vk->logicalDevice)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	*signalled_mask = 0;
 	// The fence is created signalled and re-signalled by the submit of this slot
 	// La fence est créée signalée puis re-signalée par la soumission de ce créneau
 	VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[vk->currentFrame], VK_TRUE, UINT64_MAX);
-	return mapFenceWaitResult(waitResult, "inFlight");
+	AbyssalReturnInfo info = mapFenceWaitResult(waitResult, "inFlight");
+	if(RETURN_SUCCESS != info.code)
+		return info;
+	// The other slots are read without blocking: retirement progresses during skipped frames too
+	// Les autres créneaux sont lus sans bloquer : le retrait progresse aussi pendant les frames ignorées
+	for(slot = 0; slot < ABYSSAL_MAX_FRAMES_IN_FLIGHT; slot++)
+	{
+		if(slot == vk->currentFrame || VK_SUCCESS == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[slot]))
+			*signalled_mask |= 1u << slot;
+	}
+	return info;
 }
 
 AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* result)
@@ -2502,7 +2531,7 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 		 * semaphore so a driver-side signalled/pending binary handle cannot
 		 * poison the next successful acquire on this slot.
 		 */
-		vkDeviceWaitIdle(vk->logicalDevice);
+		waitDeviceIdle(vk);
 		if(0 != recreateImageAvailableSemaphore(vk, frame))
 			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 		result->swapchain_recreated = 1;
@@ -2512,7 +2541,12 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 		return info;
 	}
 	if(VK_ERROR_SURFACE_LOST_KHR == acquireResult)
+	{
+		// Surface loss: same sequence as SURFACE_DESTROYED (device kept), later frames skip
+		// Perte de surface : même séquence que SURFACE_DESTROYED, les frames suivantes sont ignorées
+		renderer_destroy_resources(r);
 		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	}
 	if(VK_ERROR_DEVICE_LOST == acquireResult)
 		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 	if(VK_SUCCESS != acquireResult && VK_SUBOPTIMAL_KHR != acquireResult)
@@ -2538,7 +2572,9 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	if(NULL != vk->imagesInFlight)
 		vk->imagesInFlight[imageIndex] = vk->inFlightFences[frame];
 
-	VkCommandBuffer cmd = vk->commandBuffers[imageIndex];
+	// Command buffer of the frame slot: its fence was waited by renderer_frame_wait
+	// Command buffer du créneau : sa fence a été attendue par renderer_frame_wait
+	VkCommandBuffer cmd = vk->frameSlotCommandBuffers[frame];
 	VkCommandBufferBeginInfo beginInfo = { 0 };
 	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -2641,6 +2677,8 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 
 	result->rendered = 0;
 	result->swapchain_recreated = 0;
+	result->submitted = 0;
+	result->slot = frame;
 	if(!vk->frameAcquired)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	vk->frameAcquired = 0;
@@ -2698,6 +2736,7 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	presentResult = vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
 
 	result->rendered = 1;
+	result->submitted = 1;
 	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
 
 	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || vk->frameRecreateAfterPresent)
@@ -2707,7 +2746,10 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 		return recreateSwapchainInFrame(r);
 	}
 	if(VK_ERROR_SURFACE_LOST_KHR == presentResult)
+	{
+		renderer_destroy_resources(r);
 		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	}
 	if(VK_ERROR_DEVICE_LOST == presentResult)
 		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 	if(VK_SUCCESS != presentResult)

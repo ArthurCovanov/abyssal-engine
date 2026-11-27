@@ -32,6 +32,9 @@ struct renderer
 	uint32_t width, height;     /**< Drawable size. */
 	uint8_t acquired, pass_open, recreate_after_present, failure_pending;
 	renderer_pipeline* pipelines;
+	uint32_t slot;                                   /**< Current frame slot (advances on submit). */
+	uint8_t slot_pending[RENDERER_FRAMES_IN_FLIGHT]; /**< A submit of the slot is not finished. */
+	uint64_t idle_waits;                             /**< renderer_idle_count. */
 };
 
 /* ------------------------------------------------------------------ */
@@ -158,6 +161,31 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->gpu = (NULL != desc->host) ? (fake_gpu*)desc->host->user : NULL;
 }
 
+/** Remove a pipeline from the registration list. */
+static void unlink_pipeline(renderer* r, renderer_pipeline* pipeline)
+{
+	if(NULL != pipeline->previous)
+		pipeline->previous->next = pipeline->next;
+	else
+		r->pipelines = pipeline->next;
+	if(NULL != pipeline->next)
+		pipeline->next->previous = pipeline->previous;
+	pipeline->previous = NULL;
+	pipeline->next = NULL;
+}
+
+/** A full device wait (every submit finished), counted like the Vulkan backend. */
+static void wait_device_idle(renderer* r)
+{
+	uint32_t slot = 0;
+	for(slot = 0; slot < RENDERER_FRAMES_IN_FLIGHT; slot++)
+		r->slot_pending[slot] = 0;
+	r->idle_waits++;
+	if(NULL != r->gpu)
+		r->gpu->idle_waits = r->idle_waits;
+	trace_text(r->gpu, "wait_idle\n");
+}
+
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
                                         uint64_t tag)
 {
@@ -181,22 +209,30 @@ AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline
 		trace_text(r->gpu, "build_fail_now ");
 		trace_hex(r->gpu, tag);
 		trace_end(r->gpu);
-		renderer_remove_pipeline(r, pipeline);
+		unlink_pipeline(r, pipeline);
+		memset(pipeline, 0, sizeof(*pipeline));
 		return CREATE_RETURN_INFO(GRAPHICS_SHADER_EXCEPTION);
 	}
 	build_pipeline(r, pipeline);
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
-void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline)
+void renderer_unregister_pipeline(renderer* r, renderer_pipeline* pipeline)
 {
-	if(NULL != pipeline->previous)
-		pipeline->previous->next = pipeline->next;
-	else
-		r->pipelines = pipeline->next;
-	if(NULL != pipeline->next)
-		pipeline->next->previous = pipeline->previous;
-	trace_text(r->gpu, "remove ");
+	unlink_pipeline(r, pipeline);
+	pipeline->desc = NULL;
+	pipeline->build_failure = 0;
+	pipeline->failure_reported = 0;
+	trace_text(r->gpu, "unregister ");
+	trace_hex(r->gpu, pipeline->tag);
+	trace_end(r->gpu);
+}
+
+void renderer_release_pipeline(renderer* r, renderer_pipeline* pipeline)
+{
+	if(NULL != r->gpu)
+		r->gpu->releases++;
+	trace_text(r->gpu, "release ");
 	trace_hex(r->gpu, pipeline->tag);
 	trace_end(r->gpu);
 	memset(pipeline, 0, sizeof(*pipeline));
@@ -294,6 +330,7 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	trace_text(r->gpu, "x");
 	trace_u32(r->gpu, height_px);
 	trace_end(r->gpu);
+	wait_device_idle(r);
 	build_swapchain(r);
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
@@ -302,14 +339,29 @@ void renderer_destroy_resources(renderer* r)
 {
 	if(!r->surface && !r->swapchain)
 		return;
+	if(r->device)
+		wait_device_idle(r);
 	r->surface = 0;
 	r->swapchain = 0;
 	trace_text(r->gpu, "destroy_resources\n");
 }
 
+void renderer_wait_idle(renderer* r)
+{
+	if(r->device)
+		wait_device_idle(r);
+}
+
+uint64_t renderer_idle_count(const renderer* r)
+{
+	return r->idle_waits;
+}
+
 void renderer_shutdown(renderer* r)
 {
 	renderer_destroy_resources(r);
+	if(r->device)
+		wait_device_idle(r);
 	if(r->instance)
 		trace_text(r->gpu, "shutdown\n");
 	r->device = 0;
@@ -328,16 +380,29 @@ AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, 
 /* Frame path                                                          */
 /* ------------------------------------------------------------------ */
 
-AbyssalReturnInfo renderer_frame_wait(renderer* r)
+AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask)
 {
+	uint32_t slot = 0;
+	*signalled_mask = (1u << RENDERER_FRAMES_IN_FLIGHT) - 1u;
 	if(!r->device)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	*signalled_mask = 0;
 	trace_text(r->gpu, "wait\n");
 	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->fence_error)
 	{
 		AbyssalReturnCode code = r->gpu->fence_error;
 		r->gpu->fence_error = RETURN_SUCCESS;
 		return CREATE_RETURN_INFO(code);
+	}
+	// Blocking wait of the current slot, non-blocking reads of the others
+	// Attente bloquante du créneau courant, lecture non bloquante des autres
+	r->slot_pending[r->slot] = 0;
+	for(slot = 0; slot < RENDERER_FRAMES_IN_FLIGHT; slot++)
+	{
+		if(slot != r->slot && (NULL == r->gpu || 0u == r->gpu->hold_fences))
+			r->slot_pending[slot] = 0;
+		if(!r->slot_pending[slot])
+			*signalled_mask |= 1u << slot;
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
@@ -361,12 +426,16 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 		r->gpu->acquire_error = RETURN_SUCCESS;
 		trace_text(r->gpu, "acquire_error\n");
 		result->status = RENDERER_SKIP_ERROR;
+		// Surface lost: same sequence as the Vulkan backend (wait idle, swapchain + surface destroyed)
+		if(GRAPHICS_SURFACE_EXCEPTION == code)
+			renderer_destroy_resources(r);
 		return CREATE_RETURN_INFO(code);
 	}
 	if(NULL != r->gpu && 0u < r->gpu->acquire_out_of_date)
 	{
 		r->gpu->acquire_out_of_date--;
 		trace_text(r->gpu, "acquire_out_of_date recreate\n");
+		wait_device_idle(r);
 		result->swapchain_recreated = 1;
 		result->status = RENDERER_SKIP_RECREATED;
 		build_swapchain(r);
@@ -487,15 +556,30 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 {
 	result->rendered = 0;
 	result->swapchain_recreated = 0;
+	result->submitted = 0;
+	result->slot = r->slot;
 	if(!r->acquired)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	r->acquired = 0;
 	if(r->pass_open)
 		renderer_pass_end(r);
+	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->submit_error)
+	{
+		AbyssalReturnCode code = r->gpu->submit_error;
+		r->gpu->submit_error = RETURN_SUCCESS;
+		trace_text(r->gpu, "submit_error\n");
+		return CREATE_RETURN_INFO(code);
+	}
 	trace_text(r->gpu, "submit_present\n");
 	if(NULL != r->gpu)
+	{
 		r->gpu->presents++;
+		r->gpu->submits++;
+	}
 	result->rendered = 1;
+	result->submitted = 1;
+	r->slot_pending[r->slot] = 1;
+	r->slot = (r->slot + 1u) % RENDERER_FRAMES_IN_FLIGHT;
 	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->present_error)
 	{
 		AbyssalReturnCode code = r->gpu->present_error;
@@ -507,6 +591,7 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 		r->recreate_after_present = 0;
 		result->swapchain_recreated = 1;
 		trace_text(r->gpu, "recreate_after_present\n");
+		wait_device_idle(r);
 		build_swapchain(r);
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

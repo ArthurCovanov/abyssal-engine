@@ -260,6 +260,17 @@ $(RESOURCE_POOL_TEST): $(UNIT_ODIR)/029_test_resource_pool.o $(RESOURCES_POOL_OB
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- Deferred destruction (S3): retire queue + serials + deferred slots (035, pure) ---
+RETIRE_QUEUE_TEST = $(TST_TDIR)/retire_queue_tests
+
+$(UNIT_ODIR)/035_test_retire_queue.o: $(TST_SDIR)/035_test_retire_queue.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(RETIRE_QUEUE_TEST): $(UNIT_ODIR)/035_test_retire_queue.o $(RESOURCES_POOL_OBJS) $(ENGINE_ODIR)/frame_serial.o $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
 # Engine objects WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (no GPU, no loader).
 FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) \
@@ -292,6 +303,17 @@ $(FRAME_MODES_TEST): $(UNIT_ODIR)/034_test_frame_modes.o $(FIXTURE_OBJS) $(FRAME
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# Deferred destruction on the fake renderer (036: serials, retire per frame, idle waits, teardown)
+DEFERRED_DESTRUCTION_TEST = $(TST_TDIR)/deferred_destruction_tests
+
+$(UNIT_ODIR)/036_test_deferred_destruction.o: $(TST_SDIR)/036_test_deferred_destruction.c $(TST_SDIR)/fixture/frame_test_support.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(DEFERRED_DESTRUCTION_TEST): $(UNIT_ODIR)/036_test_deferred_destruction.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- Vulkan version negotiation (031): Vulkan headers only, no GPU, no loader ---
 VULKAN_VERSION_TEST = $(TST_TDIR)/vulkan_version_tests
 
@@ -303,7 +325,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -315,6 +337,9 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	# Frame primitives on the fake renderer (033 state machine + both-mode allocation gate, 034 mode equivalence)
 	$(FRAME_STATE_TEST)
 	$(FRAME_MODES_TEST)
+	# Deferred destruction (035 pure queue/serials, 036 engine on the fake renderer)
+	$(RETIRE_QUEUE_TEST)
+	$(DEFERRED_DESTRUCTION_TEST)
 	# Resource manager (017-020); 019/020 read fixtures relative to engine/ (the make directory)
 	$(RES_REGISTRY_TEST)
 	$(RES_MANAGER_TEST)

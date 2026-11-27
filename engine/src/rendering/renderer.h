@@ -27,15 +27,21 @@
  *            PIPELINE  renderer_add_pipeline registers a renderer_pipeline (storage owned by
  *                      the engine: pool slot; never moves while registered) with its
  *                      description (copy owned by the engine) and builds it at once when the
- *                      render pass exists; renderer_remove_pipeline waits for the GPU and
- *                      destroys it. A later failed build never fails the swapchain.
+ *                      render pass exists. Destruction is DEFERRED by the engine (retire
+ *                      queue, serials): renderer_unregister_pipeline at destroy (no Vulkan
+ *                      call), renderer_release_pipeline once the GPU finished every frame
+ *                      that may use it (no wait). A later failed build never fails the swapchain.
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
  *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
- *                      per-image command buffers + render-finished semaphores —
- *                      destroyed/recreated by resize, OUT_OF_DATE/SUBOPTIMAL, destroy_resources.
+ *                      render-finished semaphores (per image) — destroyed/recreated by resize,
+ *                      OUT_OF_DATE/SUBOPTIMAL, destroy_resources.
+ *            FRAME SLOT RENDERER_FRAMES_IN_FLIGHT slots (DEVICE group): command buffer,
+ *                      image-available semaphore, in-flight fence each; the engine numbers
+ *                      the submits (core/frame/frame_serial.h) with the slot reported by
+ *                      renderer_frame_end and the fence states of renderer_frame_wait.
  *            FRAME     renderer_frame_wait (fence of the frame slot) -> renderer_frame_acquire
- *                      (image + begin of its command buffer) -> renderer_pass_begin /
+ *                      (image + begin of the slot command buffer) -> renderer_pass_begin /
  *                      renderer_cmd_* / renderer_pass_end -> renderer_frame_end (end, submit,
  *                      present, recreation when SUBOPTIMAL / OUT_OF_DATE). The engine calls
  *                      them in order (core/frame/engine_frame.c checks the sequence).
@@ -47,6 +53,11 @@
  *          Allocations happen in init/create/resize/destroy only; the FRAME
  *          functions never allocate (they may recreate the swapchain on
  *          OUT_OF_DATE / SUBOPTIMAL: documented creation-path exception).
+ *          Full device waits (vkDeviceWaitIdle) happen ONLY for swapchain
+ *          recreation (resize, OUT_OF_DATE / SUBOPTIMAL), surface loss
+ *          (destroy_resources, VK_ERROR_SURFACE_LOST_KHR) and teardown
+ *          (renderer_wait_idle, shutdown); each one is counted
+ *          (renderer_idle_count): the engine then retires its queue.
  *
  * @par Français
  *          Frontière interne du renderer : tailles du drawable, pont de
@@ -68,6 +79,9 @@
 #include "rendering/gpu/gpu_selection.h"
 
 typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_renderer.h. */
+
+/** Frames in flight (frame slots: command buffer, acquire semaphore, fence each). */
+#define RENDERER_FRAMES_IN_FLIGHT 2u
 
 /** Backend state of one graphics pipeline (defined in rendering/vulkan/vulkan_renderer.h);
  *  storage of renderer_pipeline_size() bytes owned by the engine, zeroed before registration. */
@@ -103,6 +117,8 @@ typedef struct renderer_frame_result
 {
 	uint8_t rendered;                 /**< An image was submitted and presented. */
 	uint8_t swapchain_recreated;      /**< OUT_OF_DATE/SUBOPTIMAL handled: not a normal frame. */
+	uint8_t submitted;                /**< vkQueueSubmit succeeded: the fence of `slot` will signal it. */
+	uint32_t slot;                    /**< Frame slot of the submit (< RENDERER_FRAMES_IN_FLIGHT). */
 } renderer_frame_result;
 
 /** Bytes of the renderer state, for the engine central state layout. */
@@ -140,8 +156,15 @@ AbyssalReturnCode renderer_pipeline_status(const renderer_pipeline* pipeline);
 /** 1 when the Vulkan pipeline object exists (it can be bound). */
 int renderer_pipeline_is_built(const renderer_pipeline* pipeline);
 
-/** Wait until the GPU is idle, destroy the Vulkan objects of pipeline (pipeline, then layout) and unregister it. */
-void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline);
+/** Unregister pipeline (no rebuild any more, failure no longer reported). Its
+ *  Vulkan objects stay alive: the command buffers in flight may use them.
+ *  No Vulkan call, no wait, no allocation. */
+void renderer_unregister_pipeline(renderer* r, renderer_pipeline* pipeline);
+
+/** Destroy the Vulkan objects of an unregistered pipeline (pipeline, then
+ *  layout). The caller guarantees the GPU finished every submit that may use
+ *  them (retire queue, or after renderer_wait_idle). No wait, no allocation. */
+void renderer_release_pipeline(renderer* r, renderer_pipeline* pipeline);
 
 /**
  * Status of a RUNTIME pipeline whose later build failed and that was not
@@ -170,15 +193,27 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 /** Wait idle, destroy swapchain-level objects and the surface; keep the device. */
 void renderer_destroy_resources(renderer* r);
 
+/** Wait until the device is idle (teardown only; counted). No-op without device. */
+void renderer_wait_idle(renderer* r);
+
+/** Full device waits made so far (every vkDeviceWaitIdle of the backend): the
+ *  engine compares it around renderer calls to retire after a wait; tests
+ *  assert that destroying a resource adds none. */
+uint64_t renderer_idle_count(const renderer* r);
+
 /* ---- Frame path (no allocation; swapchain recreation is the documented exception) ---- */
 
 /** Wait for the fence of the current frame slot (previous submit of this
- *  slot) when a device exists; no-op otherwise.
- *  Errors: GRAPHICS_DEVICE_LOST_EXCEPTION, GRAPHICS_RENDER_EXCEPTION. */
-AbyssalReturnInfo renderer_frame_wait(renderer* r);
+ *  slot) when a device exists, then read the other slots' fences without
+ *  blocking. *signalled_mask: bit k = the fence of slot k is signalled (every
+ *  bit without device: nothing is in flight).
+ *  Errors: GRAPHICS_DEVICE_LOST_EXCEPTION, GRAPHICS_RENDER_EXCEPTION (mask 0). */
+AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask);
 
 /** Skip (no swapchain / minimized), or acquire the next image (recreating the
- *  swapchain on OUT_OF_DATE: SKIP_RECREATED) and begin its command buffer.
+ *  swapchain on OUT_OF_DATE: SKIP_RECREATED) and begin the command buffer of
+ *  the frame slot. VK_ERROR_SURFACE_LOST_KHR: surface loss (wait idle,
+ *  swapchain + surface destroyed, device kept), GRAPHICS_SURFACE_EXCEPTION.
  *  result->status = RENDERER_SKIP_ERROR with an error status on failure. */
 AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* result);
 

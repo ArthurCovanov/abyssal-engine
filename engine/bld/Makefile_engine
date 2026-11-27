@@ -26,8 +26,9 @@ RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipelin
                       $(ENGINE_ODIR)/graphics_pipeline_description.o
 # Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
 RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_store.o
-RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o
-CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o
+# Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
+RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue.o
+CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -48,6 +49,10 @@ $(ENGINE_ODIR)/timing.o: $(SDIR)/core/timing.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_frame.o: $(SDIR)/core/frame/engine_frame.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/frame_serial.o: $(SDIR)/core/frame/frame_serial.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
@@ -76,6 +81,10 @@ $(ENGINE_ODIR)/engine_tuning.o: $(SDIR)/core/engine_tuning.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_pool.o: $(SDIR)/resources/core/resource_pool.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/retire_queue.o: $(SDIR)/resources/core/retire_queue.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

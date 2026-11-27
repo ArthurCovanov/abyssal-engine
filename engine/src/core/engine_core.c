@@ -126,6 +126,43 @@ static void release_state(abyssal_engine* engine)
 	engine_memory_free(&memory, MEMORY_CATEGORY_HOST, engine, size, ENGINE_MEMORY_DEFAULT_ALIGNMENT);
 }
 
+_Static_assert(FRAME_SERIAL_SLOTS == RENDERER_FRAMES_IN_FLIGHT, "one serial per frame slot");
+
+/** Backend part of pipeline slot index. */
+static renderer_pipeline* pipeline_backend(const abyssal_engine* engine, uint32_t slot)
+{
+	return (renderer_pipeline*)pipeline_store_backend(&(engine->pipelines), slot);
+}
+
+/** Final release of a destroyed pipeline: Vulkan objects, copy, slot (never allocates). */
+static void release_destroyed_pipeline(abyssal_engine* engine, uint32_t slot)
+{
+	renderer_release_pipeline(engine->renderer, pipeline_backend(engine, slot));
+	pipeline_store_reclaim(&(engine->pipelines), slot);
+}
+
+/** Retire queue handler of RETIRE_KIND_GRAPHICS_PIPELINE. */
+static void retire_pipeline(void* context, retire_link* link)
+{
+	release_destroyed_pipeline((abyssal_engine*)context, pipeline_store_entry_of_link(link)->slot);
+}
+
+uint32_t engine_retire_collect(abyssal_engine* engine, uint32_t limit)
+{
+	return retire_queue_collect(&(engine->retire), engine->serials.completed, limit);
+}
+
+uint32_t engine_retire_after_idle(abyssal_engine* engine)
+{
+	const uint64_t idle = renderer_idle_count(engine->renderer);
+	if(idle == engine->idle_seen)
+		return 0;
+	engine->idle_seen = idle;
+	// The whole device was waited: every submit is complete / tout ce qui a été soumis est terminé
+	frame_serial_device_idle(&(engine->serials));
+	return engine_retire_collect(engine, RETIRE_QUEUE_UNBOUNDED);
+}
+
 /** Fill a carved engine: tunables, timing, app copy, thread, renderer setup, encoder. */
 static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host)
 {
@@ -136,6 +173,9 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	engine_tuning_defaults(&(engine->tuning));
 	// The pool allocates nothing until the first created pipeline / rien n'est alloué avant le premier pipeline
 	pipeline_store_init(&(engine->pipelines), &(engine->memory), renderer_pipeline_size(), engine->tuning.pool_chunk_slots);
+	frame_serial_init(&(engine->serials));
+	retire_queue_init(&(engine->retire), engine);
+	retire_queue_set_handler(&(engine->retire), RETIRE_KIND_GRAPHICS_PIPELINE, retire_pipeline);
 
 	// Resolve the tunables once / résolution unique des réglages
 	if(0 == engine->config.sim_step_ns)
@@ -177,7 +217,9 @@ static void destroy_live_pipelines(abyssal_engine* engine)
 			continue;
 		engine_log(engine, ABYSSAL_LOG_WARNING, "graphics pipeline 0x%016" PRIx64 " still alive at destroy: destroyed (leak)",
 		           pipeline_store_handle(&(engine->pipelines), i).id);
-		renderer_remove_pipeline(engine->renderer, (renderer_pipeline*)pipeline_store_backend(&(engine->pipelines), i));
+		// The device is idle (engine_core_release) / le device est inactif
+		renderer_unregister_pipeline(engine->renderer, pipeline_backend(engine, i));
+		renderer_release_pipeline(engine->renderer, pipeline_backend(engine, i));
 		pipeline_store_remove(&(engine->pipelines), i);
 	}
 }
@@ -185,6 +227,12 @@ static void destroy_live_pipelines(abyssal_engine* engine)
 /** Teardown shared by destroy and a failed create (no app.shutdown here). */
 static void engine_core_release(abyssal_engine* engine)
 {
+	// A.4 teardown: full GPU wait, whole retire queue, then the leaks
+	// Démontage A.4 : attente complète du GPU, toute la file de retrait, puis les fuites
+	renderer_wait_idle(engine->renderer);
+	engine->idle_seen = renderer_idle_count(engine->renderer);
+	frame_serial_device_idle(&(engine->serials));
+	(void)retire_queue_flush(&(engine->retire));
 	destroy_live_pipelines(engine);
 	renderer_shutdown(engine->renderer);
 	pipeline_store_destroy(&(engine->pipelines));
@@ -330,6 +378,8 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 		if(RETURN_SUCCESS == first_error && RETURN_SUCCESS != status)
 			first_error = status;
 	}
+	// Surface events may have waited for the device / les événements de surface ont pu attendre le device
+	(void)engine_retire_after_idle(engine);
 	return first_error;
 }
 
@@ -364,7 +414,7 @@ abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const 
 	if(RETURN_SUCCESS != (status = pipeline_store_add(&(engine->pipelines), desc, &slot)))
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	const abyssal_engine_graphics_pipeline handle = pipeline_store_handle(&(engine->pipelines), slot);
-	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, (renderer_pipeline*)pipeline_store_backend(&(engine->pipelines), slot),
+	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, pipeline_backend(engine, slot),
 	                                               &(pipeline_store_entry(&(engine->pipelines), slot)->desc), handle.id);
 	if(RETURN_SUCCESS != info.code)
 	{
@@ -382,10 +432,18 @@ abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyss
 	uint32_t slot = 0;
 	if(!pipeline_store_find(&(engine->pipelines), pipeline, &slot))
 		return GRAPHICS_PIPELINE_HANDLE_EXCEPTION;
-	// GPU objects first (they use the copied description), then the copy and the slot
-	// Objets GPU d'abord (ils utilisent la description copiée), puis la copie et l'emplacement
-	renderer_remove_pipeline(engine->renderer, (renderer_pipeline*)pipeline_store_backend(&(engine->pipelines), slot));
-	pipeline_store_remove(&(engine->pipelines), slot);
+	// Handle stale at once; Vulkan objects, copy and slot wait until the GPU finished the
+	// frames that may use them (A.4): no device wait, no allocation (intrusive link)
+	// Poignée invalide tout de suite ; objets Vulkan, copie et emplacement attendent la fin GPU
+	pipeline_entry* entry = pipeline_store_entry(&(engine->pipelines), slot);
+	command_encoder_forget_pipeline(&(engine->encoder), pipeline_backend(engine, slot));
+	renderer_unregister_pipeline(engine->renderer, pipeline_backend(engine, slot));
+	pipeline_store_defer(&(engine->pipelines), slot);
+	if(engine->retire_immediately)
+		release_destroyed_pipeline(engine, slot);
+	else
+		retire_queue_push(&(engine->retire), &(entry->retire), RETIRE_KIND_GRAPHICS_PIPELINE,
+		                  frame_serial_destroy_serial(&(engine->serials)));
 	return RETURN_SUCCESS;
 }
 

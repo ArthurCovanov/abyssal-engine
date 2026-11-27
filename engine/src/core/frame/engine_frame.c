@@ -82,6 +82,8 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	// New frame: everything of the previous one forgotten / tout de la frame précédente oublié
 	memset(frame, 0, sizeof(*frame));
 	frame->phase = ENGINE_FRAME_UPDATING;
+	// Every frame consumes a GPU serial, rendered or not / chaque frame consomme un numéro de série
+	frame->serial = frame_serial_begin(&(engine->serials));
 	frame->acquired.engine = engine;
 	frame->skip_reason = (uint32_t)ABYSSAL_FRAME_SKIP_NOT_ACQUIRED;
 	frame->surface_changed = engine->surface_changed_pending;
@@ -116,9 +118,15 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	frame->acquired.frame_index = frame->info.frame_index;
 
 	// 3. the GPU finished the previous use of this frame slot / le GPU a fini ce créneau
-	AbyssalReturnInfo wait = renderer_frame_wait(engine->renderer);
+	uint32_t signalled = 0;
+	AbyssalReturnInfo wait = renderer_frame_wait(engine->renderer, &signalled);
 	if(RETURN_SUCCESS != wait.code)
 		frame_record(engine, engine_fail(engine, wait));
+
+	// 4. deferred destructions whose serial is complete, bounded per frame (A.4)
+	// destructions différées dont le numéro est terminé, bornées par frame
+	frame_serial_fences(&(engine->serials), signalled);
+	(void)engine_retire_collect(engine, engine->tuning.retire_per_frame);
 
 	if(NULL != info)
 		*info = frame->info;
@@ -140,6 +148,7 @@ abyssal_engine_status engine_frame_acquire(abyssal_engine* engine, abyssal_engin
 		return RETURN_SUCCESS;
 	}
 	AbyssalReturnInfo info = renderer_frame_acquire(engine->renderer, &result);
+	(void)engine_retire_after_idle(engine);
 	if(result.swapchain_recreated)
 		frame->surface_changed = 1;
 	switch(result.status)
@@ -211,7 +220,8 @@ abyssal_engine_status engine_frame_pass_end(abyssal_engine_cmd* cmd)
 static void frame_finish_gpu(abyssal_engine* engine, abyssal_engine_status* pass_left_open)
 {
 	engine_frame* frame = &(engine->frame);
-	renderer_frame_result result = { 0, 0 };
+	renderer_frame_result result;
+	memset(&result, 0, sizeof(result));
 	if(ENGINE_FRAME_RECORDING == frame->phase)
 	{
 		renderer_pass_end(engine->renderer);
@@ -231,6 +241,10 @@ static void frame_finish_gpu(abyssal_engine* engine, abyssal_engine_status* pass
 		frame->passes++;
 	}
 	AbyssalReturnInfo info = renderer_frame_end(engine->renderer, &result);
+	if(result.submitted)
+		frame_serial_submitted(&(engine->serials), result.slot);
+	// A recreation after present waited for the device / une recréation a attendu le device
+	(void)engine_retire_after_idle(engine);
 	if(result.swapchain_recreated)
 		frame->surface_changed = 1;
 	frame->rendered = result.rendered;
@@ -295,6 +309,7 @@ abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_fr
 		stats->quit_requested = engine->quit_requested;
 	}
 	frame->phase = ENGINE_FRAME_IDLE;
+	frame_serial_end(&(engine->serials));
 	return frame->error;
 }
 
@@ -328,4 +343,5 @@ void engine_frame_abandon(abyssal_engine* engine)
 	if(0u < engine->frame.info.steps)
 		engine_event_queue_clear(&(engine->pending));
 	engine->frame.phase = ENGINE_FRAME_IDLE;
+	frame_serial_end(&(engine->serials));
 }

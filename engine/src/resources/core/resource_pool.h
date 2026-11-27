@@ -47,6 +47,8 @@ typedef struct resource_slot_header
 	uint32_t next_free;   /**< Next slot of the free list (RESOURCE_POOL_NO_SLOT = last). */
 	uint8_t live;         /**< 1 between acquire and release / rollback. */
 	uint8_t retired;      /**< 1 once the generation is exhausted: never reused. */
+	uint8_t deferred;     /**< 1 between resource_pool_defer and resource_pool_reclaim: handle
+	                           already stale, payload kept (deferred destruction). */
 } resource_slot_header;
 
 /** A pool. Fields are read by tests; only the functions below modify them. */
@@ -64,6 +66,7 @@ typedef struct resource_pool
 	uint32_t free_tail;        /**< Last free slot. */
 	uint32_t live_count;       /**< Live slots. */
 	uint32_t retired_count;    /**< Retired slots. */
+	uint32_t deferred_count;   /**< Slots between resource_pool_defer and resource_pool_reclaim. */
 } resource_pool;
 
 /**
@@ -98,6 +101,31 @@ abyssal_engine_status resource_pool_acquire(resource_pool* pool, uint32_t* index
  *          Libère un emplacement dont la poignée a été publiée.
  */
 void resource_pool_release(resource_pool* pool, uint32_t index);
+
+/**
+ * @brief   First half of resource_pool_release for a deferred destruction:
+ *          the handle becomes stale at once (generation + 1, or the slot is
+ *          marked retired when the generation would wrap) but the slot is NOT
+ *          free: its payload stays valid until resource_pool_reclaim. Never
+ *          allocates.
+ *
+ * @par Français
+ *          Poignée invalidée tout de suite, charge utile gardée jusqu'à
+ *          resource_pool_reclaim (destruction différée).
+ */
+void resource_pool_defer(resource_pool* pool, uint32_t index);
+
+/**
+ * @brief   Second half: a deferred slot goes back to the free list (or stays
+ *          retired forever when its generation is exhausted). Never allocates.
+ *
+ * @par Français
+ *          L'emplacement différé redevient libre (ou reste retiré).
+ */
+void resource_pool_reclaim(resource_pool* pool, uint32_t index);
+
+/** 1 when slot index (< resource_pool_slot_count) is deferred (stale handle, payload kept). */
+int resource_pool_is_deferred(const resource_pool* pool, uint32_t index);
 
 /**
  * @brief   Free a slot whose handle was never returned (failed creation):

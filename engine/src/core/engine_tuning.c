@@ -13,4 +13,5 @@
 void engine_tuning_defaults(engine_tuning* tuning)
 {
 	tuning->pool_chunk_slots = 64u;
+	tuning->retire_per_frame = 64u;
 }

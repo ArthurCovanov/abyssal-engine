@@ -89,7 +89,7 @@ typedef struct
  *          vulkan_renderer.c.
  */
 /** Frames in flight (device-level fences + acquire semaphores). */
-#define ABYSSAL_MAX_FRAMES_IN_FLIGHT 2
+#define ABYSSAL_MAX_FRAMES_IN_FLIGHT RENDERER_FRAMES_IN_FLIGHT
 
 /**
  * @brief   Backend state of one registered graphics pipeline: its
@@ -163,20 +163,21 @@ typedef struct
 	VkFormat renderPassFormat; /**< Format used to build renderPass/pipelines (VK_FORMAT_UNDEFINED if none). */
 
 	VkCommandPool commandPool; /**< Command pool (RESET_COMMAND_BUFFER) / Pool de commandes. */
-	uint32_t commandBuffersCount; /**< Primary command buffers (one per swapchain image). */
-	VkCommandBuffer* commandBuffers; /**< Primary command buffers / Tampons de commandes primaires. */
 
-	/* Device-level frames-in-flight sync */
+	/* Device-level frame slots (frames in flight): command buffer, acquire semaphore, fence.
+	   Allocated once with the device, freed with it: no per-swapchain command buffer. */
+	VkCommandBuffer frameSlotCommandBuffers[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Primary command buffer per frame slot. */
 	VkSemaphore imageAvailableSemaphores[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Acquire signal per in-flight frame. */
 	VkFence inFlightFences[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< CPU wait per in-flight frame. */
 	uint32_t currentFrame; /**< Round-robin index into the frames-in-flight slots. */
+	uint64_t deviceIdleWaits; /**< vkDeviceWaitIdle calls (renderer_idle_count). */
 
 	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */
 	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
 	uint8_t frameRecreateAfterPresent; /**< Acquire returned SUBOPTIMAL: recreate after present. */
 	uint8_t framePassOpen;        /**< A render pass is open in frameCommandBuffer. */
 	uint32_t frameImageIndex;     /**< Acquired swapchain image. */
-	VkCommandBuffer frameCommandBuffer; /**< Command buffer of that image (recording). */
+	VkCommandBuffer frameCommandBuffer; /**< Command buffer of the frame slot (recording). */
 
 	/* Swapchain-level present-complete signal (one per image; avoids semaphore reuse). */
 	VkSemaphore* renderFinishedSemaphores; /**< Signal before present, indexed by swapchain image. */

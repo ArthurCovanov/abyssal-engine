@@ -120,21 +120,43 @@ abyssal_engine_status resource_pool_acquire(resource_pool* pool, uint32_t* index
 	return RETURN_SUCCESS;
 }
 
-void resource_pool_release(resource_pool* pool, uint32_t index)
+void resource_pool_defer(resource_pool* pool, uint32_t index)
 {
 	resource_slot_header* header = slot_header(pool, index);
 	header->live = 0u;
+	header->deferred = 1u;
 	pool->live_count--;
-	// A wrapped generation would make an old handle valid again: retire the slot
+	pool->deferred_count++;
+	// A wrapped generation would make an old handle valid again: the slot will be retired
 	// Une génération qui reboucle rendrait une ancienne poignée valide : emplacement retiré
 	if(UINT32_MAX == header->generation)
-	{
 		header->retired = 1u;
+	else
+		header->generation++;
+}
+
+void resource_pool_reclaim(resource_pool* pool, uint32_t index)
+{
+	resource_slot_header* header = slot_header(pool, index);
+	header->deferred = 0u;
+	pool->deferred_count--;
+	if(header->retired)
+	{
 		pool->retired_count++;
 		return;
 	}
-	header->generation++;
 	free_list_append(pool, index);
+}
+
+int resource_pool_is_deferred(const resource_pool* pool, uint32_t index)
+{
+	return index < resource_pool_slot_count(pool) && slot_header(pool, index)->deferred;
+}
+
+void resource_pool_release(resource_pool* pool, uint32_t index)
+{
+	resource_pool_defer(pool, index);
+	resource_pool_reclaim(pool, index);
 }
 
 void resource_pool_rollback(resource_pool* pool, uint32_t index)

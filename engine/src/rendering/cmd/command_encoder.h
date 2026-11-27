@@ -51,6 +51,7 @@ struct abyssal_engine_cmd
 	const abyssal_engine_graphics_pipeline_desc* pipeline_desc; /**< Its copied description. */
 	abyssal_engine_status error;               /**< First error of the pass (RETURN_SUCCESS = none). */
 	uint8_t open;                              /**< Between pass_begin and pass_end. */
+	uint8_t pipeline_destroyed;                /**< The bound pipeline was destroyed during the pass. */
 };
 
 /** Wire an encoder once (closed, nothing bound). */
@@ -58,6 +59,12 @@ void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine
 
 /** Open it for a new pass of the frame whose counters are frame (nothing bound, no error). */
 void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame);
+
+/** The pipeline whose backend part is `pipeline` was destroyed: when it is the
+ *  bound one, it is unbound and the next push constants / draw of the pass
+ *  fail with GRAPHICS_PIPELINE_HANDLE_EXCEPTION (commands already recorded stay
+ *  valid: the Vulkan objects are retired later). No Vulkan call. */
+void command_encoder_forget_pipeline(struct abyssal_engine_cmd* cmd, const renderer_pipeline* pipeline);
 
 /** Close it; returns the first error of the pass. */
 abyssal_engine_status command_encoder_close(struct abyssal_engine_cmd* cmd);
