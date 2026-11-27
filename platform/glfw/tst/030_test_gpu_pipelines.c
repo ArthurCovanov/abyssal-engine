@@ -165,7 +165,10 @@ static int run_frames(abyssal_platform_glfw* platform, abyssal_engine* engine, u
 /* Counting test allocator                                              */
 /* ------------------------------------------------------------------ */
 
-typedef struct test_allocator_user {
+/** Engine host allocator of the test: counts live blocks and bytes (malloc satisfies every
+ *  alignment the engine asks today; a stricter one is refused, never silently misaligned). */
+typedef struct test_allocator_user
+{
 	uint64_t live_blocks;
 	uint64_t live_bytes;
 	uint64_t total_allocations;
@@ -174,7 +177,8 @@ typedef struct test_allocator_user {
 static void* test_allocate(void* user, size_t size, size_t alignment)
 {
 	test_allocator_user* u = (test_allocator_user*)user;
-	(void)alignment;
+	if(alignment > _Alignof(max_align_t))
+		return NULL;
 	void* ptr = malloc(size);
 	if(ptr != NULL)
 	{
@@ -201,7 +205,9 @@ static void test_release(void* user, void* pointer, size_t size, size_t alignmen
 /* Log context wrapper                                                  */
 /* ------------------------------------------------------------------ */
 
-typedef struct test_log_context {
+/** host.log wrapper: forwards to the platform sink and counts the leak warnings of destroy. */
+typedef struct test_log_context
+{
 	void* orig_user;
 	void (*orig_log)(void* user, abyssal_engine_log_level level, const char* message);
 	int leak_warning_count;
@@ -284,9 +290,11 @@ static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* 
 	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 6, 0, &summary) && summary.rendered >= 3u,
 	      "frames render after destroying the failed pipeline, without a new SURFACE_CREATED");
 
-	/* 5. Immediate build with a live swapchain, in the freed slot */
+	/* 5. Immediate build with a live swapchain. The pool free list is FIFO, so the freed slot
+	 *    of bad goes behind the never-used slots of its block: late gets another slot, and
+	 *    bad must stay stale whatever slot is reused */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &late) && 0 != late.id
-	      && (late.id & 0xFFFFFFFFu) == (bad.id & 0xFFFFFFFFu) && late.id != bad.id, "freed slot reused with a new handle");
+	      && late.id != bad.id && late.id != attr.id, "pipeline created after a destroy gets a new handle");
 	CHECK(VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "pipeline created with a live swapchain is built at once");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, bad), "stale handle refused after reuse");
 
@@ -465,7 +473,8 @@ int main(int argc, char** argv)
 		abyssal_engine_destroy(engine);
 		CHECK(0 == test_alloc.live_blocks && 0 == test_alloc.live_bytes, "every engine host allocation released at destroy");
 		CHECK(test_alloc.total_allocations > 0, "allocator recorded allocations");
-		CHECK(log_ctx.leak_warning_count == 2, "exactly 2 leak warnings counted at destroy");
+		CHECK((negative ? 0 : 2) == log_ctx.leak_warning_count,
+		      "one leak warning per pipeline alive at destroy (attr and late; none in the negative control)");
 	}
 	abyssal_platform_glfw_shutdown(platform);
 	abyssal_platform_glfw_free_shaders(shaders, 2);
