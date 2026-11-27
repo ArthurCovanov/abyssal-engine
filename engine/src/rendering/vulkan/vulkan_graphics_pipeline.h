@@ -3,8 +3,8 @@
  * @brief   INTERNAL: Vulkan objects of one graphics pipeline built from an
  *          application description.
  *
- * @details One code path for every pipeline (the one the engine draws and
- *          those created at run time): GPU-limit checks of the layout and
+ * @details One code path for every pipeline (all created at run time by
+ *          the application since engine API v10): GPU-limit checks of the layout and
  *          the vertex input, descriptor set layouts + pipeline layout,
  *          shader modules (destroyed right after the pipeline is created),
  *          translated vertex input and fixed-function states, pipeline object

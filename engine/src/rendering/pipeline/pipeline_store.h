@@ -11,9 +11,9 @@
  *          entry->desc). The copy of each description is ONE allocation of
  *          its exact size (category HOST). No count limit: the pool grows on
  *          demand. Handles are the pool handles (32-bit index + 32-bit
- *          generation, 0 never valid). The pipeline the engine draws
- *          (config.graphics_pipeline) is not stored here: it lives in the
- *          central state.
+ *          generation, 0 never valid). Since engine API v10 every pipeline
+ *          lives here (the engine has no built-in pipeline): the application
+ *          binds them with abyssal_engine_cmd_bind_pipeline.
  *
  * @par Français
  *          Pipelines graphiques créés à l'exécution, dans un pool de

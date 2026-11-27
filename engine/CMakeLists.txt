@@ -187,18 +187,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_unit_tests COMMAND abyssal_engine_unit_tests)
 	endif()
 
-	# Core blocks unit test (timing, event queue, arena, sim step, extract interpolation; no libm)
+	# Core blocks unit test (timing, event queue, arena, fixture simulation step and angle interpolation; no libm)
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/013_test_core.c")
 		add_executable(abyssal_engine_core_tests
 			tst/013_test_core.c
 			src/core/timing.c
 			src/events/event_queue.c
 			src/memory/arena.c
-			src/simulation/sim_state.c
-			src/simulation/render_extract.c)
+			tst/fixture/test_simulation.c)
 		target_include_directories(abyssal_engine_core_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
-			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_compile_options(abyssal_engine_core_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_core_tests COMMAND abyssal_engine_core_tests)
 	endif()
@@ -227,9 +227,11 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 
 	# --- B3 replay / headless / zero-allocation tests (014-016) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/014_test_determinism.c")
-		add_executable(abyssal_engine_determinism_tests tst/014_test_determinism.c)
+		add_executable(abyssal_engine_determinism_tests tst/014_test_determinism.c tst/fixture/test_simulation.c)
 		target_include_directories(abyssal_engine_determinism_tests PRIVATE
-			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_link_libraries(abyssal_engine_determinism_tests PRIVATE abyssal_engine)
 		set_target_properties(abyssal_engine_determinism_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_determinism_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
@@ -237,9 +239,11 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	endif()
 
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/015_test_headless.c")
-		add_executable(abyssal_engine_headless_tests tst/015_test_headless.c)
+		add_executable(abyssal_engine_headless_tests tst/015_test_headless.c tst/fixture/test_simulation.c)
 		target_include_directories(abyssal_engine_headless_tests PRIVATE
-			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_link_libraries(abyssal_engine_headless_tests PRIVATE abyssal_engine)
 		set_target_properties(abyssal_engine_headless_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_headless_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
@@ -390,6 +394,50 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_graphics_pipeline_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_graphics_pipeline_description_tests COMMAND abyssal_engine_graphics_pipeline_description_tests)
+	endif()
+
+	# --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
+	# Engine sources WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (FRAME_CORE_OBJS of bld/Makefile_tests)
+	set(ABYSSAL_ENGINE_FRAME_TEST_SOURCES
+		src/core/return_codes.c
+		src/core/engine_core.c
+		src/core/engine_tuning.c
+		src/core/timing.c
+		src/core/frame/engine_frame.c
+		src/events/event_queue.c
+		src/memory/arena.c
+		src/memory/memory_accounting.c
+		src/memory/allocator.c
+		src/resources/core/resource_pool.c
+		src/rendering/pipeline/pipeline_store.c
+		src/rendering/cmd/command_encoder.c
+		src/rendering/description/shader_description.c
+		src/rendering/description/pipeline_layout_description.c
+		src/rendering/description/vertex_input_description.c
+		src/rendering/description/pipeline_state_description.c
+		src/rendering/description/graphics_pipeline_description.c
+		src/api/engine.c
+		tst/fixture/fake_renderer.c
+		tst/fixture/test_simulation.c)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/033_test_frame_state_machine.c")
+		add_executable(abyssal_engine_frame_state_machine_tests
+			tst/033_test_frame_state_machine.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_frame_state_machine_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_options(abyssal_engine_frame_state_machine_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		target_compile_options(abyssal_engine_frame_state_machine_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_frame_state_machine_tests COMMAND abyssal_engine_frame_state_machine_tests)
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/034_test_frame_modes.c")
+		add_executable(abyssal_engine_frame_modes_tests
+			tst/034_test_frame_modes.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_frame_modes_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_compile_options(abyssal_engine_frame_modes_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_frame_modes_tests COMMAND abyssal_engine_frame_modes_tests)
 	endif()
 
 	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---
