@@ -9,9 +9,9 @@
 > (`renderer_frame_wait/_acquire`, `renderer_pass_begin/_end`, `renderer_cmd_*`,
 > `renderer_frame_end`). The former `simulation/` (SimState, render extracts) is now
 > application code and a test fixture (`engine/tst/fixture/`). Contract:
-> [engine-contract.md §8.12](engine-contract.md). Sections below that still describe
-> SimState, render extracts, `renderer_render` or the drawn `config.graphics_pipeline`
-> are the API v9 design, kept for history where not yet rewritten.
+> [engine-contract.md §8.12](engine-contract.md). The API v9 design (SimState,
+> render extracts, `renderer_render`, the drawn `config.graphics_pipeline`) is
+> removed; those concepts are application code or superseded by the frame primitives.
 >
 > **Français** : depuis l'API v10 le moteur n'a plus de simulation ni de dessin intégré ;
 > l'application pilote la frame (primitives) ou fournit des callbacks exécutés par
@@ -72,7 +72,7 @@ are separate repositories (§10).
 |---|---|
 | **App** (demo or game) | Shader **code**: tracked GLSL under `src/shaders/` (or `demo/shaders/` for the platform demo), build-time compile to `res/shaders/*.spv` (generated, gitignored), choice of vertex/fragment paths passed to the platform. |
 | **Platform** (`platform/glfw`) | Window, Vulkan surface bridge (`vk_create_surface`), event loop, monotonic clock, INI + CLI (`docs/engine-contract.md`), and **file/shader loading helpers** (`abyssal_platform_glfw_read_file` / `load_shaders`). No gameplay, no pipeline construction. |
-| **Engine** (`engine/`) | Simulation, render extract, fixed timestep, and the **graphics pipeline** built from the app’s SPIR-V: `VkShaderModule`, the pipeline layout described by the app (set layouts + push constant ranges), the vertex input and the fixed-function states described by the app, render pass, pipeline object; rebuilt when surface/swapchain recreation requires it. No file IO, no GLSL compiler, no direct OS access. |
+| **Engine** (`engine/`) | The fixed-timestep scheduler, the surface lifecycle and the presentation (`vkQueuePresentKHR` inside the frame), plus the **graphics pipelines** built from the app's SPIR-V: `VkShaderModule`, the pipeline layout described by the app (set layouts + push constant ranges), the vertex input and the fixed-function states described by the app, render pass, pipeline object; rebuilt when surface/swapchain recreation requires it. **The engine no longer simulates nor draws by itself** — simulation and render extracts are application code. No file IO, no GLSL compiler, no direct OS access. |
 
 The platform fills `abyssal_engine_host` once (`abyssal_platform_glfw_fill_host`);
 the engine copies it at `abyssal_engine_create`:
@@ -140,7 +140,7 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | platform input | `src/input/glfw_input.{h,c}` | GLFW callbacks and gamepad diffing into a fixed event ring; GLFW key -> HID table; sticky QUIT (`quit_pending`). |
 | platform config | `src/config/config.{h,c}`, `cli.{h,c}` | Defaults < INI < CLI -> `abyssal_engine_settings`; usage text; `CLI_EXIT_USAGE` = 2. |
 | platform runtime | `src/runtime/glfw_main.c` | `abyssal_platform_glfw_run_app(argc, argv, desc, app)`: CLI, `--help`, `--list-gpus`, chdir, settings, window, engine create with `config.app` (app->init loads its shaders and creates its pipelines), loop, teardown. |
-| platform demo | `demo/main.c`, `demo/shaders/*` | Entry that fills `abyssal_platform_glfw_app` (title + shader file table). Owns GLSL under `demo/shaders/`; build compiles to `platform/glfw/res/shaders/*.spv`. |
+| platform demo | `demo/main.c`, `demo/shaders/*` | Entry that fills `abyssal_platform_glfw_app_desc` (title) and passes its callbacks to `abyssal_platform_glfw_run_app`. Owns GLSL under `demo/shaders/`; build compiles to `platform/glfw/res/shaders/*.spv`. |
 
 ## 3. Frame walkthrough
 
@@ -257,9 +257,9 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
 | First start | `SURFACE_CREATED(w,h)` (queued by `abyssal_platform_glfw_init`) | `renderer_init` once; `renderer_create_resources`: surface, DEVICE, render pass/pipeline from app SPIR-V, SWAPCHAIN | `surface_changed = 1`; `has_surface = 1` |
 | Created at 0x0 | `SURFACE_CREATED(0,0)` | surface and DEVICE built; swapchain **deferred** (`SWAPCHAIN_DEFERRED`), not built | `has_surface = 0`; no render until a non-zero resize |
 | Resize | `SURFACE_RESIZED(w,h)` | size stored; if the renderer is initialized, `renderer_resize`: `vkDeviceWaitIdle`, SWAPCHAIN rebuilt (only when device and surface exist). Viewport and scissor are dynamic: no pipeline rebuild | `surface_changed = 1` |
-| Minimize | `SURFACE_RESIZED(0,0)` | size stored, all GPU objects kept, no render (`engine_core_render` returns early) | `surface_changed = 1`, `rendered = 0`, frame excluded from perf |
+| Minimize | `SURFACE_RESIZED(0,0)` | size stored, all GPU objects kept, no render (frame skipped, `SKIP_MINIMIZED`) | `surface_changed = 1`, `rendered = 0`, frame excluded from perf |
 | Restore after deferral | `SURFACE_RESIZED(w,h)`, non-zero | `renderer_resize` builds the deferred swapchain | `surface_changed = 1` |
-| Out of date during render | (renderer-internal) | acquire `VK_ERROR_OUT_OF_DATE_KHR`: device idle, SWAPCHAIN rebuilt, frame skipped. `VK_SUBOPTIMAL_KHR` on acquire, or `VK_SUBOPTIMAL_KHR` / `VK_ERROR_OUT_OF_DATE_KHR` on present: rebuilt after the frame. Done inside `renderer_render`, not through `renderer_resize` | `swapchain_recreated` -> `surface_changed = 1`; `rendered = 0` on the acquire-OUT_OF_DATE path only |
+| Out of date during render | (renderer-internal) | acquire `VK_ERROR_OUT_OF_DATE_KHR`: device idle, SWAPCHAIN rebuilt, frame skipped. `VK_SUBOPTIMAL_KHR` on acquire, or `VK_SUBOPTIMAL_KHR` / `VK_ERROR_OUT_OF_DATE_KHR` on present: rebuilt after the frame. Done inside `renderer_frame_end`, not through `renderer_resize` | `swapchain_recreated` -> `surface_changed = 1`; `rendered = 0` on the acquire-OUT_OF_DATE path only |
 | Destroy surface | `SURFACE_DESTROYED` | `vkDeviceWaitIdle`; SWAPCHAIN objects and `VkSurfaceKHR` destroyed. DEVICE, render pass/pipeline and instance **kept** | `surface_changed = 1`; `has_surface = 0` |
 | Re-create surface | `SURFACE_CREATED(w,h)` | any leftover swapchain destroyed; new surface via the callback; `renderer_init` **not** called again; the kept device checks present support; SWAPCHAIN rebuilt | `surface_changed = 1` |
 | Close | `QUIT` | `quit_requested = 1`. The host stops calling the frame, then `abyssal_engine_destroy` -> `renderer_shutdown` (surface, SWAPCHAIN, DEVICE objects, debug callback, instance), then platform shutdown | `stats.quit_requested = 1` |
@@ -306,11 +306,11 @@ one `abyssal_engine_frame` per iteration) and is the only thread calling the eng
 
 | Phase | Allocation | Notes |
 |---|---|---|
-| `abyssal_engine_create(host, config, out)` | ONE host allocation (the central state, measured by the same carving code with base = NULL); no Vulkan; no file IO | carves the central state; **copies** the settings strings and the pipeline description into it; validates them (stage known and supported, SPIR-V non-NULL, size ≥ 20, multiple of 4, magic `0x07230203`, entry point set, each stage once, VERTEX + FRAGMENT, at most 6; none only if headless); `renderer_setup` only zeroes the state |
+| `abyssal_engine_create(host, config, out)` | ONE host allocation (the central state, measured by the same carving code with base = NULL); no Vulkan; no file IO | carves the central state; **copies** the settings strings into it; validates `api_version`, `max_pending_events` and the allocator; `renderer_setup` only zeroes the state |
 | `abyssal_engine_frame` normal path | none | recording and submit reuse the command pool and sync objects |
 | `abyssal_engine_create_graphics_pipeline` | a block of pool slots when none is free (and the doubled directory), one exact-size copy | validated first; on failure nothing is kept (`MEMORY_ALLOCATION_EXCEPTION`) |
 | `abyssal_engine_destroy_graphics_pipeline` / `abyssal_engine_destroy` | releases only | destroy releases the pipelines still alive (leak warnings), the pool, then the central state |
-| surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_render`'s record/submit/present path has none. Kept as-is in v0. |
+| surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_frame_end`'s record/submit/present path has none. Kept as-is in v0. |
 
 Create refuses an invalid config (NULL, bad `api_version`, `max_pending_events`, a
 half-set allocator, or a size above `SIZE_MAX`)
@@ -321,8 +321,8 @@ library, aligned) and is counted per category (`memory/memory_accounting.h`).
 Central state layout, carved in this order (`engine_memory_carve`; each piece zeroed):
 
 ```
-[ struct abyssal_engine ]     magic, state, host copy, config copy (graphics_pipeline = the copy
-                              below), host allocator + accounting, tunables, state size,
+[ struct abyssal_engine ]     magic, state, host copy, config copy,
+                              host allocator + accounting, tunables, state size,
                               last_error, timing, pending-queue header, pipeline store header,
                               pointer to the renderer, frame state machine, application
                               callbacks (copy of config.app), drawable size, quit flag
@@ -344,13 +344,16 @@ There is no `resources_dir` and no engine-owned shader path string: shaders are
 in-memory descriptions only (API v4); the pipeline layout (API v5), the vertex input (API v6) and the pipeline states (API v7) are in-memory descriptions too,
 grouped in one graphics pipeline description since API v8.
 
-Pipelines (API v9): the central state holds the copy of `config.graphics_pipeline`
-at its exact size and its `renderer_pipeline`; run-time pipelines live in the pipeline
-store (pool slot = entry + `renderer_pipeline`, copy allocated at its exact size). The
-renderer keeps every registered `renderer_pipeline` in a linked list. Vulkan lifetimes: every registered pipeline is built with the
-render pass (first swapchain, or at once when created later), rebuilt from its copy
-when the swapchain format or the device changes, destroyed pipeline-then-layout before
-the render pass and the device (`docs/engine-contract.md` §8.9).
+Pipelines (API v9, kept in v10): every pipeline is created by the application with
+`abyssal_engine_create_graphics_pipeline` and lives in the pipeline store
+(pool slot = entry + `renderer_pipeline`, copy allocated at its exact size). There is
+no `config.graphics_pipeline` drawn pipeline (removed in API v10): each pipeline the
+app draws is one of these run-time pipelines. The renderer keeps every registered
+`renderer_pipeline`. Vulkan lifetimes: each pipeline is built with the render pass
+(first swapchain, or at once when created later), rebuilt from its copy when the
+swapchain format or the device changes (the handle stays valid), destroyed
+pipeline-then-layout before the render pass and the device (`docs/engine-contract.md`
+§8.9).
 
 ## 6. Headless and determinism
 
@@ -374,8 +377,8 @@ Replay and determinism:
 Headless mode:
 - A host without `vk_create_surface` is headless: `SURFACE_CREATED` is rejected with
   `INVALID_PARAMETER_EXCEPTION` (the engine stays usable), `present` is NULL, frames only
-  simulate (`rendered = 0`), and `abyssal_engine_render` is a no-op. No Vulkan function is
-  called, not even at destroy. No shaders (`shader_count == 0`) is allowed only
+  simulate (`rendered = 0`). No Vulkan function is called, not even at
+  destroy. No shaders (`shader_count == 0`) is allowed only
   for a headless host; a windowed host must supply a VERTEX and a FRAGMENT
   description or create fails with `GRAPHICS_SHADER_EXCEPTION`.
 
@@ -479,7 +482,7 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   `SURFACE_CREATED(0,0)` it is 0 although the surface exists.
 - `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains on the rare paths: resize, destroy,
   OUT_OF_DATE / SUBOPTIMAL recreation, and shutdown.
-- Only input events reach the simulation. Surface and quit events stay at frame level.
+- Only input events reach the application's fixed steps (the engine only computes them via its scheduler). Surface and quit events stay at frame level.
 - The engine installs **no data** (no `share/abyssal_engine`); install removes a stale tree if present.
 
 ## 11. Files by responsibility
