@@ -85,6 +85,9 @@ static int pipeline_object_create(VkDevice device, VkRenderPass render_pass, con
 	create_info.pViewportState = &viewport_state;
 	create_info.pRasterizationState = &(states.rasterization);
 	create_info.pMultisampleState = &(states.multisample);
+	// Always set (the pre-v7 pipeline passed NULL): ignored by Vulkan while the subpass has no
+	// depth/stencil attachment, required once depth attachments exist (phase 8). Keep it.
+	// Toujours renseigné : ignoré sans attachement de profondeur, requis ensuite (phase 8).
 	create_info.pDepthStencilState = &(states.depth_stencil);
 	create_info.pColorBlendState = &color_blend;
 	create_info.pDynamicState = &dynamic_state;
