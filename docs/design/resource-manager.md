@@ -37,10 +37,11 @@ Every statement about existing code below was checked against the sources of bra
     `platform/android/src/android_assets.c`; whole-file reads into a malloc'd buffer);
   - one thread owns the engine; **no engine thread**, no lock (architecture §7);
   - engine memory is one host-provided block carved by `memory/arena.c`; zero allocation in the
-    frame path (gate `tst/check_frame_alloc.sh` scans `api core events simulation memory` and the
-    renderer's `renderer_render`);
+    frame path (gate `tst/check_frame_alloc.sh` scans `api core core/frame events memory
+    rendering/description rendering/pipeline rendering/cmd` plus the per-frame functions of
+    `rendering/vulkan/vulkan_renderer.c`);
   - no GLFW/NDK in `engine/` (gate `check_glfw_free.sh`);
-  - the engine public header (`api/engine.h`, API v3) must not need Vulkan or OpenAL headers.
+  - the engine public header (`api/engine.h`, API v10) must not need Vulkan or OpenAL headers.
 
 ### 1.2 What exists in `engine/src/resources/` and neighbours
 
