@@ -1,17 +1,20 @@
 /**
  * @file    027_test_graphics_pipeline_description.c
  * @brief   Unit tests of the pure graphics pipeline description validator,
- *          deep copy, and pipeline table (rendering/description/graphics_pipeline_description.h,
- *          rendering/pipeline/pipeline_table.h).
+ *          deep copy, and pipeline store (rendering/description/graphics_pipeline_description.h,
+ *          rendering/pipeline/pipeline_store.h).
  *
- * @details Linked without Vulkan or allocation: tests color attachment count,
- *          attachments validation, description validation (components and order),
- *          deep copy (arena, copy size, overflow, pointer isolation, empty arrays),
- *          and pipeline table (add, capacity, storage, handle, find, remove, reuse).
+ * @details Linked without Vulkan: tests color attachment count, attachments
+ *          validation, description validation (components and order), deep
+ *          copy (arena, copy size, overflow, pointer isolation, empty arrays),
+ *          and the pipeline store on a counting host allocator (exact-size
+ *          copy, backend part, handles, rollback, remove, copy allocation
+ *          failure, destroy with live pipelines, balance 0). The pool itself
+ *          is tested by 029.
  *
  * @par Français
- *          Tests unitaires de la validation, de la copie profonde et de la table
- *          de pipelines graphiques (pures, sans Vulkan ni allocation).
+ *          Tests unitaires de la validation, de la copie profonde et du
+ *          stockage des pipelines graphiques (sans Vulkan).
  *
  * @note    Abyssal Engine
  */
@@ -19,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdalign.h>
 
@@ -27,7 +31,8 @@
 #include "rendering/description/pipeline_layout_description.h"
 #include "rendering/description/vertex_input_description.h"
 #include "rendering/description/pipeline_state_description.h"
-#include "rendering/pipeline/pipeline_table.h"
+#include "rendering/pipeline/pipeline_store.h"
+#include "memory/allocator.h"
 #include "memory/arena.h"
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
@@ -325,165 +330,139 @@ static void test_desc_copy(int* failures)
 	printf("  ok desc copy and size\n");
 }
 
-static void test_pipeline_table(int* failures)
+/** Counting allocator of the store tests (state through the user pointer). */
+typedef struct store_allocator
 {
-	abyssal_engine_shader_desc shaders[2] = {
-		desc_of(ABYSSAL_SHADER_STAGE_VERTEX),
-		desc_of(ABYSSAL_SHADER_STAGE_FRAGMENT)
-	};
-	abyssal_engine_graphics_pipeline_desc desc = { shaders, 2, { 0 }, { 0 }, { 0 }, { 0 } };
+	unsigned calls;        /**< allocate calls, failed ones included. */
+	unsigned fail_at;      /**< The fail_at-th call returns NULL (0 = never). */
+	unsigned live_blocks;
+	size_t live_bytes;
+	size_t last_size;      /**< Size of the last successful allocation. */
+} store_allocator;
 
-	alignas(max_align_t) unsigned char storage1[512];
-	alignas(max_align_t) unsigned char storage2[512];
-	alignas(max_align_t) unsigned char small_storage[4];
-
-	/* Slot 0 is live like the drawn pipeline of an engine: never reachable through a handle */
-	pipeline_slot slots[3] = {
-		{ { 0 }, NULL, 0, 0, 1 },
-		{ { 0 }, storage1, sizeof(storage1), 0, 0 },
-		{ { 0 }, storage2, sizeof(storage2), 0, 0 }
-	};
-
-	pipeline_table table = { slots, 3 };
-	uint32_t slot_idx = 0;
-
-	/* 1. Add valid desc to slot 1 */
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx), "pipeline_table_add slot 1 -> SUCCESS");
-	CHECK(1u == slot_idx, "added to slot 1");
-	CHECK(1 == slots[1].live, "slot 1 is live");
-
-	/* 2. Add valid desc to slot 2 */
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx), "pipeline_table_add slot 2 -> SUCCESS");
-	CHECK(2u == slot_idx, "added to slot 2");
-	CHECK(1 == slots[2].live, "slot 2 is live");
-
-	/* 3. Table full -> CAPACITY_EXCEPTION */
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&table, &desc, &slot_idx), "pipeline_table_add when full -> CAPACITY_EXCEPTION");
-
-	/* 4. Remove slot 1 */
-	abyssal_engine_graphics_pipeline h1 = pipeline_table_handle(&table, 1);
-	CHECK(h1.id != 0, "handle 1 != 0");
-
-	uint32_t found_slot = 0;
-	CHECK(1 == pipeline_table_find(&table, h1, &found_slot) && found_slot == 1, "pipeline_table_find live h1 -> found slot 1");
-
-	CHECK(2 == slots[1].desc.shader_count && NULL != slots[1].desc.shaders, "slot 1 holds the copy");
-	pipeline_table_remove(&table, 1);
-	CHECK(0 == slots[1].live, "slot 1 not live after remove");
-	CHECK(0 == slots[1].desc.shader_count && NULL == slots[1].desc.shaders, "removed slot description cleared");
-	CHECK(0 == pipeline_table_find(&table, h1, &found_slot), "stale handle h1 after remove -> not found");
-	CHECK(0 == pipeline_table_find(&table, pipeline_table_handle(&table, 1), &found_slot),
-	      "current-generation handle of a free slot -> not found");
-
-	/* 5. Storage one byte short -> CAPACITY_EXCEPTION and slot left not live; exact size fits */
-	const size_t need = graphics_pipeline_desc_copy_size(&desc);
-	CHECK(need > sizeof(small_storage) && need <= sizeof(storage1), "fixture copy size between the storages");
-	slots[1].storage_size = need - 1u;
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&table, &desc, &slot_idx), "storage one byte short -> CAPACITY_EXCEPTION");
-	CHECK(0 == slots[1].live, "slot left not live when one byte short");
-	slots[1].storage = small_storage;
-	slots[1].storage_size = sizeof(small_storage);
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&table, &desc, &slot_idx), "pipeline_table_add with too-small storage -> CAPACITY_EXCEPTION");
-	CHECK(0 == slots[1].live, "slot left not live on capacity exception");
-	slots[1].storage = storage1;
-	slots[1].storage_size = sizeof(storage1);
-
-	/* 6. Reuse slot 1 */
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx), "pipeline_table_add reuse slot 1 -> SUCCESS");
-	CHECK(1u == slot_idx, "reused slot 1");
-	abyssal_engine_graphics_pipeline h1_new = pipeline_table_handle(&table, 1);
-	CHECK(h1_new.id != h1.id, "new handle has different id / generation");
-	CHECK(1 == pipeline_table_find(&table, h1_new, &found_slot) && found_slot == 1, "new handle found");
-	CHECK(0 == pipeline_table_find(&table, h1, &found_slot), "stale handle of a reused slot -> not found");
-	slots[1].storage_size = need;
-	pipeline_table_remove(&table, 1);
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "storage of exactly the copy size fits");
-
-	/* 7. Additional find rejections */
-	abyssal_engine_graphics_pipeline zero_handle = { 0 };
-	abyssal_engine_graphics_pipeline frame_handle = pipeline_table_handle(&table, 0);
-	abyssal_engine_graphics_pipeline oob_handle = { (uint32_t)table.count };
-
-	CHECK(0 == pipeline_table_find(&table, zero_handle, &found_slot), "find handle id 0 -> rejected");
-	CHECK(0 == pipeline_table_find(&table, frame_handle, &found_slot), "find frame slot 0 handle -> rejected");
-	CHECK(0 == pipeline_table_find(&table, oob_handle, &found_slot), "find out of range handle -> rejected");
-
-	/* 8. Headless engine: slot 0 free (no drawn pipeline) is never used for a run-time pipeline */
-	pipeline_slot headless_slots[2] = {
-		{ { 0 }, NULL, 0, 0, 0 },
-		{ { 0 }, storage2, sizeof(storage2), 0, 0 }
-	};
-	pipeline_table headless = { headless_slots, 2 };
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&headless, &desc, &slot_idx) && 1u == slot_idx && 0 == headless_slots[0].live,
-	      "headless table: first run-time pipeline in slot 1, slot 0 untouched");
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&headless, &desc, &slot_idx), "headless table full with one run-time slot");
-
-	printf("  ok pipeline table operations\n");
+static void* store_allocate(void* user, size_t size, size_t alignment)
+{
+	store_allocator* allocator = (store_allocator*)user;
+	allocator->calls++;
+	if(allocator->calls == allocator->fail_at || alignment > _Alignof(max_align_t))
+		return NULL;
+	void* pointer = malloc(size);
+	if(NULL != pointer)
+	{
+		allocator->live_blocks++;
+		allocator->live_bytes += size;
+		allocator->last_size = size;
+	}
+	return pointer;
 }
 
-/* Generation exhaustion: a slot released 65 535 times is retired, so no handle value
- * repeats (a wrapped 16-bit generation would accept a stale handle again). A failed
- * create (rollback) frees the slot without spending a generation. */
-static void test_pipeline_table_generation(int* failures)
+static void store_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	store_allocator* allocator = (store_allocator*)user;
+	(void)alignment;
+	allocator->live_blocks--;
+	allocator->live_bytes -= size;
+	free(pointer);
+}
+
+/** Bytes of the pool blocks of a store (chunks + directory), for the balance checks. */
+static size_t pool_bytes(const pipeline_store* store)
+{
+	const resource_pool* pool = &(store->pool);
+	return (size_t)pool->chunk_count * pool->chunk_slots * pool->slot_size + (size_t)pool->chunk_capacity * sizeof(unsigned char*);
+}
+
+static void test_pipeline_store(int* failures)
 {
 	abyssal_engine_shader_desc shaders[2] = {
 		desc_of(ABYSSAL_SHADER_STAGE_VERTEX),
 		desc_of(ABYSSAL_SHADER_STAGE_FRAGMENT)
 	};
 	abyssal_engine_graphics_pipeline_desc desc = { shaders, 2, { 0 }, { 0 }, { 0 }, { 0 } };
-	alignas(max_align_t) unsigned char storage1[512];
-	alignas(max_align_t) unsigned char storage2[512];
-	pipeline_slot slots[3] = {
-		{ { 0 }, NULL, 0, 0, 1 },
-		{ { 0 }, storage1, sizeof(storage1), 0, 0 },
-		{ { 0 }, storage2, sizeof(storage2), 0, 0 }
-	};
-	pipeline_table table = { slots, 2 }; /* one run-time slot first */
-	uint32_t slot_idx = 0;
-	uint32_t found = 0;
-	uint32_t i = 0;
-	int all_ok = 1;
+	const abyssal_engine_vertex_binding_desc binding = { 3, 24, ABYSSAL_VERTEX_INPUT_RATE_INSTANCE };
+	desc.vertex_input.bindings = &binding;
+	desc.vertex_input.binding_count = 1;
+	const size_t copy_size = graphics_pipeline_desc_copy_size(&desc);
+	enum { BACKEND_BYTES = 72 };
 
-	/* Rollback: slot freed, generation kept */
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "add before rollback");
-	pipeline_table_rollback(&table, 1);
-	CHECK(0 == slots[1].live && 0u == slots[1].generation && NULL == slots[1].desc.shaders,
-	      "rollback: slot free, description cleared, generation unchanged");
+	store_allocator allocator;
+	memset(&allocator, 0, sizeof(allocator));
+	abyssal_engine_allocator hook = { &allocator, store_allocate, store_release };
+	engine_memory memory;
+	CHECK(RETURN_SUCCESS == engine_memory_init(&memory, &hook), "memory with the counting allocator");
+	pipeline_store store;
+	pipeline_store_init(&store, &memory, BACKEND_BYTES, 2u);
+	CHECK(0u == allocator.calls, "init allocates nothing");
+	CHECK(store.renderer_offset >= sizeof(pipeline_entry) && 0 == store.renderer_offset % _Alignof(max_align_t)
+	      && store.pool.payload_size == store.renderer_offset + BACKEND_BYTES, "backend part after the entry, aligned");
 
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "first add after rollback");
-	const abyssal_engine_graphics_pipeline first = pipeline_table_handle(&table, 1);
-	CHECK(0x00000001u == first.id, "first handle = generation 0, slot 1");
-	pipeline_table_remove(&table, 1);
-	/* 65 534 more add/remove cycles: generation 1 .. 65 534 -> 65 535 (0xFFFF) */
-	for(i = 1; i < 0xFFFFu; i++)
-	{
-		if(RETURN_SUCCESS != pipeline_table_add(&table, &desc, &slot_idx) || 1u != slot_idx)
-			all_ok = 0;
-		pipeline_table_remove(&table, 1);
-	}
-	CHECK(all_ok, "slot 1 reused until its generation reaches 0xFFFF");
-	CHECK(0xFFFFu == slots[1].generation && 0 == slots[1].retired, "generation 0xFFFF reached, slot not retired yet");
+	/* Add: pool block + exact-size deep copy */
+	uint32_t a = 0xFFFFu;
+	CHECK(RETURN_SUCCESS == pipeline_store_add(&store, &desc, &a) && 0u == a, "first add -> slot 0");
+	CHECK(3u == allocator.calls && copy_size == allocator.last_size, "chunk + directory + one copy of the exact size");
+	pipeline_entry* entry = pipeline_store_entry(&store, a);
+	CHECK(copy_size == entry->copy_size && NULL != entry->copy, "entry keeps its copy and its size");
+	CHECK(inside(entry->desc.shaders, 2 * sizeof(abyssal_engine_shader_desc), (const unsigned char*)entry->copy, copy_size)
+	      && inside(entry->desc.shaders[1].code, sizeof(k_spv), (const unsigned char*)entry->copy, copy_size)
+	      && inside(entry->desc.vertex_input.bindings, sizeof(binding), (const unsigned char*)entry->copy, copy_size)
+	      && entry->desc.shaders != shaders && entry->desc.vertex_input.bindings != &binding,
+	      "every array of the copy lives in its own allocation, not in the source");
+	CHECK(2u == entry->desc.shader_count && ABYSSAL_SHADER_STAGE_FRAGMENT == entry->desc.shaders[1].stage
+	      && 0 == strcmp("main", entry->desc.shaders[1].entry_point) && 0 == memcmp(k_spv, entry->desc.shaders[1].code, sizeof(k_spv))
+	      && 3u == entry->desc.vertex_input.bindings[0].binding && 24u == entry->desc.vertex_input.bindings[0].stride,
+	      "copied contents equal the source");
+	unsigned char* backend = (unsigned char*)pipeline_store_backend(&store, a);
+	CHECK(backend == (unsigned char*)entry + store.renderer_offset, "backend part at renderer_offset of the slot");
+	int zero = 1;
+	size_t i = 0;
+	for(i = 0; i < BACKEND_BYTES; i++)
+		zero = zero && (0u == backend[i]);
+	CHECK(zero, "backend part zeroed");
 
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 1u == slot_idx, "last generation still usable");
-	const abyssal_engine_graphics_pipeline last = pipeline_table_handle(&table, 1);
-	CHECK(0xFFFF0001u == last.id, "last handle = generation 0xFFFF, slot 1");
-	CHECK(1 == pipeline_table_find(&table, last, &found) && 1u == found, "last handle found");
-	CHECK(0 == pipeline_table_find(&table, first, &found), "first handle stale while the slot is live");
-	pipeline_table_remove(&table, 1);
-	CHECK(1 == slots[1].retired && 0 == slots[1].live && 0xFFFFu == slots[1].generation,
-	      "remove at generation 0xFFFF retires the slot (no wrap to 0)");
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == pipeline_table_add(&table, &desc, &slot_idx),
-	      "a retired slot is never reused: only slot retired -> CAPACITY_EXCEPTION");
-	CHECK(0 == pipeline_table_find(&table, first, &found), "first handle (generation 0) still refused");
-	CHECK(0 == pipeline_table_find(&table, last, &found), "last handle refused after remove");
+	/* Handles */
+	const abyssal_engine_graphics_pipeline ha = pipeline_store_handle(&store, a);
+	uint32_t found = 0xFFFFu;
+	CHECK(((1ull << 32) | a) == ha.id, "handle = generation 1 << 32 | slot");
+	CHECK(1 == pipeline_store_find(&store, ha, &found) && a == found, "live handle found");
+	const abyssal_engine_graphics_pipeline zero_handle = { 0 };
+	CHECK(0 == pipeline_store_find(&store, zero_handle, &found), "handle 0 refused");
 
-	/* Another free slot: used instead of the retired one */
-	table.count = 3;
-	CHECK(RETURN_SUCCESS == pipeline_table_add(&table, &desc, &slot_idx) && 2u == slot_idx,
-	      "retired slot skipped: next free slot used");
-	CHECK(0 == pipeline_table_find(&table, first, &found) && 0 == slots[1].live, "retired slot stays free");
+	/* Rollback: copy released, slot freed, generation kept */
+	uint32_t b = 0;
+	CHECK(RETURN_SUCCESS == pipeline_store_add(&store, &desc, &b) && 1u == b, "second add -> slot 1");
+	const abyssal_engine_graphics_pipeline hb = pipeline_store_handle(&store, b);
+	pipeline_store_rollback(&store, b);
+	CHECK(0 == pipeline_store_find(&store, hb, &found) && 1u == store.pool.live_count, "rolled back slot free");
+	CHECK(pool_bytes(&store) + copy_size == allocator.live_bytes && 3u == allocator.live_blocks, "rollback released the copy");
 
-	printf("  ok pipeline table generation exhaustion\n");
+	/* Remove: copy released, handle stale */
+	pipeline_store_remove(&store, a);
+	CHECK(0 == pipeline_store_find(&store, ha, &found) && 0u == store.pool.live_count, "removed handle stale");
+	CHECK(pool_bytes(&store) == allocator.live_bytes && 2u == allocator.live_blocks, "remove released the copy");
+	CHECK(NULL == pipeline_store_entry(&store, a)->copy && 0u == pipeline_store_entry(&store, a)->copy_size, "entry cleared");
+
+	/* Copy allocation failure: nothing kept, slot back in the pool, generation unchanged */
+	const uint32_t live_before = store.pool.live_count;
+	const size_t bytes_before = allocator.live_bytes;
+	allocator.fail_at = allocator.calls + 1u;
+	uint32_t c = 0xABCDu;
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == pipeline_store_add(&store, &desc, &c) && 0xABCDu == c, "copy allocation failure -> status, index untouched");
+	CHECK(live_before == store.pool.live_count && bytes_before == allocator.live_bytes, "nothing kept after the failure");
+	CHECK(RETURN_SUCCESS == pipeline_store_add(&store, &desc, &c), "add works again after the failure");
+
+	/* Destroy with live pipelines: copies, blocks and directory released */
+	uint32_t d = 0;
+	uint32_t added = 0;
+	for(added = 0; added < 5u; added++)
+		(void)pipeline_store_add(&store, &desc, &d);
+	CHECK(6u == store.pool.live_count && 3u == store.pool.chunk_count, "6 live pipelines fill 3 blocks of 2 slots (freed slots reused)");
+	pipeline_store_destroy(&store);
+	CHECK(0u == allocator.live_blocks && 0u == allocator.live_bytes, "destroy releases every copy and the pool");
+	CHECK(0u == memory.accounting.category[MEMORY_CATEGORY_HOST].current && 0u == memory.accounting.category[MEMORY_CATEGORY_HOST].pending,
+	      "HOST accounting back to 0");
+	CHECK(1u == memory.accounting.category[MEMORY_CATEGORY_HOST].failures, "the injected failure was counted once");
+
+	printf("  ok pipeline store\n");
 }
 
 int main(void)
@@ -491,13 +470,12 @@ int main(void)
 	int failure_count = 0;
 	int* failures = &failure_count;
 
-	printf("Abyssal Engine graphics pipeline description and pipeline table tests\n");
+	printf("Abyssal Engine graphics pipeline description and pipeline store tests\n");
 	test_color_attachment_count(failures);
 	test_attachments_validate(failures);
 	test_desc_validate(failures);
 	test_desc_copy(failures);
-	test_pipeline_table(failures);
-	test_pipeline_table_generation(failures);
+	test_pipeline_store(failures);
 
 	if(0 != failure_count)
 	{

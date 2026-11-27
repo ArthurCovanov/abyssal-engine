@@ -158,7 +158,9 @@ int resource_pool_resolve(const resource_pool* pool, uint64_t id, uint32_t* inde
 {
 	const uint32_t candidate = (uint32_t)(id & 0xFFFFFFFFu);
 	const uint32_t generation = (uint32_t)(id >> 32);
-	if(0u == generation || candidate >= resource_pool_slot_count(pool))
+	// Generation 0 never matches: slot generations start at 1
+	// La génération 0 ne correspond jamais : elles commencent à 1
+	if(candidate >= resource_pool_slot_count(pool))
 		return 0;
 	const resource_slot_header* header = slot_header(pool, candidate);
 	if(!header->live || header->generation != generation)
