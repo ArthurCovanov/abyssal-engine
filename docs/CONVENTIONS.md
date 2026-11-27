@@ -272,3 +272,24 @@ grep -rnwE goto
 ```
 
 (over the scanned first-party trees; must be empty outside design drafts / third_party). Method note in the same audit also records `grep -rnw goto` as the initial scan form. There is no separate committed shell script solely for this gate; the keyword form is the documented check.
+
+## 8. Languages
+
+User decision (2026-11-27, DESIGN-0003 A.6):
+
+1. Everything in this repository is **C**: engine, backend, allocator, platform code (GLFW,
+   Android), internal tools. The engine is a C engine. **Exception:** Catch2 tests stay C++
+   (`.cpp`, `engine/tst/000–006`). The one non-Catch2 C++ file, `engine/tst/032_test_cxx_headers.cpp`,
+   exists only to prove point 4 (a C++ consumer compiles and links); it is listed as an open
+   point for the user.
+2. The personal libraries `libs/c_utils` and `libs/vulkan_utils` are C too; C++ libraries may be
+   added next to them later.
+3. Applications, developer-side tools and anything close to the application layer are written in
+   **C++** from now on. Existing apps 00/01 stay as they are (no rewrite or migration): the rule
+   governs new work.
+4. Public engine headers (`engine.h`, `core/return_codes.h`, `core/*_exceptions.h`) stay valid C
+   usable from C++: declarations inside `#ifdef __cplusplus extern "C" { ... }` guards
+   (checked by test 032).
+
+Existing C++ in the build (`LANGUAGES C CXX`, `LINKER_LANGUAGE CXX` links) is left as is.
+Open point, not decided: whether `launcher/` is a tool (C++ later) or engine side (C).
