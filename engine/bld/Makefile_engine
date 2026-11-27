@@ -17,13 +17,21 @@ RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
 # Headers of the decoder libraries (already linked by PKGCLIBS)
 PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
-ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/gpu_selection.o
+ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
+                $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
+                $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/gpu_selection.o
+# Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
+RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o \
+                      $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
+                      $(ENGINE_ODIR)/graphics_pipeline_description.o
+# Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
+RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_table.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/timing.o
 SIM_OBJS      = $(ENGINE_ODIR)/sim_state.o $(ENGINE_ODIR)/render_extract.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(ENGINES_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_PIPELINE_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -120,6 +128,50 @@ $(ENGINE_ODIR)/audio_engine.o: $(SDIR)/audio/audio_engine.c
 $(ENGINE_ODIR)/vulkan_renderer.o: $(SDIR)/rendering/vulkan/vulkan_renderer.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_shader.o: $(SDIR)/rendering/vulkan/vulkan_shader.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_pipeline_layout.o: $(SDIR)/rendering/vulkan/vulkan_pipeline_layout.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_vertex_input.o: $(SDIR)/rendering/vulkan/vulkan_vertex_input.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_pipeline_state.o: $(SDIR)/rendering/vulkan/vulkan_pipeline_state.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_graphics_pipeline.o: $(SDIR)/rendering/vulkan/vulkan_graphics_pipeline.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/shader_description.o: $(SDIR)/rendering/description/shader_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/pipeline_layout_description.o: $(SDIR)/rendering/description/pipeline_layout_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/vertex_input_description.o: $(SDIR)/rendering/description/vertex_input_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/pipeline_state_description.o: $(SDIR)/rendering/description/pipeline_state_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/graphics_pipeline_description.o: $(SDIR)/rendering/description/graphics_pipeline_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/pipeline_table.o: $(SDIR)/rendering/pipeline/pipeline_table.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)

@@ -5,7 +5,8 @@
  *
  * @details abyssal_engine_create carves the host block (engine struct,
  *          renderer state, SimState, two RenderExtracts, pending events,
- *          strings) without allocating and without any Vulkan call. GPU
+ *          strings, pipeline table with the copy of config.graphics_pipeline
+ *          and the storage of the run-time pipelines) without allocating and without any Vulkan call. GPU
  *          objects are created when the platform reports
  *          ABYSSAL_EV_SURFACE_CREATED and released on SURFACE_DESTROYED or
  *          in destroy.
@@ -32,58 +33,15 @@
 /** Upper bound of config.max_pending_events (keeps the block size sane). */
 #define ENGINE_MAX_PENDING_EVENTS_LIMIT 65536u
 
+_Static_assert(RENDERER_FRAME_PIPELINE_SLOT == PIPELINE_TABLE_FRAME_SLOT, "the renderer draws the pipeline table frame slot");
+
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-static int shader_blob_empty(const abyssal_engine_shader_blob* blob)
-{
-	return NULL == blob->code && 0 == blob->size_bytes;
-}
-
-static int shader_blob_valid(const abyssal_engine_shader_blob* blob)
-{
-	return NULL != blob->code
-		&& ABYSSAL_SPIRV_MIN_SIZE <= blob->size_bytes
-		&& 0 == (blob->size_bytes % sizeof(uint32_t))
-		&& ABYSSAL_SPIRV_MAGIC == blob->code[0];
-}
-
-int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present)
-{
-	*present = 0;
-	if(shader_blob_empty(&(shaders->vertex)) && shader_blob_empty(&(shaders->fragment)))
-		return 1;
-	*present = 1;
-	return shader_blob_valid(&(shaders->vertex)) && shader_blob_valid(&(shaders->fragment));
-}
-
-/** Reserve blob->size_bytes (uint32_t aligned) and copy the words (when carving). Empty blob -> NULL. */
-static uint32_t* arena_shader(engine_arena* arena, const abyssal_engine_shader_blob* blob)
-{
-	if(NULL == blob->code || 0 == blob->size_bytes)
-		return NULL;
-	uint32_t* out = (uint32_t*)engine_arena_push(arena, blob->size_bytes, _Alignof(uint32_t));
-	if(NULL != out)
-		memcpy(out, blob->code, blob->size_bytes);
-	return out;
-}
-
 static uint32_t pending_capacity_of(const abyssal_engine_config* config)
 {
 	return (0 != config->max_pending_events) ? config->max_pending_events : ENGINE_DEFAULT_MAX_PENDING_EVENTS;
-}
-
-/** Reserve strlen(s)+1 bytes and copy s there (when carving). NULL s -> NULL. */
-static char* arena_string(engine_arena* arena, const char* s)
-{
-	if(NULL == s)
-		return NULL;
-	size_t n = strlen(s) + 1;
-	char* out = (char*)engine_arena_push(arena, n, 1);
-	if(NULL != out)
-		memcpy(out, s, n);
-	return out;
 }
 
 void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, const char* format, ...)
@@ -123,28 +81,43 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 {
 	const size_t alignment = engine_memory_alignment();
 	engine_arena arena;
-	int shaders_present = 0;
 	*required = 0;
 	if(NULL == config || ABYSSAL_ENGINE_API_VERSION != config->api_version
 		|| pending_capacity_of(config) > ENGINE_MAX_PENDING_EVENTS_LIMIT
-		|| !engine_shaders_valid(&(config->shaders), &shaders_present))
+		|| config->max_graphics_pipelines > ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINES
+		|| config->graphics_pipeline_bytes > ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES
+		|| (0 != config->max_graphics_pipelines && 0 == config->graphics_pipeline_bytes)
+		|| RETURN_SUCCESS != graphics_pipeline_desc_validate(&(config->graphics_pipeline)))
 		return NULL;
 
 	// The SAME sequence measures (base NULL) and carves: sizes cannot diverge
 	// La MÊME séquence mesure (base NULL) et découpe : les tailles ne peuvent diverger
 	engine_arena_init(&arena, base, size);
 	abyssal_engine* engine = (abyssal_engine*)engine_arena_push(&arena, sizeof(struct abyssal_engine), alignment);
-	renderer* r = (renderer*)engine_arena_push(&arena, renderer_state_size(), alignment);
+	// Slot 0 = config.graphics_pipeline, then the run-time pipelines / emplacement 0 puis les pipelines créés
+	const uint32_t pipeline_count = 1u + config->max_graphics_pipelines;
+	renderer* r = (renderer*)engine_arena_push(&arena, renderer_state_size(pipeline_count), alignment);
+	pipeline_slot* pipeline_slots = (pipeline_slot*)engine_arena_push(&arena, (size_t)pipeline_count * sizeof(pipeline_slot), alignment);
 	engine_sim_state* sim = (engine_sim_state*)engine_arena_push(&arena, sizeof(engine_sim_state), alignment);
 	abyssal_engine_render_extract* extract_a = (abyssal_engine_render_extract*)engine_arena_push(&arena, sizeof(abyssal_engine_render_extract), alignment);
 	abyssal_engine_render_extract* extract_b = (abyssal_engine_render_extract*)engine_arena_push(&arena, sizeof(abyssal_engine_render_extract), alignment);
 	abyssal_engine_event* pending = (abyssal_engine_event*)engine_arena_push(&arena, (size_t)pending_capacity_of(config) * sizeof(abyssal_engine_event), alignment);
-	char* version = arena_string(&arena, config->settings.version);
-	char* gpu = arena_string(&arena, config->settings.gpu);
-	// Shader words copied once: the pipeline is rebuilt from them on every surface/swapchain recreation
-	// Mots SPIR-V copiés une fois : le pipeline est reconstruit à partir d'eux à chaque recréation
-	uint32_t* vertex_code = arena_shader(&arena, &(config->shaders.vertex));
-	uint32_t* fragment_code = arena_shader(&arena, &(config->shaders.fragment));
+	char* version = engine_arena_string(&arena, config->settings.version);
+	char* gpu = engine_arena_string(&arena, config->settings.gpu);
+	// The drawn pipeline copied once at its exact size: it is rebuilt from the copy on every device/format change
+	// Le pipeline dessiné copié une fois à sa taille exacte : reconstruit à partir de la copie
+	abyssal_engine_graphics_pipeline_desc frame_pipeline = graphics_pipeline_desc_copy(&arena, &(config->graphics_pipeline));
+	// Run-time pipelines: fixed storage per slot, aligned like the block / stockage fixe par emplacement
+	uint32_t i = 0;
+	for(i = 1; i < pipeline_count; i++)
+	{
+		unsigned char* storage = (unsigned char*)engine_arena_push(&arena, config->graphics_pipeline_bytes, alignment);
+		if(NULL != pipeline_slots)
+		{
+			pipeline_slots[i].storage = storage;
+			pipeline_slots[i].storage_size = config->graphics_pipeline_bytes;
+		}
+	}
 
 	*required = engine_arena_used(&arena, alignment);
 	if(NULL == base || arena.overflow)
@@ -153,8 +126,11 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 	engine->config = *config;
 	engine->config.settings.version = version;
 	engine->config.settings.gpu = gpu;
-	engine->config.shaders.vertex.code = vertex_code;
-	engine->config.shaders.fragment.code = fragment_code;
+	engine->config.graphics_pipeline = frame_pipeline;
+	engine->pipelines.slots = pipeline_slots;
+	engine->pipelines.count = pipeline_count;
+	pipeline_slots[PIPELINE_TABLE_FRAME_SLOT].desc = frame_pipeline;
+	pipeline_slots[PIPELINE_TABLE_FRAME_SLOT].live = (uint8_t)(0 != frame_pipeline.shader_count);
 	engine->renderer = r;
 	engine->sim = sim;
 	engine->previous = extract_a;
@@ -167,7 +143,7 @@ abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* b
 /* Lifecycle                                                           */
 /* ------------------------------------------------------------------ */
 
-void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config)
+abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config)
 {
 	(void)config; // copied by engine_memory_carve (strings in the block)
 	engine->magic = ENGINE_MAGIC;
@@ -192,13 +168,24 @@ void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, c
 	memset(&desc, 0, sizeof(desc));
 	desc.host = &(engine->host);
 	desc.debug = engine->config.settings.debug;
-	desc.shaders = &(engine->config.shaders);
+	desc.pipeline_capacity = engine->pipelines.count;
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
 	desc.gpu_selection.deviceID = engine->config.settings.gpu_device_id;
 	desc.gpu_selection.instance = (uint32_t)engine->config.settings.gpu_instance;
 	desc.gpu_selection.name = engine->config.settings.gpu;
 	renderer_setup(engine->renderer, &desc);
+	// No render pass before the first surface: this only registers the drawn pipeline
+	// (no build, so no failure today; checked anyway in case init ever builds)
+	// Pas de render pass avant la première surface : enregistrement seulement
+	if(engine->pipelines.slots[PIPELINE_TABLE_FRAME_SLOT].live)
+	{
+		AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, PIPELINE_TABLE_FRAME_SLOT,
+		                                               &(engine->pipelines.slots[PIPELINE_TABLE_FRAME_SLOT].desc));
+		if(RETURN_SUCCESS != info.code)
+			return engine_fail(engine, info);
+	}
+	return RETURN_SUCCESS;
 }
 
 /** SURFACE_CREATED: instance on the first surface, then surface + GPU resources. */
@@ -351,6 +338,21 @@ abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
 	if(RETURN_SUCCESS == status)
 		status = render_status;
 
+	// 5. run-time pipelines whose build failed during this frame (swapchain built or
+	//    rebuilt): each is reported once, the frame and the swapchain are not affected
+	//    Pipelines dont la construction a échoué pendant cette frame : signalés une fois
+	uint32_t failed_slot = 0;
+	AbyssalReturnInfo failure = renderer_take_pipeline_failure(engine->renderer, &failed_slot);
+	while(RETURN_SUCCESS != failure.code)
+	{
+		engine_log(engine, ABYSSAL_LOG_ERROR, "graphics pipeline 0x%08x: build failed, it stays unbuilt until destroyed",
+		           (unsigned int)pipeline_table_handle(&(engine->pipelines), failed_slot).id);
+		abyssal_engine_status failed = engine_fail(engine, failure);
+		if(RETURN_SUCCESS == status)
+			status = failed;
+		failure = renderer_take_pipeline_failure(engine->renderer, &failed_slot);
+	}
+
 	stats->has_surface = (uint8_t)renderer_has_surface(engine->renderer);
 	stats->quit_requested = (uint8_t)(engine->quit_requested || engine->sim->exit_requested);
 	return status;
@@ -361,4 +363,44 @@ void engine_core_destroy(abyssal_engine* engine)
 	renderer_shutdown(engine->renderer);
 	engine->state = ENGINE_STATE_DESTROYED;
 	engine->magic = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Graphics pipelines created at run time                              */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const abyssal_engine_graphics_pipeline_desc* desc,
+                                                  abyssal_engine_graphics_pipeline* out)
+{
+	uint32_t slot = 0;
+	abyssal_engine_status status = graphics_pipeline_desc_validate(desc);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// A pipeline needs its VERTEX + FRAGMENT shaders / un pipeline exige ses shaders
+	if(0 == desc->shader_count)
+		return GRAPHICS_SHADER_EXCEPTION;
+	if(RETURN_SUCCESS != (status = pipeline_table_add(&(engine->pipelines), desc, &slot)))
+		return status;
+	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, slot, &(engine->pipelines.slots[slot].desc));
+	if(RETURN_SUCCESS != info.code)
+	{
+		// No handle was returned: the slot is freed without spending a generation
+		// Aucune poignée rendue : emplacement libéré sans consommer de génération
+		pipeline_table_rollback(&(engine->pipelines), slot);
+		return engine_fail(engine, info);
+	}
+	*out = pipeline_table_handle(&(engine->pipelines), slot);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline)
+{
+	uint32_t slot = 0;
+	if(!pipeline_table_find(&(engine->pipelines), pipeline, &slot))
+		return GRAPHICS_PIPELINE_HANDLE_EXCEPTION;
+	// GPU objects first (they use the copied description), then the slot
+	// Objets GPU d'abord (ils utilisent la description copiée), puis l'emplacement
+	renderer_remove_pipeline(engine->renderer, slot);
+	pipeline_table_remove(&(engine->pipelines), slot);
+	return RETURN_SUCCESS;
 }

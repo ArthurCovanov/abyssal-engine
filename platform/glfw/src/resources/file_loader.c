@@ -4,8 +4,9 @@
  *
  * @details The engine does no file IO (docs/architecture.md): the PC
  *          platform reads the application's SPIR-V files here and the app
- *          hands the bytes to abyssal_engine_config.shaders. The Android
- *          platform will do the same with AAssetManager. Buffers come from
+ *          hands the bytes to abyssal_engine_config.graphics_pipeline.shaders
+ *          (one shader description per file). The Android platform does the same with
+ *          AAssetManager. Buffers come from
  *          malloc, so they are aligned for uint32_t (SPIR-V words).
  *
  * @par Français
@@ -77,45 +78,44 @@ void abyssal_platform_glfw_free_file(void* data)
 	free(data);
 }
 
-abyssal_engine_status abyssal_platform_glfw_load_shaders(const char* vertex_path,
-                                                         const char* fragment_path,
-                                                         abyssal_engine_shaders* shaders)
+abyssal_engine_status abyssal_platform_glfw_load_shaders(const abyssal_platform_glfw_shader_file* files,
+                                                         uint32_t count,
+                                                         abyssal_engine_shader_desc* shaders)
 {
-	void* vertex = NULL;
-	void* fragment = NULL;
-	size_t vertex_size = 0;
-	size_t fragment_size = 0;
-	abyssal_engine_status status;
-
-	if(NULL == shaders)
+	uint32_t i = 0;
+	if(0 == count)
+		return RETURN_SUCCESS;
+	if(NULL == files || NULL == shaders)
 		return NULL_POINTER_EXCEPTION;
-	memset(shaders, 0, sizeof(*shaders));
-	if(NULL == vertex_path || NULL == fragment_path)
-		return NULL_POINTER_EXCEPTION;
-
-	status = abyssal_platform_glfw_read_file(vertex_path, &vertex, &vertex_size);
-	if(RETURN_SUCCESS != status)
-		return status;
-	status = abyssal_platform_glfw_read_file(fragment_path, &fragment, &fragment_size);
-	if(RETURN_SUCCESS != status)
+	memset(shaders, 0, (size_t)count * sizeof(*shaders));
+	for(i = 0; i < count; i++)
 	{
-		free(vertex);
-		return status;
+		void* code = NULL;
+		size_t size = 0;
+		abyssal_engine_status status = (NULL == files[i].path)
+			? NULL_POINTER_EXCEPTION
+			: abyssal_platform_glfw_read_file(files[i].path, &code, &size);
+		if(RETURN_SUCCESS != status)
+		{
+			abyssal_platform_glfw_free_shaders(shaders, i);
+			return status;
+		}
+		// Description checks (stage, SPIR-V, entry point) are the engine's job: abyssal_engine_create
+		// Contrôles de la description (étage, SPIR-V, point d'entrée) : faits par abyssal_engine_create
+		shaders[i].stage = files[i].stage;
+		shaders[i].code = (const uint32_t*)code;
+		shaders[i].size_bytes = size;
+		shaders[i].entry_point = files[i].entry_point;
 	}
-	// SPIR-V validation (size, magic) is the engine's job: abyssal_engine_create
-	// Validation SPIR-V (taille, magic) : faite par abyssal_engine_create
-	shaders->vertex.code = (const uint32_t*)vertex;
-	shaders->vertex.size_bytes = vertex_size;
-	shaders->fragment.code = (const uint32_t*)fragment;
-	shaders->fragment.size_bytes = fragment_size;
 	return RETURN_SUCCESS;
 }
 
-void abyssal_platform_glfw_free_shaders(abyssal_engine_shaders* shaders)
+void abyssal_platform_glfw_free_shaders(abyssal_engine_shader_desc* shaders, uint32_t count)
 {
+	uint32_t i = 0;
 	if(NULL == shaders)
 		return;
-	free((void*)shaders->vertex.code);
-	free((void*)shaders->fragment.code);
-	memset(shaders, 0, sizeof(*shaders));
+	for(i = 0; i < count; i++)
+		free((void*)shaders[i].code);
+	memset(shaders, 0, (size_t)count * sizeof(*shaders));
 }

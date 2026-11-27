@@ -301,7 +301,7 @@ static void test_headless_without_shaders(int* failures, headless_counters* coun
 	void* block = NULL;
 	headless_host(&host, counters);
 	abyssal_engine_config_init(&config);
-	CHECK(NULL == config.shaders.vertex.code && NULL == config.shaders.fragment.code, "default config has no shaders");
+	CHECK(NULL == config.graphics_pipeline.shaders && 0 == config.graphics_pipeline.shader_count, "default config has no shaders");
 	req = abyssal_engine_query_memory(&config);
 	block = malloc(req.size);
 	CHECK(NULL != block, "malloc no-shader block");

@@ -70,13 +70,17 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	size_t required = 0;
 	if(NULL != out)
 		*out = NULL;
-	int shaders_present = 0;
 	if(NULL == host || NULL == config || NULL == memory || NULL == out)
 		return NULL_POINTER_EXCEPTION;
-	// Shader set: both stages valid SPIR-V, or none at all for a headless host
-	// Jeu de shaders : deux étages SPIR-V valides, ou aucun pour un hôte headless
-	if(!engine_shaders_valid(&(config->shaders), &shaders_present)
-		|| (!shaders_present && NULL != host->vk_create_surface))
+	// The layout of the rest of config depends on its version / la disposition dépend de la version
+	if(ABYSSAL_ENGINE_API_VERSION != config->api_version)
+		return INVALID_PARAMETER_EXCEPTION;
+	// Drawn pipeline: every description rule in order; no shaders only for a headless host
+	// Pipeline dessiné : toutes les règles dans l'ordre ; sans shaders seulement en headless
+	abyssal_engine_status pipeline_status = graphics_pipeline_desc_validate(&(config->graphics_pipeline));
+	if(RETURN_SUCCESS != pipeline_status)
+		return pipeline_status;
+	if(0 == config->graphics_pipeline.shader_count && NULL != host->vk_create_surface)
 		return GRAPHICS_SHADER_EXCEPTION;
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
@@ -90,7 +94,9 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	abyssal_engine* engine = engine_memory_carve(config, memory->base, memory->size, &required);
 	if(NULL == engine)
 		return ENGINE_MEMORY_EXCEPTION;
-	engine_core_init(engine, host, config);
+	abyssal_engine_status status = engine_core_init(engine, host, config);
+	if(RETURN_SUCCESS != status)
+		return status;
 	*out = engine;
 	return RETURN_SUCCESS;
 }
@@ -173,4 +179,32 @@ abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t 
 		return NULL_POINTER_EXCEPTION;
 	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
 	return info.code;
+}
+
+size_t abyssal_engine_graphics_pipeline_size(const abyssal_engine_graphics_pipeline_desc* desc)
+{
+	if(NULL == desc || RETURN_SUCCESS != graphics_pipeline_desc_validate(desc) || 0 == desc->shader_count)
+		return 0;
+	return graphics_pipeline_desc_copy_size(desc);
+}
+
+abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* engine,
+                                                              const abyssal_engine_graphics_pipeline_desc* desc,
+                                                              abyssal_engine_graphics_pipeline* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return engine_core_create_pipeline(engine, desc, out);
+}
+
+abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
+                                                               abyssal_engine_graphics_pipeline pipeline)
+{
+	if(!is_live(engine))
+		return (NULL == engine) ? NULL_POINTER_EXCEPTION : ENGINE_STATE_EXCEPTION;
+	return engine_core_destroy_pipeline(engine, pipeline);
 }

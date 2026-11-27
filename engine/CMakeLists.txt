@@ -124,6 +124,17 @@ set(ABYSSAL_ENGINE_SOURCES
 	${ABYSSAL_RESOURCE_LOADER_SOURCES}
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
+	src/rendering/vulkan/vulkan_shader.c
+	src/rendering/vulkan/vulkan_pipeline_layout.c
+	src/rendering/vulkan/vulkan_vertex_input.c
+	src/rendering/vulkan/vulkan_pipeline_state.c
+	src/rendering/vulkan/vulkan_graphics_pipeline.c
+	src/rendering/description/shader_description.c
+	src/rendering/description/pipeline_layout_description.c
+	src/rendering/description/vertex_input_description.c
+	src/rendering/description/pipeline_state_description.c
+	src/rendering/description/graphics_pipeline_description.c
+	src/rendering/pipeline/pipeline_table.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
@@ -139,8 +150,8 @@ target_link_libraries(abyssal_engine PUBLIC
 set_source_files_properties(src/api/engine.c
 	PROPERTIES COMPILE_DEFINITIONS "ABYSSAL_ENGINE_VERSION=\"${PROJECT_VERSION}\"")
 
-# No shaders here: the application supplies the SPIR-V through
-# abyssal_engine_config.shaders (engine.h v0 shader contract).
+# No shaders here: the application supplies its shader descriptions (stage,
+# SPIR-V, entry point) through abyssal_engine_config.shaders (engine.h).
 
 # ---------------------------------------------------------------------------
 # Install (mirrors engine/Makefile install rules)
@@ -159,6 +170,7 @@ install(FILES
 	src/core/graphic_exceptions.h
 	src/core/engine_exceptions.h
 	src/core/resources_exceptions.h
+	src/core/graphics_description_exceptions.h
 	DESTINATION include/abyssal_engine/core)
 # Drop the obsolete public header name and the old share/ shader tree if a
 # previous install left them behind.
@@ -287,6 +299,92 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_compile_options(abyssal_engine_resource_posix_fs_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_resource_posix_fs_tests COMMAND abyssal_engine_resource_posix_fs_tests .
 			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+	endif()
+
+	# --- Graphics descriptions: shader descriptions 021 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/021_test_shader_description.c")
+		add_executable(abyssal_engine_shader_description_tests
+			tst/021_test_shader_description.c
+			src/rendering/description/shader_description.c)
+		target_include_directories(abyssal_engine_shader_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_shader_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_shader_description_tests COMMAND abyssal_engine_shader_description_tests)
+	endif()
+
+	# --- Graphics descriptions: pipeline layout descriptions 022 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/022_test_pipeline_layout_description.c")
+		add_executable(abyssal_engine_pipeline_layout_description_tests
+			tst/022_test_pipeline_layout_description.c
+			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/shader_description.c)
+		target_include_directories(abyssal_engine_pipeline_layout_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_pipeline_layout_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_pipeline_layout_description_tests COMMAND abyssal_engine_pipeline_layout_description_tests)
+	endif()
+
+	# --- Graphics descriptions: vertex input descriptions 023 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/023_test_vertex_input_description.c")
+		add_executable(abyssal_engine_vertex_input_description_tests
+			tst/023_test_vertex_input_description.c
+			src/rendering/description/vertex_input_description.c)
+		target_include_directories(abyssal_engine_vertex_input_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_vertex_input_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vertex_input_description_tests COMMAND abyssal_engine_vertex_input_description_tests)
+	endif()
+
+	# --- Graphics descriptions: Vulkan vertex input translation 024 (Vulkan headers only, no GPU) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/024_test_vulkan_vertex_input.c")
+		add_executable(abyssal_engine_vulkan_vertex_input_tests
+			tst/024_test_vulkan_vertex_input.c
+			src/rendering/vulkan/vulkan_vertex_input.c
+			src/rendering/description/vertex_input_description.c)
+		target_include_directories(abyssal_engine_vulkan_vertex_input_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" ${ABYSSAL_VULKAN_INCLUDE_DIRS})
+		target_compile_options(abyssal_engine_vulkan_vertex_input_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vulkan_vertex_input_tests COMMAND abyssal_engine_vulkan_vertex_input_tests)
+	endif()
+
+	# --- Graphics descriptions: pipeline state descriptions 025 (pure validator, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/025_test_pipeline_state_description.c")
+		add_executable(abyssal_engine_pipeline_state_description_tests
+			tst/025_test_pipeline_state_description.c
+			src/rendering/description/pipeline_state_description.c)
+		target_include_directories(abyssal_engine_pipeline_state_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_pipeline_state_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_pipeline_state_description_tests COMMAND abyssal_engine_pipeline_state_description_tests)
+	endif()
+
+	# --- Graphics descriptions: Vulkan pipeline state translation 026 (Vulkan headers only, no GPU) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/026_test_vulkan_pipeline_state.c")
+		add_executable(abyssal_engine_vulkan_pipeline_state_tests
+			tst/026_test_vulkan_pipeline_state.c
+			src/rendering/vulkan/vulkan_pipeline_state.c)
+		target_include_directories(abyssal_engine_vulkan_pipeline_state_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" ${ABYSSAL_VULKAN_INCLUDE_DIRS})
+		target_compile_options(abyssal_engine_vulkan_pipeline_state_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vulkan_pipeline_state_tests COMMAND abyssal_engine_vulkan_pipeline_state_tests)
+	endif()
+
+	# --- Graphics pipelines: graphics pipeline description and pipeline table 027 (pure, no Vulkan) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/027_test_graphics_pipeline_description.c")
+		add_executable(abyssal_engine_graphics_pipeline_description_tests
+			tst/027_test_graphics_pipeline_description.c
+			src/rendering/description/graphics_pipeline_description.c
+			src/rendering/description/shader_description.c
+			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/vertex_input_description.c
+			src/rendering/description/pipeline_state_description.c
+			src/rendering/pipeline/pipeline_table.c
+			src/memory/arena.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_graphics_pipeline_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_graphics_pipeline_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_graphics_pipeline_description_tests COMMAND abyssal_engine_graphics_pipeline_description_tests)
 	endif()
 
 	# GLFW-free gate (sources + build files + static archive symbols)

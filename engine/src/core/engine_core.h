@@ -26,6 +26,8 @@
 #include "core/return_codes.h"
 #include "core/timing.h"
 #include "events/event_queue.h"
+#include "rendering/description/graphics_pipeline_description.h"
+#include "rendering/pipeline/pipeline_table.h"
 #include "rendering/renderer.h"
 #include "simulation/render_extract.h"
 #include "simulation/sim_state.h"
@@ -50,7 +52,7 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings point into the block; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings and graphics_pipeline point into the block; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
 	/* Core */
@@ -64,6 +66,7 @@ struct abyssal_engine
 
 	/* Rendering */
 	renderer* renderer;                       /**< In the block; untouched until the first surface. */
+	pipeline_table pipelines;                 /**< Pipeline descriptions (slot 0 = config.graphics_pipeline), slots in the block. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
 };
 
@@ -82,16 +85,9 @@ size_t engine_memory_alignment(void);
  */
 abyssal_engine* engine_memory_carve(const abyssal_engine_config* config, void* base, size_t size, size_t* required);
 
-/**
- * Check config->shaders: both blobs zero (no shaders) or both valid SPIR-V
- * blobs (code != NULL, size >= ABYSSAL_SPIRV_MIN_SIZE, size % 4 == 0,
- * code[0] == ABYSSAL_SPIRV_MAGIC).
- * @return 1 when valid, 0 otherwise. *present = 1 when shaders are given.
- */
-int engine_shaders_valid(const abyssal_engine_shaders* shaders, int* present);
-
-/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan). */
-void engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
+/** Fill a carved engine: host/config copies, timing, SimState, first extract, renderer setup (no Vulkan).
+ *  Returns the status of the registration of the drawn pipeline (cannot fail today: nothing is built). */
+abyssal_engine_status engine_core_init(abyssal_engine* engine, const abyssal_engine_host* host, const abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
 /* Frame pieces (mission names)                                        */
@@ -122,6 +118,17 @@ abyssal_engine_status engine_core_frame(abyssal_engine* engine, uint64_t now_ns,
                                         abyssal_engine_frame_stats* stats);
 
 void engine_core_destroy(abyssal_engine* engine);
+
+/* ------------------------------------------------------------------ */
+/* Graphics pipelines created at run time                              */
+/* ------------------------------------------------------------------ */
+
+/** Validate desc, copy it into a free slot, register it with the renderer (built now when the render pass exists). */
+abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const abyssal_engine_graphics_pipeline_desc* desc,
+                                                  abyssal_engine_graphics_pipeline* out);
+
+/** Release the renderer objects of a live handle (GPU idle first), then its slot. */
+abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyssal_engine_graphics_pipeline pipeline);
 
 /** Record a failure as the instance last error and return its code. */
 abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info);

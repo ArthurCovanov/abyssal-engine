@@ -1,0 +1,417 @@
+/**
+ * @file    030_test_gpu_pipelines.c
+ * @brief   GPU regression test of the graphics pipelines created at run time
+ *          (abyssal_engine_create/destroy_graphics_pipeline) on a real window,
+ *          a real Vulkan device and, when installed, the validation layer.
+ *
+ * @details Covers what the headless tests cannot: a pipeline registered
+ *          before the first surface and built with the first swapchain
+ *          (with vertex attributes, line list, alpha blending, explicit
+ *          swapchain attachment), a deferred build that fails (vertex stride
+ *          above the GPU limit: the frame reports the status once, the
+ *          surface and the swapchain stay, frames keep rendering, destroying
+ *          the pipeline needs no surface cycle), an immediate build failure
+ *          (status returned, nothing kept, slot reusable), an immediate
+ *          build, the rebuild of every pipeline when the render pass format
+ *          changes (white-box: the stored format is invalidated, then a
+ *          surface cycle), destroy / double destroy / stale handle, and an
+ *          engine destroyed with live pipelines. Every Vulkan object is
+ *          checked through the engine internals (struct abyssal_engine,
+ *          struct renderer).
+ *
+ *          Validation: settings.debug = 1 when VK_LAYER_KHRONOS_validation
+ *          is installed; the validation messages (printed on stdout by the
+ *          engine debug callback) are captured in the log file and must be
+ *          absent. `--negative-control` builds the drawn pipeline WITHOUT
+ *          the push-constant range its vertex shader uses: the layer must
+ *          report it, which proves the capture works.
+ *
+ *          Exit codes: 0 pass, 1 failure, 77 skipped (no window system, no
+ *          Vulkan GPU, demo shaders not built, or no validation layer for
+ *          the negative control). Run from a directory holding
+ *          res/shaders/triangle.vert.spv and res/shaders/base.frag.spv
+ *          (platform/glfw after `make shaders`, or the CMake binary dir).
+ *          Usage: 030_test_gpu_pipelines [--negative-control] [--log <file>]
+ *
+ * @par Français
+ *          Test de non-régression GPU des pipelines créés à l'exécution
+ *          (fenêtre, device Vulkan et couche de validation réels) ; ignoré
+ *          (code 77) sans fenêtre, sans GPU Vulkan ou sans shaders.
+ *
+ * @note    Abyssal Engine
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <vulkan/vulkan.h>
+
+#include "platform_glfw.h"
+#include "core/engine_core.h"
+#include "rendering/vulkan/vulkan_renderer.h"
+
+/** Exit code of a skipped test (CTest SKIP_RETURN_CODE). */
+#define TEST_SKIPPED 77
+
+/** Stride accepted by the description rules, above every real maxVertexInputBindingStride. */
+#define HUGE_STRIDE 0x40000000u
+
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); failures++; } \
+                              else { fprintf(stderr, "  ok   %s\n", msg); } } while(0)
+
+static int failures = 0;
+
+static const abyssal_platform_glfw_shader_file k_files[2] = {
+	{ ABYSSAL_SHADER_STAGE_VERTEX, "res/shaders/triangle.vert.spv", "main" },
+	{ ABYSSAL_SHADER_STAGE_FRAGMENT, "res/shaders/base.frag.spv", "main" }
+};
+
+/* The demo vertex shader reads 8 bytes of push constants (angle, aspect) */
+static const abyssal_engine_push_constant_range k_push = { ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 8 };
+
+/* ------------------------------------------------------------------ */
+/* Environment probes (skip, never fail, without a Vulkan GPU)          */
+/* ------------------------------------------------------------------ */
+
+static uint32_t vulkan_gpu_count(void)
+{
+	VkApplicationInfo app;
+	VkInstanceCreateInfo info;
+	VkInstance instance = VK_NULL_HANDLE;
+	uint32_t count = 0;
+	memset(&app, 0, sizeof(app));
+	app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+	app.apiVersion = VK_API_VERSION_1_0;
+	memset(&info, 0, sizeof(info));
+	info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+	info.pApplicationInfo = &app;
+	if(VK_SUCCESS != vkCreateInstance(&info, NULL, &instance))
+		return 0;
+	if(VK_SUCCESS != vkEnumeratePhysicalDevices(instance, &count, NULL))
+		count = 0;
+	vkDestroyInstance(instance, NULL);
+	return count;
+}
+
+static int validation_layer_installed(void)
+{
+	uint32_t count = 0;
+	uint32_t i = 0;
+	int found = 0;
+	if(VK_SUCCESS != vkEnumerateInstanceLayerProperties(&count, NULL) || 0 == count)
+		return 0;
+	VkLayerProperties* layers = (VkLayerProperties*)calloc(count, sizeof(VkLayerProperties));
+	if(NULL == layers)
+		return 0;
+	if(VK_SUCCESS == vkEnumerateInstanceLayerProperties(&count, layers))
+	{
+		for(i = 0; i < count; i++)
+			found |= (0 == strcmp("VK_LAYER_KHRONOS_validation", layers[i].layerName));
+	}
+	free(layers);
+	return found;
+}
+
+/** Validation messages written by the engine debug callback in the captured stdout. */
+static int count_validation_messages(const char* path)
+{
+	char line[1024];
+	int count = 0;
+	FILE* file = fopen(path, "r");
+	if(NULL == file)
+		return -1;
+	while(NULL != fgets(line, sizeof(line), file))
+	{
+		if(NULL != strstr(line, "validation layer:"))
+		{
+			count++;
+			if(count <= 5)
+				fprintf(stderr, "    %s", line);
+		}
+	}
+	fclose(file);
+	return count;
+}
+
+/* ------------------------------------------------------------------ */
+/* Engine internals (white-box)                                         */
+/* ------------------------------------------------------------------ */
+
+static const renderer_pipeline* gpu_slot(const abyssal_engine* engine, abyssal_engine_graphics_pipeline handle)
+{
+	return &(engine->renderer->pipelines[handle.id & 0xFFFFu]);
+}
+
+static int run_frames(abyssal_platform_glfw* platform, abyssal_engine* engine, uint64_t frames, uint64_t surface_cycle,
+                      abyssal_platform_glfw_run_summary* summary)
+{
+	abyssal_platform_glfw_run_options run;
+	memset(&run, 0, sizeof(run));
+	run.max_frames = frames;
+	run.surface_cycle = surface_cycle;
+	abyssal_engine_status status = abyssal_platform_glfw_run(platform, engine, &run, summary);
+	fprintf(stderr, "  run: frames=%llu rendered=%llu status=%d (%s)\n", (unsigned long long)summary->frames,
+	        (unsigned long long)summary->rendered, (int)status, abyssal_engine_status_string(status));
+	return (int)status;
+}
+
+/* ------------------------------------------------------------------ */
+/* Scenarios                                                            */
+/* ------------------------------------------------------------------ */
+
+static void scenario_pipelines(abyssal_platform_glfw* platform, abyssal_engine* engine,
+                               const abyssal_engine_graphics_pipeline_desc* attr_desc,
+                               const abyssal_engine_graphics_pipeline_desc* bad_desc)
+{
+	abyssal_platform_glfw_run_summary summary;
+	abyssal_engine_graphics_pipeline attr = { 0 }, bad = { 0 }, again = { 0xDEADu }, late = { 0 };
+	renderer* r = engine->renderer;
+
+	/* 1. Before the first surface: registered only (deferred build) */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &attr) && 0 != attr.id,
+	      "pipeline with vertex attributes created before the first surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, bad_desc, &bad) && 0 != bad.id,
+	      "pipeline above the GPU limits accepted before the first surface (build deferred)");
+	CHECK(VK_NULL_HANDLE == gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE == gpu_slot(engine, bad)->gpu.pipeline,
+	      "nothing built before the first surface");
+
+	/* 2. First surface: the deferred failure is reported once by the frame; surface, swapchain and the other pipelines stay */
+	run_frames(platform, engine, 6, 0, &summary);
+	if(!r->deviceReady)
+	{
+		CHECK(0, "device created by the first surface");
+		return;
+	}
+	VkPhysicalDeviceProperties properties;
+	vkGetPhysicalDeviceProperties(r->vk.physicalDevices[r->vk.pickedPhysicalDevice], &properties);
+	fprintf(stderr, "  GPU: %s, maxVertexInputBindingStride=%u\n", properties.deviceName,
+	        properties.limits.maxVertexInputBindingStride);
+	const int limit_exceeded = properties.limits.maxVertexInputBindingStride < HUGE_STRIDE;
+	if(limit_exceeded)
+	{
+		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == summary.status && 1u == summary.frames,
+		      "first frame reports the deferred build failure (GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION)");
+		CHECK(1u == summary.rendered, "the frame reporting the failure is still rendered");
+		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == abyssal_engine_last_error(engine).code, "last_error names the build status");
+		CHECK(0 != gpu_slot(engine, bad)->build_failure && VK_NULL_HANDLE == gpu_slot(engine, bad)->gpu.pipeline,
+		      "failed run-time slot marked and unbuilt");
+	}
+	else
+	{
+		fprintf(stderr, "  note: GPU accepts a stride of 0x%x, failure scenario not exercised\n", HUGE_STRIDE);
+	}
+	CHECK(1 == r->swapchainReady && VK_NULL_HANDLE != r->vk.surface && VK_NULL_HANDLE != r->vk.swapChain,
+	      "surface and swapchain kept after a run-time pipeline build failure");
+	CHECK(VK_NULL_HANDLE != r->pipelines[0].gpu.pipeline, "drawn pipeline built");
+	CHECK(VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.layout.layout,
+	      "deferred pipeline with vertex attributes built with the first swapchain");
+
+	/* 3. Reported once and never retried: the next frames (with swapchain rebuilds) succeed and render */
+	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 6, 3, &summary) && 6u == summary.frames && summary.rendered >= 3u,
+	      "next frames and a surface cycle succeed and render (failure reported once, failed slot skipped)");
+	CHECK(!limit_exceeded || (0 != gpu_slot(engine, bad)->build_failure && VK_NULL_HANDLE == gpu_slot(engine, bad)->gpu.pipeline),
+	      "failed slot still unbuilt after the surface cycle");
+
+	/* 4. Destroy the failed pipeline: no surface cycle needed (review M1 regression) */
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, bad), "destroy the failed pipeline");
+	CHECK(0 == gpu_slot(engine, bad)->build_failure && NULL == gpu_slot(engine, bad)->desc, "failed slot cleared");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, bad), "double destroy refused");
+	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 6, 0, &summary) && summary.rendered >= 3u,
+	      "frames render after destroying the failed pipeline, without a new SURFACE_CREATED");
+
+	/* 5. Immediate build with a live swapchain, in the freed slot */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &late) && 0 != late.id
+	      && (late.id & 0xFFFFu) == (bad.id & 0xFFFFu) && late.id != bad.id, "freed slot reused with a new handle");
+	CHECK(VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "pipeline created with a live swapchain is built at once");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, bad), "stale handle refused after reuse");
+
+	/* 6. Immediate build failure (last free slot, left free until the rebuild below):
+	 *    status returned, nothing kept, nothing left registered in the renderer */
+	if(limit_exceeded)
+	{
+		const uint32_t last_slot = engine->pipelines.count - 1u;
+		CHECK(GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, bad_desc, &again) && 0 == again.id,
+		      "immediate build failure returns the status and handle 0");
+		CHECK(1 == r->swapchainReady, "swapchain kept after an immediate build failure");
+		CHECK(NULL == r->pipelines[last_slot].desc && VK_NULL_HANDLE == r->pipelines[last_slot].gpu.pipeline
+		      && 0 == engine->pipelines.slots[last_slot].live, "failed immediate build leaves its slot unregistered and free");
+	}
+
+	/* 7. Render pass format change (white-box): every pipeline rebuilt from its copy, handles unchanged */
+	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
+	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 4, 2, &summary) && summary.rendered >= 1u,
+	      "surface cycle after the format change renders");
+	CHECK(VK_FORMAT_UNDEFINED != r->vk.renderPassFormat && r->vk.renderPassFormat == r->vk.swapChainImageFormat,
+	      "render pass rebuilt for the swapchain format");
+	CHECK(VK_NULL_HANDLE != r->pipelines[0].gpu.pipeline && VK_NULL_HANDLE != gpu_slot(engine, attr)->gpu.pipeline
+	      && VK_NULL_HANDLE != gpu_slot(engine, late)->gpu.pipeline, "every pipeline rebuilt after the format change");
+
+	/* 8. Same-format surface cycles keep everything */
+	CHECK(RETURN_SUCCESS == run_frames(platform, engine, 6, 2, &summary) && summary.rendered >= 2u, "surface cycles render");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, attr), "destroy the attribute pipeline");
+	CHECK(VK_NULL_HANDLE == gpu_slot(engine, attr)->gpu.pipeline && VK_NULL_HANDLE == gpu_slot(engine, attr)->gpu.layout.layout,
+	      "destroyed pipeline and layout released");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, attr_desc, &attr) && 0 != attr.id,
+	      "create again after destroy");
+	/* 9. abyssal_engine_destroy with live pipelines (attr, late): checked by the validation layer */
+}
+
+int main(int argc, char** argv)
+{
+	const char* log_path = "030_test_gpu_pipelines.log";
+	int negative = 0;
+	int i = 0;
+	for(i = 1; i < argc; i++)
+	{
+		if(0 == strcmp("--negative-control", argv[i]))
+			negative = 1;
+		else if(0 == strcmp("--log", argv[i]) && i + 1 < argc)
+			log_path = argv[++i];
+		else
+		{
+			fprintf(stderr, "usage: %s [--negative-control] [--log <file>]\n", argv[0]);
+			return 1;
+		}
+	}
+	fprintf(stderr, "Abyssal Engine GPU run-time pipeline tests%s\n", negative ? " (negative control)" : "");
+
+	const int validation = validation_layer_installed();
+	if(negative && !validation)
+	{
+		fprintf(stderr, "SKIP: VK_LAYER_KHRONOS_validation not installed (negative control needs it)\n");
+		return TEST_SKIPPED;
+	}
+	if(0 == vulkan_gpu_count())
+	{
+		fprintf(stderr, "SKIP: no Vulkan driver or GPU\n");
+		return TEST_SKIPPED;
+	}
+	abyssal_engine_shader_desc shaders[2];
+	if(RETURN_SUCCESS != abyssal_platform_glfw_load_shaders(k_files, 2, shaders))
+	{
+		fprintf(stderr, "SKIP: demo shaders not built (res/shaders/*.spv)\n");
+		return TEST_SKIPPED;
+	}
+
+	/* Engine and platform output (validation messages included) go to the log */
+	if(NULL == freopen(log_path, "w", stdout))
+	{
+		fprintf(stderr, "FAIL: cannot write %s\n", log_path);
+		abyssal_platform_glfw_free_shaders(shaders, 2);
+		return 1;
+	}
+
+	abyssal_platform_glfw_config pcfg;
+	abyssal_platform_glfw_config_init(&pcfg);
+	pcfg.title = "030 GPU pipelines";
+	pcfg.fullscreen = 0;
+	pcfg.width = 320;
+	pcfg.height = 240;
+	abyssal_platform_glfw* platform = NULL;
+	if(RETURN_SUCCESS != abyssal_platform_glfw_init(&pcfg, &platform))
+	{
+		fprintf(stderr, "SKIP: no window system (abyssal_platform_glfw_init failed)\n");
+		abyssal_platform_glfw_free_shaders(shaders, 2);
+		return TEST_SKIPPED;
+	}
+	abyssal_engine_host host;
+	abyssal_platform_glfw_fill_host(platform, &host);
+
+	/* Drawn pipeline = the demo one (the negative control drops its push-constant range) */
+	abyssal_engine_graphics_pipeline_desc frame;
+	memset(&frame, 0, sizeof(frame));
+	frame.shaders = shaders;
+	frame.shader_count = 2;
+	frame.layout.push_constant_ranges = negative ? NULL : &k_push;
+	frame.layout.push_constant_range_count = negative ? 0u : 1u;
+
+	/* Run-time pipeline: two attributes the shader does not read (valid Vulkan), line list,
+	 * alpha blending, explicit swapchain attachment */
+	const abyssal_engine_vertex_binding_desc binding = { 0, 16, ABYSSAL_VERTEX_INPUT_RATE_VERTEX };
+	const abyssal_engine_vertex_attribute_desc attributes[2] = {
+		{ 0, 0, ABYSSAL_VERTEX_FORMAT_FLOAT32X2, 0 },
+		{ 1, 0, ABYSSAL_VERTEX_FORMAT_FLOAT32X2, 8 }
+	};
+	abyssal_engine_color_blend_attachment_state blend;
+	memset(&blend, 0, sizeof(blend));
+	blend.blend_enable = 1;
+	blend.src_color_factor = ABYSSAL_BLEND_FACTOR_SRC_ALPHA;
+	blend.dst_color_factor = ABYSSAL_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+	blend.src_alpha_factor = ABYSSAL_BLEND_FACTOR_ONE;
+	blend.color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
+	const abyssal_engine_color_format formats[1] = { ABYSSAL_COLOR_FORMAT_SWAPCHAIN };
+	abyssal_engine_graphics_pipeline_desc attr_desc = frame;
+	attr_desc.layout.push_constant_ranges = &k_push;
+	attr_desc.layout.push_constant_range_count = 1;
+	attr_desc.vertex_input.bindings = &binding;
+	attr_desc.vertex_input.binding_count = 1;
+	attr_desc.vertex_input.attributes = attributes;
+	attr_desc.vertex_input.attribute_count = 2;
+	attr_desc.state.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_LINE_LIST;
+	attr_desc.state.color_blend_attachments = &blend;
+	attr_desc.state.color_blend_attachment_count = 1;
+	attr_desc.attachments.color_formats = formats;
+	attr_desc.attachments.color_attachment_count = 1;
+
+	/* Structurally valid (no attribute reads it), above the GPU stride limit */
+	const abyssal_engine_vertex_binding_desc huge = { 0, HUGE_STRIDE, ABYSSAL_VERTEX_INPUT_RATE_VERTEX };
+	abyssal_engine_graphics_pipeline_desc bad_desc = attr_desc;
+	bad_desc.vertex_input.bindings = &huge;
+	bad_desc.vertex_input.attributes = NULL;
+	bad_desc.vertex_input.attribute_count = 0;
+
+	abyssal_engine_config config;
+	abyssal_engine_config_init(&config);
+	memset(&(config.settings), 0, sizeof(config.settings));
+	config.settings.debug = validation;
+	config.graphics_pipeline = frame;
+	config.max_graphics_pipelines = 3;
+	size_t attr_size = abyssal_engine_graphics_pipeline_size(&attr_desc);
+	size_t bad_size = abyssal_engine_graphics_pipeline_size(&bad_desc);
+	config.graphics_pipeline_bytes = (attr_size > bad_size) ? attr_size : bad_size;
+	CHECK(0 != attr_size && 0 != bad_size, "run-time descriptions are valid");
+
+	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
+	abyssal_engine_memory memory = { malloc(req.size), req.size };
+	abyssal_engine* engine = NULL;
+	abyssal_engine_status status = (NULL != memory.base) ? abyssal_engine_create(&host, &config, &memory, &engine)
+	                                                     : MEMORY_ALLOCATION_EXCEPTION;
+	CHECK(RETURN_SUCCESS == status, "engine created");
+	if(RETURN_SUCCESS == status)
+	{
+		if(negative)
+		{
+			abyssal_platform_glfw_run_summary summary;
+			run_frames(platform, engine, 3, 0, &summary);
+		}
+		else
+			scenario_pipelines(platform, engine, &attr_desc, &bad_desc);
+		abyssal_engine_destroy(engine);
+	}
+	abyssal_platform_glfw_shutdown(platform);
+	free(memory.base);
+	abyssal_platform_glfw_free_shaders(shaders, 2);
+	fflush(stdout);
+
+	const int messages = count_validation_messages(log_path);
+	if(negative)
+	{
+		CHECK(messages > 0, "negative control: the validation layer reports the missing push-constant range");
+	}
+	else if(validation)
+	{
+		CHECK(0 == messages, "no validation message (create, rebuild, destroy, teardown with live pipelines)");
+	}
+	else
+		fprintf(stderr, "  note: VK_LAYER_KHRONOS_validation not installed, validation not checked\n");
+
+	if(0 != failures)
+	{
+		fprintf(stderr, "%d failure(s), engine output in %s\n", failures, log_path);
+		return 1;
+	}
+	fprintf(stderr, "All GPU run-time pipeline tests passed%s\n", negative ? " (negative control)" : "");
+	return 0;
+}

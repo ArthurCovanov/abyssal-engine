@@ -23,8 +23,23 @@ Generated `.spv` are gitignored (`platform/glfw/res/shaders/`) and **must not**
 be committed. Canonical policy, missing-tool behaviour, and Android `glslc`
 notes: [docs/CONVENTIONS.md §6](../../docs/CONVENTIONS.md#6-spir-v-build-policy-canonical).
 
-At run time `abyssal_platform_glfw_load_shaders` reads the `.spv` files into
-`abyssal_engine_config.shaders`; create copies the words into the engine block.
+At run time `abyssal_platform_glfw_load_shaders(files, count, shaders)` reads each
+`abyssal_platform_glfw_shader_file` (stage, `.spv` path, entry point) into one
+`abyssal_engine_shader_desc`; the array goes to the graphics pipeline description
+(engine API v8: `abyssal_engine_config.graphics_pipeline.shaders` / `shader_count`), and
+create copies descriptions, words and entry points into the engine block (free with
+`abyssal_platform_glfw_free_shaders(shaders, count)`). The rest of the pipeline is plain
+data in the same description: the caller fills `abyssal_engine_config.graphics_pipeline`
+(or `abyssal_platform_glfw_app.pipeline` for `abyssal_platform_glfw_main`, whose
+`shaders` / `shader_count` stay zero: the runtime fills them from the shader files), and
+create copies it. The demo declares one VERTEX push constant range of 8 bytes (`angle`,
+`aspect` of `triangle.vert`) and no descriptor set in `layout`; it leaves `vertex_input`
+zero (no vertex input: `triangle.vert` uses `gl_VertexIndex`), `state` zero (default
+states: triangle list, fill, back-face culling, front face clockwise, no depth test, no
+blending, 1 sample) and `attachments` zero (one swapchain colour attachment).
+`abyssal_platform_glfw_main` creates no run-time pipeline (no hook before the draw API);
+hosts using `abyssal_platform_glfw_run` themselves can call
+`abyssal_engine_create_graphics_pipeline`.
 
 ## Public API
 

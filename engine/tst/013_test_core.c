@@ -353,6 +353,90 @@ static void test_arena_overflow(int* failures)
 	CHECK(1 == arena.overflow, "arena too-small block sets overflow");
 }
 
+/* Totals near SIZE_MAX: the 32-bit overflow path, reached here with sizes that fit any host */
+static void test_arena_overflow_near_size_max(int* failures)
+{
+	engine_arena arena;
+	unsigned char block[64];
+	void* p = NULL;
+	size_t i = 0;
+	int block_untouched = 1;
+
+	/* (a) measure mode: SIZE_MAX/2 + SIZE_MAX/2 fits, one more byte-run beyond SIZE_MAX overflows */
+	engine_arena_init(&arena, NULL, 0);
+	p = engine_arena_push(&arena, SIZE_MAX / 2, 1);
+	CHECK(NULL == p && 0 == arena.overflow, "near-max: first half counted, no overflow");
+	p = engine_arena_push(&arena, SIZE_MAX / 2, 1);
+	CHECK(NULL == p && 0 == arena.overflow, "near-max: two halves (SIZE_MAX-1) do not overflow");
+	CHECK((SIZE_MAX - 1) == arena.offset, "near-max: measured offset is SIZE_MAX-1");
+	p = engine_arena_push(&arena, SIZE_MAX / 2 + 2, 1);
+	CHECK(NULL == p, "near-max: push beyond SIZE_MAX returns NULL");
+	CHECK(1 == arena.overflow, "(a) near-max: push beyond SIZE_MAX sets overflow");
+	CHECK(0 == engine_arena_used(&arena, 1), "(d) near-max: used after overflow is 0");
+	CHECK(0 == engine_arena_used(&arena, 16), "(d) near-max: used after overflow is 0 (align 16)");
+
+	/* (f) once overflowed, small pushes keep the flag and return NULL */
+	p = engine_arena_push(&arena, 1, 1);
+	CHECK(NULL == p, "(f) small push after overflow returns NULL");
+	CHECK(1 == arena.overflow, "(f) small push after overflow keeps overflow set");
+	CHECK(0 == engine_arena_used(&arena, 1), "(f) used stays 0 after further pushes");
+
+	/* (b) measure mode: a single SIZE_MAX push after a 1-byte push overflows */
+	engine_arena_init(&arena, NULL, 0);
+	p = engine_arena_push(&arena, 1, 1);
+	CHECK(NULL == p && 0 == arena.overflow, "near-max: 1-byte push counted");
+	p = engine_arena_push(&arena, SIZE_MAX, 1);
+	CHECK(NULL == p, "(b) push(SIZE_MAX) after 1 byte returns NULL");
+	CHECK(1 == arena.overflow, "(b) push(SIZE_MAX) after 1 byte sets overflow");
+	CHECK(0 == engine_arena_used(&arena, 1), "(d) used after SIZE_MAX overflow is 0");
+
+	/* (c) measure mode: alignment padding alone crosses SIZE_MAX */
+	engine_arena_init(&arena, NULL, 0);
+	p = engine_arena_push(&arena, SIZE_MAX - 8, 1);
+	CHECK(NULL == p && 0 == arena.overflow, "near-max: SIZE_MAX-8 counted, no overflow");
+	p = engine_arena_push(&arena, 1, 16);
+	CHECK(NULL == p, "(c) padding crossing SIZE_MAX returns NULL");
+	CHECK(1 == arena.overflow, "(c) padding crossing SIZE_MAX sets overflow");
+	CHECK(0 == engine_arena_used(&arena, 16), "(d) used after padding overflow is 0");
+
+	/* (e) measure mode: large but legal total, exact rounded used() */
+	engine_arena_init(&arena, NULL, 0);
+	p = engine_arena_push(&arena, SIZE_MAX / 4, 1);
+	p = engine_arena_push(&arena, SIZE_MAX / 4, 1);
+	CHECK(0 == arena.overflow, "(e) two quarters of SIZE_MAX: no overflow");
+	CHECK(((SIZE_MAX / 4) * 2) == engine_arena_used(&arena, 1), "(e) used(1) is the exact total 2*(SIZE_MAX/4)");
+	CHECK(((SIZE_MAX / 4) * 2 + 2) == engine_arena_used(&arena, 8), "(e) used(8) rounds the total up to 8");
+
+	/* Carve mode, small real buffer: a push larger than the buffer returns NULL and writes nothing */
+	memset(block, 0xAA, sizeof(block));
+	engine_arena_init(&arena, block, sizeof(block));
+	p = engine_arena_push(&arena, sizeof(block) + 1, 1);
+	CHECK(NULL == p, "carve: push larger than block returns NULL");
+	CHECK(1 == arena.overflow, "carve: push larger than block sets overflow");
+	CHECK(0 == engine_arena_used(&arena, 1), "carve: used after overflow is 0");
+	for(i = 0; i < sizeof(block); i++)
+	{
+		if(0xAA != block[i])
+			block_untouched = 0;
+	}
+	CHECK(block_untouched, "carve: block not written after oversized push");
+
+	/* Carve mode: push(SIZE_MAX) returns NULL, overflows, and writes nothing */
+	memset(block, 0xAA, sizeof(block));
+	engine_arena_init(&arena, block, sizeof(block));
+	p = engine_arena_push(&arena, SIZE_MAX, 1);
+	CHECK(NULL == p, "carve: push(SIZE_MAX) returns NULL");
+	CHECK(1 == arena.overflow, "carve: push(SIZE_MAX) sets overflow");
+	CHECK(0 == engine_arena_used(&arena, 1), "carve: used after SIZE_MAX push is 0");
+	block_untouched = 1;
+	for(i = 0; i < sizeof(block); i++)
+	{
+		if(0xAA != block[i])
+			block_untouched = 0;
+	}
+	CHECK(block_untouched, "carve: block not written after SIZE_MAX push");
+}
+
 /* ------------------------------------------------------------------ */
 /* Simulation step (simulation/sim_state.c)                            */
 /* ------------------------------------------------------------------ */
@@ -540,6 +624,7 @@ int main(void)
 	test_arena_measure_matches_carve(failures);
 	test_arena_alignment_and_zeroing(failures);
 	test_arena_overflow(failures);
+	test_arena_overflow_near_size_max(failures);
 	test_sim_init(failures);
 	test_sim_key_right_speed(failures);
 	test_sim_space_pause(failures);
