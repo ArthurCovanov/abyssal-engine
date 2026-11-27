@@ -284,6 +284,19 @@ static void test_minimized(int* failures)
 	CHECK(all_minimized, "100 frames skipped as MINIMIZED");
 	CHECK(queue_bounded && 0u == w.engine->retire.count && PIPELINES == w.gpu->releases, "destroys retired while minimized");
 	CHECK(idle == w.gpu->idle_waits, "no device wait while minimized");
+
+	// Destroyed between two frames after a skipped one, then the restore waits for the device:
+	// the closed frame has no GPU work, so its serial is complete and the entry goes at once
+	// Détruit entre deux frames après une frame ignorée : la restauration attend le device
+	abyssal_engine_graphics_pipeline late = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(w.desc.desc), &late), "pipeline created while minimized");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, late), "destroy between frames");
+	CHECK(1u == w.engine->retire.count && w.engine->serials.recording == w.engine->retire.head->serial
+	      && w.engine->serials.submitted < w.engine->serials.recording, "queued with the skipped frame's serial");
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 640, 480);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "restored");
+	CHECK(idle < w.gpu->idle_waits && 0u == w.engine->retire.count && PIPELINES + 1u == w.gpu->releases,
+	      "the restore waited for the device: the closed skipped frame is complete, released at once");
 	world_close(&w, failures);
 }
 
