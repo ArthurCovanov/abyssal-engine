@@ -92,7 +92,7 @@ struct abyssal_engine
 	uint32_t magic;                           /**< ENGINE_MAGIC while alive. */
 	engine_state state;
 	abyssal_engine_host host;                 /**< Copy of the host table. */
-	abyssal_engine_config config;             /**< Copy; strings and graphics_pipeline point into the central state; tunables resolved. */
+	abyssal_engine_config config;             /**< Copy; strings point into the central state; tunables resolved. */
 	AbyssalReturnInfo last_error;
 
 	/* Memory */
