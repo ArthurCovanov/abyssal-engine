@@ -108,16 +108,18 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 |---|---|---|
 | api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; central state carving (`engine_memory_carve`: one allocation from the host allocator); pipeline store of the pipelines; event processing (`engine_process_events`); `engine_core_destroy`; `engine_fail`, `engine_log`. The frame itself is `core/frame/engine_frame.c`. |
-| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64). |
+| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64) and `retire_per_frame` (64, deferred destructions released per `frame_begin`). |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
 | core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is the last row of `ENGINE_EXCEPTIONS`; `core/graphics_description_exceptions.h` (aggregated last, after `RESOURCES_EXCEPTIONS`) holds `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no longer returned since API v9, row kept so later values do not move), `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, `GRAPHICS_VULKAN_VERSION_EXCEPTION` (API v9). |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
-| frame | `core/frame/engine_frame.{h,c}` | Frame state machine of the v10 primitives (IDLE, UPDATING, ACQUIRED, RECORDING), skip reasons, first error of the frame, default pass, stats. |
+| frame | `core/frame/engine_frame.{h,c}` | Frame state machine of the v10 primitives (IDLE, UPDATING, ACQUIRED, RECORDING), skip reasons, first error of the frame, default pass, stats; feeds the frame serials and runs the bounded retirement at `frame_begin`. |
+| frame | `core/frame/frame_serial.{h,c}` | GPU frame serials (S3, DESIGN-0003 A.4): recording / submitted / per-slot / completed (monotonic); a frame without submit completes with the previous one. Pure bookkeeping, no Vulkan (test 035). |
 | command encoder | `rendering/cmd/command_encoder.{h,c}` | `abyssal_engine_cmd`: O(1) validation against the bound pipeline (handle, built, push ranges, viewport, scissor, draw) and immediate translation through `renderer_cmd_*`; first error of the pass kept. |
 | memory | `memory/allocator.{h,c}` | The single host allocation point: `engine_memory` (host allocator + accounting), `engine_memory_alloc/free`; the engine default allocator (C library, aligned) is the only engine code calling `malloc`/`free` (allow-listed by `check_frame_alloc.sh`). |
 | memory | `memory/memory_accounting.{h,c}` | Per-category byte accounting (HOST, GPU, STAGING, AUDIO: pending, current, peak, allocations, failures); policy FREE in API v9 (every request accepted, budgets later). |
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
-| resources | `resources/core/resource_pool.{h,c}` | Generic pool of fixed-size slots grown by blocks that never move (directory doubled by copy, no reallocate); 64-bit ids = generation (high 32, from 1) + index (low 32), id 0 never valid; FIFO reuse; a slot whose generation would wrap is retired; allocation only in `resource_pool_acquire`. |
+| resources | `resources/core/resource_pool.{h,c}` | Generic pool of fixed-size slots grown by blocks that never move (directory doubled by copy, no reallocate); 64-bit ids = generation (high 32, from 1) + index (low 32), id 0 never valid; FIFO reuse; a slot whose generation would wrap is retired; allocation only in `resource_pool_acquire`. `resource_pool_defer` / `_reclaim`: the handle dies at destroy, the slot is reused only after the deferred release. |
+| resources | `resources/core/retire_queue.{h,c}` | Deferred destruction queue (S3): intrusive `retire_link` stored in each resource's slot record (push never allocates, never fails), FIFO = serial order, release by completed serial with a per-call bound, one handler per resource kind (graphics pipelines today), flush at teardown. No Vulkan, no allocation. |
 | rendering | `rendering/renderer.h` | Internal boundary: `renderer_*` functions, `renderer_desc`, `renderer_frame_result`. Receives extracts and sizes only: never `SimState`, never a window type. |
 | rendering | `rendering/description/shader_description.{h,c}` | Pure, backend-neutral validation of the app shader descriptions (`shader_desc_check`, `shader_set_check`, `shader_check_status`). No Vulkan, no allocation. |
 | rendering | `rendering/description/pipeline_layout_description.{h,c}` | Pure validation of the app pipeline layout (`pipeline_layout_desc_check`), check against backend-neutral GPU descriptor limits (`pipeline_layout_check_limits`), stages of the engine push (`pipeline_layout_engine_push_stages`). No Vulkan, no allocation. |
@@ -165,12 +167,15 @@ frame_begin(now_ns, events, n, info)                     IDLE -> UPDATING
   2. engine_update_timing(now_ns) -> info.steps (0..max), first_step_index, step_ns, alpha;
      info.inputs = the pending batch, for the FIRST step only (released at frame_end
      when at least one step ran; a 0-step frame keeps them)
-  3. renderer_frame_wait (in-flight fence of the frame slot)
+  3. renderer_frame_wait (in-flight fence of the frame slot; other slots read without
+     blocking) -> completed serial; retire queue: at most retire_per_frame entries whose
+     serial is complete are released (Vulkan objects, copy, slot)
 [application: info.steps fixed steps]  (engine-driven: app->update per step)
 frame_acquire(&frame, &skip)                             UPDATING -> ACQUIRED
      headless -> SKIP_HEADLESS; no swapchain -> SKIP_NO_SURFACE; 0x0 -> SKIP_MINIMIZED;
      renderer_frame_acquire: OUT_OF_DATE -> swapchain recreated, SKIP_SWAPCHAIN_RECREATED;
-     error -> SKIP_ERROR (status kept); else RENDERED (image acquired, command buffer begun)
+     error -> SKIP_ERROR (status kept); else RENDERED (image acquired, command buffer of the
+     frame slot begun)
 [RENDERED only: passes]  (engine-driven: app->render(frame, alpha))
   pass_begin(frame, desc, &cmd)  renderer_pass_begin (clear colour; viewport + scissor = image)
   cmd_bind_pipeline / cmd_push_constants / cmd_set_viewport / cmd_set_scissor / cmd_draw
@@ -179,7 +184,7 @@ frame_acquire(&frame, &skip)                             UPDATING -> ACQUIRED
   pass_end(cmd)                  renderer_pass_end; returns the first command error
 frame_end(stats)                                         any open state -> IDLE
      open pass closed (misuse reported); acquired without pass -> default clear pass;
-     renderer_frame_end: end command buffer, submit, vkQueuePresentKHR; SUBOPTIMAL /
+     renderer_frame_end: end command buffer, submit (serial of the slot recorded), vkQueuePresentKHR; SUBOPTIMAL /
      OUT_OF_DATE after present -> swapchain rebuilt (stats.surface_changed = 1);
      host.present(user) if rendered and set; deferred pipeline build failure reported
      once (stats.pipeline_failure, failed_pipeline); stats filled (skip_reason, passes,
@@ -239,8 +244,8 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
 - INSTANCE — `renderer_init`: `VkInstance`, plus the debug report when `debug=1`
   and `VK_LAYER_KHRONOS_validation` is installed (missing layer = warning, validation off).
 - DEVICE — first `renderer_create_resources`: physical device pick, `VkDevice` and queues,
-  command pool (`RESET_COMMAND_BUFFER`), 2 frames in flight (acquire semaphore and fence,
-  fence created signaled), pipeline layout from the copied app description (descriptor counts
+  command pool (`RESET_COMMAND_BUFFER`), 2 frame slots (frames in flight: primary command
+  buffer, acquire semaphore and fence each, fence created signaled), pipeline layout from the copied app description (descriptor counts
   checked against the GPU limits first; set layouts, then `VkPipelineLayout`). Kept until
   `renderer_shutdown` (destroyed after the pipeline: pipeline layout, then set layouts); then the
   copied app vertex input is checked against the GPU vertex input limits.
@@ -250,7 +255,8 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
 - SURFACE — `VkSurfaceKHR` from `host.vk_create_surface` on every `renderer_create_resources`;
   destroyed by `renderer_destroy_resources`.
 - SWAPCHAIN — swapchain (old one passed as `oldSwapchain`), image views, framebuffers,
-  one command buffer and one render-finished semaphore per swapchain image.
+  one render-finished semaphore per swapchain image (command buffers are per frame slot
+  since S3, so a swapchain rebuild frees none).
 
 | Situation | Platform sends | Engine does | Observable |
 |---|---|---|---|
@@ -386,6 +392,8 @@ Headless mode:
 
 - No engine thread. The caller's thread owns the engine: every `abyssal_engine_*` call on an
   instance must come from that thread, the one that delivers the surface events. No function locks.
+  With `settings.debug` and `host.thread_id`, every entry point (`abyssal_engine_destroy` included)
+  refuses another thread with `ENGINE_THREAD_EXCEPTION`.
 - GLFW callbacks run inside `glfwPollEvents`, on the same thread (`glfw_input.h`).
 - The normal frame path does not allocate. Host callbacks are bounded: `present` once per
   rendered frame, `vk_create_surface` only on surface create.
@@ -434,6 +442,12 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   (window + Vulkan GPU, run next to the demo shaders; `SKIP_RETURN_CODE` 77 when no window
   system, GPU, shaders or, for the negative control, validation layer). Also run by
   `make -C platform/glfw unit_tests` (`gpu_tests`, logs in `tst/out/`).
+- `abyssal_platform_glfw_gpu_lifecycle_tests` / `..._gpu_lifecycle_negative_control` =
+  `tst/040_test_gpu_lifecycle.c` (S3, hidden window, same skip rules): destroy in flight and in a
+  pass without device wait, minimized frames, surface cycle, format change, teardown, `--debug`
+  with 0 validation messages; the negative control releases in flight and must be reported.
+- Deferred destruction without GPU (engine): `tst/035_test_retire_queue.c` (pure queue and
+  serials) and `tst/036_test_deferred_destruction.c` (engine on the fake renderer).
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
@@ -480,15 +494,18 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   frame API: `docs/engine-contract.md` §8.12.
 - `stats.has_surface` is the renderer's swapchain-ready flag, not "a surface exists": after
   `SURFACE_CREATED(0,0)` it is 0 although the surface exists.
-- `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains on the rare paths: resize, destroy,
-  OUT_OF_DATE / SUBOPTIMAL recreation, and shutdown.
+- `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains ONLY on the rare paths (S3): swapchain
+  recreation (resize, OUT_OF_DATE / SUBOPTIMAL), surface loss (`SURFACE_DESTROYED`,
+  `VK_ERROR_SURFACE_LOST_KHR`), device recreation and engine destruction. Destroying a pipeline
+  no longer waits: it goes through the retire queue (`docs/engine-contract.md` §8.13); every
+  device wait is counted (`renderer_idle_count`) and releases the queue without bound.
 - Only input events reach the application's fixed steps (the engine only computes them via its scheduler). Surface and quit events stay at frame level.
 - The engine installs **no data** (no `share/abyssal_engine`); install removes a stale tree if present.
 
 ## 11. Files by responsibility
 
 - Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
-- Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/*_exceptions.h`, `core/frame/engine_frame.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
+- Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
 - Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
 - Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`,

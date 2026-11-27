@@ -692,11 +692,12 @@ first `SURFACE_CREATED` returns the status and drops the surface; a failed rebui
 inside a frame or a resize returns the status and drops the swapchain until the next
 non-zero resize or `SURFACE_CREATED`).
 
-**destroy_graphics_pipeline**: waits until the device is idle (in-flight command
-buffers), destroys the `VkPipeline`, then its pipeline layout and set layouts, then
-releases the copy and frees the slot (never allocates). Not on the frame path.
-Pipelines still alive at `abyssal_engine_destroy` are destroyed with the device and
-reported as leaks (one `ABYSSAL_LOG_WARNING` line per handle).
+**destroy_graphics_pipeline** (since S3, §8.13): the handle is invalid at once; the
+`VkPipeline`, then its pipeline layout and set layouts, the copy and the slot are
+released by the **retire queue** once the GPU finished every frame that may use them.
+No device wait, no allocation, allowed in every frame state (even inside a pass).
+Pipelines still alive at `abyssal_engine_destroy` are destroyed after the final device
+wait and reported as leaks (one `ABYSSAL_LOG_WARNING` line per handle).
 
 **Lifetimes and rebuilds** (evaluated for Phase 5, see `rendering/renderer.h`):
 
@@ -817,7 +818,8 @@ outside a frame (no step, no rendering): Android uses it for `APP_CMD_TERM_WINDO
 | `pass_begin` | refused | refused | ok (rendered frame) | refused (no nesting) |
 | `cmd_*`, `pass_end` | no effect / refused | idem | idem | ok |
 | `frame_end` | refused | ok (`SKIP_NOT_ACQUIRED`) | ok (default pass if none) | ok (closes the pass, reports the misuse) |
-| `create_` / `destroy_graphics_pipeline` | ok | ok | refused | refused |
+| `create_graphics_pipeline` | ok | ok | refused | refused |
+| `destroy_graphics_pipeline` (deferred, §8.13) | ok | ok | ok | ok |
 
 A refused call returns `ENGINE_STATE_EXCEPTION`, has no effect, and the first refusal of
 the frame is returned again by `frame_end`.
@@ -870,3 +872,77 @@ unchanged): `ENGINE_THREAD_EXCEPTION`, `GRAPHICS_COMMAND_EXCEPTION`,
 rendering/cmd` + the bodies of the per-frame backend functions of `vulkan_renderer.c`;
 swapchain recreation is the documented exception); runtime gates: test 016 (headless,
 both modes) and test 033 (rendered frames with passes on a fake renderer, both modes).
+
+### 8.13 Frame lifecycle and deferred destruction (S3, API v10)
+
+> **Français** : chaque frame reçoit un numéro de série GPU ; un objet détruit est
+> mis dans une file de retrait (maillon intrusif, aucune allocation) et libéré quand
+> le GPU a terminé ce numéro, au plus `retire_per_frame` par frame, le reste plus tard.
+> `vkDeviceWaitIdle` ne sert plus qu'à la recréation de swapchain, à la perte de
+> surface et à la destruction de l'engine.
+
+No public type or function changed (API stays **v10**, no new status): the behaviour of
+`abyssal_engine_destroy_graphics_pipeline` is relaxed (deferred, allowed in a pass) and
+`abyssal_engine_destroy` honours the debug thread check.
+
+**Frame serials** (`core/frame/frame_serial.c`, DESIGN-0003 A.4). One graphics queue,
+`RENDERER_FRAMES_IN_FLIGHT` (2) frame slots, each with its own command buffer,
+image-available semaphore and fence (allocated once with the device; render-finished
+semaphores stay per swapchain image). Every `frame_begin` opens serial `recording + 1`,
+rendered or not. `submitted` = serial of the last successful `vkQueueSubmit`,
+`slot_serial[slot]` = serial its fence will signal, `completed` = highest serial known
+finished (monotonic). At `frame_begin` the engine waits for the fence of its slot and
+reads the **other** slots without blocking (`vkGetFenceStatus`), so retirement also
+progresses during a run of skipped frames. A frame without a submit (skipped, failed
+recording or submit) has no GPU work: it is complete as soon as every submit before it
+is, so no entry stays blocked behind it.
+
+**Retire queue** (`resources/core/retire_queue.c`). `destroy_*` invalidates the handle
+(generation + 1) and pushes the resource with `serial = recording` (≥ every submit that
+may have seen it, so "used by the frame being recorded" is covered without per-command
+tracking). The link is **intrusive**: it lives in the resource's own slot record,
+allocated with the resource, so a destroy never allocates and never fails for lack of
+memory. Entries stay in FIFO = serial order; each kind has a release handler (only
+`RETIRE_KIND_GRAPHICS_PIPELINE` today). Retirement points:
+
+* `frame_begin`, after the fence wait: entries with `serial <= completed`, oldest first,
+  at most `retire_per_frame` (internal tunable `engine_tuning`, start value 64, to be
+  measured); the rest stays queued for the next frames, never dropped, never an error;
+* after any full device wait (see below): `completed = submitted`, every ready entry
+  is released at once without bound;
+* `abyssal_engine_destroy`: device wait, then the whole queue, then the leak report.
+
+**Destroy during recording.** Allowed. If the destroyed pipeline is the one bound in the
+open pass, it is unbound: the following `cmd_push_constants` / `cmd_draw` of that pass
+fail with `GRAPHICS_PIPELINE_HANDLE_EXCEPTION` (first command error, as for any stale
+handle); commands already recorded stay valid until the retirement.
+
+**What remains of `vkDeviceWaitIdle`** (all counted by `renderer_idle_count`; tests 036
+and 040 assert that a destroy adds none):
+
+* swapchain recreation: resize event, `OUT_OF_DATE` at acquire, `OUT_OF_DATE` /
+  `SUBOPTIMAL` at present (fences do not cover the presentation engine's use of images
+  and semaphores; `VK_EXT_swapchain_maintenance1` is not assumed);
+* surface loss: `SURFACE_DESTROYED`, Android `TERM_WINDOW` (`handle_events`) and
+  `VK_ERROR_SURFACE_LOST_KHR` at acquire or present (swapchain and surface are destroyed
+  before returning, the device and the application resources survive; following frames
+  skip with `ABYSSAL_FRAME_SKIP_NO_SURFACE`, the acquire that hit the loss reports
+  `GRAPHICS_SURFACE_EXCEPTION` with `_SKIP_ERROR`);
+* engine destruction (and device recreation).
+
+**Thread contract.** As in §8.12; since S3 `abyssal_engine_destroy` is checked too: called
+from another thread with the debug check on, it releases nothing (a leak is safer than a
+teardown under the engine thread), sets `abyssal_engine_last_error` to
+`ENGINE_THREAD_EXCEPTION` and logs an error.
+
+**Tests.** 035 (pure: serial ordering, per-frame bound with overflow kept, frames
+without submit, flush at teardown, push never allocates, mutation-checked); 036 (engine
+on the fake renderer: destroy in flight / in a pass / while minimized / between frames,
+per-frame bound, device waits release at once, failed submit consumes its serial,
+teardown order, thread check, allocator counters unchanged by destroy); 040 (GLFW, real
+GPU, hidden window, exit 77 without a Vulkan GPU; the negative control also skips
+without the validation layer: destroy in flight and in a
+pass without device wait, 20 minimized frames with a destroy, surface cycle, swapchain
+format change, teardown with a queued pipeline and live ones, every engine allocation
+released, `--debug` with 0 validation messages, plus a negative control that releases
+in flight through a test-only switch and must produce validation messages).
