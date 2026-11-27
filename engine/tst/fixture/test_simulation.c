@@ -1,25 +1,26 @@
 /**
- * @file    sim_state.c
- * @brief   Deterministic simulation step (see sim_state.h).
+ * @file    test_simulation.c
+ * @brief   TEST FIXTURE: deterministic application simulation (see
+ *          test_simulation.h).
  *
  * @par Français
- *          Pas de simulation déterministe (voir sim_state.h).
+ *          Fixture de test : simulation déterministe côté application.
  *
  * @note    Abyssal Engine
  */
 
 #include <string.h>
 
-#include "simulation/sim_state.h"
+#include "fixture/test_simulation.h"
 
-/** Palette size of the demo clear colour (see render_extract.c). */
-#define SIM_COLOR_COUNT 4u
+/** Palette size of the demo clear colour . */
+#define FIXTURE_SIM_COLOR_COUNT 4u
 
 static int32_t default_speed(uint64_t step_ns)
 {
 	// quarter turn per second scaled to one step, integer only
 	// quart de tour par seconde ramené à un pas, entiers uniquement
-	uint64_t q = ((uint64_t)SIM_TURN_Q32_PER_SECOND_DEFAULT * step_ns) / 1000000000ull;
+	uint64_t q = ((uint64_t)FIXTURE_SIM_TURN_Q32_PER_SECOND * step_ns) / 1000000000ull;
 	if(0 == q)
 		q = 1;
 	if(q > (uint64_t)INT32_MAX / 4u)
@@ -27,7 +28,7 @@ static int32_t default_speed(uint64_t step_ns)
 	return (int32_t)q;
 }
 
-void sim_state_init(engine_sim_state* sim, uint64_t step_ns)
+void fixture_sim_init(fixture_sim* sim, uint64_t step_ns)
 {
 	memset(sim, 0, sizeof(*sim));
 	sim->step_ns = step_ns;
@@ -50,7 +51,7 @@ static uint32_t set_bit32(uint32_t bits, uint32_t index, int value)
 }
 
 /** Demo reactions to a "press" (key down or pad button down). */
-static void on_press(engine_sim_state* sim, int faster, int slower, int toggle_pause, int next_color, int exit)
+static void on_press(fixture_sim* sim, int faster, int slower, int toggle_pause, int next_color, int exit)
 {
 	const int32_t base = default_speed(sim->step_ns);
 	const int32_t delta = (base / 4 > 0) ? base / 4 : 1;
@@ -62,14 +63,14 @@ static void on_press(engine_sim_state* sim, int faster, int slower, int toggle_p
 	if(toggle_pause)
 		sim->paused = (uint8_t)!sim->paused;
 	if(next_color)
-		sim->color_index = (sim->color_index + 1u) % SIM_COLOR_COUNT;
+		sim->color_index = (sim->color_index + 1u) % FIXTURE_SIM_COLOR_COUNT;
 	if(exit)
 		sim->exit_requested = 1;
 }
 
-static void apply_event(engine_sim_state* sim, const abyssal_engine_event* ev)
+static void apply_event(fixture_sim* sim, const abyssal_engine_event* ev)
 {
-	engine_input_state* in = &(sim->input);
+	fixture_input_state* in = &(sim->input);
 	const uint32_t slot = ev->device;
 	switch(ev->type)
 	{
@@ -136,7 +137,7 @@ static void apply_event(engine_sim_state* sim, const abyssal_engine_event* ev)
 	}
 }
 
-void sim_step(engine_sim_state* sim, const abyssal_engine_event* events, uint32_t event_count)
+void fixture_sim_step(fixture_sim* sim, const abyssal_engine_event* events, uint32_t event_count)
 {
 	uint32_t i = 0;
 	for(i = 0; i < event_count; i++)
@@ -146,7 +147,7 @@ void sim_step(engine_sim_state* sim, const abyssal_engine_event* events, uint32_
 	sim->tick++;
 }
 
-uint64_t sim_state_hash(const engine_sim_state* sim)
+uint64_t fixture_sim_hash(const fixture_sim* sim)
 {
 	const unsigned char* bytes = (const unsigned char*)sim;
 	uint64_t hash = 14695981039346656037ull;
@@ -157,4 +158,25 @@ uint64_t sim_state_hash(const engine_sim_state* sim)
 		hash *= 1099511628211ull;
 	}
 	return hash;
+}
+
+static const float k_palette[FIXTURE_SIM_COLOR_COUNT][4] = {
+	{ 0.00f, 0.00f, 0.00f, 1.0f },  /* black */
+	{ 0.05f, 0.05f, 0.20f, 1.0f },  /* abyssal blue */
+	{ 0.15f, 0.02f, 0.02f, 1.0f },  /* dark red */
+	{ 0.02f, 0.12f, 0.05f, 1.0f },  /* dark green */
+};
+
+void fixture_sim_clear_color(const fixture_sim* sim, float out[4])
+{
+	memcpy(out, k_palette[sim->color_index % FIXTURE_SIM_COLOR_COUNT], 4u * sizeof(float));
+}
+
+float fixture_sim_angle_radians(uint32_t previous_q32, uint32_t current_q32, float alpha)
+{
+	const double turn_to_rad = 6.283185307179586 / 4294967296.0;
+	// signed shortest delta across the wrap / delta signé le plus court
+	int32_t delta = (int32_t)(current_q32 - previous_q32);
+	double angle = (double)previous_q32 + (double)alpha * (double)delta;
+	return (float)(angle * turn_to_rad);
 }

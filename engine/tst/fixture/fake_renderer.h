@@ -1,0 +1,63 @@
+/**
+ * @file    fake_renderer.h
+ * @brief   TEST FIXTURE: headless implementation of rendering/renderer.h that
+ *          "renders" without a GPU and records every backend call as text.
+ *
+ * @details Linked INSTEAD of the rendering/vulkan objects by the frame tests (033 state
+ *          machine / fault injection / allocation gate, 034 mode
+ *          equivalence): the engine core, the frame orchestrator and the
+ *          command encoder run unmodified, so passes and commands are tested
+ *          without a GPU. The fake reaches its test control block through
+ *          the host: host.user must point to a fake_gpu (or be NULL, then
+ *          nothing is traced and no fault is injected); host.vk_create_surface
+ *          must be set for a surface host (any callback, e.g.
+ *          fake_gpu_create_surface). The trace is built without stdio and
+ *          without allocation (zero-allocation tests stay valid).
+ *
+ * @par Français
+ *          Fixture de test : renderer sans GPU qui trace chaque appel du
+ *          backend (texte) et injecte des fautes ; lié à la place du backend
+ *          Vulkan par les tests de frame.
+ *
+ * @note    Abyssal Engine
+ */
+
+#ifndef _INC_FAKE_RENDERER_H_
+#define _INC_FAKE_RENDERER_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "api/engine.h"
+
+#define FAKE_TRACE_SIZE 65536u
+
+/** Test control block of the fake renderer (host.user). Zero = no fault. */
+typedef struct fake_gpu
+{
+	char trace[FAKE_TRACE_SIZE];       /**< One line per backend call, '\n' separated, NUL terminated. */
+	size_t trace_length;
+	uint32_t trace_overflow;           /**< Lines lost because the buffer was full. */
+
+	/* Fault injection (each counter is decremented when used) */
+	uint32_t fail_init;                /**< renderer_init fails with GRAPHICS_INIT_EXCEPTION. */
+	uint32_t fail_builds;              /**< The next N pipeline builds fail (GRAPHICS_SHADER_EXCEPTION). */
+	uint32_t acquire_out_of_date;      /**< The next N acquires report OUT_OF_DATE (swapchain recreated). */
+	uint32_t acquire_suboptimal;       /**< The next N acquires report SUBOPTIMAL (recreated after present). */
+	AbyssalReturnCode acquire_error;   /**< Next acquire fails with this status (one shot). */
+	AbyssalReturnCode present_error;   /**< Next present fails with this status (one shot). */
+	AbyssalReturnCode fence_error;     /**< Next frame wait fails with this status (one shot). */
+
+	/* Counters */
+	uint32_t surfaces_created;
+	uint32_t presents;
+	uint32_t draws;                    /**< renderer_cmd_draw calls (traced or not). */
+} fake_gpu;
+
+/** host.vk_create_surface for tests: *vk_surface = 1 + surfaces created so far. */
+abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uint64_t* vk_surface);
+
+/** Forget the trace. */
+void fake_gpu_clear_trace(fake_gpu* gpu);
+
+#endif /* _INC_FAKE_RENDERER_H_ */

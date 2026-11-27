@@ -260,6 +260,38 @@ $(RESOURCE_POOL_TEST): $(UNIT_ODIR)/029_test_resource_pool.o $(RESOURCES_POOL_OB
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
+# Engine objects WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (no GPU, no loader).
+FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) \
+                  $(RENDERING_CMD_OBJS) $(RENDERING_DESC_OBJS) $(API_OBJS)
+FIXTURE_OBJS = $(UNIT_ODIR)/fake_renderer.o $(UNIT_ODIR)/test_simulation.o
+FRAME_STATE_TEST = $(TST_TDIR)/frame_state_machine_tests
+FRAME_MODES_TEST = $(TST_TDIR)/frame_modes_tests
+
+$(UNIT_ODIR)/fake_renderer.o: $(TST_SDIR)/fixture/fake_renderer.c $(TST_SDIR)/fixture/fake_renderer.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(UNIT_ODIR)/test_simulation.o: $(TST_SDIR)/fixture/test_simulation.c $(TST_SDIR)/fixture/test_simulation.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(UNIT_ODIR)/033_test_frame_state_machine.o: $(TST_SDIR)/033_test_frame_state_machine.c $(TST_SDIR)/fixture/frame_test_support.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(FRAME_STATE_TEST): $(UNIT_ODIR)/033_test_frame_state_machine.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
+
+$(UNIT_ODIR)/034_test_frame_modes.o: $(TST_SDIR)/034_test_frame_modes.c $(TST_SDIR)/fixture/frame_test_support.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(FRAME_MODES_TEST): $(UNIT_ODIR)/034_test_frame_modes.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- Vulkan version negotiation (031): Vulkan headers only, no GPU, no loader ---
 VULKAN_VERSION_TEST = $(TST_TDIR)/vulkan_version_tests
 

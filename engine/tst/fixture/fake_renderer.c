@@ -1,0 +1,513 @@
+/**
+ * @file    fake_renderer.c
+ * @brief   TEST FIXTURE: headless rendering/renderer.h (see fake_renderer.h).
+ *
+ * @par Français
+ *          Fixture de test : renderer sans GPU qui trace et injecte des fautes.
+ *
+ * @note    Abyssal Engine
+ */
+
+#include <string.h>
+
+#include "fixture/fake_renderer.h"
+#include "rendering/renderer.h"
+
+struct renderer_pipeline
+{
+	const abyssal_engine_graphics_pipeline_desc* desc;  /**< Registered description, NULL = not registered. */
+	uint8_t built;
+	uint8_t failure_reported;
+	int build_failure;                                   /**< 1 = failed build (GRAPHICS_SHADER_EXCEPTION). */
+	uint64_t tag;
+	struct renderer_pipeline* previous;
+	struct renderer_pipeline* next;
+};
+
+struct renderer
+{
+	renderer_desc desc;
+	fake_gpu* gpu;              /**< host.user (may be NULL). */
+	uint8_t instance, device, surface, swapchain;
+	uint32_t width, height;     /**< Drawable size. */
+	uint8_t acquired, pass_open, recreate_after_present, failure_pending;
+	renderer_pipeline* pipelines;
+};
+
+/* ------------------------------------------------------------------ */
+/* Trace (no stdio, no allocation)                                     */
+/* ------------------------------------------------------------------ */
+
+static void trace_text(fake_gpu* gpu, const char* text)
+{
+	size_t length = strlen(text);
+	if(NULL == gpu)
+		return;
+	if(gpu->trace_length + length + 1u >= FAKE_TRACE_SIZE)
+	{
+		gpu->trace_overflow++;
+		return;
+	}
+	memcpy(gpu->trace + gpu->trace_length, text, length);
+	gpu->trace_length += length;
+	gpu->trace[gpu->trace_length] = '\0';
+}
+
+static void trace_hex(fake_gpu* gpu, uint64_t value)
+{
+	char digits[19];
+	int i = 0;
+	digits[0] = '0';
+	digits[1] = 'x';
+	for(i = 0; i < 16; i++)
+		digits[2 + i] = "0123456789abcdef"[(value >> (60 - 4 * i)) & 0xFu];
+	digits[18] = '\0';
+	trace_text(gpu, digits);
+}
+
+static void trace_u32(fake_gpu* gpu, uint32_t value)
+{
+	char digits[11];
+	int n = 10;
+	digits[10] = '\0';
+	do
+	{
+		digits[--n] = (char)('0' + (value % 10u));
+		value /= 10u;
+	} while(0u != value && n > 0);
+	trace_text(gpu, digits + n);
+}
+
+static void trace_float(fake_gpu* gpu, float value)
+{
+	uint32_t bits = 0;
+	memcpy(&bits, &value, sizeof(bits));
+	trace_hex(gpu, bits);
+}
+
+static void trace_end(fake_gpu* gpu)
+{
+	trace_text(gpu, "\n");
+}
+
+abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uint64_t* vk_surface)
+{
+	fake_gpu* gpu = (fake_gpu*)user;
+	(void)vk_instance;
+	*vk_surface = 1u + ((NULL != gpu) ? gpu->surfaces_created : 0u);
+	return RETURN_SUCCESS;
+}
+
+void fake_gpu_clear_trace(fake_gpu* gpu)
+{
+	gpu->trace_length = 0;
+	gpu->trace_overflow = 0;
+	gpu->trace[0] = '\0';
+}
+
+/* ------------------------------------------------------------------ */
+/* Pipelines                                                           */
+/* ------------------------------------------------------------------ */
+
+static void build_pipeline(renderer* r, renderer_pipeline* pipeline)
+{
+	if(NULL != r->gpu && 0u < r->gpu->fail_builds)
+	{
+		r->gpu->fail_builds--;
+		pipeline->built = 0;
+		pipeline->build_failure = 1;
+		pipeline->failure_reported = 0;
+		r->failure_pending = 1;
+		trace_text(r->gpu, "build_fail ");
+		trace_hex(r->gpu, pipeline->tag);
+		trace_end(r->gpu);
+		return;
+	}
+	pipeline->built = 1;
+	trace_text(r->gpu, "build ");
+	trace_hex(r->gpu, pipeline->tag);
+	trace_end(r->gpu);
+}
+
+/** Swapchain (re)built: every registered pipeline not built and not failed gets built. */
+static void build_swapchain(renderer* r)
+{
+	renderer_pipeline* pipeline = NULL;
+	r->swapchain = 1;
+	for(pipeline = r->pipelines; NULL != pipeline; pipeline = pipeline->next)
+	{
+		if(!pipeline->built && 0 == pipeline->build_failure)
+			build_pipeline(r, pipeline);
+	}
+}
+
+size_t renderer_state_size(void)
+{
+	return sizeof(struct renderer);
+}
+
+size_t renderer_pipeline_size(void)
+{
+	return sizeof(struct renderer_pipeline);
+}
+
+void renderer_setup(renderer* r, const renderer_desc* desc)
+{
+	memset(r, 0, sizeof(*r));
+	r->desc = *desc;
+	r->gpu = (NULL != desc->host) ? (fake_gpu*)desc->host->user : NULL;
+}
+
+AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
+                                        uint64_t tag)
+{
+	pipeline->desc = desc;
+	pipeline->tag = tag;
+	pipeline->built = 0;
+	pipeline->build_failure = 0;
+	pipeline->failure_reported = 0;
+	pipeline->previous = NULL;
+	pipeline->next = r->pipelines;
+	if(NULL != r->pipelines)
+		r->pipelines->previous = pipeline;
+	r->pipelines = pipeline;
+	if(!r->swapchain)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	if(NULL != r->gpu && 0u < r->gpu->fail_builds)
+	{
+		// A build made now fails the create (as the Vulkan backend): unregistered
+		// Une construction immédiate en échec fait échouer la création
+		r->gpu->fail_builds--;
+		trace_text(r->gpu, "build_fail_now ");
+		trace_hex(r->gpu, tag);
+		trace_end(r->gpu);
+		renderer_remove_pipeline(r, pipeline);
+		return CREATE_RETURN_INFO(GRAPHICS_SHADER_EXCEPTION);
+	}
+	build_pipeline(r, pipeline);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_remove_pipeline(renderer* r, renderer_pipeline* pipeline)
+{
+	if(NULL != pipeline->previous)
+		pipeline->previous->next = pipeline->next;
+	else
+		r->pipelines = pipeline->next;
+	if(NULL != pipeline->next)
+		pipeline->next->previous = pipeline->previous;
+	trace_text(r->gpu, "remove ");
+	trace_hex(r->gpu, pipeline->tag);
+	trace_end(r->gpu);
+	memset(pipeline, 0, sizeof(*pipeline));
+}
+
+AbyssalReturnCode renderer_pipeline_status(const renderer_pipeline* pipeline)
+{
+	return (0 == pipeline->build_failure) ? RETURN_SUCCESS : GRAPHICS_SHADER_EXCEPTION;
+}
+
+int renderer_pipeline_is_built(const renderer_pipeline* pipeline)
+{
+	return pipeline->built;
+}
+
+AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint64_t* tag)
+{
+	renderer_pipeline* pipeline = NULL;
+	if(!r->failure_pending)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	for(pipeline = r->pipelines; NULL != pipeline; pipeline = pipeline->next)
+	{
+		if(0 == pipeline->build_failure || pipeline->failure_reported)
+			continue;
+		pipeline->failure_reported = 1;
+		*tag = pipeline->tag;
+		return CREATE_RETURN_INFO(GRAPHICS_SHADER_EXCEPTION);
+	}
+	r->failure_pending = 0;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle                                                           */
+/* ------------------------------------------------------------------ */
+
+AbyssalReturnInfo renderer_init(renderer* r)
+{
+	if(r->instance)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	if(NULL != r->gpu && 0u < r->gpu->fail_init)
+	{
+		r->gpu->fail_init--;
+		trace_text(r->gpu, "init_fail\n");
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
+	r->instance = 1;
+	trace_text(r->gpu, "init\n");
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+int renderer_is_initialized(const renderer* r)
+{
+	return r->instance;
+}
+
+AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint32_t height_px)
+{
+	uint64_t surface = 0;
+	if(!r->instance)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(r->surface)
+		renderer_destroy_resources(r);
+	if(RETURN_SUCCESS != r->desc.host->vk_create_surface(r->desc.host->user, NULL, &surface))
+		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+	if(NULL != r->gpu)
+		r->gpu->surfaces_created++;
+	r->surface = 1;
+	r->device = 1;
+	r->width = width_px;
+	r->height = height_px;
+	trace_text(r->gpu, "create_resources ");
+	trace_u32(r->gpu, width_px);
+	trace_text(r->gpu, "x");
+	trace_u32(r->gpu, height_px);
+	trace_end(r->gpu);
+	if(0u != width_px && 0u != height_px)
+		build_swapchain(r);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+int renderer_has_surface(const renderer* r)
+{
+	return r->swapchain;
+}
+
+AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t height_px)
+{
+	r->width = width_px;
+	r->height = height_px;
+	if(0u == width_px || 0u == height_px || !r->device || !r->surface)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	trace_text(r->gpu, "resize ");
+	trace_u32(r->gpu, width_px);
+	trace_text(r->gpu, "x");
+	trace_u32(r->gpu, height_px);
+	trace_end(r->gpu);
+	build_swapchain(r);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_destroy_resources(renderer* r)
+{
+	if(!r->surface && !r->swapchain)
+		return;
+	r->surface = 0;
+	r->swapchain = 0;
+	trace_text(r->gpu, "destroy_resources\n");
+}
+
+void renderer_shutdown(renderer* r)
+{
+	renderer_destroy_resources(r);
+	if(r->instance)
+		trace_text(r->gpu, "shutdown\n");
+	r->device = 0;
+	r->instance = 0;
+}
+
+AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
+{
+	(void)gpus;
+	(void)capacity;
+	*count = 0;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame path                                                          */
+/* ------------------------------------------------------------------ */
+
+AbyssalReturnInfo renderer_frame_wait(renderer* r)
+{
+	if(!r->device)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	trace_text(r->gpu, "wait\n");
+	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->fence_error)
+	{
+		AbyssalReturnCode code = r->gpu->fence_error;
+		r->gpu->fence_error = RETURN_SUCCESS;
+		return CREATE_RETURN_INFO(code);
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* result)
+{
+	memset(result, 0, sizeof(*result));
+	if(!r->swapchain)
+	{
+		result->status = RENDERER_SKIP_NO_SURFACE;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(0u == r->width || 0u == r->height)
+	{
+		result->status = RENDERER_SKIP_MINIMIZED;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->acquire_error)
+	{
+		AbyssalReturnCode code = r->gpu->acquire_error;
+		r->gpu->acquire_error = RETURN_SUCCESS;
+		trace_text(r->gpu, "acquire_error\n");
+		result->status = RENDERER_SKIP_ERROR;
+		return CREATE_RETURN_INFO(code);
+	}
+	if(NULL != r->gpu && 0u < r->gpu->acquire_out_of_date)
+	{
+		r->gpu->acquire_out_of_date--;
+		trace_text(r->gpu, "acquire_out_of_date recreate\n");
+		result->swapchain_recreated = 1;
+		result->status = RENDERER_SKIP_RECREATED;
+		build_swapchain(r);
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	r->recreate_after_present = 0;
+	if(NULL != r->gpu && 0u < r->gpu->acquire_suboptimal)
+	{
+		r->gpu->acquire_suboptimal--;
+		r->recreate_after_present = 1;
+	}
+	r->acquired = 1;
+	result->status = RENDERER_ACQUIRED;
+	result->width_px = r->width;
+	result->height_px = r->height;
+	trace_text(r->gpu, "acquire ");
+	trace_u32(r->gpu, r->width);
+	trace_text(r->gpu, "x");
+	trace_u32(r->gpu, r->height);
+	trace_end(r->gpu);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_pass_begin(renderer* r, const float clear[4])
+{
+	r->pass_open = 1;
+	trace_text(r->gpu, "pass_begin ");
+	trace_float(r->gpu, clear[0]);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, clear[1]);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, clear[2]);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, clear[3]);
+	trace_end(r->gpu);
+	renderer_cmd_set_viewport(r, 0.0f, 0.0f, (float)r->width, (float)r->height);
+	renderer_cmd_set_scissor(r, 0, 0, r->width, r->height);
+}
+
+void renderer_pass_end(renderer* r)
+{
+	r->pass_open = 0;
+	trace_text(r->gpu, "pass_end\n");
+}
+
+void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline)
+{
+	trace_text(r->gpu, "bind ");
+	trace_hex(r->gpu, pipeline->tag);
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_push_constants(renderer* r, const renderer_pipeline* pipeline, uint32_t stage_flags,
+                                 uint32_t offset, uint32_t size, const void* data)
+{
+	const unsigned char* bytes = (const unsigned char*)data;
+	uint32_t i = 0;
+	trace_text(r->gpu, "push ");
+	trace_hex(r->gpu, pipeline->tag);
+	trace_text(r->gpu, " stages=");
+	trace_u32(r->gpu, stage_flags);
+	trace_text(r->gpu, " offset=");
+	trace_u32(r->gpu, offset);
+	trace_text(r->gpu, " size=");
+	trace_u32(r->gpu, size);
+	trace_text(r->gpu, " data=");
+	for(i = 0; i < size; i++)
+	{
+		char hex[3] = { "0123456789abcdef"[bytes[i] >> 4], "0123456789abcdef"[bytes[i] & 0xFu], '\0' };
+		trace_text(r->gpu, hex);
+	}
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_set_viewport(renderer* r, float x, float y, float width, float height)
+{
+	trace_text(r->gpu, "viewport ");
+	trace_float(r->gpu, x);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, y);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, width);
+	trace_text(r->gpu, " ");
+	trace_float(r->gpu, height);
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_set_scissor(renderer* r, int32_t x, int32_t y, uint32_t width, uint32_t height)
+{
+	trace_text(r->gpu, "scissor ");
+	trace_u32(r->gpu, (uint32_t)x);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, (uint32_t)y);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, width);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, height);
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_draw(renderer* r, uint32_t vertex_count, uint32_t instance_count,
+                       uint32_t first_vertex, uint32_t first_instance)
+{
+	if(NULL != r->gpu)
+		r->gpu->draws++;
+	trace_text(r->gpu, "draw ");
+	trace_u32(r->gpu, vertex_count);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, instance_count);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, first_vertex);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, first_instance);
+	trace_end(r->gpu);
+}
+
+AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
+{
+	result->rendered = 0;
+	result->swapchain_recreated = 0;
+	if(!r->acquired)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	r->acquired = 0;
+	if(r->pass_open)
+		renderer_pass_end(r);
+	trace_text(r->gpu, "submit_present\n");
+	if(NULL != r->gpu)
+		r->gpu->presents++;
+	result->rendered = 1;
+	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->present_error)
+	{
+		AbyssalReturnCode code = r->gpu->present_error;
+		r->gpu->present_error = RETURN_SUCCESS;
+		return CREATE_RETURN_INFO(code);
+	}
+	if(r->recreate_after_present)
+	{
+		r->recreate_after_present = 0;
+		result->swapchain_recreated = 1;
+		trace_text(r->gpu, "recreate_after_present\n");
+		build_swapchain(r);
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
