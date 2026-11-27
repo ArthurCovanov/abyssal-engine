@@ -8,9 +8,9 @@
  *          valid layouts (empty, push constant ranges, set layouts, bindings, types,
  *          counts), NULL arrays, too many ranges/sets/bindings, bad stages,
  *          unsupported stages (COMPUTE, GEOMETRY, TESSELLATION_*), bad ranges (alignment,
- *          size, bounds, overflow), shared stages, engine push splits, bad bindings,
+ *          size, bounds, overflow), shared stages, no engine push split rule (API v10), bad bindings,
  *          duplicate bindings, bad types, count 0, checking order (ranges before sets),
- *          engine push stages calculation, GPU descriptor limits (per stage, per layout,
+ *          GPU descriptor limits (per stage, per layout,
  *          resources excluding samplers, colour attachment counting on fragment only,
  *          overflow guard), and status mapping.
  *
@@ -362,13 +362,14 @@ static void test_shared_stage(int* failures)
 	printf("  ok shared stage\n");
 }
 
-static void test_engine_push_split(int* failures)
+/** API v10: the engine no longer pushes [0,8) itself, so a range that only partly covers it is valid. */
+static void test_no_engine_push_split_rule(int* failures)
 {
 	abyssal_engine_pipeline_layout_desc desc = { 0 };
 	abyssal_engine_push_constant_range pr[2];
 	desc.push_constant_ranges = pr;
 
-	/* Vertex {0, 8} + fragment {4, 8} -> split */
+	/* Vertex {0, 8} + fragment {4, 8}: refused before API v10 (engine push split) */
 	desc.push_constant_range_count = 2;
 	pr[0].stage_flags = stage_bit(ABYSSAL_SHADER_STAGE_VERTEX);
 	pr[0].offset = 0;
@@ -376,15 +377,15 @@ static void test_engine_push_split(int* failures)
 	pr[1].stage_flags = stage_bit(ABYSSAL_SHADER_STAGE_FRAGMENT);
 	pr[1].offset = 4;
 	pr[1].size = 8;
-	CHECK(PIPELINE_LAYOUT_CHECK_ENGINE_PUSH_SPLIT == pipeline_layout_desc_check(&desc), "engine push split (fragment overlaps [0,8) partially at end)");
+	CHECK(PIPELINE_LAYOUT_CHECK_OK == pipeline_layout_desc_check(&desc), "vertex {0,8} + fragment {4,8}: valid (no engine push since API v10)");
 
-	/* Vertex {0, 8} + fragment {0, 4} -> split */
+	/* Vertex {0, 8} + fragment {0, 4}: refused before API v10 */
 	pr[1].stage_flags = stage_bit(ABYSSAL_SHADER_STAGE_FRAGMENT);
 	pr[1].offset = 0;
 	pr[1].size = 4;
-	CHECK(PIPELINE_LAYOUT_CHECK_ENGINE_PUSH_SPLIT == pipeline_layout_desc_check(&desc), "engine push split (fragment overlaps [0,8) partially at start)");
+	CHECK(PIPELINE_LAYOUT_CHECK_OK == pipeline_layout_desc_check(&desc), "vertex {0,8} + fragment {0,4}: valid (no engine push since API v10)");
 
-	/* NOT split (valid): vertex {0, 4} + fragment {0, 8} (vertex range does not cover [0,8), so engine does not push) */
+	/* NOT split (valid): vertex {0, 4} + fragment {0, 8}  */
 	desc.push_constant_range_count = 2;
 	pr[0].stage_flags = stage_bit(ABYSSAL_SHADER_STAGE_VERTEX);
 	pr[0].offset = 0;
@@ -394,14 +395,14 @@ static void test_engine_push_split(int* failures)
 	pr[1].size = 8;
 	CHECK(PIPELINE_LAYOUT_CHECK_OK == pipeline_layout_desc_check(&desc), "vertex {0,4} + fragment {0,8} (no engine push, valid)");
 
-	/* Fragment-only {0, 8} -> valid, push stages 0 */
+	/* Fragment-only {0, 8} -> valid */
 	desc.push_constant_range_count = 1;
 	pr[0].stage_flags = stage_bit(ABYSSAL_SHADER_STAGE_FRAGMENT);
 	pr[0].offset = 0;
 	pr[0].size = 8;
 	CHECK(PIPELINE_LAYOUT_CHECK_OK == pipeline_layout_desc_check(&desc), "fragment-only {0,8}, valid");
 
-	printf("  ok engine push split cases\n");
+	printf("  ok no engine push split rule (API v10)\n");
 }
 
 static void test_bindings_and_types(int* failures)
@@ -477,76 +478,6 @@ static void test_checking_order(int* failures)
 	CHECK(PIPELINE_LAYOUT_CHECK_BAD_STAGES == pipeline_layout_desc_check(&desc), "checking order: range error returned before set error");
 
 	printf("  ok checking order\n");
-}
-
-static void test_pipeline_layout_engine_push_stages_func(int* failures)
-{
-	abyssal_engine_pipeline_layout_desc desc = { 0 };
-	abyssal_engine_push_constant_range pr[2];
-	const uint32_t v_bit = stage_bit(ABYSSAL_SHADER_STAGE_VERTEX);
-	const uint32_t f_bit = stage_bit(ABYSSAL_SHADER_STAGE_FRAGMENT);
-
-	desc.push_constant_ranges = pr;
-
-	/* 1. Empty -> 0 */
-	desc.push_constant_range_count = 0;
-	CHECK(0 == pipeline_layout_engine_push_stages(&desc), "empty layout -> 0");
-
-	/* 2. {V, 0, 8} -> VERTEX bit */
-	desc.push_constant_range_count = 1;
-	pr[0].stage_flags = v_bit;
-	pr[0].offset = 0;
-	pr[0].size = 8;
-	CHECK(v_bit == pipeline_layout_engine_push_stages(&desc), "{V, 0, 8} -> VERTEX bit");
-
-	/* 3. {V|F, 0, 8} -> V|F */
-	pr[0].stage_flags = v_bit | f_bit;
-	pr[0].offset = 0;
-	pr[0].size = 8;
-	CHECK((v_bit | f_bit) == pipeline_layout_engine_push_stages(&desc), "{V|F, 0, 8} -> V|F");
-
-	/* 4. {V, 0, 8} + {F, 0, 16} -> V|F */
-	desc.push_constant_range_count = 2;
-	pr[0].stage_flags = v_bit;
-	pr[0].offset = 0;
-	pr[0].size = 8;
-	pr[1].stage_flags = f_bit;
-	pr[1].offset = 0;
-	pr[1].size = 16;
-	CHECK((v_bit | f_bit) == pipeline_layout_engine_push_stages(&desc), "{V, 0, 8}+{F, 0, 16} -> V|F");
-
-	/* 5. {V, 0, 8} + {F, 8, 8} -> V only (fragment range does not overlap [0, 8)) */
-	desc.push_constant_range_count = 2;
-	pr[0].stage_flags = v_bit;
-	pr[0].offset = 0;
-	pr[0].size = 8;
-	pr[1].stage_flags = f_bit;
-	pr[1].offset = 8;
-	pr[1].size = 8;
-	CHECK(v_bit == pipeline_layout_engine_push_stages(&desc), "{V, 0, 8}+{F, 8, 8} -> V only");
-
-	/* 6. {V, 0, 16} -> V */
-	desc.push_constant_range_count = 1;
-	pr[0].stage_flags = v_bit;
-	pr[0].offset = 0;
-	pr[0].size = 16;
-	CHECK(v_bit == pipeline_layout_engine_push_stages(&desc), "{V, 0, 16} -> V");
-
-	/* 7. {V, 4, 8} -> 0 (does not cover [0, 8)) */
-	desc.push_constant_range_count = 1;
-	pr[0].stage_flags = v_bit;
-	pr[0].offset = 4;
-	pr[0].size = 8;
-	CHECK(0 == pipeline_layout_engine_push_stages(&desc), "{V, 4, 8} -> 0");
-
-	/* 8. {F, 0, 8} -> 0 (no vertex range covering [0, 8)) */
-	desc.push_constant_range_count = 1;
-	pr[0].stage_flags = f_bit;
-	pr[0].offset = 0;
-	pr[0].size = 8;
-	CHECK(0 == pipeline_layout_engine_push_stages(&desc), "{F, 0, 8} -> 0");
-
-	printf("  ok pipeline_layout_engine_push_stages\n");
 }
 
 static void test_pipeline_layout_limits(int* failures)
@@ -666,10 +597,9 @@ int main(void)
 	test_unsupported_stages(failures);
 	test_bad_ranges(failures);
 	test_shared_stage(failures);
-	test_engine_push_split(failures);
+	test_no_engine_push_split_rule(failures);
 	test_bindings_and_types(failures);
 	test_checking_order(failures);
-	test_pipeline_layout_engine_push_stages_func(failures);
 	test_pipeline_layout_limits(failures);
 	test_status_mapping(failures);
 
