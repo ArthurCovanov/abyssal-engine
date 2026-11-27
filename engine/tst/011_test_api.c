@@ -1210,12 +1210,6 @@ static void test_pipeline_state(int* failures)
 /* Graphics pipelines (API v8): attachments, capacities, create/destroy */
 /* ------------------------------------------------------------------ */
 
-/** A config whose drawn pipeline is the valid pair plus attachments / states. */
-static void pipeline_config(abyssal_engine_config* config, const abyssal_engine_shader_desc pair[2])
-{
-	config_with_shaders(config, pair, 2);
-}
-
 /** create with an invalid config.graphics_pipeline: query_memory 0 and create returns expected. */
 static void expect_pipeline_rejected(const char* what, const abyssal_engine_config* config,
                                      abyssal_engine_status expected, int* failures)
@@ -1251,7 +1245,7 @@ static void test_pipeline_attachments(int* failures)
 	CHECK(0 == (int)ABYSSAL_COLOR_FORMAT_SWAPCHAIN, "SWAPCHAIN is the zero format");
 
 	/* b) explicit single swapchain attachment = default, copied into the block */
-	pipeline_config(&config, pair);
+	config_with_shaders(&config, pair, 2);
 	size_t default_size = abyssal_engine_query_memory(&config).size;
 	config.graphics_pipeline.attachments.color_formats = formats;
 	config.graphics_pipeline.attachments.color_attachment_count = 1;
@@ -1293,8 +1287,15 @@ static void test_pipeline_attachments(int* failures)
 	expect_pipeline_rejected("bad attachments + unsupported state", &config, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
 
 	/* e) capacities of the run-time pipelines */
-	pipeline_config(&config, pair);
+	config_with_shaders(&config, pair, 2);
 	size_t none = abyssal_engine_query_memory(&config).size;
+	config.max_graphics_pipelines = 1;
+	config.graphics_pipeline_bytes = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES;
+	size_t max_bytes_size = abyssal_engine_query_memory(&config).size;
+	CHECK(max_bytes_size >= none + ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES && max_bytes_size > 0,
+	      "query_memory accepts ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES");
+	config.graphics_pipeline_bytes = ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES + 1u;
+	expect_pipeline_rejected("graphics_pipeline_bytes above ABYSSAL_ENGINE_MAX_GRAPHICS_PIPELINE_BYTES", &config, INVALID_PARAMETER_EXCEPTION, failures);
 	config.max_graphics_pipelines = 2;
 	config.graphics_pipeline_bytes = 1000;
 	size_t two = abyssal_engine_query_memory(&config).size;
@@ -1334,6 +1335,40 @@ static void test_graphics_pipeline_api(int* failures)
 	desc.shaders = pair;
 	desc.shader_count = 2;
 
+	abyssal_engine_push_constant_range pcr = { ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 16 };
+	abyssal_engine_descriptor_binding binding = { 0, ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER, 1, ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX) };
+	abyssal_engine_descriptor_set_layout_desc set_layout = { &binding, 1 };
+	abyssal_engine_pipeline_layout_desc layout = { &pcr, 1, &set_layout, 1 };
+
+	abyssal_engine_vertex_binding_desc vb = { 0, 16, ABYSSAL_VERTEX_INPUT_RATE_VERTEX };
+	abyssal_engine_vertex_attribute_desc attr = { 0, 0, ABYSSAL_VERTEX_FORMAT_FLOAT32X4, 0 };
+	abyssal_engine_vertex_input_desc vi = { &vb, 1, &attr, 1 };
+
+	abyssal_engine_color_blend_attachment_state blend = { 0, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_COLOR_WRITE_ALL };
+	abyssal_engine_pipeline_state_desc state = desc.state;
+	state.color_blend_attachments = &blend;
+	state.color_blend_attachment_count = 1;
+
+	abyssal_engine_color_format fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
+
+	uint32_t words[15];
+	memcpy(words, k_spv, sizeof(words));
+	char entry[] = "main";
+	abyssal_engine_shader_desc host_pair[2];
+	host_pair[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, words, sizeof(words), entry);
+	host_pair[1] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, words, sizeof(words), entry);
+
+	abyssal_engine_graphics_pipeline_desc complex_desc = desc;
+	complex_desc.shaders = host_pair;
+	complex_desc.shader_count = 2;
+	complex_desc.layout = layout;
+	complex_desc.vertex_input = vi;
+	complex_desc.state = state;
+	complex_desc.attachments = att;
+
+	const size_t complex_size = abyssal_engine_graphics_pipeline_size(&complex_desc);
+
 	/* a) graphics_pipeline_size */
 	const size_t size = abyssal_engine_graphics_pipeline_size(&desc);
 	CHECK(size >= 2 * sizeof(abyssal_engine_shader_desc) + 2 * sizeof(k_spv) + 2 * sizeof("main"), "pipeline size covers shaders, words, names");
@@ -1355,13 +1390,13 @@ static void test_graphics_pipeline_api(int* failures)
 	layout_only.shader_count = 0;
 	CHECK(0 == abyssal_engine_graphics_pipeline_size(&layout_only), "pipeline size without shaders but with a layout -> 0");
 
-	/* b) headless engine with 2 run-time slots of exactly `size` bytes */
+	/* b) headless engine with 2 run-time slots of at least `complex_size` bytes */
 	abyssal_engine_host host;
 	memset(&host, 0, sizeof(host));
 	abyssal_engine_config config;
 	abyssal_engine_config_init(&config);
 	config.max_graphics_pipelines = 2;
-	config.graphics_pipeline_bytes = size;
+	config.graphics_pipeline_bytes = complex_size;
 	abyssal_engine_memory_req req = abyssal_engine_query_memory(&config);
 	void* block = malloc(req.size);
 	abyssal_engine_memory memory = { block, req.size };
@@ -1374,36 +1409,95 @@ static void test_graphics_pipeline_api(int* failures)
 	}
 
 	abyssal_engine_graphics_pipeline h1 = { 0xDEADu }, h2 = { 0 }, h3 = { 0 };
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(NULL, &desc, &h1) && 0 == h1.id, "create pipeline NULL engine (out zeroed)");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(NULL, &complex_desc, &h1) && 0 == h1.id, "create pipeline NULL engine (out zeroed)");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, NULL, &h1), "create pipeline NULL desc");
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &desc, NULL), "create pipeline NULL out");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, NULL), "create pipeline NULL out");
 	CHECK(GRAPHICS_PIPELINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &bad, &h1) && 0 == h1.id, "create pipeline invalid state");
 	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &no_shaders, &h1), "create pipeline without shaders");
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &bigger, &h1) && 0 == h1.id,
+	abyssal_engine_push_constant_range ranges[2] = {
+		{ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 16 },
+		{ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT), 16, 16 }
+	};
+	abyssal_engine_graphics_pipeline_desc bigger_desc = complex_desc;
+	bigger_desc.layout.push_constant_ranges = ranges;
+	bigger_desc.layout.push_constant_range_count = 2;
+	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &bigger_desc, &h1) && 0 == h1.id,
 	      "create pipeline larger than graphics_pipeline_bytes");
 
-	/* c) copy: independent of the host buffers, inside the block */
-	uint32_t words[15];
-	memcpy(words, k_spv, sizeof(words));
-	char entry[] = "main";
-	abyssal_engine_shader_desc host_pair[2];
-	host_pair[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, words, sizeof(words), entry);
-	host_pair[1] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, words, sizeof(words), entry);
-	abyssal_engine_graphics_pipeline_desc host_desc = desc;
-	host_desc.shaders = host_pair;
-	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &host_desc, &h1) && 0 != h1.id, "create pipeline 1 (exact size)");
+	/* c) copy: independent of the host buffers, inside the block, deep copy check of all array pointers */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h1) && 0 != h1.id, "create complex pipeline 1");
 	memset(words, 0, sizeof(words));
 	entry[0] = 'X';
 	memset(host_pair, 0, sizeof(host_pair));
-	const pipeline_slot* slot = &(engine->pipelines.slots[h1.id & 0xFFFFu]);
-	CHECK(1 == slot->live && 2 == slot->desc.shader_count && inside_block(slot->desc.shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size)
-	      && inside_block(slot->desc.shaders[0].code, sizeof(k_spv), block, req.size)
-	      && 0 == memcmp(slot->desc.shaders[0].code, k_spv, sizeof(k_spv)) && 0 == strcmp("main", slot->desc.shaders[1].entry_point),
-	      "pipeline copy inside the block, independent of the host buffers");
+	memset(&pcr, 0xFF, sizeof(pcr));
+	memset(&binding, 0xFF, sizeof(binding));
+	memset(&set_layout, 0, sizeof(set_layout));
+	memset(&vb, 0xFF, sizeof(vb));
+	memset(&attr, 0xFF, sizeof(attr));
+	memset(&blend, 0xFF, sizeof(blend));
+	fmt = ABYSSAL_COLOR_FORMAT_COUNT;
 
-	/* d) capacity, handles, slot reuse */
-	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &desc, &h2) && 0 != h2.id && h2.id != h1.id, "create pipeline 2");
-	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &desc, &h3) && 0 == h3.id, "third pipeline: no free slot");
+	const pipeline_slot* slot = &(engine->pipelines.slots[h1.id & 0xFFFFu]);
+	CHECK(1 == slot->live && 2 == slot->desc.shader_count
+	      && inside_block(slot->desc.shaders, 2 * sizeof(abyssal_engine_shader_desc), block, req.size)
+	      && slot->desc.shaders != host_pair
+	      && inside_block(slot->desc.shaders[0].code, sizeof(k_spv), block, req.size)
+	      && 0 == memcmp(slot->desc.shaders[0].code, k_spv, sizeof(k_spv))
+	      && 0 == strcmp("main", slot->desc.shaders[1].entry_point)
+
+	      && inside_block(slot->desc.layout.push_constant_ranges, sizeof(pcr), block, req.size)
+	      && slot->desc.layout.push_constant_ranges != &pcr
+	      && 1 == slot->desc.layout.push_constant_range_count
+	      && slot->desc.layout.push_constant_ranges[0].size == 16u
+
+	      && inside_block(slot->desc.layout.set_layouts, sizeof(set_layout), block, req.size)
+	      && slot->desc.layout.set_layouts != &set_layout
+	      && 1 == slot->desc.layout.set_layout_count
+
+	      && inside_block(slot->desc.layout.set_layouts[0].bindings, sizeof(binding), block, req.size)
+	      && slot->desc.layout.set_layouts[0].bindings != &binding
+	      && 1 == slot->desc.layout.set_layouts[0].binding_count
+	      && slot->desc.layout.set_layouts[0].bindings[0].count == 1u
+	      && slot->desc.layout.set_layouts[0].bindings[0].type == ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER
+
+	      && inside_block(slot->desc.vertex_input.bindings, sizeof(vb), block, req.size)
+	      && slot->desc.vertex_input.bindings != &vb
+	      && 1 == slot->desc.vertex_input.binding_count
+	      && slot->desc.vertex_input.bindings[0].stride == 16u
+
+	      && inside_block(slot->desc.vertex_input.attributes, sizeof(attr), block, req.size)
+	      && slot->desc.vertex_input.attributes != &attr
+	      && 1 == slot->desc.vertex_input.attribute_count
+	      && slot->desc.vertex_input.attributes[0].format == ABYSSAL_VERTEX_FORMAT_FLOAT32X4
+
+	      && inside_block(slot->desc.state.color_blend_attachments, sizeof(blend), block, req.size)
+	      && slot->desc.state.color_blend_attachments != &blend
+	      && 1 == slot->desc.state.color_blend_attachment_count
+	      && slot->desc.state.color_blend_attachments[0].color_write_mask == ABYSSAL_COLOR_WRITE_ALL
+
+	      && inside_block(slot->desc.attachments.color_formats, sizeof(fmt), block, req.size)
+	      && slot->desc.attachments.color_formats != &fmt
+	      && 1 == slot->desc.attachments.color_attachment_count
+	      && slot->desc.attachments.color_formats[0] == ABYSSAL_COLOR_FORMAT_SWAPCHAIN,
+	      "complex pipeline copy inside the block, independent of host buffers and pointers");
+
+	/* d) capacity, handles, slot reuse (host arrays restored: complex_desc points to them) */
+	pcr = (abyssal_engine_push_constant_range){ ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX), 0, 16 };
+	binding = (abyssal_engine_descriptor_binding){ 0, ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER, 1, ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX) };
+	set_layout = (abyssal_engine_descriptor_set_layout_desc){ &binding, 1 };
+	vb = (abyssal_engine_vertex_binding_desc){ 0, 16, ABYSSAL_VERTEX_INPUT_RATE_VERTEX };
+	attr = (abyssal_engine_vertex_attribute_desc){ 0, 0, ABYSSAL_VERTEX_FORMAT_FLOAT32X4, 0 };
+	blend = (abyssal_engine_color_blend_attachment_state){ 0, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD,
+	                                                       ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_COLOR_WRITE_ALL };
+	fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	memcpy(words, k_spv, sizeof(words));
+	strcpy(entry, "main");
+	host_pair[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, words, sizeof(words), entry);
+	host_pair[1] = shader_desc(ABYSSAL_SHADER_STAGE_FRAGMENT, words, sizeof(words), entry);
+	complex_desc.shaders = host_pair;
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h2) && 0 != h2.id && h2.id != h1.id, "create pipeline 2");
+	CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && 0 == h3.id, "third pipeline: no free slot");
 	abyssal_engine_graphics_pipeline zero = { 0 }, frame_slot = { 0x10000u }, out_of_range = { 3u };
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, zero), "destroy handle 0");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, frame_slot), "destroy the drawn pipeline slot refused");
@@ -1412,7 +1506,7 @@ static void test_graphics_pipeline_api(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1");
 	CHECK(0 == slot->live && NULL == slot->desc.shaders, "destroyed slot cleared");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1 twice");
-	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &desc, &h3) && 0 != h3.id && h3.id != h1.id
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3) && 0 != h3.id && h3.id != h1.id
 	      && (h3.id & 0xFFFFu) == (h1.id & 0xFFFFu), "slot reused with a new handle");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "stale handle refused after reuse");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h3), "destroy the reused slot");
@@ -1421,10 +1515,45 @@ static void test_graphics_pipeline_api(int* failures)
 	abyssal_engine_frame_stats stats;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000000ull, NULL, 0, &stats), "headless frame with a run-time pipeline alive");
 	abyssal_engine_destroy(engine);
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &desc, &h3), "create pipeline after destroy");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h3), "create pipeline after destroy");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h2), "destroy pipeline after destroy");
 	free(block);
-	printf("  ok graphics pipeline create/destroy (size %zu, block %zu)\n", size, req.size);
+
+	/* f) exact size through public API: size - 1 -> CAPACITY_EXCEPTION; == size -> SUCCESS */
+	abyssal_engine_config exact_config;
+	abyssal_engine_config_init(&exact_config);
+	exact_config.max_graphics_pipelines = 1;
+	exact_config.graphics_pipeline_bytes = complex_size - 1;
+	abyssal_engine_memory_req req_sub1 = abyssal_engine_query_memory(&exact_config);
+	void* block_sub1 = malloc(req_sub1.size);
+	abyssal_engine_memory mem_sub1 = { block_sub1, req_sub1.size };
+	abyssal_engine* engine_sub1 = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &exact_config, &mem_sub1, &engine_sub1), "headless create with size - 1 pipeline bytes");
+	if(NULL != engine_sub1)
+	{
+		abyssal_engine_graphics_pipeline h_test = { 0xDEADu };
+		CHECK(GRAPHICS_PIPELINE_CAPACITY_EXCEPTION == abyssal_engine_create_graphics_pipeline(engine_sub1, &complex_desc, &h_test)
+		      && 0 == h_test.id, "create pipeline with size - 1 returns CAPACITY_EXCEPTION");
+		abyssal_engine_destroy(engine_sub1);
+	}
+	free(block_sub1);
+
+	exact_config.graphics_pipeline_bytes = complex_size;
+	abyssal_engine_memory_req req_exact = abyssal_engine_query_memory(&exact_config);
+	void* block_exact = malloc(req_exact.size);
+	abyssal_engine_memory mem_exact = { block_exact, req_exact.size };
+	abyssal_engine* engine_exact = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &exact_config, &mem_exact, &engine_exact), "headless create with exact size pipeline bytes");
+	if(NULL != engine_exact)
+	{
+		abyssal_engine_graphics_pipeline h_test = { 0 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine_exact, &complex_desc, &h_test)
+		      && 0 != h_test.id, "create pipeline with exact size succeeds");
+		abyssal_engine_destroy(engine_exact);
+	}
+	free(block_exact);
+
+	printf("  ok graphics pipeline create/destroy (complex size %zu, block %zu)\n", complex_size, req.size);
 }
 
 static void test_list_gpus_arguments(int* failures)
