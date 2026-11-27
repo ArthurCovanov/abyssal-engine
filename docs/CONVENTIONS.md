@@ -279,9 +279,9 @@ User decision (2026-11-27, DESIGN-0003 A.6):
 
 1. Everything in this repository is **C**: engine, backend, allocator, platform code (GLFW,
    Android), internal tools. The engine is a C engine. **Exception:** Catch2 tests stay C++
-   (`.cpp`, `engine/tst/000–006`). The one non-Catch2 C++ file, `engine/tst/032_test_cxx_headers.cpp`,
-   exists only to prove point 4 (a C++ consumer compiles and links); it is listed as an open
-   point for the user.
+   (`.cpp`, `engine/tst/000–006`). One further documented exception (user decision):
+   `engine/tst/032_test_cxx_headers.cpp` is C++ but not Catch2; it exists only to prove point 4
+   (a C++ consumer compiles and links).
 2. The personal libraries `libs/c_utils` and `libs/vulkan_utils` are C too; C++ libraries may be
    added next to them later.
 3. Applications, developer-side tools and anything close to the application layer are written in
@@ -292,4 +292,13 @@ User decision (2026-11-27, DESIGN-0003 A.6):
    (checked by test 032).
 
 Existing C++ in the build (`LANGUAGES C CXX`, `LINKER_LANGUAGE CXX` links) is left as is.
-Open point, not decided: whether `launcher/` is a tool (C++ later) or engine side (C).
+`launcher/` is C too (user decision, 2026-11-27).
+
+### Memory ownership rule
+
+Memory for **resources** (anything the application or the renderer creates and destroys through
+the engine API: pipelines, buffers, images, ...) is allocated and released only through the
+engine allocator (`memory/allocator.c`, hook and accounting). A module may still allocate
+dynamically for its **own internal operation** (setup lists, scratch tables, ...) with plain
+libc calls: this is allowed, provided it never happens on the frame path (checked by
+`check_frame_alloc.sh` and test 016) and never owns a resource.
