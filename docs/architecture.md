@@ -1,5 +1,22 @@
 # Architecture — Abyssal Engine
 
+> **Engine API v10 (DESIGN-0003 step S2).** The engine is a library without game: no
+> simulation, no built-in drawing. The application drives each frame with the primitives
+> `frame_begin` → its fixed steps → `frame_acquire` → passes (`pass_begin`, `cmd_*`,
+> `pass_end`) → `frame_end`, or gives callbacks (`config.app`) that `abyssal_engine_frame`
+> runs with the same primitives. Frame state machine: `core/frame/engine_frame.c`; command
+> encoder: `rendering/cmd/command_encoder.c`; backend frame functions in `renderer.h`
+> (`renderer_frame_wait/_acquire`, `renderer_pass_begin/_end`, `renderer_cmd_*`,
+> `renderer_frame_end`). The former `simulation/` (SimState, render extracts) is now
+> application code and a test fixture (`engine/tst/fixture/`). Contract:
+> [engine-contract.md §8.12](engine-contract.md). Sections below that still describe
+> SimState, render extracts, `renderer_render` or the drawn `config.graphics_pipeline`
+> are the API v9 design, kept for history where not yet rewritten.
+>
+> **Français** : depuis l'API v10 le moteur n'a plus de simulation ni de dessin intégré ;
+> l'application pilote la frame (primitives) ou fournit des callbacks exécutés par
+> `abyssal_engine_frame` sur les mêmes primitives.
+
 Describes the code as implemented in this repository (phase B, B1–B5). Every
 file, function, target and number cited here was checked against the sources
 or measured. Android (nested repository `platform/android`, §4.1) and the launcher
@@ -11,8 +28,10 @@ are separate repositories (§10).
  +------------------------------------------------------------------+
  | APP   platform/glfw/demo/main.c or a game                       |
  |       owns GLSL sources + compiled SPIR-V paths                 |
- |       abyssal_platform_glfw_main(app)  — or, explicitly:        |
- |       glfw init, load_shaders, fill_host, create, run, destroy  |
+ |       abyssal_platform_glfw_run_app(desc, app callbacks) — or:  |
+ |       glfw init, fill_host, create(config.app), run, destroy    |
+ |       app: init (load_shaders, create_graphics_pipeline),       |
+ |       update (fixed step), render (passes, cmd_*), shutdown     |
  +----------------------------+-------------------------------------+
                               |
  +----------------------------v-------------------------------------+
@@ -29,18 +48,18 @@ are separate repositories (§10).
  |         no file IO, no OS access beyond what host callbacks do   |
  |                                                                  |
  |  api/         engine.c            public entry points, checks    |
- |  core/        engine_core.c       private struct, frame steps    |
- |               timing.c            fixed-timestep accumulator     |
+ |  core/        engine_core.c       private struct, events, app    |
+ |               timing.c            fixed-timestep scheduler       |
+ |               frame/engine_frame.c  frame state machine (v10)    |
  |  events/      event_queue.c       pending input queue            |
- |  simulation/  sim_state.c         SimState, sim_step (POD)       |
- |               render_extract.c    SimState -> RenderExtract      |
  |  memory/      allocator.c         host allocator hook + default  |
  |               memory_accounting.c per-category byte accounting   |
  |               arena.c             carves the central state       |
  |  resources/core/resource_pool.c   generic slot pool, 64-bit ids  |
  |  rendering/   renderer.h          internal renderer boundary     |
+ |               cmd/command_encoder.c  validate + translate cmds   |
  |               vulkan/vulkan_renderer.c   the only backend        |
- |               (pipeline from app shader descs copied at create)  |
+ |               (pipelines created by the application)             |
  +----------------------------------+-------------------------------+
                                     | Vulkan calls (rendering/vulkan/ only)
                                     v
@@ -93,8 +112,8 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
 | core | `core/return_codes.{h,c}`, `core/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is the last row of `ENGINE_EXCEPTIONS`; `core/graphics_description_exceptions.h` (aggregated last, after `RESOURCES_EXCEPTIONS`) holds `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no longer returned since API v9, row kept so later values do not move), `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, `GRAPHICS_VULKAN_VERSION_EXCEPTION` (API v9). |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
-| simulation | `simulation/sim_state.{h,c}` | `engine_sim_state` (POD), `sim_step` (applies input events, advances the demo rotation), `sim_state_hash` (FNV-1a). |
-| simulation | `simulation/render_extract.{h,c}` | `abyssal_engine_render_extract` (POD), `engine_build_render_extract`, `render_extract_angle_radians` (interpolation). |
+| frame | `core/frame/engine_frame.{h,c}` | Frame state machine of the v10 primitives (IDLE, UPDATING, ACQUIRED, RECORDING), skip reasons, first error of the frame, default pass, stats. |
+| command encoder | `rendering/cmd/command_encoder.{h,c}` | `abyssal_engine_cmd`: O(1) validation against the bound pipeline (handle, built, push ranges, viewport, scissor, draw) and immediate translation through `renderer_cmd_*`; first error of the pass kept. |
 | memory | `memory/allocator.{h,c}` | The single host allocation point: `engine_memory` (host allocator + accounting), `engine_memory_alloc/free`; the engine default allocator (C library, aligned) is the only engine code calling `malloc`/`free` (allow-listed by `check_frame_alloc.sh`). |
 | memory | `memory/memory_accounting.{h,c}` | Per-category byte accounting (HOST, GPU, STAGING, AUDIO: pending, current, peak, allocations, failures); policy FREE in API v9 (every request accepted, budgets later). |
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
@@ -120,56 +139,51 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | platform window | `src/window/glfw_window.{h,c}`, `glfw_surface.{h,c}` | Window creation and destruction; WSI bridge (`glfw_surface_instance_extensions`, `glfw_surface_create`). |
 | platform input | `src/input/glfw_input.{h,c}` | GLFW callbacks and gamepad diffing into a fixed event ring; GLFW key -> HID table; sticky QUIT (`quit_pending`). |
 | platform config | `src/config/config.{h,c}`, `cli.{h,c}` | Defaults < INI < CLI -> `abyssal_engine_settings`; usage text; `CLI_EXIT_USAGE` = 2. |
-| platform runtime | `src/runtime/glfw_main.c` | `abyssal_platform_glfw_main(argc, argv, app)`: CLI, `--help`, `--list-gpus`, chdir, settings, load app shaders, window, engine create, loop, teardown. |
+| platform runtime | `src/runtime/glfw_main.c` | `abyssal_platform_glfw_run_app(argc, argv, desc, app)`: CLI, `--help`, `--list-gpus`, chdir, settings, window, engine create with `config.app` (app->init loads its shaders and creates its pipelines), loop, teardown. |
 | platform demo | `demo/main.c`, `demo/shaders/*` | Entry that fills `abyssal_platform_glfw_app` (title + shader file table). Owns GLSL under `demo/shaders/`; build compiles to `platform/glfw/res/shaders/*.spv`. |
 
 ## 3. Frame walkthrough
 
-`abyssal_engine_frame(engine, now_ns, events, event_count, stats)` is the frame
-entry point. The host calls it once per displayed frame. `stats` may be NULL.
+Engine API v10: the application drives the frame with the primitives (application-driven
+mode) or `abyssal_engine_frame(engine, now_ns, events, event_count, stats)` drives it with
+the same primitives and the `config.app` callbacks (engine-driven mode, `api/engine.c`).
+Every primitive first checks the engine (live, thread in debug, state of the frame state
+machine in `core/frame/engine_frame.c`); a call out of sequence returns
+`ENGINE_STATE_EXCEPTION` with no effect.
 
 ```
-abyssal_engine_frame  (api/engine.c)
-  a. checks: engine live (magic, not destroyed); events != NULL when count > 0;
-     stats zeroed (a local struct when stats == NULL)
-  b. engine_core_frame  (core/engine_core.c)
-     1. frame_index++, events_received = count
-     2. engine_process_events, in order:
-          SURFACE_CREATED(w,h)   store size; surface_changed = 1
-                                 no vk_create_surface -> INVALID_PARAMETER (headless)
-                                 renderer_init if not yet done (instance)
-                                 renderer_create_resources(w,h)
-                                   (pipeline from SPIR-V copied at create;
-                                    driver reject -> GRAPHICS_SHADER_EXCEPTION)
-          SURFACE_RESIZED(w,h)   store size; surface_changed = 1
-                                 if renderer initialized: renderer_resize(w,h)
-          SURFACE_DESTROYED      surface_changed = 1; renderer_destroy_resources
-          QUIT                   quit_requested = 1
-          KEY/MOUSE/GAMEPAD      engine_event_queue_push; full -> stats.events_dropped++
-          NONE / unknown         ignored
-        Errors are recorded (first one returned); processing continues.
-     3. engine_update_timing(now_ns)                          (core/timing.c)
-     4. for i < timing.steps: engine_core_step
-          swap previous <-> current (pointers, no copy)
-          sim_step(pending batch): the whole pending batch goes to the first
-              step; later steps of the same frame get an empty batch
-          clear pending; engine_build_render_extract(sim -> current)
-     5. engine_core_render(previous, current, alpha)
-          no swapchain (renderer_has_surface == 0) or drawable 0x0 -> no-op
-          else renderer_render:
-            wait in-flight fence[frame]; acquire image; reset fence
-            wait imagesInFlight[image]; reset command buffer; record:
-              clear colour from current extract; dynamic viewport/scissor;
-              push constants {angle = interpolated, aspect} (only if the app layout
-              has a VERTEX range over [0, 8)); draw triangle (only when the app
-              vertex input has no attribute: no vertex buffer is bound yet)
-            submit (wait imageAvailable[frame], signal renderFinished[image], fence)
-            vkQueuePresentKHR
-            OUT_OF_DATE / SUBOPTIMAL: swapchain rebuilt (§4), stats.surface_changed = 1
-          if rendered and host.present != NULL: host.present(user)
-     6. stats.has_surface = renderer_has_surface()     (swapchain ready)
-        stats.quit_requested = quit_requested || sim.exit_requested
-        return the first error of steps 2 and 5
+frame_begin(now_ns, events, n, info)                     IDLE -> UPDATING
+  1. engine_process_events, in order:
+       SURFACE_CREATED(w,h)   store size; surface_changed = 1; headless -> INVALID_PARAMETER
+                              renderer_init (instance) if needed; renderer_create_resources
+                              (swapchain; registered pipelines built; deferred failures kept)
+       SURFACE_RESIZED(w,h)   store size; surface_changed = 1; renderer_resize
+       SURFACE_DESTROYED      surface_changed = 1; renderer_destroy_resources
+       QUIT                   quit_requested = 1
+       KEY/MOUSE/GAMEPAD      pending input queue (full -> events_dropped)
+     errors recorded (the first one is returned by frame_end)
+  2. engine_update_timing(now_ns) -> info.steps (0..max), first_step_index, step_ns, alpha;
+     info.inputs = the pending batch, for the FIRST step only (released at frame_end
+     when at least one step ran; a 0-step frame keeps them)
+  3. renderer_frame_wait (in-flight fence of the frame slot)
+[application: info.steps fixed steps]  (engine-driven: app->update per step)
+frame_acquire(&frame, &skip)                             UPDATING -> ACQUIRED
+     headless -> SKIP_HEADLESS; no swapchain -> SKIP_NO_SURFACE; 0x0 -> SKIP_MINIMIZED;
+     renderer_frame_acquire: OUT_OF_DATE -> swapchain recreated, SKIP_SWAPCHAIN_RECREATED;
+     error -> SKIP_ERROR (status kept); else RENDERED (image acquired, command buffer begun)
+[RENDERED only: passes]  (engine-driven: app->render(frame, alpha))
+  pass_begin(frame, desc, &cmd)  renderer_pass_begin (clear colour; viewport + scissor = image)
+  cmd_bind_pipeline / cmd_push_constants / cmd_set_viewport / cmd_set_scissor / cmd_draw
+                                 command_encoder: O(1) checks, renderer_cmd_* at once;
+                                 first error kept, later commands of the pass ignored
+  pass_end(cmd)                  renderer_pass_end; returns the first command error
+frame_end(stats)                                         any open state -> IDLE
+     open pass closed (misuse reported); acquired without pass -> default clear pass;
+     renderer_frame_end: end command buffer, submit, vkQueuePresentKHR; SUBOPTIMAL /
+     OUT_OF_DATE after present -> swapchain rebuilt (stats.surface_changed = 1);
+     host.present(user) if rendered and set; deferred pipeline build failure reported
+     once (stats.pipeline_failure, failed_pipeline); stats filled (skip_reason, passes,
+     commands, command_error, steps, ...); returns the first error of the frame
 ```
 
 `engine_update_timing` (integer nanoseconds):
