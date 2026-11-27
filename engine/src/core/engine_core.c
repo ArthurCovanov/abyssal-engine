@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/engine_buffers.h"
 #include "core/engine_core.h"
 #include "core/frame/engine_frame.h"
 #include "memory/arena.h"
@@ -176,6 +177,7 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	frame_serial_init(&(engine->serials));
 	retire_queue_init(&(engine->retire), engine);
 	retire_queue_set_handler(&(engine->retire), RETIRE_KIND_GRAPHICS_PIPELINE, retire_pipeline);
+	engine_buffers_init(engine);
 
 	// Resolve the tunables once / résolution unique des réglages
 	if(0 == engine->config.sim_step_ns)
@@ -187,7 +189,7 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 
 	engine_timing_init(&(engine->timing), engine->config.sim_step_ns, engine->config.max_steps_per_frame);
 	engine->frame.phase = ENGINE_FRAME_IDLE;
-	command_encoder_init(&(engine->encoder), engine, engine->renderer, &(engine->pipelines));
+	command_encoder_init(&(engine->encoder), engine, engine->renderer, &(engine->pipelines), &(engine->buffers));
 	// The calling thread is the engine thread (checked in debug only) / le thread appelant est le thread engine
 	engine->check_thread = (uint8_t)(0 != engine->config.settings.debug && NULL != host->thread_id);
 	if(engine->check_thread)
@@ -196,6 +198,8 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	renderer_desc desc;
 	memset(&desc, 0, sizeof(desc));
 	desc.host = &(engine->host);
+	desc.memory = &(engine->memory);
+	desc.tuning = &(engine->tuning);
 	desc.debug = engine->config.settings.debug;
 	desc.gpu_selection.hasId = engine->config.settings.has_gpu_id;
 	desc.gpu_selection.vendorID = engine->config.settings.gpu_vendor_id;
@@ -234,6 +238,9 @@ static void engine_core_release(abyssal_engine* engine)
 	frame_serial_device_idle(&(engine->serials));
 	(void)retire_queue_flush(&(engine->retire));
 	destroy_live_pipelines(engine);
+	// Buffers before the device: their memory goes back to the GPU allocator first
+	// Buffers avant le device : leur mémoire revient d'abord à l'allocateur GPU
+	engine_buffers_teardown(engine);
 	renderer_shutdown(engine->renderer);
 	pipeline_store_destroy(&(engine->pipelines));
 	engine->state = ENGINE_STATE_DESTROYED;
@@ -344,6 +351,8 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 			engine->drawable_height = event->data.surface.height_px;
 			*surface_changed = 1;
 			status = on_surface_created(engine, engine->drawable_width, engine->drawable_height);
+			// Buffers created before the device get their GPU part now / partie GPU des buffers créés avant
+			engine_buffers_materialize_pending(engine);
 			break;
 		case ABYSSAL_EV_SURFACE_RESIZED:
 			engine->drawable_width = event->data.surface.width_px;

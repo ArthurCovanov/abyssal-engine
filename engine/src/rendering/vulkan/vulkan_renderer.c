@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_buffer.h"
 #include "rendering/vulkan/vulkan_shader.h"
 #include "rendering/vulkan/vulkan_version.h"
 
@@ -1895,6 +1896,12 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		}
 		memset(vulkanDatas->frameSlotCommandBuffers, 0, sizeof(vulkanDatas->frameSlotCommandBuffers));
 
+		// Every buffer was released by the engine: a live allocation here is an internal bug
+		// Chaque buffer a été libéré par le moteur : une allocation vivante ici est un bug interne
+		const uint32_t leaked = vulkan_gpu_memory_shutdown(&(vulkanDatas->gpuMemory));
+		if(0u != leaked)
+			fprintf(stderr, "Warning: %u GPU allocation(s) still alive at device destruction: released.\n", (unsigned int)leaked);
+
 		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
 		vulkanDatas->logicalDevice = VK_NULL_HANDLE;
 	}
@@ -2016,6 +2023,17 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	initDeviceCreateInfo(vulkanDatas);
 	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas)))
 		return code;
+	// GPU allocator of the device (no Vulkan allocation yet) / allocateur GPU du device
+	VkPhysicalDevice physicalDevice = vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice];
+	vulkan_gpu_memory_init(&(vulkanDatas->gpuMemory), physicalDevice, vulkanDatas->logicalDevice,
+	                       vulkanDatas->engineMemory, vulkanDatas->tuning);
+	VkPhysicalDeviceProperties deviceProperties;
+	vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+	vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
+	if(deviceProperties.limits.minStorageBufferOffsetAlignment > vulkanDatas->bufferCopyAlignment)
+		vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
+	if(4u > vulkanDatas->bufferCopyAlignment)
+		vulkanDatas->bufferCopyAlignment = 4u; // index offsets / décalages d'index
 	if(0 != (code = createCommandPool(vulkanDatas)))
 		return code;
 	if(0 != (code = allocateFrameSlotCommandBuffers(vulkanDatas)))
@@ -2079,6 +2097,8 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.queueFamilyIndices.presentationFamily = (uint32_t)-1;
 	r->vk.gpuSelection = desc->gpu_selection;
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
+	r->vk.engineMemory = desc->memory;
+	r->vk.tuning = desc->tuning;
 }
 
 /** Insert a pipeline at the head of the registration list (no allocation). */
@@ -2666,6 +2686,189 @@ void renderer_cmd_draw(renderer* r, uint32_t vertex_count, uint32_t instance_cou
                        uint32_t first_vertex, uint32_t first_instance)
 {
 	vkCmdDraw(r->vk.frameCommandBuffer, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buffers (engine API v11)                                            */
+/* ------------------------------------------------------------------ */
+
+size_t renderer_buffer_size(void)
+{
+	return sizeof(struct renderer_buffer);
+}
+
+int renderer_has_device(const renderer* r)
+{
+	return r->deviceReady;
+}
+
+uint32_t renderer_frame_slot(const renderer* r)
+{
+	return r->vk.currentFrame;
+}
+
+AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, const renderer_buffer_desc* desc,
+                                          uint64_t* logical_bytes)
+{
+	if(!r->deviceReady || VK_NULL_HANDLE == r->vk.logicalDevice)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	return CREATE_RETURN_INFO(vulkan_buffer_prepare(r->vk.logicalDevice, buffer, desc, r->vk.bufferCopyAlignment, logical_bytes));
+}
+
+AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buffer)
+{
+	return CREATE_RETURN_INFO(vulkan_buffer_bind(r->vk.logicalDevice, &(r->vk.gpuMemory), buffer));
+}
+
+void renderer_release_buffer(renderer* r, renderer_buffer* buffer)
+{
+	// No wait: the engine releases it once its serial is complete / pas d'attente
+	if(VK_NULL_HANDLE != r->vk.logicalDevice)
+		vulkan_buffer_release(r->vk.logicalDevice, &(r->vk.gpuMemory), buffer);
+}
+
+void* renderer_buffer_mapped(const renderer_buffer* buffer, uint32_t copy)
+{
+	return vulkan_buffer_mapped(buffer, copy);
+}
+
+void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_counters* counters)
+{
+	const gpu_allocator* allocator = &(r->vk.gpuMemory.allocator);
+	uint32_t category = 0;
+	memset(counters, 0, sizeof(*counters));
+	if(VK_NULL_HANDLE == r->vk.gpuMemory.device)
+		return;
+	counters->driver_allocations = allocator->driver_allocations;
+	counters->device_allocations = allocator->device_allocations;
+	counters->allocation_limit = allocator->properties.max_allocation_count;
+	counters->unified = allocator->unified;
+	for(category = 0; category < GPU_CATEGORY_COUNT && category < 2u; category++)
+	{
+		counters->committed[category] = allocator->physical[category].committed;
+		counters->used[category] = allocator->physical[category].used;
+		counters->blocks[category] = allocator->physical[category].block_count;
+		counters->dedicated[category] = allocator->physical[category].dedicated_count;
+	}
+}
+
+void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count)
+{
+	r->vk.gpuMemory.fail_next = count;
+}
+
+void renderer_cmd_upload(renderer* r, const renderer_buffer* staging, const renderer_buffer* target, uint64_t offset,
+                         uint64_t size, int first)
+{
+	VkMemoryBarrier barrier = { 0 };
+	VkBufferCopy region = { 0 };
+	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	// First copy: after every earlier vertex input read and copy (frames in flight, submission order);
+	// next ones: after the previous copies of the batch (overlapping ranges stay ordered)
+	// Première copie : après les lectures et copies antérieures ; suivantes : après les copies du lot
+	vkCmdPipelineBarrier(r->vk.frameCommandBuffer,
+	                     first ? (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT) : VK_PIPELINE_STAGE_TRANSFER_BIT,
+	                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
+	region.srcOffset = 0;
+	region.dstOffset = offset;
+	region.size = size;
+	vkCmdCopyBuffer(r->vk.frameCommandBuffer, staging->buffer, target->buffer, 1, &region);
+}
+
+void renderer_cmd_upload_finish(renderer* r)
+{
+	VkMemoryBarrier barrier = { 0 };
+	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+	vkCmdPipelineBarrier(r->vk.frameCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+	                     0, 1, &barrier, 0, NULL, 0, NULL);
+}
+
+AbyssalReturnInfo renderer_upload_begin(renderer* r)
+{
+	VulkanDatas* vk = &(r->vk);
+	VkCommandBufferBeginInfo beginInfo = { 0 };
+	if(!r->deviceReady || vk->frameAcquired || vk->uploadRecording)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	// The fence of this slot was waited by renderer_frame_wait / fence du créneau attendue
+	VkCommandBuffer cmd = vk->frameSlotCommandBuffers[vk->currentFrame];
+	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	vkResetCommandBuffer(cmd, 0);
+	if(VK_SUCCESS != vkBeginCommandBuffer(cmd, &beginInfo))
+	{
+		fprintf(stderr, "failed to begin the upload command buffer!\n");
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+	vk->frameCommandBuffer = cmd;
+	vk->uploadRecording = 1;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo renderer_upload_submit(renderer* r, renderer_frame_result* result)
+{
+	VulkanDatas* vk = &(r->vk);
+	const uint32_t frame = vk->currentFrame;
+	VkSubmitInfo submitInfo = { 0 };
+	memset(result, 0, sizeof(*result));
+	result->slot = frame;
+	if(!vk->uploadRecording)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	vk->uploadRecording = 0;
+	if(VK_SUCCESS != vkEndCommandBuffer(vk->frameCommandBuffer))
+	{
+		fprintf(stderr, "failed to record the upload command buffer!\n");
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &vk->frameCommandBuffer;
+	// Reset only right before the submit; on failure restore a signalled fence (as renderer_frame_end)
+	// Remise à zéro juste avant la soumission ; en cas d'échec, fence recréée signalée
+	vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
+	VkResult submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
+	if(VK_SUCCESS != submitResult)
+	{
+		if(0 != recreateInFlightFenceSignaled(vk, frame))
+			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+		if(VK_ERROR_DEVICE_LOST == submitResult)
+			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+		fprintf(stderr, "failed to submit the upload command buffer!\n");
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+	}
+	result->submitted = 1;
+	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_cmd_bind_vertex_buffers(renderer* r, uint32_t first, uint32_t count, const renderer_buffer* const* buffers,
+                                      const uint64_t* offsets)
+{
+	VkBuffer handles[ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS];
+	VkDeviceSize byteOffsets[ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS];
+	uint32_t i = 0;
+	for(i = 0; i < count && i < ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS; i++)
+	{
+		handles[i] = buffers[i]->buffer;
+		// DYNAMIC: the copy of this frame slot / copie du créneau de la frame
+		byteOffsets[i] = offsets[i] + vulkan_buffer_copy_offset(buffers[i], r->vk.currentFrame);
+	}
+	vkCmdBindVertexBuffers(r->vk.frameCommandBuffer, first, i, handles, byteOffsets);
+}
+
+void renderer_cmd_bind_index_buffer(renderer* r, const renderer_buffer* buffer, uint64_t offset, abyssal_engine_index_type type)
+{
+	vkCmdBindIndexBuffer(r->vk.frameCommandBuffer, buffer->buffer, offset + vulkan_buffer_copy_offset(buffer, r->vk.currentFrame),
+	                     (ABYSSAL_INDEX_TYPE_UINT32 == type) ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+}
+
+void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t instance_count, uint32_t first_index,
+                               int32_t vertex_offset, uint32_t first_instance)
+{
+	vkCmdDrawIndexed(r->vk.frameCommandBuffer, index_count, instance_count, first_index, vertex_offset, first_instance);
 }
 
 AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)

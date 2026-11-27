@@ -34,6 +34,7 @@
 #include "rendering/gpu/gpu_selection.h"
 #include "rendering/renderer.h"
 #include "rendering/vulkan/vulkan_graphics_pipeline.h"
+#include "rendering/vulkan/vulkan_gpu_memory.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -170,6 +171,14 @@ typedef struct
 	VkSemaphore imageAvailableSemaphores[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Acquire signal per in-flight frame. */
 	VkFence inFlightFences[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< CPU wait per in-flight frame. */
 	uint32_t currentFrame; /**< Round-robin index into the frames-in-flight slots. */
+
+	/* GPU memory (DESIGN-0003 S4): the engine allocator of this device, created after vkCreateDevice,
+	   destroyed before vkDestroyDevice. Metadata through the engine host allocator. */
+	vulkan_gpu_memory gpuMemory;  /**< Allocator + Vulkan backend (device == VK_NULL_HANDLE: none). */
+	engine_memory* engineMemory;  /**< Engine host allocator + accounting (renderer_desc.memory). */
+	const engine_tuning* tuning;  /**< Engine tunables (renderer_desc.tuning). */
+	VkDeviceSize bufferCopyAlignment; /**< Stride alignment of DYNAMIC copies (uniform / storage offset limits). */
+	uint8_t uploadRecording;      /**< renderer_upload_begin .. renderer_upload_submit. */
 	uint64_t deviceIdleWaits; /**< vkDeviceWaitIdle calls (renderer_idle_count). */
 
 	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */

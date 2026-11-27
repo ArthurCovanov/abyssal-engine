@@ -8,6 +8,7 @@
  * @note    Abyssal Engine
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "fixture/fake_renderer.h"
@@ -24,6 +25,21 @@ struct renderer_pipeline
 	struct renderer_pipeline* next;
 };
 
+/** Fake buffer: CPU storage stands for the GPU memory (copies x stride bytes). */
+struct renderer_buffer
+{
+	uint64_t size;            /**< Application bytes of one copy. */
+	uint64_t stride;          /**< Bytes between copies (padded). */
+	uint64_t logical;         /**< Reported driver size (all copies). */
+	uint32_t copies;
+	uint32_t kind;            /**< renderer_buffer_kind. */
+	uint32_t usage;
+	uint32_t id;              /**< Trace identifier (1, 2, ...). */
+	unsigned char* storage;   /**< NULL until bound. */
+	uint8_t prepared;
+	uint8_t host_visible;
+};
+
 struct renderer
 {
 	renderer_desc desc;
@@ -35,6 +51,9 @@ struct renderer
 	uint32_t slot;                                   /**< Current frame slot (advances on submit). */
 	uint8_t slot_pending[RENDERER_FRAMES_IN_FLIGHT]; /**< A submit of the slot is not finished. */
 	uint64_t idle_waits;                             /**< renderer_idle_count. */
+	uint32_t next_buffer_id;                         /**< Trace ids of prepared buffers. */
+	uint32_t fail_allocations;                       /**< renderer_test_fail_gpu_allocations. */
+	uint8_t upload_recording;                        /**< renderer_upload_begin .. renderer_upload_submit. */
 };
 
 /* ------------------------------------------------------------------ */
@@ -595,4 +614,226 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 		build_swapchain(r);
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buffers (engine API v11)                                            */
+/* ------------------------------------------------------------------ */
+
+uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies)
+{
+	return ((size + 255u) & ~(uint64_t)255u) * copies;
+}
+
+size_t renderer_buffer_size(void)
+{
+	return sizeof(struct renderer_buffer);
+}
+
+int renderer_has_device(const renderer* r)
+{
+	return r->device;
+}
+
+uint32_t renderer_frame_slot(const renderer* r)
+{
+	return r->slot;
+}
+
+AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, const renderer_buffer_desc* desc,
+                                          uint64_t* logical_bytes)
+{
+	if(!r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL != r->gpu && 0u < r->gpu->fail_buffer_prepares)
+	{
+		r->gpu->fail_buffer_prepares--;
+		trace_text(r->gpu, "buffer_prepare_fail\n");
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	memset(buffer, 0, sizeof(*buffer));
+	buffer->size = desc->size;
+	buffer->kind = (uint32_t)desc->kind;
+	buffer->usage = desc->usage;
+	buffer->copies = (RENDERER_BUFFER_DYNAMIC == desc->kind) ? RENDERER_FRAMES_IN_FLIGHT : 1u;
+	buffer->stride = (desc->size + 255u) & ~(uint64_t)255u;
+	buffer->logical = fake_gpu_logical_size(desc->size, buffer->copies);
+	buffer->host_visible = (uint8_t)(RENDERER_BUFFER_STATIC != desc->kind || (NULL != r->gpu && r->gpu->uma));
+	buffer->id = ++r->next_buffer_id;
+	buffer->prepared = 1;
+	*logical_bytes = buffer->logical;
+	trace_text(r->gpu, "buffer_prepare ");
+	trace_u32(r->gpu, buffer->id);
+	trace_text(r->gpu, (RENDERER_BUFFER_STATIC == desc->kind) ? " static " : (RENDERER_BUFFER_DYNAMIC == desc->kind) ? " dynamic " : " staging ");
+	trace_u32(r->gpu, (uint32_t)desc->size);
+	trace_end(r->gpu);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buffer)
+{
+	if(0u < r->fail_allocations || (NULL != r->gpu && 0u < r->gpu->fail_buffer_binds))
+	{
+		if(0u < r->fail_allocations)
+			r->fail_allocations--;
+		else
+			r->gpu->fail_buffer_binds--;
+		trace_text(r->gpu, "buffer_bind_fail\n");
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	buffer->storage = (unsigned char*)calloc(1u, (size_t)(buffer->stride * buffer->copies));
+	if(NULL == buffer->storage)
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	if(NULL != r->gpu)
+	{
+		r->gpu->buffers_live++;
+		r->gpu->buffer_bytes_live += buffer->logical;
+		r->gpu->driver_allocations++;
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_release_buffer(renderer* r, renderer_buffer* buffer)
+{
+	if(!buffer->prepared)
+		return;
+	trace_text(r->gpu, "buffer_release ");
+	trace_u32(r->gpu, buffer->id);
+	trace_end(r->gpu);
+	if(NULL != buffer->storage)
+	{
+		free(buffer->storage);
+		if(NULL != r->gpu)
+		{
+			r->gpu->buffers_live--;
+			r->gpu->buffer_bytes_live -= buffer->logical;
+		}
+	}
+	memset(buffer, 0, sizeof(*buffer));
+}
+
+void* renderer_buffer_mapped(const renderer_buffer* buffer, uint32_t copy)
+{
+	if(NULL == buffer->storage || !buffer->host_visible || copy >= buffer->copies)
+		return NULL;
+	return buffer->storage + buffer->stride * copy;
+}
+
+void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_counters* counters)
+{
+	memset(counters, 0, sizeof(*counters));
+	if(NULL == r->gpu)
+		return;
+	counters->driver_allocations = r->gpu->driver_allocations;
+	counters->device_allocations = r->gpu->buffers_live;
+	counters->used[0] = r->gpu->buffer_bytes_live;
+}
+
+void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count)
+{
+	r->fail_allocations = count;
+}
+
+/** Simulated GPU copy: the bytes really move, so tests can read the target. */
+void renderer_cmd_upload(renderer* r, const renderer_buffer* staging, const renderer_buffer* target, uint64_t offset,
+                         uint64_t size, int first)
+{
+	memcpy(target->storage + offset, staging->storage, (size_t)size);
+	if(NULL != r->gpu)
+		r->gpu->uploads++;
+	trace_text(r->gpu, first ? "upload_barrier\n" : "upload_transfer_barrier\n");
+	trace_text(r->gpu, "upload ");
+	trace_u32(r->gpu, staging->id);
+	trace_text(r->gpu, " -> ");
+	trace_u32(r->gpu, target->id);
+	trace_text(r->gpu, " offset=");
+	trace_u32(r->gpu, (uint32_t)offset);
+	trace_text(r->gpu, " size=");
+	trace_u32(r->gpu, (uint32_t)size);
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_upload_finish(renderer* r)
+{
+	trace_text(r->gpu, "upload_finish\n");
+}
+
+AbyssalReturnInfo renderer_upload_begin(renderer* r)
+{
+	if(!r->device || r->acquired)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL != r->gpu && RETURN_SUCCESS != r->gpu->upload_begin_error)
+	{
+		AbyssalReturnCode code = r->gpu->upload_begin_error;
+		r->gpu->upload_begin_error = RETURN_SUCCESS;
+		trace_text(r->gpu, "upload_begin_error\n");
+		return CREATE_RETURN_INFO(code);
+	}
+	r->upload_recording = 1;
+	trace_text(r->gpu, "upload_begin\n");
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+AbyssalReturnInfo renderer_upload_submit(renderer* r, renderer_frame_result* result)
+{
+	memset(result, 0, sizeof(*result));
+	result->slot = r->slot;
+	if(!r->upload_recording)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	r->upload_recording = 0;
+	trace_text(r->gpu, "upload_submit\n");
+	if(NULL != r->gpu)
+	{
+		r->gpu->submits++;
+		r->gpu->upload_submits++;
+	}
+	result->submitted = 1;
+	r->slot_pending[r->slot] = 1;
+	r->slot = (r->slot + 1u) % RENDERER_FRAMES_IN_FLIGHT;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+void renderer_cmd_bind_vertex_buffers(renderer* r, uint32_t first, uint32_t count, const renderer_buffer* const* buffers,
+                                      const uint64_t* offsets)
+{
+	uint32_t i = 0;
+	trace_text(r->gpu, "bind_vertex first=");
+	trace_u32(r->gpu, first);
+	for(i = 0; i < count; i++)
+	{
+		trace_text(r->gpu, " ");
+		trace_u32(r->gpu, buffers[i]->id);
+		trace_text(r->gpu, "@");
+		// DYNAMIC: the copy of the frame slot / copie du créneau de la frame
+		trace_u32(r->gpu, (uint32_t)(offsets[i] + ((RENDERER_BUFFER_DYNAMIC == buffers[i]->kind) ? buffers[i]->stride * r->slot : 0u)));
+	}
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_bind_index_buffer(renderer* r, const renderer_buffer* buffer, uint64_t offset, abyssal_engine_index_type type)
+{
+	trace_text(r->gpu, "bind_index ");
+	trace_u32(r->gpu, buffer->id);
+	trace_text(r->gpu, "@");
+	trace_u32(r->gpu, (uint32_t)offset);
+	trace_text(r->gpu, (ABYSSAL_INDEX_TYPE_UINT16 == type) ? " u16" : " u32");
+	trace_end(r->gpu);
+}
+
+void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t instance_count, uint32_t first_index,
+                               int32_t vertex_offset, uint32_t first_instance)
+{
+	if(NULL != r->gpu)
+		r->gpu->indexed_draws++;
+	trace_text(r->gpu, "draw_indexed ");
+	trace_u32(r->gpu, index_count);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, instance_count);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, first_index);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, (uint32_t)vertex_offset);
+	trace_text(r->gpu, " ");
+	trace_u32(r->gpu, first_instance);
+	trace_end(r->gpu);
 }

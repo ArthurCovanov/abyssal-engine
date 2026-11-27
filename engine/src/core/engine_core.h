@@ -35,6 +35,7 @@
 #include "core/timing.h"
 #include "events/event_queue.h"
 #include "memory/allocator.h"
+#include "rendering/buffer/buffer_store.h"
 #include "rendering/cmd/command_encoder.h"
 #include "rendering/description/graphics_pipeline_description.h"
 #include "rendering/pipeline/pipeline_store.h"
@@ -126,6 +127,7 @@ struct abyssal_engine
 	/* Rendering */
 	renderer* renderer;                       /**< In the central state; untouched until the first surface. */
 	pipeline_store pipelines;                 /**< Pipelines created at run time (resource pool). */
+	buffer_store buffers;                     /**< Buffers created at run time (resource pool) + pending uploads. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
 
 	/* Deferred destruction (DESIGN-0003 A.4) */
@@ -177,8 +179,9 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 abyssal_engine_status engine_check_thread(const abyssal_engine* engine);
 
 /** app.shutdown (when init succeeded), end an open frame, destroy live
- *  pipelines (one WARNING each), shut the renderer down, release every
- *  allocation (central state last). engine is invalid afterwards. */
+ *  pipelines and buffers (one WARNING each), shut the renderer down (GPU
+ *  allocator included), release every allocation (central state last).
+ *  engine is invalid afterwards. */
 void engine_core_destroy(abyssal_engine* engine);
 
 /* ------------------------------------------------------------------ */

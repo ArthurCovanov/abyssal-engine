@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "core/engine_buffers.h"
 #include "core/frame/engine_frame.h"
 
 /** Clear value of the default pass (NULL pass description): opaque black. */
@@ -128,6 +129,10 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	frame_serial_fences(&(engine->serials), signalled);
 	(void)engine_retire_collect(engine, engine->tuning.retire_per_frame);
 
+	// 5. the DYNAMIC copy of this slot catches up with the copy written last (no allocation)
+	// la copie DYNAMIC de ce créneau rattrape la dernière écrite (aucune allocation)
+	engine_buffers_sync_dynamic(engine);
+
 	if(NULL != info)
 		*info = frame->info;
 	return RETURN_SUCCESS;
@@ -154,6 +159,8 @@ abyssal_engine_status engine_frame_acquire(abyssal_engine* engine, abyssal_engin
 	switch(result.status)
 	{
 	case RENDERER_ACQUIRED:
+		// Pending uploads at the head of the frame, before any pass / envois en tête de frame
+		engine_buffers_record_uploads(engine);
 		frame->skip_reason = (uint32_t)ABYSSAL_FRAME_RENDERED;
 		frame->acquired.width_px = result.width_px;
 		frame->acquired.height_px = result.height_px;
@@ -230,7 +237,14 @@ static void frame_finish_gpu(abyssal_engine* engine, abyssal_engine_status* pass
 		frame->phase = ENGINE_FRAME_ACQUIRED;
 	}
 	if(!frame->acquired.live)
+	{
+		// No image: pending uploads are submitted alone (a submit for the serials)
+		// Pas d'image : les envois en attente sont soumis seuls
+		AbyssalReturnInfo uploads = engine_buffers_submit_uploads(engine);
+		if(RETURN_SUCCESS != uploads.code)
+			frame_record(engine, engine_fail(engine, uploads));
 		return;
+	}
 	frame->acquired.live = 0;
 	// The acquired image must reach the present layout: default pass when none was recorded
 	// L'image acquise doit atteindre le layout de présentation : passe par défaut si aucune

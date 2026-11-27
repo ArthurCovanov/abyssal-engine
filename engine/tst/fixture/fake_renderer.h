@@ -54,6 +54,18 @@ typedef struct fake_gpu
 	   waited (renderer_frame_wait of that slot) or read signalled (other slots, non-blocking) */
 	uint32_t hold_fences;              /**< Non-zero: the non-blocking reads of the OTHER slots report busy. */
 
+	/* Buffers (engine API v11) */
+	uint8_t uma;                       /**< Integrated GPU: STATIC buffers are host visible (no staging). */
+	uint32_t fail_buffer_prepares;     /**< The next N renderer_buffer_prepare fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t fail_buffer_binds;        /**< The next N renderer_buffer_bind_memory fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	AbyssalReturnCode upload_begin_error; /**< Next renderer_upload_begin fails with this status (one shot). */
+	uint32_t buffers_live;             /**< Bound buffers not released (staging included). */
+	uint64_t buffer_bytes_live;        /**< Their logical bytes. */
+	uint64_t driver_allocations;       /**< Successful binds (renderer_get_gpu_memory_counters). */
+	uint32_t uploads;                  /**< Copies recorded. */
+	uint32_t upload_submits;           /**< Submits of uploads alone. */
+	uint32_t indexed_draws;            /**< renderer_cmd_draw_indexed calls. */
+
 	/* Counters */
 	uint32_t surfaces_created;
 	uint32_t presents;
@@ -65,6 +77,10 @@ typedef struct fake_gpu
 
 /** host.vk_create_surface for tests: *vk_surface = 1 + surfaces created so far. */
 abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uint64_t* vk_surface);
+
+/** Logical (driver) size the fake reports for a buffer of size bytes x copies:
+ *  each copy padded to 256 bytes (like a driver alignment). */
+uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies);
 
 /** Forget the trace. */
 void fake_gpu_clear_trace(fake_gpu* gpu);

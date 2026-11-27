@@ -43,8 +43,12 @@
  *          of descriptions, pools of run-time objects) is obtained from the
  *          host allocator of abyssal_engine_config.allocator (default: the C
  *          library, aligned). Allocations happen only on the creation path
- *          (create, create_*, surface events), never per frame; destroy_*
- *          never allocates.
+ *          (create, create_*, update_buffer of a STATIC buffer, surface
+ *          events), never per frame; destroy_* never allocates. GPU memory
+ *          (buffers, staging) comes from the engine's own GPU allocator: few
+ *          large device allocations sub-allocated per resource; none per frame
+ *          in steady state. Counted per use (HOST, GPU, STAGING); no budget is
+ *          enforced yet (FREE policy).
  *
  *          GPU lifetime: a destroyed object is released (Vulkan objects, copy,
  *          slot) only once the GPU finished every frame that may use it
@@ -95,8 +99,15 @@ extern "C"
  *  frame_end), command encoder (cmd_*), handle_events, engine-driven
  *  callbacks (config.app); the engine no longer simulates nor draws by itself
  *  (config.graphics_pipeline, render extracts, abyssal_engine_render and
- *  abyssal_engine_state_hash removed), host.thread_id. */
-#define ABYSSAL_ENGINE_API_VERSION 10
+ *  abyssal_engine_state_hash removed), host.thread_id, 11 = buffers
+ *  (create / destroy / update_buffer, buffer_status, STATIC and DYNAMIC update
+ *  rates) on the engine GPU memory allocator, vertex / index buffer binding and
+ *  indexed draws (cmd_bind_vertex_buffers, cmd_bind_index_buffer,
+ *  cmd_draw_indexed); a draw on a pipeline with vertex attributes is valid when
+ *  its vertex buffers are bound; new statuses GPU_OUT_OF_MEMORY_EXCEPTION,
+ *  GRAPHICS_BUFFER_EXCEPTION, GRAPHICS_BUFFER_UNREADY_EXCEPTION,
+ *  GRAPHICS_VERTEX_BINDING_EXCEPTION (additive: v10 sources compile unchanged). */
+#define ABYSSAL_ENGINE_API_VERSION 11
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -1086,6 +1097,124 @@ abyssal_engine_status abyssal_engine_graphics_pipeline_status(const abyssal_engi
                                                               abyssal_engine_graphics_pipeline pipeline);
 
 /* ------------------------------------------------------------------ */
+/* Buffers (engine API v11)                                            */
+/* ------------------------------------------------------------------ */
+
+/** Handle of a buffer: slot index (low 32 bits) and slot generation (high 32
+ *  bits, never 0), so id 0 is never valid; a destroyed handle is never valid
+ *  again. No count limit other than memory. */
+typedef struct abyssal_engine_buffer
+{
+	uint64_t id;
+} abyssal_engine_buffer;
+
+/* Usage bits of a buffer (what commands may bind it as). Uniform and storage
+   buffers come with binding sets. */
+#define ABYSSAL_BUFFER_USAGE_VERTEX 0x1u  /**< Bound by abyssal_engine_cmd_bind_vertex_buffers. */
+#define ABYSSAL_BUFFER_USAGE_INDEX  0x2u  /**< Bound by abyssal_engine_cmd_bind_index_buffer. */
+/** Every usage bit known to this API version. */
+#define ABYSSAL_BUFFER_USAGE_ALL (ABYSSAL_BUFFER_USAGE_VERTEX | ABYSSAL_BUFFER_USAGE_INDEX)
+
+/** How often the application rewrites a buffer (selects its memory). */
+typedef enum abyssal_engine_update_rate
+{
+	ABYSSAL_UPDATE_STATIC = 0,   /**< Initial data, rare updates: GPU memory filled by copies at the head
+	                                  of a frame (staging), or directly on an integrated GPU. */
+	ABYSSAL_UPDATE_DYNAMIC,      /**< Rewritten often (every frame): CPU-visible memory, one copy per
+	                                  frame in flight, written directly; the engine keeps the copies equal. */
+	ABYSSAL_UPDATE_RATE_COUNT    /**< Number of rates, not a rate. */
+} abyssal_engine_update_rate;
+
+/**
+ * Description of a buffer (no Vulkan type). Valid description
+ * (GRAPHICS_BUFFER_EXCEPTION otherwise): size > 0 (and small enough that the
+ * copies of a DYNAMIC buffer fit 64-bit sizes), usage not 0 with known bits
+ * only (ABYSSAL_BUFFER_USAGE_ALL), update_rate < ABYSSAL_UPDATE_RATE_COUNT.
+ */
+typedef struct abyssal_engine_buffer_desc
+{
+	uint64_t size;                           /**< Bytes. */
+	uint32_t usage;                          /**< ABYSSAL_BUFFER_USAGE_* mask. */
+	abyssal_engine_update_rate update_rate;  /**< STATIC or DYNAMIC. */
+	const void* initial_data;                /**< Optional: size bytes copied at creation (the host may free
+	                                              it on return). NULL: DYNAMIC contents are zero, STATIC
+	                                              contents are undefined until updated. */
+	const char* debug_name;                  /**< Optional, copied: named in the leak report at destroy. */
+} abyssal_engine_buffer_desc;
+
+/**
+ * [engine thread, outside an acquired frame: IDLE, or inside the update
+ * phase of a frame]
+ * Create a buffer through the central resource lifecycle: validate, take a
+ * slot of the buffer pool (grown on demand through config.allocator), then,
+ * when the graphics device exists, create the GPU buffer, allocate its memory
+ * from the engine GPU allocator (counted in the GPU category: the size the
+ * driver requires, x frames in flight for DYNAMIC) and copy initial_data
+ * (STATIC: staging copy recorded at the head of the next frame; DYNAMIC:
+ * written into every copy). Before the first ABYSSAL_EV_SURFACE_CREATED (no
+ * device yet, e.g. in app->init) the handle is returned at once and the data
+ * is kept in a CPU copy (STAGING category); the GPU buffer is created with
+ * the device: if that later creation fails, the buffer stays unusable
+ * (abyssal_engine_buffer_status returns the failure, binding it is a
+ * GRAPHICS_BUFFER_UNREADY_EXCEPTION command error, ERROR log) until destroyed.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (during an acquired
+ * frame), ENGINE_THREAD_EXCEPTION, GRAPHICS_BUFFER_EXCEPTION,
+ * MEMORY_ALLOCATION_EXCEPTION (host allocator), GPU_OUT_OF_MEMORY_EXCEPTION
+ * (driver out of memory or allocation count limit). On error *out is { 0 }
+ * and nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_create_buffer(abyssal_engine* engine, const abyssal_engine_buffer_desc* desc,
+                                                   abyssal_engine_buffer* out);
+
+/**
+ * [engine thread, any state, even inside a pass] Destroy a buffer. DEFERRED
+ * like pipelines: the handle is invalid at once (later commands naming it, or
+ * draws reading it while still bound in the current pass, get
+ * RESOURCE_INVALID_HANDLE_EXCEPTION; commands already recorded stay valid);
+ * its GPU buffer and memory are released once the GPU finished every frame
+ * that may use it. A pending STATIC update of it is dropped. Never waits for
+ * the GPU, never allocates. Errors: NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
+ * RESOURCE_INVALID_HANDLE_EXCEPTION (0, unknown or already destroyed).
+ * Buffers still alive at abyssal_engine_destroy are destroyed there (one
+ * WARNING log line each, with the debug name: a leak of the application).
+ */
+abyssal_engine_status abyssal_engine_destroy_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer);
+
+/**
+ * [engine thread] Write size bytes of data at offset into a buffer
+ * (data not NULL: NULL_POINTER_EXCEPTION; size > 0 and offset + size <= the
+ * buffer size: GRAPHICS_BUFFER_EXCEPTION).
+ *   STATIC: [IDLE or update phase of a frame] the bytes are copied to a
+ *   staging buffer now (creation path: allocates) and copied into the buffer
+ *   at the head of the next recorded frame, before its passes: every draw
+ *   recorded after this call sees them, draws of frames already submitted do
+ *   not. Safe while earlier frames still read the buffer.
+ *   DYNAMIC: [inside a frame, outside a pass: update phase or acquired frame]
+ *   the bytes are written directly into the copy of the current frame slot
+ *   (no allocation, no GPU wait); every draw of this frame sees them and the
+ *   engine carries them to the other copies at their next frame_begin.
+ * Before the graphics device exists both write the CPU copy (any state
+ * allowed above). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
+ * (state not allowed above), ENGINE_THREAD_EXCEPTION,
+ * RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_BUFFER_EXCEPTION,
+ * GRAPHICS_BUFFER_UNREADY_EXCEPTION (its creation on the device failed),
+ * MEMORY_ALLOCATION_EXCEPTION, GPU_OUT_OF_MEMORY_EXCEPTION (STATIC staging).
+ * On error nothing is written.
+ */
+abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer,
+                                                   uint64_t offset, const void* data, uint64_t size);
+
+/**
+ * [engine thread] Usability of a buffer: RETURN_SUCCESS when its GPU buffer
+ * exists or will be created with the device, the status of its failed
+ * creation on the device otherwise (GPU_OUT_OF_MEMORY_EXCEPTION,
+ * MEMORY_ALLOCATION_EXCEPTION), RESOURCE_INVALID_HANDLE_EXCEPTION for an
+ * invalid handle, NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation.
+ */
+abyssal_engine_status abyssal_engine_buffer_status(const abyssal_engine* engine, abyssal_engine_buffer buffer);
+
+/* ------------------------------------------------------------------ */
 /* Frame primitives (application-driven mode)                          */
 /* ------------------------------------------------------------------ */
 
@@ -1274,7 +1403,12 @@ abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_e
  * return ENGINE_STATE_EXCEPTION (or sets abyssal_engine_last_error when no
  * frame is open). Statuses: GRAPHICS_PIPELINE_HANDLE_EXCEPTION (invalid
  * pipeline handle), GRAPHICS_PIPELINE_UNBUILT_EXCEPTION (its build failed),
- * GRAPHICS_COMMAND_EXCEPTION (any other rule below), ENGINE_THREAD_EXCEPTION.
+ * RESOURCE_INVALID_HANDLE_EXCEPTION (invalid buffer handle, or a bound buffer
+ * destroyed during the pass), GRAPHICS_BUFFER_UNREADY_EXCEPTION (buffer
+ * without GPU storage), GRAPHICS_VERTEX_BINDING_EXCEPTION (vertex / index
+ * buffer rules below), GRAPHICS_COMMAND_EXCEPTION (any other rule below),
+ * ENGINE_THREAD_EXCEPTION. The bindings (pipeline, vertex and index buffers)
+ * belong to the pass: a new pass starts with nothing bound.
  */
 
 /** Bind a graphics pipeline for the next push constants and draws. */
@@ -1300,10 +1434,55 @@ void abyssal_engine_cmd_set_viewport(abyssal_engine_cmd* cmd, float x, float y, 
 void abyssal_engine_cmd_set_scissor(abyssal_engine_cmd* cmd, int32_t x, int32_t y, uint32_t width, uint32_t height);
 
 /** Draw vertex_count vertices x instance_count instances with the bound
- *  pipeline (no vertex buffer: the pipeline must declare no vertex
- *  attribute). A count of 0 records nothing and is valid. */
+ *  pipeline. Every vertex buffer binding of the pipeline that an attribute
+ *  reads must be bound (abyssal_engine_cmd_bind_vertex_buffers) and hold the
+ *  elements the draw reads: offset + (last element) x stride + the end of its
+ *  last attribute <= buffer size, last element = first_vertex + vertex_count
+ *  - 1 (per-vertex bindings) or first_instance + instance_count - 1
+ *  (per-instance bindings); GRAPHICS_VERTEX_BINDING_EXCEPTION otherwise. A
+ *  count of 0 records nothing and is valid. */
 void abyssal_engine_cmd_draw(abyssal_engine_cmd* cmd, uint32_t vertex_count, uint32_t instance_count,
                              uint32_t first_vertex, uint32_t first_instance);
+
+/** Index format of an index buffer. */
+typedef enum abyssal_engine_index_type
+{
+	ABYSSAL_INDEX_TYPE_UINT16 = 0,   /**< 2-byte indices. */
+	ABYSSAL_INDEX_TYPE_UINT32,       /**< 4-byte indices. */
+	ABYSSAL_INDEX_TYPE_COUNT         /**< Number of index types, not a type. */
+} abyssal_engine_index_type;
+
+/** Bind buffers[i] at offsets[i] to vertex buffer binding first_binding + i,
+ *  for i < count. Rules (GRAPHICS_VERTEX_BINDING_EXCEPTION): buffers and
+ *  offsets not NULL, count > 0, first_binding + count <=
+ *  ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS, each buffer has
+ *  ABYSSAL_BUFFER_USAGE_VERTEX and offset < its size; each handle valid
+ *  (RESOURCE_INVALID_HANDLE_EXCEPTION) and ready
+ *  (GRAPHICS_BUFFER_UNREADY_EXCEPTION). May be called before or after
+ *  bind_pipeline; the ranges are checked by each draw. */
+void abyssal_engine_cmd_bind_vertex_buffers(abyssal_engine_cmd* cmd, uint32_t first_binding, uint32_t count,
+                                            const abyssal_engine_buffer* buffers, const uint64_t* offsets);
+
+/** Bind an index buffer for cmd_draw_indexed. Rules
+ *  (GRAPHICS_VERTEX_BINDING_EXCEPTION): ABYSSAL_BUFFER_USAGE_INDEX, type <
+ *  ABYSSAL_INDEX_TYPE_COUNT, offset a multiple of the index size and < the
+ *  buffer size; handle valid (RESOURCE_INVALID_HANDLE_EXCEPTION) and ready
+ *  (GRAPHICS_BUFFER_UNREADY_EXCEPTION). */
+void abyssal_engine_cmd_bind_index_buffer(abyssal_engine_cmd* cmd, abyssal_engine_buffer buffer, uint64_t offset,
+                                          abyssal_engine_index_type type);
+
+/** Indexed draw: index_count indices from first_index of the bound index
+ *  buffer, x instance_count instances, vertex_offset added to each index.
+ *  Rules: a pipeline and an index buffer are bound, offset + (first_index +
+ *  index_count) x index size <= index buffer size; every vertex buffer
+ *  binding read by an attribute is bound, holds at least one element, and
+ *  per-instance bindings hold the instances drawn
+ *  (GRAPHICS_VERTEX_BINDING_EXCEPTION). The index VALUES are not read by the
+ *  engine: indices that address vertices beyond the bound vertex buffers are
+ *  the application's responsibility (undefined results, robustBufferAccess
+ *  is not enabled). A count of 0 records nothing and is valid. */
+void abyssal_engine_cmd_draw_indexed(abyssal_engine_cmd* cmd, uint32_t index_count, uint32_t instance_count,
+                                     uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
 
 /* ------------------------------------------------------------------ */
 /* Engine-driven mode (built on the primitives above)                  */

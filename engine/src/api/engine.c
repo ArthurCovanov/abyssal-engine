@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "core/engine_buffers.h"
 #include "core/engine_core.h"
 #include "core/frame/engine_frame.h"
 
@@ -152,6 +153,54 @@ abyssal_engine_status abyssal_engine_graphics_pipeline_status(const abyssal_engi
 	if(RETURN_SUCCESS != status)
 		return status;
 	return engine_core_pipeline_status(engine, pipeline);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buffers                                                             */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status abyssal_engine_create_buffer(abyssal_engine* engine, const abyssal_engine_buffer_desc* desc,
+                                                   abyssal_engine_buffer* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// Same rule as pipelines: never while a frame is acquired / jamais pendant une frame acquise
+	if(!engine_frame_allows_resources(engine))
+		return ENGINE_STATE_EXCEPTION;
+	return engine_core_create_buffer(engine, desc, out);
+}
+
+abyssal_engine_status abyssal_engine_destroy_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// Deferred destruction: allowed in every frame state / destruction différée : tout état
+	return engine_core_destroy_buffer(engine, buffer);
+}
+
+abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer,
+                                                   uint64_t offset, const void* data, uint64_t size)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == data)
+		return NULL_POINTER_EXCEPTION;
+	return engine_core_update_buffer(engine, buffer, offset, data, size);
+}
+
+abyssal_engine_status abyssal_engine_buffer_status(const abyssal_engine* engine, abyssal_engine_buffer buffer)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_buffer_status(engine, buffer);
 }
 
 /* ------------------------------------------------------------------ */
@@ -300,6 +349,27 @@ void abyssal_engine_cmd_draw(abyssal_engine_cmd* cmd, uint32_t vertex_count, uin
 {
 	if(command_begin(cmd))
 		command_encoder_draw(cmd, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+void abyssal_engine_cmd_bind_vertex_buffers(abyssal_engine_cmd* cmd, uint32_t first_binding, uint32_t count,
+                                            const abyssal_engine_buffer* buffers, const uint64_t* offsets)
+{
+	if(command_begin(cmd))
+		command_encoder_bind_vertex_buffers(cmd, first_binding, count, buffers, offsets);
+}
+
+void abyssal_engine_cmd_bind_index_buffer(abyssal_engine_cmd* cmd, abyssal_engine_buffer buffer, uint64_t offset,
+                                          abyssal_engine_index_type type)
+{
+	if(command_begin(cmd))
+		command_encoder_bind_index_buffer(cmd, buffer, offset, type);
+}
+
+void abyssal_engine_cmd_draw_indexed(abyssal_engine_cmd* cmd, uint32_t index_count, uint32_t instance_count,
+                                     uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
+{
+	if(command_begin(cmd))
+		command_encoder_draw_indexed(cmd, index_count, instance_count, first_index, vertex_offset, first_instance);
 }
 
 /* ------------------------------------------------------------------ */

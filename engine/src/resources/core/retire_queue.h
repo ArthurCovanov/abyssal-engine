@@ -32,10 +32,12 @@
 
 #include <stdint.h>
 
-/** Kinds of retirable resources (one handler each). Pipelines are the only ones today. */
+/** Kinds of retirable resources (one handler each). */
 typedef enum retire_kind
 {
 	RETIRE_KIND_GRAPHICS_PIPELINE = 0,  /**< A graphics pipeline slot (rendering/pipeline/pipeline_store.h). */
+	RETIRE_KIND_BUFFER,                 /**< A buffer slot (rendering/buffer/buffer_store.h). */
+	RETIRE_KIND_UPLOAD,                 /**< A recorded upload: staging buffer + record (buffer_store.h). */
 	RETIRE_KIND_COUNT
 } retire_kind;
 

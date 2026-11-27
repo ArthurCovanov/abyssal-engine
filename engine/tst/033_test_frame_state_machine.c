@@ -401,7 +401,7 @@ static void test_encoder_rules(int* failures)
 		{ "bind stale handle",              { BIND(5), DRAW(3, 1) }, 2, GRAPHICS_PIPELINE_HANDLE_EXCEPTION, 0 },
 		{ "push without pipeline",          { PUSH(V, 0, 8) }, 1, GRAPHICS_COMMAND_EXCEPTION, 0 },
 		{ "draw without pipeline",          { DRAW(3, 1), BIND(1), DRAW(3, 1) }, 3, GRAPHICS_COMMAND_EXCEPTION, 0 },
-		{ "draw with vertex attributes",    { BIND(4), DRAW(3, 1), BIND(1), DRAW(3, 1) }, 4, GRAPHICS_COMMAND_EXCEPTION, 1 },
+		{ "draw with attributes, no vertex buffer", { BIND(4), DRAW(3, 1), BIND(1), DRAW(3, 1) }, 4, GRAPHICS_VERTEX_BINDING_EXCEPTION, 1 },
 		{ "push byte of another stage",     { BIND(2), PUSH(V, 8, 4), DRAW(3, 1) }, 3, GRAPHICS_COMMAND_EXCEPTION, 1 },
 		{ "push stage outside its range",   { BIND(2), PUSH(V | F, 0, 8) }, 2, GRAPHICS_COMMAND_EXCEPTION, 1 },
 		{ "push past the layout",           { BIND(2), PUSH(V, 0, 12) }, 2, GRAPHICS_COMMAND_EXCEPTION, 1 },

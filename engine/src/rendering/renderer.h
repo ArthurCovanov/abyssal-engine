@@ -31,6 +31,16 @@
  *                      queue, serials): renderer_unregister_pipeline at destroy (no Vulkan
  *                      call), renderer_release_pipeline once the GPU finished every frame
  *                      that may use it (no wait). A later failed build never fails the swapchain.
+ *            BUFFER    renderer_buffer_prepare (VkBuffer without memory: the driver's size =
+ *                      the logical size the engine counts) -> renderer_buffer_bind_memory
+ *                      (engine GPU allocator, rendering/gpu_memory/gpu_alloc.h, + bind) ->
+ *                      renderer_release_buffer (deferred by the engine like pipelines; no
+ *                      wait). Needs the device (renderer_has_device); storage owned by the
+ *                      engine (pool slot or upload record). STATIC = device memory (host
+ *                      visible on an integrated GPU), DYNAMIC = host-visible memory with
+ *                      RENDERER_FRAMES_IN_FLIGHT copies (renderer_frame_slot selects the
+ *                      one of the frame), STAGING = host-visible upload source. The GPU
+ *                      allocator lives with the device and is destroyed before it.
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
  *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
@@ -75,7 +85,9 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "core/engine_tuning.h"
 #include "core/return_codes.h"
+#include "memory/allocator.h"
 #include "rendering/gpu/gpu_selection.h"
 
 typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_renderer.h. */
@@ -91,6 +103,8 @@ typedef struct renderer_pipeline renderer_pipeline;
 typedef struct renderer_desc
 {
 	const abyssal_engine_host* host;  /**< vk_instance_extensions, vk_create_surface, user (copy owned by the engine). */
+	engine_memory* memory;            /**< Host allocator + accounting of the engine (GPU allocator metadata, HOST). */
+	const engine_tuning* tuning;      /**< Tunables of the engine (GPU allocator block sizes...). */
 	GpuSelection gpu_selection;       /**< From settings (gpu_id / gpu_instance / gpu); name points into the engine state. */
 	int debug;                        /**< settings.debug: validation layers + debug report. */
 } renderer_desc;
@@ -120,6 +134,39 @@ typedef struct renderer_frame_result
 	uint8_t submitted;                /**< vkQueueSubmit succeeded: the fence of `slot` will signal it. */
 	uint32_t slot;                    /**< Frame slot of the submit (< RENDERER_FRAMES_IN_FLIGHT). */
 } renderer_frame_result;
+
+/** Backend state of one buffer (VkBuffer + GPU allocation); storage of
+ *  renderer_buffer_size() bytes owned by the engine, zeroed before prepare. */
+typedef struct renderer_buffer renderer_buffer;
+
+/** Memory use of a renderer buffer (api/engine.h update rates + staging). */
+typedef enum renderer_buffer_kind
+{
+	RENDERER_BUFFER_STATIC = 0,   /**< Device memory, filled by copies (or mapped on an integrated GPU). */
+	RENDERER_BUFFER_DYNAMIC,      /**< Host-visible, RENDERER_FRAMES_IN_FLIGHT copies, persistently mapped. */
+	RENDERER_BUFFER_STAGING       /**< Host-visible upload source (transfer source only). */
+} renderer_buffer_kind;
+
+/** What renderer_buffer_prepare creates. */
+typedef struct renderer_buffer_desc
+{
+	uint64_t size;               /**< Bytes seen by the application (one copy). */
+	uint32_t usage;              /**< ABYSSAL_BUFFER_USAGE_* (ignored for STAGING). */
+	renderer_buffer_kind kind;
+} renderer_buffer_desc;
+
+/** GPU memory counters of the device (diagnostics and tests; zero without device). */
+typedef struct renderer_gpu_memory_counters
+{
+	uint64_t driver_allocations;  /**< Successful driver allocations since the device was created. */
+	uint32_t device_allocations;  /**< Live driver allocations (blocks + dedicated). */
+	uint32_t allocation_limit;    /**< maxMemoryAllocationCount. */
+	uint64_t committed[2];        /**< Physical bytes per category (0 GPU, 1 STAGING). */
+	uint64_t used[2];             /**< Sub-allocated (logical) bytes per category. */
+	uint32_t blocks[2];           /**< Sub-allocated blocks per category. */
+	uint32_t dedicated[2];        /**< Dedicated allocations per category. */
+	uint8_t unified;              /**< Integrated GPU or every device-local heap host visible. */
+} renderer_gpu_memory_counters;
 
 /** Bytes of the renderer state, for the engine central state layout. */
 size_t renderer_state_size(void);
@@ -242,6 +289,88 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 
 /** destroy_resources if needed, then device-level objects, debug callback, instance. */
 void renderer_shutdown(renderer* r);
+
+/* ---- Buffers (creation path, except the commands and the upload recording) ---- */
+
+/** Bytes of one renderer_buffer. */
+size_t renderer_buffer_size(void);
+
+/** 1 once the device exists (first successful device creation, until shutdown). */
+int renderer_has_device(const renderer* r);
+
+/** Frame slot the next / current frame records into (< RENDERER_FRAMES_IN_FLIGHT):
+ *  the DYNAMIC copy written by an update of this frame. */
+uint32_t renderer_frame_slot(const renderer* r);
+
+/**
+ * Create the buffer object without memory (needs the device) and report the
+ * size the driver requires for it (all DYNAMIC copies included): the logical
+ * size the engine counts before allocating. Errors: ENGINE_STATE_EXCEPTION (no
+ * device), GPU_OUT_OF_MEMORY_EXCEPTION (vkCreateBuffer out of memory).
+ * Nothing kept on error.
+ */
+AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, const renderer_buffer_desc* desc,
+                                          uint64_t* logical_bytes);
+
+/**
+ * Allocate memory for a prepared buffer from the engine GPU allocator and bind
+ * it (host-visible kinds are mapped). Errors: GPU_OUT_OF_MEMORY_EXCEPTION
+ * (driver out of memory, allocation count limit, bind failure),
+ * MEMORY_ALLOCATION_EXCEPTION (allocator metadata). On error the memory is
+ * released; the caller releases the buffer (renderer_release_buffer).
+ */
+AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buffer);
+
+/** Destroy the buffer object and free its GPU allocation (safe on a partly
+ *  created or zeroed buffer). The caller guarantees the GPU finished with it.
+ *  No wait, no allocation. */
+void renderer_release_buffer(renderer* r, renderer_buffer* buffer);
+
+/** CPU pointer of copy `copy` of a bound host-visible buffer (DYNAMIC copy,
+ *  STAGING, or STATIC on an integrated GPU), NULL otherwise. */
+void* renderer_buffer_mapped(const renderer_buffer* buffer, uint32_t copy);
+
+/** Physical counters of the device's GPU allocator. */
+void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_counters* counters);
+
+/** TEST ONLY (white box, never used by the engine): the next count driver
+ *  allocations of the GPU allocator fail as VK_ERROR_OUT_OF_DEVICE_MEMORY. */
+void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count);
+
+/* ---- Uploads (frame path: no allocation) ---- */
+
+/** Record a copy of size bytes from the start of staging into target at
+ *  offset, in the command buffer of the acquired frame or of
+ *  renderer_upload_begin, outside any pass. The first copy of a batch
+ *  (first != 0) is preceded by a barrier against earlier reads and writes of
+ *  vertex / index data; later copies by a transfer barrier (overlapping copies
+ *  stay ordered). */
+void renderer_cmd_upload(renderer* r, const renderer_buffer* staging, const renderer_buffer* target, uint64_t offset,
+                         uint64_t size, int first);
+
+/** End a batch of copies: barrier making them visible to vertex input (index
+ *  and vertex attribute reads). */
+void renderer_cmd_upload_finish(renderer* r);
+
+/** Frame without acquired image but with pending uploads: begin the command
+ *  buffer of the current frame slot (its fence was waited by
+ *  renderer_frame_wait). Errors: ENGINE_STATE_EXCEPTION (no device or a frame
+ *  is acquired), GRAPHICS_RENDER_EXCEPTION. */
+AbyssalReturnInfo renderer_upload_begin(renderer* r);
+
+/** End and submit the command buffer of renderer_upload_begin (no present, no
+ *  semaphore) with the slot fence; the slot advances like a rendered frame.
+ *  result->submitted / slot as renderer_frame_end. */
+AbyssalReturnInfo renderer_upload_submit(renderer* r, renderer_frame_result* result);
+
+/* ---- Buffer commands (already validated by the encoder) ---- */
+
+/** Bind buffers[i] at offsets[i] (within the copy of the frame for DYNAMIC) to binding first + i. */
+void renderer_cmd_bind_vertex_buffers(renderer* r, uint32_t first, uint32_t count, const renderer_buffer* const* buffers,
+                                      const uint64_t* offsets);
+void renderer_cmd_bind_index_buffer(renderer* r, const renderer_buffer* buffer, uint64_t offset, abyssal_engine_index_type type);
+void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t instance_count, uint32_t first_index,
+                               int32_t vertex_offset, uint32_t first_instance);
 
 /** Plain instance enumeration (no surface, no window), same instance version negotiation as renderer_init. */
 AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count);

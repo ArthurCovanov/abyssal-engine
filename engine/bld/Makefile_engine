@@ -19,24 +19,28 @@ PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
-                $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o
+                $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o \
+                $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o
 # Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
 RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o \
                       $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
-                      $(ENGINE_ODIR)/graphics_pipeline_description.o
+                      $(ENGINE_ODIR)/graphics_pipeline_description.o $(ENGINE_ODIR)/buffer_description.o
 # GPU memory allocator, pure logic (no Vulkan header; the Vulkan backend is in ENGINES_OBJS)
 RENDERING_GPU_MEMORY_OBJS = $(ENGINE_ODIR)/gpu_alloc.o
 # Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
 RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_store.o
+# Buffers created at run time: pool slots, pending uploads, dirty DYNAMIC buffers (CPU side, no Vulkan)
+RENDERING_BUFFER_OBJS = $(ENGINE_ODIR)/buffer_store.o
 # Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
 RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue.o
-CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o
+CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
+                $(ENGINE_ODIR)/engine_buffers.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/memory_accounting.o $(ENGINE_ODIR)/allocator.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -51,6 +55,10 @@ $(ENGINE_ODIR)/timing.o: $(SDIR)/core/timing.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_frame.o: $(SDIR)/core/frame/engine_frame.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_buffers.o: $(SDIR)/core/engine_buffers.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
@@ -202,9 +210,25 @@ $(ENGINE_ODIR)/gpu_alloc.o: $(SDIR)/rendering/gpu_memory/gpu_alloc.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
+$(ENGINE_ODIR)/buffer_store.o: $(SDIR)/rendering/buffer/buffer_store.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/buffer_description.o: $(SDIR)/rendering/description/buffer_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
 $(ENGINE_ODIR)/pipeline_store.o: $(SDIR)/rendering/pipeline/pipeline_store.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/vulkan_gpu_memory.o: $(SDIR)/rendering/vulkan/vulkan_gpu_memory.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_buffer.o: $(SDIR)/rendering/vulkan/vulkan_buffer.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_version.o: $(SDIR)/rendering/vulkan/vulkan_version.c
 	mkdir -p $(ENGINE_ODIR)
