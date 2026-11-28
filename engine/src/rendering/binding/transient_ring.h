@@ -62,6 +62,7 @@ typedef struct transient_ring
 	uint64_t alignment;          /**< Offset alignment (power of two, >= 1). */
 	uint64_t used;               /**< Bytes allocated in the current segment (end of the last allocation). */
 	uint64_t frame_refused;      /**< Bytes of the requests refused in the current frame. */
+	uint64_t frame_wanted_extra; /**< Sum of the refused requests of the current frame, each rounded up to the alignment. */
 	uint64_t high_water;         /**< Largest `used` reached by a frame since init (or the last growth). */
 	uint64_t wanted;             /**< Largest (used + refused bytes, each refused request aligned) of a frame since the last growth. */
 	uint64_t initial_segment_bytes; /**< Rounded size given to transient_ring_init (growth target of a ring without storage). */
@@ -101,8 +102,8 @@ void transient_ring_clear_storage(transient_ring* ring);
 /** Bytes of the whole buffer: segment_bytes x segment_count. */
 uint64_t transient_ring_total_bytes(const transient_ring* ring);
 
-/** New frame on segment `segment` (taken modulo segment_count): used and
- *  frame_refused back to 0. */
+/** New frame on segment `segment` (taken modulo segment_count): used,
+ *  frame_refused and frame_wanted_extra back to 0. */
 void transient_ring_begin_frame(transient_ring* ring, uint32_t segment);
 
 /**
@@ -110,11 +111,12 @@ void transient_ring_begin_frame(transient_ring* ring, uint32_t segment);
  *          the segment + `used` rounded up to the alignment. Accepted when it
  *          ends within the segment: *offset receives the offset in the WHOLE
  *          buffer, used = offset end - segment start, high_water updated.
- *          Refused otherwise (size 0, no storage, or not enough room): nothing
- *          is allocated (used unchanged), frame_refused += size, wanted =
- *          max(wanted, aligned used + every refused size of the frame, each
- *          rounded up to the alignment), pending_growth = growth_enabled.
- *          Overflow-safe for any size.
+ *          Size 0 is refused without any effect. Refused otherwise (no storage,
+ *          or not enough room): nothing is allocated (used unchanged),
+ *          frame_refused += size, frame_wanted_extra += size rounded up to the
+ *          alignment, wanted = max(wanted, aligned used + frame_wanted_extra),
+ *          pending_growth = growth_enabled. Overflow-safe for any size
+ *          (saturating sums).
  *
  * @par Français
  *          Alloue dans le segment courant, ou refuse la demande entière.
@@ -125,12 +127,14 @@ int transient_ring_alloc(transient_ring* ring, uint64_t size, uint64_t* offset);
 
 /**
  * @brief   Size of the next growth: when pending_growth (and growth enabled),
- *          target = max(2 x segment_bytes, smallest power of two >= wanted),
- *          rounded, capped at max_segment_bytes; TRANSIENT_RING_GROWTH_OK with
- *          that target when it is above segment_bytes, TRANSIENT_RING_GROWTH_CEILING
- *          when segment_bytes is already the ceiling. For a ring without
- *          storage (segment_bytes 0) the target is max(the initial size given
- *          to transient_ring_init, power of two >= wanted), capped.
+ *          TRANSIENT_RING_GROWTH_CEILING when segment_bytes is already the
+ *          ceiling, otherwise TRANSIENT_RING_GROWTH_OK with target =
+ *          max(2 x segment_bytes, smallest power of two >= wanted), rounded,
+ *          capped at max_segment_bytes (so always above segment_bytes; it may
+ *          stay below `wanted` when the ceiling cuts it: later requests are
+ *          still refused). For a ring without storage (segment_bytes 0) the
+ *          base is the initial size given to transient_ring_init instead of
+ *          2 x segment_bytes.
  *
  * @return  The outcome; *new_segment_bytes written only for TRANSIENT_RING_GROWTH_OK.
  */
