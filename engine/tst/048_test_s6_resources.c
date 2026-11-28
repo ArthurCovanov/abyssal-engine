@@ -1062,6 +1062,197 @@ static void test_binding_set_bind_validation(int* failures)
 	printf("  ok binding set bind validation\n");
 }
 
+/* Ends the frame of one draw case: the pass status and the frame status must both be expected; a refused draw
+ * leaves its counter unchanged, an accepted one adds exactly one (draw_indexed counts in indexed_draws). */
+static void draw_rule_end(world* w, abyssal_engine_status pass, abyssal_engine_status expected, uint32_t draws_before, uint32_t indexed_before, int indexed, const char* msg, int* failures)
+{
+	const uint32_t accepted = (RETURN_SUCCESS == expected) ? 1u : 0u;
+	CHECK(expected == pass, msg);
+	CHECK(expected == frame_end(w, NULL), "frame end returns the same command error");
+	CHECK(draws_before + (indexed ? 0u : accepted) == w->gpu->draws, "draws counter: unchanged when refused, +1 when accepted");
+	CHECK(indexed_before + (indexed ? accepted : 0u) == w->gpu->indexed_draws, "indexed draws counter: unchanged when refused, +1 when accepted");
+}
+
+/* Draws refused or accepted by the binding rules of the encoder (missing set, destroyed resource inside the pass,
+ * set bound for another set layout, empty set layout). One frame and one pass per case. */
+static void test_encoder_draw_binding_rules(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(0u != tex.id && 0u != samp.id, "draw rules: texture and sampler created");
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u != bs.id, "draw rules: binding set created");
+
+	/* STATIC index buffer: 6 uint16 indices with initial data */
+	const uint16_t indices[6] = { 0, 1, 2, 2, 3, 0 };
+	abyssal_engine_buffer_desc ibd;
+	memset(&ibd, 0, sizeof(ibd));
+	ibd.size = sizeof(indices);
+	ibd.usage = ABYSSAL_BUFFER_USAGE_INDEX;
+	ibd.update_rate = ABYSSAL_UPDATE_STATIC;
+	ibd.initial_data = indices;
+	ibd.debug_name = "s6-draw-index";
+	abyssal_engine_buffer ibuf = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &ibd, &ibuf) && 0u != ibuf.id, "draw rules: index buffer created");
+
+	/* Pipeline 2: set 0 holds one binding only, so its set layout differs from the world pipeline's */
+	s6_test_pipeline p2;
+	s6_pipeline_init(&p2);
+	p2.set_layout.binding_count = 1;
+	abyssal_engine_graphics_pipeline pipe2 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(p2.base.desc), &pipe2), "draw rules: pipeline 2 (one-binding set 0) created");
+
+	/* Pipeline 3: set 0 layout with no binding at all */
+	s6_test_pipeline p3;
+	frame_test_pipeline_init(&(p3.base), 0, 0);
+	p3.set_layout.bindings = NULL;
+	p3.set_layout.binding_count = 0;
+	p3.base.desc.layout.set_layouts = &(p3.set_layout);
+	p3.base.desc.layout.set_layout_count = 1;
+	abyssal_engine_graphics_pipeline pipe3 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(p3.base.desc), &pipe3), "draw rules: pipeline 3 (empty set 0) created");
+
+	empty_frames(&w, 3); /* index buffer ready on the device */
+
+	/* 1a. draw without any binding set while the pipeline needs set 0 */
+	uint32_t draws_before = w.gpu->draws;
+	uint32_t indexed_before = w.gpu->indexed_draws;
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_status pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (1a)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, draws_before, indexed_before, 0, "draw without binding set refused (1a)", failures);
+
+	/* 1b. same with an indexed draw and a bound index buffer */
+	draws_before = w.gpu->draws;
+	indexed_before = w.gpu->indexed_draws;
+	pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (1b)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_bind_index_buffer(cmd, ibuf, 0, ABYSSAL_INDEX_TYPE_UINT16);
+		abyssal_engine_cmd_draw_indexed(cmd, 6, 1, 0, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, draws_before, indexed_before, 1, "indexed draw without binding set refused (1b)", failures);
+
+	/* Baseline: the valid set with a ring offset is accepted by a draw */
+	draws_before = w.gpu->draws;
+	indexed_before = w.gpu->indexed_draws;
+	pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (baseline)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		CHECK(NULL != ptr, "draw rules: transient alloc (baseline)");
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &offset);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, RETURN_SUCCESS, draws_before, indexed_before, 0, "baseline draw with valid set accepted", failures);
+
+	/* 2. valid set bound, one of its textures destroyed inside the pass, draw without rebind */
+	draws_before = w.gpu->draws;
+	indexed_before = w.gpu->indexed_draws;
+	pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (2)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		CHECK(NULL != ptr, "draw rules: transient alloc (2)");
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &offset);
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "draw rules: texture of the set destroyed inside the pass");
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, RESOURCE_INVALID_HANDLE_EXCEPTION, draws_before, indexed_before, 0, "draw with a destroyed resource of the set refused (2)", failures);
+
+	/* Case 3 needs a valid set of its own: the texture of bs was destroyed in case 2 */
+	abyssal_engine_binding_set_entry entries3[2];
+	abyssal_engine_texture tex3;
+	abyssal_engine_sampler samp3;
+	abyssal_engine_binding_set_desc bsd3;
+	bsd_init(&w, &bsd3, entries3, &tex3, &samp3);
+	CHECK(0u != tex3.id && 0u != samp3.id, "draw rules: texture and sampler of set 3 created");
+	abyssal_engine_binding_set bs3 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd3, &bs3) && 0u != bs3.id, "draw rules: binding set 3 created");
+
+	/* 3. set bound for the world pipeline, then pipeline 2 bound (set 0 layout differs), then draw */
+	draws_before = w.gpu->draws;
+	indexed_before = w.gpu->indexed_draws;
+	pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (3)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		CHECK(NULL != ptr, "draw rules: transient alloc (3)");
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, bs3, 1, &offset);
+		abyssal_engine_cmd_bind_pipeline(cmd, pipe2);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, draws_before, indexed_before, 0, "draw with a set of another layout refused (3)", failures);
+
+	/* 4. pipeline whose set 0 has no binding: a draw without any binding set is accepted */
+	draws_before = w.gpu->draws;
+	indexed_before = w.gpu->indexed_draws;
+	pass = GRAPHICS_COMMAND_EXCEPTION;
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "draw rules: frame acquired (4)");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		abyssal_engine_cmd_bind_pipeline(cmd, pipe3);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		pass = abyssal_engine_pass_end(cmd);
+	}
+	draw_rule_end(&w, pass, RETURN_SUCCESS, draws_before, indexed_before, 0, "draw with empty set 0 and no binding set accepted (4)", failures);
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, pipe3), "draw rules: destroy pipeline 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, pipe2), "draw rules: destroy pipeline 2");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "draw rules: destroy binding set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp), "draw rules: destroy sampler");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs3), "draw rules: destroy binding set 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex3), "draw rules: destroy texture of set 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp3), "draw rules: destroy sampler of set 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, ibuf), "draw rules: destroy index buffer");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok encoder draw binding rules (missing set, destroyed resource, incompatible pipeline, empty set)\n");
+}
+
 /* One frame, one pass: the world pipeline bound, the set bound at set_index with one dynamic offset. Returns the
  * pass_end status; frame_end must return the same (first error of the frame). */
 static abyssal_engine_status bind_offset_frame(world* w, abyssal_engine_binding_set set, uint32_t set_index, uint32_t offset, int* failures)
@@ -2675,6 +2866,7 @@ int main(void)
 	test_descriptor_pools_extensible(failures);
 	test_descriptor_pool_reuse(failures);
 	test_binding_set_bind_validation(failures);
+	test_encoder_draw_binding_rules(failures);
 	test_encoder_bind_rules(failures);
 	test_binding_set_create_refusals(failures);
 	test_descriptor_write_contents(failures);
