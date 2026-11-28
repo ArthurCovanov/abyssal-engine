@@ -69,4 +69,8 @@ VkFormat vulkan_texture_format(abyssal_engine_format format);
  *  features (vkGetPhysicalDeviceFormatProperties). */
 void vulkan_texture_device_caps(VkPhysicalDevice physical_device, texture_device_caps* caps);
 
+/** Pure translation of a validated sampler description (anisotropy = the
+ *  effective value, 1 = off; max_lod 0 = VK_LOD_CLAMP_NONE). */
+void vulkan_sampler_info(const abyssal_engine_sampler_desc* desc, float anisotropy, VkSamplerCreateInfo* out);
+
 #endif /* _INC_VULKAN_TEXTURE_H_ */
