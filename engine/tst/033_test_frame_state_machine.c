@@ -1182,6 +1182,144 @@ static void test_zero_allocation(int* failures)
 	printf("  ok zero allocation on the rendered frame path, both modes\n");
 }
 
+/** Allocation counts of one measured interval. */
+typedef struct alloc_marks
+{
+	unsigned long libc_allocs; /**< malloc / calloc / realloc. */
+	unsigned long libc_frees;
+	unsigned long hook;        /**< Engine allocator calls. */
+} alloc_marks;
+
+static alloc_marks marks_now(const counting_allocator* allocator)
+{
+	alloc_marks m;
+	m.libc_allocs = g_alloc_calls - g_free_calls;
+	m.libc_frees = g_free_calls;
+	m.hook = allocator->calls;
+	return m;
+}
+
+static alloc_marks marks_since(const counting_allocator* allocator, alloc_marks before)
+{
+	alloc_marks now = marks_now(allocator);
+	now.libc_allocs -= before.libc_allocs;
+	now.libc_frees -= before.libc_frees;
+	now.hook -= before.hook;
+	return now;
+}
+
+/**
+ * DESIGN-0003 A.3: the ring growth is the only frame-path allocation, on the frame AFTER an overflow, inside
+ * frame_begin. Frame N (overflow): status kept, 0 allocation. Frame N+1: grew once, allocations in frame_begin
+ * only, 0 in the rest of the frame. Following frames: 0 allocation; the old ring is retired once its serial
+ * has passed (the fake's single free of its storage), and the fake holds one ring buffer again.
+ */
+static void test_ring_growth_allocation(int* failures)
+{
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	abyssal_engine* engine = NULL;
+	counting_allocator allocator;
+	s6_pipeline desc;
+	s6_resources res;
+	draw_app ctx;
+	abyssal_engine_memory_stats mem;
+	abyssal_engine_frame_info info;
+	abyssal_engine_frame_stats stats;
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_frame_skip skip;
+	abyssal_engine_cmd* cmd = NULL;
+	fake_gpu* gpu = frame_test_gpu_new();
+	uint64_t now = 0;
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&allocator, 0, sizeof(allocator));
+	s6_pipeline_init(&desc, 0);
+	frame_test_host(&host, gpu);
+	abyssal_engine_config_init(&config);
+	config.sim_step_ns = STEP_NS;
+	config.transient_ring_bytes = 256;
+	config.allocator.user = &allocator;
+	config.allocator.allocate = fault_allocate;
+	config.allocator.release = fault_release;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create (ring segment 256)");
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(engine, &ev, 1), "surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.base.desc), &(ctx.pipeline)), "pipeline");
+	s6_resources_create(engine, &ctx, &res, failures);
+	for(int i = 0; i < 4; i++)
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, now += STEP_NS, NULL, 0, NULL), "warm-up frames");
+	const uint32_t buffers_steady = gpu->buffers_live;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 0u == mem.transient_grow_count
+	      && 256u == mem.transient_segment_bytes, "ring of 256 bytes, never grown");
+
+	/* Frame N: a request larger than the segment is refused whole, without any allocation */
+	g_alloc_calls = 0;
+	g_free_calls = 0;
+	g_counting = 1;
+	alloc_marks start = marks_now(&allocator);
+	void* data = &ctx;
+	uint32_t offset = 0;
+	(void)abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info);
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "frame N acquired");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "frame N pass");
+	abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
+	CHECK(NULL == data, "frame N: overflow refused whole (data NULL)");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_pass_end(cmd), "frame N: pass_end reports the refusal");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_frame_end(engine, &stats), "frame N: frame_end reports the refusal");
+	CHECK(1024u == stats.transient_refused && 0u == stats.transient_grew, "frame N: refused bytes counted, no growth yet");
+	alloc_marks n = marks_since(&allocator, start);
+	CHECK(0u == n.libc_allocs && 0u == n.libc_frees && 0u == n.hook, "frame N: 0 allocation");
+
+	/* Frame N+1: growth inside frame_begin only */
+	start = marks_now(&allocator);
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info), "frame N+1 begin");
+	alloc_marks begin = marks_since(&allocator, start);
+	start = marks_now(&allocator);
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "frame N+1 acquired");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "frame N+1 pass");
+	data = NULL;
+	abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
+	CHECK(NULL != data && 0u == offset % 256u, "frame N+1: the same request fits the grown ring");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "frame N+1 pass_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats), "frame N+1 frame_end");
+	alloc_marks rest = marks_since(&allocator, start);
+	CHECK(1u == stats.transient_grew, "frame N+1: the ring grew at frame_begin");
+	CHECK(0u < begin.libc_allocs + begin.hook, "frame N+1: the growth allocated (fake buffer storage / GPU allocator)");
+	CHECK(0u == begin.libc_frees, "frame N+1: the old ring is not freed while a frame may read it");
+	CHECK(0u == rest.libc_allocs && 0u == rest.libc_frees && 0u == rest.hook, "frame N+1: 0 allocation after frame_begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 1u == mem.transient_grow_count
+	      && 1024u <= mem.transient_segment_bytes, "one growth, segment holds the request");
+	CHECK(buffers_steady + 1u == gpu->buffers_live, "old and new rings coexist until the old one retires");
+
+	/* Following frames: 0 allocation, the old ring retired (one fake free) */
+	start = marks_now(&allocator);
+	for(int i = 0; i < 8; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info), "later frame begin");
+		if(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip
+		   && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+		{
+			abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
+			(void)abyssal_engine_pass_end(cmd);
+		}
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats) && 0u == stats.transient_grew, "later frame, no growth");
+	}
+	g_counting = 0;
+	alloc_marks later = marks_since(&allocator, start);
+	printf("  ring growth: frame N+1 frame_begin libc %lu hook %lu; later frames libc allocs %lu frees %lu hook %lu\n",
+	       begin.libc_allocs, begin.hook, later.libc_allocs, later.libc_frees, later.hook);
+	CHECK(0u == later.libc_allocs && 0u == later.hook, "later frames: 0 allocation");
+	CHECK(1u == later.libc_frees, "later frames: only the fake's free of the retired old ring");
+	CHECK(buffers_steady == gpu->buffers_live, "old ring released once its serial passed");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, ctx.set), "destroy S6 set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(engine, res.sampler), "destroy S6 sampler");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, res.texture), "destroy S6 texture");
+	abyssal_engine_destroy(engine);
+	CHECK(0 == allocator.live_blocks, "balance 0");
+	free(gpu);
+	printf("  ok ring growth: the only frame-path allocation, in frame_begin of the frame after the overflow\n");
+}
+
 int main(void)
 {
 	int failure_count = 0;
@@ -1197,6 +1335,7 @@ int main(void)
 	test_fault_injection(failures);
 	test_steps_and_quit(failures);
 	test_zero_allocation(failures);
+	test_ring_growth_allocation(failures);
 	if(0 != failure_count)
 	{
 		printf("%d failure(s)\n", failure_count);
