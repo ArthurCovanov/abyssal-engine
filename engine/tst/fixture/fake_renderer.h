@@ -72,6 +72,42 @@ typedef struct fake_gpu
 	uint32_t upload_submits;           /**< Submits of uploads alone. */
 	uint32_t indexed_draws;            /**< renderer_cmd_draw_indexed calls. */
 
+	/* S6: Textures, samplers, set layouts, descriptor pools, binding sets */
+	uint32_t max_texture_dimension;      /**< Override for renderer_get_device_caps (0 = default 4096). */
+	abyssal_engine_format unsupported_format; /**< Format reported as having 0 features in caps. */
+	abyssal_engine_format no_blit_format;    /**< Format losing BLIT/FILTER features. */
+	uint32_t no_anisotropy;              /**< Sampler anisotropy disabled in caps when non-zero. */
+	uint32_t uniform_alignment;          /**< min_uniform_offset_alignment override (0 = 256). */
+
+	uint32_t fail_texture_prepares;      /**< Next N renderer_texture_prepare fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t fail_texture_binds;         /**< Next N renderer_texture_bind_memory fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t textures_live;              /**< Bound textures not released. */
+	uint32_t textures_prepared;          /**< Prepared textures not released. */
+	uint64_t texture_bytes_live;         /**< Logical bytes of live textures. */
+	uint32_t texture_uploads;            /**< renderer_cmd_texture_upload calls. */
+	uint32_t texture_initializes;        /**< renderer_cmd_texture_initialize calls. */
+
+	uint32_t fail_sampler_creates;       /**< Next N renderer_sampler_create fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t samplers_live;              /**< Live samplers. */
+	float last_sampler_anisotropy;       /**< Last anisotropy passed to renderer_sampler_create. */
+
+	uint32_t fail_set_layouts;           /**< Next N renderer_set_layout_ensure fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t set_layouts_created;        /**< Vulkan objects created for set layouts. */
+	uint32_t set_layouts_live;           /**< Live set layouts. */
+
+	uint32_t fail_descriptor_pools;      /**< Next N descriptor pool creations fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t descriptor_pools_created;   /**< Pools created. */
+	uint32_t descriptor_pools_live;      /**< Live pools. */
+
+	uint32_t fail_binding_set_allocs;    /**< Next N binding set allocations fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
+	uint32_t binding_sets_live;          /**< Live binding sets. */
+	uint32_t descriptor_writes;          /**< Descriptors written across all sets. */
+	uint32_t binding_set_binds;          /**< renderer_cmd_bind_binding_set calls. */
+	uint32_t last_bind_set_index;        /**< Last bound set index. */
+	const struct renderer_binding_set* last_bind_set; /**< Last bound set pointer. */
+	uint32_t last_dynamic_offset_count;  /**< Last bound dynamic offset count. */
+	uint32_t last_dynamic_offsets[16];   /**< Last bound dynamic offsets. */
+
 	/* Log lines received by fake_gpu_log (host.log) */
 	uint32_t log_warnings;
 	uint32_t log_errors;
@@ -95,6 +131,10 @@ abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uin
  *  each copy padded to 256 bytes (like a driver alignment). */
 uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies);
 
+struct renderer_texture_desc;
+/** Logical GPU size of a texture description (sum over levels of region bytes rounded up to 256). */
+uint64_t fake_gpu_texture_logical_size(const struct renderer_texture_desc* desc);
+
 /** Images of the fake swapchain: its infrastructure estimate is width x height x 4 x FAKE_SWAPCHAIN_IMAGES. */
 #define FAKE_SWAPCHAIN_IMAGES 2u
 
@@ -107,6 +147,18 @@ void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* messag
 struct renderer_buffer;
 /** Simulated GPU memory of copy `copy` of a bound buffer (readable whatever the memory kind), NULL if unbound. */
 const unsigned char* fake_buffer_bytes(const struct renderer_buffer* buffer, uint32_t copy);
+
+struct renderer_texture;
+/** Get pointer to raw host bytes of texture level (NULL if unbound or level out of range). */
+const unsigned char* fake_texture_level(const struct renderer_texture* t, uint32_t level);
+
+/** 1 when texture layout is shader-read ready, 0 otherwise. */
+int fake_texture_layout_ready(const struct renderer_texture* t);
+
+struct renderer_binding_set;
+struct renderer_descriptor_write;
+/** Get writes recorded in binding set (returns array pointer and populates count). */
+const struct renderer_descriptor_write* fake_binding_set_writes(const struct renderer_binding_set* set, uint32_t* count);
 
 /** Forget the trace. */
 void fake_gpu_clear_trace(fake_gpu* gpu);

@@ -14,6 +14,10 @@
 
 #include "fixture/fake_renderer.h"
 #include "rendering/renderer.h"
+#include "rendering/description/texture_description.h"
+#include "rendering/description/sampler_description.h"
+#include "rendering/description/binding_set_description.h"
+#include "rendering/binding/descriptor_pool_plan.h"
 
 struct renderer_pipeline
 {
@@ -54,6 +58,7 @@ struct renderer
 	uint64_t idle_waits;                             /**< renderer_idle_count. */
 	uint32_t next_buffer_id;                         /**< Trace ids of prepared buffers. */
 	uint32_t fail_allocations;                       /**< renderer_test_fail_gpu_allocations. */
+	uint32_t fail_descriptor_pools;                  /**< renderer_test_fail_descriptor_pools. */
 	uint8_t upload_recording;                        /**< renderer_upload_begin .. renderer_upload_submit. */
 	uint64_t swapchain_bytes;                        /**< GPU infrastructure bytes counted for the swapchain. */
 };
@@ -312,7 +317,7 @@ AbyssalReturnInfo renderer_take_pipeline_failure(renderer* r, uint64_t* tag)
 }
 
 /* ------------------------------------------------------------------ */
-/* Lifecycle                                                           */
+/* Lifecycle                                                          */
 /* ------------------------------------------------------------------ */
 
 AbyssalReturnInfo renderer_init(renderer* r)
@@ -706,10 +711,20 @@ AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, 
 	buffer->size = desc->size;
 	buffer->kind = (uint32_t)desc->kind;
 	buffer->usage = desc->usage;
-	buffer->copies = (RENDERER_BUFFER_DYNAMIC == desc->kind) ? RENDERER_FRAMES_IN_FLIGHT : 1u;
-	buffer->stride = (desc->size + 255u) & ~(uint64_t)255u;
-	buffer->logical = fake_gpu_logical_size(desc->size, buffer->copies);
-	buffer->host_visible = (uint8_t)(RENDERER_BUFFER_STATIC != desc->kind || (NULL != r->gpu && r->gpu->uma));
+	if(RENDERER_BUFFER_TRANSIENT == desc->kind)
+	{
+		buffer->copies = 1u;
+		buffer->stride = (desc->size + 255u) & ~(uint64_t)255u;
+		buffer->logical = fake_gpu_logical_size(desc->size, 1u);
+		buffer->host_visible = 1;
+	}
+	else
+	{
+		buffer->copies = (RENDERER_BUFFER_DYNAMIC == desc->kind) ? RENDERER_FRAMES_IN_FLIGHT : 1u;
+		buffer->stride = (desc->size + 255u) & ~(uint64_t)255u;
+		buffer->logical = fake_gpu_logical_size(desc->size, buffer->copies);
+		buffer->host_visible = (uint8_t)(RENDERER_BUFFER_STATIC != desc->kind || (NULL != r->gpu && r->gpu->uma));
+	}
 	buffer->id = ++r->next_buffer_id;
 	buffer->prepared = 1;
 	if(NULL != r->gpu)
@@ -717,7 +732,7 @@ AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, 
 	*logical_bytes = buffer->logical;
 	trace_text(r->gpu, "buffer_prepare ");
 	trace_u32(r->gpu, buffer->id);
-	trace_text(r->gpu, (RENDERER_BUFFER_STATIC == desc->kind) ? " static " : (RENDERER_BUFFER_DYNAMIC == desc->kind) ? " dynamic " : " staging ");
+	trace_text(r->gpu, (RENDERER_BUFFER_STATIC == desc->kind) ? " static " : (RENDERER_BUFFER_DYNAMIC == desc->kind) ? " dynamic " : (RENDERER_BUFFER_TRANSIENT == desc->kind) ? " transient " : " staging ");
 	trace_u32(r->gpu, (uint32_t)desc->size);
 	trace_end(r->gpu);
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -905,16 +920,25 @@ void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t insta
 
 /* ------------------------------------------------------------------ */
 /* S6: textures, samplers, set layouts, descriptor pools, binding sets */
-/* STUBS (build wiring): the fake backend of these is delegated.        */
 /* ------------------------------------------------------------------ */
 
 struct renderer_texture
 {
-	uint32_t live;
+	renderer_texture_desc desc;
+	uint32_t levels;
+	uint64_t logical_bytes;
+	unsigned char* storage;
+	uint32_t level_offsets[32];
+	uint32_t level_sizes[32];
+	uint32_t layout_state;  /**< 0 = undefined, 1 = shader read. */
+	uint8_t prepared;
+	uint8_t bound;
 };
 
 struct renderer_sampler
 {
+	abyssal_engine_sampler_desc desc;
+	float anisotropy;
 	uint32_t live;
 };
 
@@ -926,24 +950,84 @@ struct renderer_set_layout
 
 struct renderer_descriptor_pool
 {
+	descriptor_pool_counts capacity;
+	descriptor_pool_counts used;
 	uint32_t live;
 };
 
+#define FAKE_MAX_WRITES 16u
+
 struct renderer_binding_set
 {
+	renderer_descriptor_pool* pool;
+	const set_layout_key* key;
+	descriptor_pool_counts need;
 	uint32_t live;
+	renderer_descriptor_write writes[FAKE_MAX_WRITES];
+	uint32_t write_count;
 };
 
 int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps)
 {
-	(void)r;
 	memset(caps, 0, sizeof(*caps));
-	return 0;
+	if(NULL == r || !r->device)
+		return 0;
+	{
+		fake_gpu* gpu = r->gpu;
+		uint32_t max_dim = (NULL != gpu && 0u != gpu->max_texture_dimension) ? gpu->max_texture_dimension : 4096u;
+		caps->texture.max_dimension_2d = max_dim;
+		for(uint32_t f = 0; f < ABYSSAL_FORMAT_COUNT; f++)
+		{
+			if(f == ABYSSAL_FORMAT_SWAPCHAIN || texture_format_is_depth((abyssal_engine_format)f))
+			{
+				caps->texture.format_features[f] = 0;
+			}
+			else if(NULL != gpu && gpu->unsupported_format != 0 && (abyssal_engine_format)f == gpu->unsupported_format)
+			{
+				caps->texture.format_features[f] = 0;
+			}
+			else
+			{
+				uint32_t feats = TEXTURE_FEATURE_SAMPLED | TEXTURE_FEATURE_FILTER_LINEAR |
+				                 TEXTURE_FEATURE_BLIT_SRC | TEXTURE_FEATURE_BLIT_DST |
+				                 TEXTURE_FEATURE_TRANSFER_DST;
+				if(NULL != gpu && gpu->no_blit_format != 0 && (abyssal_engine_format)f == gpu->no_blit_format)
+				{
+					feats &= ~(TEXTURE_FEATURE_BLIT_SRC | TEXTURE_FEATURE_BLIT_DST | TEXTURE_FEATURE_FILTER_LINEAR);
+				}
+				caps->texture.format_features[f] = feats;
+			}
+		}
+		caps->sampler.anisotropy = (NULL != gpu && gpu->no_anisotropy != 0) ? 0 : 1;
+		caps->sampler.max_anisotropy = 16.0f;
+		caps->binding.min_uniform_offset_alignment = (NULL != gpu && gpu->uniform_alignment != 0) ? gpu->uniform_alignment : 256u;
+		caps->binding.min_storage_offset_alignment = 64u;
+		caps->binding.max_uniform_range = 65536u;
+		caps->binding.max_storage_range = 1u << 27;
+	}
+	return 1;
 }
 
 uint64_t renderer_buffer_copy_offset(const renderer_buffer* buffer, uint32_t copy)
 {
 	return (RENDERER_BUFFER_DYNAMIC == buffer->kind) ? buffer->stride * copy : 0u;
+}
+
+uint64_t fake_gpu_texture_logical_size(const renderer_texture_desc* desc)
+{
+	uint32_t levels = texture_mip_count((const abyssal_engine_texture_desc*)desc);
+	uint32_t w = desc->width;
+	uint32_t h = desc->height;
+	uint32_t texel_size = texture_format_texel_size(desc->format);
+	uint64_t total = 0;
+	for(uint32_t i = 0; i < levels; i++)
+	{
+		uint32_t lw = texture_level_extent(w, i);
+		uint32_t lh = texture_level_extent(h, i);
+		uint64_t reg = (uint64_t)texel_size * lw * lh;
+		total += (reg + 255u) & ~(uint64_t)255u;
+	}
+	return total;
 }
 
 size_t renderer_texture_size(void)
@@ -954,40 +1038,186 @@ size_t renderer_texture_size(void)
 AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* texture, const renderer_texture_desc* desc,
                                            uint64_t* logical_bytes)
 {
-	(void)r;
-	(void)texture;
-	(void)desc;
-	*logical_bytes = 0;
-	return CREATE_RETURN_INFO(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL != r->gpu && 0u < r->gpu->fail_texture_prepares)
+	{
+		r->gpu->fail_texture_prepares--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	{
+		renderer_device_caps caps;
+		renderer_get_device_caps(r, &caps);
+		AbyssalReturnCode st = texture_desc_validate((const abyssal_engine_texture_desc*)desc);
+		if(RETURN_SUCCESS != st)
+			return CREATE_RETURN_INFO(st);
+		st = texture_desc_check_device((const abyssal_engine_texture_desc*)desc, &caps.texture);
+		if(RETURN_SUCCESS != st)
+			return CREATE_RETURN_INFO(st);
+	}
+	memset(texture, 0, sizeof(*texture));
+	texture->desc = *desc;
+	texture->levels = texture_mip_count((const abyssal_engine_texture_desc*)desc);
+	texture->logical_bytes = fake_gpu_texture_logical_size(desc);
+	texture->prepared = 1;
+	*logical_bytes = texture->logical_bytes;
+	if(NULL != r->gpu)
+		r->gpu->textures_prepared++;
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 AbyssalReturnInfo renderer_texture_bind_memory(renderer* r, renderer_texture* texture)
 {
-	(void)r;
-	(void)texture;
-	return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL != r->gpu && 0u < r->gpu->fail_texture_binds)
+	{
+		r->gpu->fail_texture_binds--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	texture->storage = (unsigned char*)malloc((size_t)texture->logical_bytes);
+	if(NULL == texture->storage)
+		return CREATE_RETURN_INFO(MEMORY_ALLOCATION_EXCEPTION);
+
+	{
+		uint64_t off = 0;
+		for(uint32_t i = 0; i < texture->levels; i++)
+		{
+			uint32_t lw = texture_level_extent(texture->desc.width, i);
+			uint32_t lh = texture_level_extent(texture->desc.height, i);
+			uint64_t sz = texture_region_bytes(texture->desc.format, lw, lh);
+			texture->level_offsets[i] = (uint32_t)off;
+			texture->level_sizes[i] = (uint32_t)sz;
+			off += (sz + 255u) & ~(uint64_t)255u;
+		}
+	}
+	texture->bound = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->textures_live++;
+		r->gpu->texture_bytes_live += texture->logical_bytes;
+		r->gpu->driver_allocations++;
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_release_texture(renderer* r, renderer_texture* texture)
 {
 	(void)r;
+	if(NULL == texture)
+		return;
+	if(texture->bound)
+	{
+		if(NULL != r->gpu)
+		{
+			r->gpu->textures_live--;
+			r->gpu->texture_bytes_live -= texture->logical_bytes;
+		}
+		free(texture->storage);
+		texture->storage = NULL;
+		texture->bound = 0;
+	}
+	if(texture->prepared)
+	{
+		if(NULL != r->gpu)
+		{
+			r->gpu->textures_prepared--;
+		}
+		texture->prepared = 0;
+	}
 	memset(texture, 0, sizeof(*texture));
 }
 
 void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, renderer_texture* texture,
                                  const abyssal_engine_texture_region* region, int regenerate_mips)
 {
-	(void)r;
-	(void)staging;
-	(void)texture;
-	(void)region;
-	(void)regenerate_mips;
+	const unsigned char* src = fake_buffer_bytes(staging, 0);
+	if(NULL != src && NULL != texture->storage)
+	{
+		uint32_t target_level = region->mip_level;
+		uint32_t lw = texture_level_extent(texture->desc.width, target_level);
+		uint32_t lh = texture_level_extent(texture->desc.height, target_level);
+		uint32_t texel_size = texture_format_texel_size(texture->desc.format);
+		uint64_t level_bytes = texture_region_bytes(texture->desc.format, lw, lh);
+		unsigned char* dst = texture->storage + texture->level_offsets[target_level];
+
+		if(region->width == lw && region->height == lh && region->x == 0 && region->y == 0)
+		{
+			memcpy(dst, src, (size_t)level_bytes);
+		}
+		else
+		{
+			uint32_t row_bytes = region->width * texel_size;
+			uint32_t full_w = lw;
+			for(uint32_t ry = 0; ry < region->height; ry++)
+			{
+				uint32_t dst_y = region->y + ry;
+				if(dst_y >= lh)
+					break;
+				unsigned char* row_dst = dst + (dst_y * full_w + region->x) * texel_size;
+				const unsigned char* row_src = src + ry * row_bytes;
+				uint32_t copy_bytes = (region->x + region->width <= full_w) ? row_bytes : (full_w > region->x ? (full_w - region->x) * texel_size : 0);
+				if(copy_bytes > 0)
+					memcpy(row_dst, row_src, copy_bytes);
+			}
+		}
+
+		if(regenerate_mips && target_level == 0 && texture->levels > 1)
+		{
+			for(uint32_t i = 1; i < texture->levels; i++)
+			{
+				uint32_t prev_w = texture_level_extent(texture->desc.width, i - 1);
+				uint32_t prev_h = texture_level_extent(texture->desc.height, i - 1);
+				uint32_t curr_w = texture_level_extent(texture->desc.width, i);
+				uint32_t curr_h = texture_level_extent(texture->desc.height, i);
+				const unsigned char* prev_data = texture->storage + texture->level_offsets[i - 1];
+				unsigned char* curr_data = texture->storage + texture->level_offsets[i];
+
+				for(uint32_t y = 0; y < curr_h; y++)
+				{
+					for(uint32_t x = 0; x < curr_w; x++)
+					{
+						uint32_t src_x = (2 * x < prev_w) ? (2 * x) : (prev_w - 1);
+						uint32_t src_y = (2 * y < prev_h) ? (2 * y) : (prev_h - 1);
+						const unsigned char* src_texel = prev_data + (src_y * prev_w + src_x) * texel_size;
+						unsigned char* dst_texel = curr_data + (y * curr_w + x) * texel_size;
+						memcpy(dst_texel, src_texel, texel_size);
+					}
+				}
+			}
+		}
+	}
+	texture->layout_state = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->texture_uploads++;
+	}
+	trace_text(r->gpu, "texture_upload\n");
 }
 
 void renderer_cmd_texture_initialize(renderer* r, renderer_texture* texture)
 {
-	(void)r;
-	(void)texture;
+	if(NULL != texture && texture->layout_state == 0)
+	{
+		texture->layout_state = 1;
+		if(NULL != r->gpu)
+		{
+			r->gpu->texture_initializes++;
+		}
+		trace_text(r->gpu, "texture_initialize\n");
+	}
+}
+
+const unsigned char* fake_texture_level(const struct renderer_texture* t, uint32_t level)
+{
+	if(NULL == t || NULL == t->storage || level >= t->levels)
+		return NULL;
+	return t->storage + t->level_offsets[level];
+}
+
+int fake_texture_layout_ready(const struct renderer_texture* t)
+{
+	return (NULL != t && t->layout_state == 1) ? 1 : 0;
 }
 
 size_t renderer_sampler_size(void)
@@ -998,16 +1228,38 @@ size_t renderer_sampler_size(void)
 AbyssalReturnInfo renderer_sampler_create(renderer* r, renderer_sampler* sampler, const abyssal_engine_sampler_desc* desc,
                                           float anisotropy)
 {
-	(void)r;
-	(void)sampler;
-	(void)desc;
-	(void)anisotropy;
-	return CREATE_RETURN_INFO(GRAPHICS_SAMPLER_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL != r->gpu && 0u < r->gpu->fail_sampler_creates)
+	{
+		r->gpu->fail_sampler_creates--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	memset(sampler, 0, sizeof(*sampler));
+	sampler->desc = *desc;
+	sampler->anisotropy = anisotropy;
+	sampler->live = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->samplers_live++;
+		r->gpu->last_sampler_anisotropy = anisotropy;
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_release_sampler(renderer* r, renderer_sampler* sampler)
 {
 	(void)r;
+	if(NULL == sampler)
+		return;
+	if(sampler->live)
+	{
+		sampler->live = 0;
+		if(NULL != r->gpu)
+		{
+			r->gpu->samplers_live--;
+		}
+	}
 	memset(sampler, 0, sizeof(*sampler));
 }
 
@@ -1024,15 +1276,37 @@ void renderer_set_layout_init(renderer_set_layout* layout, const set_layout_key*
 
 AbyssalReturnInfo renderer_set_layout_ensure(renderer* r, renderer_set_layout* layout)
 {
-	(void)r;
-	(void)layout;
-	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(layout->created)
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	if(NULL != r->gpu && 0u < r->gpu->fail_set_layouts)
+	{
+		r->gpu->fail_set_layouts--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	layout->created = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->set_layouts_created++;
+		r->gpu->set_layouts_live++;
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_release_set_layout(renderer* r, renderer_set_layout* layout)
 {
 	(void)r;
-	layout->created = 0;
+	if(NULL == layout)
+		return;
+	if(layout->created)
+	{
+		layout->created = 0;
+		if(NULL != r->gpu)
+		{
+			r->gpu->set_layouts_live--;
+		}
+	}
 }
 
 size_t renderer_descriptor_pool_size(void)
@@ -1047,66 +1321,162 @@ size_t renderer_binding_set_size(void)
 
 AbyssalReturnInfo renderer_descriptor_pool_create(renderer* r, renderer_descriptor_pool* pool, const descriptor_pool_counts* capacity)
 {
-	(void)r;
-	(void)pool;
-	(void)capacity;
-	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(0u < r->fail_descriptor_pools)
+	{
+		r->fail_descriptor_pools--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	if(NULL != r->gpu && 0u < r->gpu->fail_descriptor_pools)
+	{
+		r->gpu->fail_descriptor_pools--;
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	memset(pool, 0, sizeof(*pool));
+	pool->capacity = *capacity;
+	pool->live = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->descriptor_pools_created++;
+		r->gpu->descriptor_pools_live++;
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_release_descriptor_pool(renderer* r, renderer_descriptor_pool* pool)
 {
 	(void)r;
+	if(NULL == pool)
+		return;
+	if(pool->live)
+	{
+		pool->live = 0;
+		if(NULL != r->gpu)
+		{
+			r->gpu->descriptor_pools_live--;
+		}
+	}
 	memset(pool, 0, sizeof(*pool));
 }
 
 AbyssalReturnInfo renderer_binding_set_allocate(renderer* r, renderer_binding_set* set, renderer_descriptor_pool* pool,
                                                 renderer_set_layout* layout, int* pool_full)
 {
-	(void)r;
-	(void)set;
-	(void)pool;
-	(void)layout;
 	*pool_full = 0;
-	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	{
+		AbyssalReturnInfo info = renderer_set_layout_ensure(r, layout);
+		if(RETURN_SUCCESS != info.code)
+			return info;
+	}
+	{
+		descriptor_pool_counts need;
+		descriptor_pool_need(layout->key->type_counts, &need);
+		if(!descriptor_pool_fits(&(pool->capacity), &(pool->used), &need))
+		{
+			*pool_full = 1;
+			return CREATE_RETURN_INFO(RETURN_SUCCESS);
+		}
+		if(NULL != r->gpu && 0u < r->gpu->fail_binding_set_allocs)
+		{
+			r->gpu->fail_binding_set_allocs--;
+			return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+		}
+		descriptor_pool_take(&(pool->used), &need);
+		memset(set, 0, sizeof(*set));
+		set->pool = pool;
+		set->key = layout->key;
+		set->need = need;
+		set->live = 1;
+		if(NULL != r->gpu)
+		{
+			r->gpu->binding_sets_live++;
+		}
+	}
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 void renderer_binding_set_write(renderer* r, renderer_binding_set* set, const renderer_descriptor_write* writes, uint32_t count)
 {
-	(void)r;
-	(void)set;
-	(void)writes;
-	(void)count;
+	uint32_t n = (count < FAKE_MAX_WRITES) ? count : FAKE_MAX_WRITES;
+	uint32_t i = 0;
+	for(i = 0; i < n; i++)
+		set->writes[i] = writes[i];
+	set->write_count = n;
+	if(NULL != r->gpu)
+	{
+		r->gpu->descriptor_writes += count;
+	}
+}
+
+const renderer_descriptor_write* fake_binding_set_writes(const struct renderer_binding_set* set, uint32_t* count)
+{
+	if(NULL == set)
+	{
+		*count = 0;
+		return NULL;
+	}
+	*count = set->write_count;
+	return set->writes;
 }
 
 void renderer_release_binding_set(renderer* r, renderer_binding_set* set)
 {
 	(void)r;
+	if(NULL == set || !set->live)
+		return;
+	descriptor_pool_give(&(set->pool->used), &(set->need));
+	set->live = 0;
+	if(NULL != r->gpu)
+	{
+		r->gpu->binding_sets_live--;
+	}
 	memset(set, 0, sizeof(*set));
 }
 
 void renderer_cmd_bind_binding_set(renderer* r, const renderer_pipeline* pipeline, uint32_t set_index,
                                    const renderer_binding_set* set, uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets)
 {
-	(void)r;
 	(void)pipeline;
-	(void)set_index;
-	(void)set;
-	(void)dynamic_offset_count;
-	(void)dynamic_offsets;
+	if(NULL != r->gpu)
+	{
+		uint32_t i = 0;
+		r->gpu->binding_set_binds++;
+		r->gpu->last_bind_set_index = set_index;
+		r->gpu->last_bind_set = set;
+		r->gpu->last_dynamic_offset_count = (dynamic_offset_count < 16) ? dynamic_offset_count : 16u;
+		for(i = 0; i < r->gpu->last_dynamic_offset_count; i++)
+		{
+			r->gpu->last_dynamic_offsets[i] = dynamic_offsets[i];
+		}
+	}
+	trace_text(r->gpu, "bind_set ");
+	trace_u32(r->gpu, set_index);
+	if(NULL != dynamic_offsets)
+	{
+		uint32_t i = 0;
+		for(i = 0; i < dynamic_offset_count; i++)
+		{
+			trace_text(r->gpu, " ");
+			trace_u32(r->gpu, dynamic_offsets[i]);
+		}
+	}
+	trace_end(r->gpu);
 }
 
 void renderer_test_fail_descriptor_pools(renderer* r, uint32_t count)
 {
-	(void)r;
-	(void)count;
+	r->fail_descriptor_pools = count;
 }
 
 AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture* texture, uint32_t level, void* out, uint64_t size)
 {
-	(void)r;
-	(void)texture;
-	(void)level;
-	(void)out;
-	(void)size;
-	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL == r || !r->device)
+		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(NULL == texture || level >= texture->levels || texture->layout_state != 1 || size != texture->level_sizes[level] || NULL == texture->storage)
+		return CREATE_RETURN_INFO(INVALID_PARAMETER_EXCEPTION);
+	memcpy(out, texture->storage + texture->level_offsets[level], (size_t)size);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
