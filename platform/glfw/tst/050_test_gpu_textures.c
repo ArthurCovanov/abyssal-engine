@@ -467,6 +467,21 @@ static void scenario_textures(gpu_test* t, int* failures)
 	CHECK(calls_before == t->alloc->calls, "host allocator calls flat on the frame path");
 	CHECK(idle_before == renderer_idle_count(r), "no device wait in steady state");
 	CHECK(0u == t->frame_errors, "no frame error before the refusal scenarios");
+	/* S6 measurement (DESIGN-0003 A.5): ring use and image blocks in steady state on this device */
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats for the measurement");
+	fprintf(stderr, "  measure: unified %u, ring segment %" PRIu64 " x %u, high water %" PRIu64 " bytes/frame, grows %" PRIu64
+	        "; GPU committed %" PRIu64 " used %" PRIu64 " blocks %u dedicated %u; STAGING committed %" PRIu64 " used %" PRIu64
+	        " blocks %u; driver allocations %u\n",
+	        (unsigned)memory.unified_memory, memory.transient_segment_bytes, memory.transient_segments, memory.transient_high_water,
+	        memory.transient_grow_count, memory.physical[ABYSSAL_MEMORY_GPU].committed, memory.physical[ABYSSAL_MEMORY_GPU].used,
+	        memory.physical[ABYSSAL_MEMORY_GPU].block_count, memory.physical[ABYSSAL_MEMORY_GPU].dedicated_count,
+	        memory.physical[ABYSSAL_MEMORY_STAGING].committed, memory.physical[ABYSSAL_MEMORY_STAGING].used,
+	        memory.physical[ABYSSAL_MEMORY_STAGING].block_count, memory.device_memory_allocations);
+	{
+		const uint64_t align = engine->caps.binding.min_uniform_offset_alignment;
+		const uint64_t expected = ((BLOCK_SIZE + align - 1u) / align) * align + BLOCK_SIZE;
+		CHECK(expected == memory.transient_high_water, "high water: two blocks per frame, the second at the next aligned offset");
+	}
 
 	/* 3. Ring overflow: refused whole, growth at the next frame_begin */
 	{

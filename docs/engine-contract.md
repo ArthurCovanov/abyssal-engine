@@ -1379,6 +1379,13 @@ without the device, the ring; HOST = slots, names, entries of binding sets, desc
 records. `memory_stats.live[TEXTURE / SAMPLER / BINDING_SET]`, `set_layouts`,
 `descriptor_pools`, `descriptor_sets`.
 
+**Measurement** (S6, DESIGN-0003 A.5; Intel integrated GPU, unified memory, test 050 steady
+state: a textured quad drawn twice per frame with a 32-byte uniform block each): ring high water
+96 bytes per frame (`minUniformBufferOffsetAlignment` 64), no growth; GPU images and buffers use
+32 896 bytes of 2 committed 32 MiB blocks, STAGING 2 048 bytes of one 32 MiB block, 3 live driver
+allocations. The default segment (1 MiB) is far above what such frames need: kept as the
+starting value (no change of `engine_tuning`); a discrete GPU and Android are still to measure.
+
 **Decisions** (S6):
 1. Pipeline layouts borrow the cached set layouts and never destroy them; a pipeline holds one
    cache reference per set (released after its retirement).
