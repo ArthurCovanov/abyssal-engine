@@ -239,38 +239,64 @@ static void pregrow_pools(world* w)
 /* Scenarios                                                           */
 /* ------------------------------------------------------------------ */
 
+/* One frame of the lifecycle scenarios: every call status checked, the frame must be rendered. */
+static void lifecycle_frame(world* w, int* failures)
+{
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
+	w->now += STEP_NS;
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL), "lifecycle frame_begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(w->engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "lifecycle frame acquired");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w->engine, NULL), "lifecycle frame_end");
+}
+
 static void test_texture_lifecycle(int* failures)
 {
 	world w;
 	/* Scenario 1: Texture before device */
 	world_open(&w, 0, failures); /* headless (no surface yet) */
+	const uint64_t gpu_base = account(&w, MEMORY_CATEGORY_GPU)->current;
+	const uint64_t staging_base = account(&w, MEMORY_CATEGORY_STAGING)->current;
 	unsigned char tex_data[8 * 8 * 4];
-	memset(tex_data, 0x7F, sizeof(tex_data));
+	for(size_t i = 0; i < sizeof(tex_data); i++)
+		tex_data[i] = (unsigned char)(i * 7);
 	abyssal_engine_texture tex = { 0 };
 	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, tex_data, "tex-pre" };
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex) && 0u != tex.id, "create texture before device");
-	CHECK(account(&w, MEMORY_CATEGORY_GPU)->current > 0, "GPU category holds estimate before device");
-	CHECK(account(&w, MEMORY_CATEGORY_STAGING)->current > 0, "STAGING holds CPU copy before device");
+	/* Estimate reserved without device: 8x8 + 4x4 + 2x2 + 1x1 texels of 4 bytes (340), not padded */
+	CHECK(account(&w, MEMORY_CATEGORY_GPU)->current - gpu_base == 340u, "GPU holds the 340-byte estimate before device");
+	/* CPU copy of level 0 (8x8 x 4 = 256 bytes) in STAGING */
+	CHECK(account(&w, MEMORY_CATEGORY_STAGING)->current - staging_base == 256u, "STAGING holds the 256-byte CPU copy before device");
 	CHECK(1u == w.engine->textures.pending_device, "texture pending device count 1");
 
 	/* Device arrives via event */
 	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_CREATED arrived");
-	/* One frame to upload and create on device */
-	frame_begin(&w);
-	(void)frame_acquire(&w);
-	(void)frame_end(&w, NULL);
+	/* One frame to upload and create on device, then 3 more so the upload copy is retired */
+	lifecycle_frame(&w, failures);
+	for(int i = 0; i < 3; i++)
+		lifecycle_frame(&w, failures);
 
 	CHECK(1u == w.gpu->textures_live, "texture live on fake GPU");
 	CHECK(fake_gpu_texture_logical_size(&(((texture_entry*)resource_pool_payload(&(w.engine->textures.pool), 0))->desc)) == gpu_resources(&w), "GPU resources match logical size");
+	CHECK(account(&w, MEMORY_CATEGORY_STAGING)->current == staging_base, "STAGING back to its post-open value (upload copy released)");
 	CHECK(fake_texture_layout_ready(texture_store_backend(&(w.engine->textures), 0)), "texture layout ready");
 	const unsigned char* lvl0 = fake_texture_level(texture_store_backend(&(w.engine->textures), 0), 0);
 	CHECK(NULL != lvl0 && 0 == memcmp(lvl0, tex_data, sizeof(tex_data)), "level 0 equals initial data");
 	const unsigned char* lvl1 = fake_texture_level(texture_store_backend(&(w.engine->textures), 0), 1);
 	CHECK(NULL != lvl1, "level 1 generated (mip chain)");
+	/* Fake mip generation is nearest: level 1 texel (x, y) = level 0 texel (2x, 2y) */
+	unsigned char mip1[4 * 4 * 4];
+	for(uint32_t y = 0; y < 4; y++)
+	{
+		for(uint32_t x = 0; x < 4; x++)
+			memcpy(&mip1[(y * 4 + x) * 4], &tex_data[((2 * y) * 8 + 2 * x) * 4], 4);
+	}
+	CHECK(NULL != lvl1 && 0 == memcmp(lvl1, mip1, sizeof(mip1)), "level 1 equals the 2x2 nearest downsample of level 0");
 
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy texture");
-	empty_frames(&w, 3);
+	for(int i = 0; i < 3; i++)
+		lifecycle_frame(&w, failures);
 	CHECK(0u == w.gpu->textures_live, "texture released after deferred destroy");
 	world_close(&w, failures);
 
@@ -279,21 +305,60 @@ static void test_texture_lifecycle(int* failures)
 	abyssal_engine_texture tex2 = { 0 };
 	abyssal_engine_texture_desc td2 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "tex-post" };
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td2, &tex2), "create texture after device without data");
-	frame_begin(&w);
-	(void)frame_acquire(&w);
-	(void)frame_end(&w, NULL);
+	lifecycle_frame(&w, failures);
 	CHECK(1u == w.gpu->texture_initializes, "texture initialized on GPU");
+
+	/* Level 0 before any update (the fake allocates it without initialising it) */
+	const unsigned char* lvl = fake_texture_level(texture_store_backend(&(w.engine->textures), 0), 0);
+	CHECK(NULL != lvl, "level 0 allocated");
+	if(NULL == lvl)
+	{
+		world_close(&w, failures);
+		return;
+	}
+	unsigned char before[4 * 4 * 4];
+	memcpy(before, lvl, sizeof(before));
 
 	/* Update texture region */
 	unsigned char reg_data[4 * 4 * 4];
 	memset(reg_data, 0xAA, sizeof(reg_data));
 	abyssal_engine_texture_region reg = { 0, 0, 0, 2, 2 };
 	CHECK(RETURN_SUCCESS == abyssal_engine_update_texture(w.engine, tex2, &reg, reg_data), "update texture region success");
+	lifecycle_frame(&w, failures);
+	int inside_bad = 0;
+	int outside_bad = 0;
+	for(uint32_t y = 0; y < 4; y++)
+	{
+		for(uint32_t x = 0; x < 4; x++)
+		{
+			const size_t t = (y * 4 + x) * 4;
+			if(x < 2 && y < 2)
+			{
+				for(size_t c = 0; c < 4; c++)
+					inside_bad += (lvl[t + c] != 0xAA) ? 1 : 0;
+			}
+			else
+			{
+				outside_bad += (0 != memcmp(&lvl[t], &before[t], 4)) ? 1 : 0;
+			}
+		}
+	}
+	CHECK(0 == inside_bad, "texels of the 2x2 region are 0xAA after one frame");
+	CHECK(0 == outside_bad, "texels outside the region unchanged by the update");
+
+	/* Bad region update: refused, nothing queued */
+	unsigned char after_good[4 * 4 * 4];
+	memcpy(after_good, lvl, sizeof(after_good));
+	unsigned char bad_data[4 * 4 * 4];
+	memset(bad_data, 0x55, sizeof(bad_data));
 	abyssal_engine_texture_region bad_reg = { 0, 0, 0, 10, 10 }; /* out of bounds */
-	CHECK(GRAPHICS_TEXTURE_EXCEPTION == abyssal_engine_update_texture(w.engine, tex2, &bad_reg, reg_data), "update texture bad region refused");
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == abyssal_engine_update_texture(w.engine, tex2, &bad_reg, bad_data), "update texture bad region refused");
+	lifecycle_frame(&w, failures);
+	CHECK(0 == memcmp(lvl, after_good, sizeof(after_good)), "refused region update queues nothing: level 0 unchanged after one frame");
 
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex2), "destroy tex2");
-	empty_frames(&w, 3);
+	for(int i = 0; i < 3; i++)
+		lifecycle_frame(&w, failures);
 	world_close(&w, failures);
 	printf("  ok texture lifecycle (before/after device, mip generation, updates)\n");
 }
