@@ -1684,6 +1684,189 @@ static void test_transient_ring(int* failures)
 	printf("  ok transient ring reserve at IDLE and inside a frame\n");
 }
 
+/* Encoder transient allocations and a DYNAMIC uniform buffer bound at a dynamic offset: size 0 refused, uniform bytes
+ * copied into the ring, no ring refused with TRANSIENT_RING_EXHAUSTED, the dynamic offset moved to the frame copy. */
+static void test_encoder_transient_and_dynamic_buffers(int* failures)
+{
+	world w;
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_status status = GRAPHICS_COMMAND_EXCEPTION;
+	uint32_t i = 0;
+
+	/* 1. Size 0 alloc: command error, data NULL */
+	world_open(&w, 1, failures);
+	frame_begin(&w);
+	frame = frame_acquire(&w);
+	CHECK(NULL != frame, "size 0: frame acquired");
+	status = abyssal_engine_pass_begin(frame, NULL, &cmd);
+	CHECK(RETURN_SUCCESS == status, "size 0: pass begin success");
+	if(RETURN_SUCCESS == status)
+	{
+		void* data = (void*)&w; /* non-NULL sentinel: the alloc must overwrite it */
+		uint32_t offset = 7u;
+		abyssal_engine_cmd_transient_alloc(cmd, 0, &data, &offset);
+		CHECK(NULL == data, "size 0 alloc: data NULL");
+		status = abyssal_engine_pass_end(cmd);
+	}
+	CHECK(GRAPHICS_COMMAND_EXCEPTION == status, "size 0 alloc: pass_end GRAPHICS_COMMAND_EXCEPTION");
+	CHECK(GRAPHICS_COMMAND_EXCEPTION == frame_end(&w, NULL), "size 0 alloc: frame_end returns the command error");
+	world_close(&w, failures);
+	printf("  ok size 0 transient alloc refused\n");
+
+	/* 2. Uniform bytes pushed into the ring: the ring holds them at the returned offset */
+	world_open(&w, 1, failures);
+	{
+		unsigned char bytes[64];
+		uint32_t offset = 0;
+		for(i = 0; i < 64u; i++)
+			bytes[i] = (unsigned char)(0xA0u + i); /* 64 distinct values */
+		frame_begin(&w);
+		frame = frame_acquire(&w);
+		CHECK(NULL != frame, "uniform: frame acquired");
+		status = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == status, "uniform: pass begin success");
+		if(RETURN_SUCCESS == status)
+		{
+			abyssal_engine_cmd_transient_uniform(cmd, 64, bytes, &offset);
+			status = abyssal_engine_pass_end(cmd);
+		}
+		CHECK(RETURN_SUCCESS == status, "uniform 64: pass_end success");
+		CHECK(NULL != w.engine->transient.view.buffer, "uniform: ring buffer exists");
+		const unsigned char* ring = fake_buffer_bytes(w.engine->transient.view.buffer, 0);
+		CHECK(NULL != ring && 0 == memcmp(ring + offset, bytes, 64), "uniform 64: ring holds the 64 bytes at the returned offset");
+		CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "uniform: frame end success");
+	}
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok transient uniform copied bytes\n");
+
+	/* 3. No ring buffer (creation refused at device arrival): the alloc is refused */
+	world_open(&w, 0, failures);
+	w.gpu->fail_buffer_prepares = 1;
+	{
+		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "no ring: SURFACE_CREATED");
+	}
+	frame_begin(&w);
+	CHECK(NULL != frame_acquire(&w), "no ring: first frame acquired");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "no ring: first frame end success");
+	CHECK(NULL == w.engine->transient.view.buffer, "no ring: ring buffer NULL after the refused creation");
+	{
+		void* data = (void*)&w;
+		uint32_t offset = 7u;
+		frame_begin(&w);
+		frame = frame_acquire(&w);
+		CHECK(NULL != frame, "no ring: next frame acquired");
+		status = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == status, "no ring: pass begin success");
+		if(RETURN_SUCCESS == status)
+		{
+			abyssal_engine_cmd_transient_alloc(cmd, 16, &data, &offset);
+			CHECK(NULL == data, "no ring alloc: data NULL");
+			status = abyssal_engine_pass_end(cmd);
+		}
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == status, "no ring alloc: pass_end TRANSIENT_RING_EXHAUSTED_EXCEPTION");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "no ring alloc: frame_end returns the command error");
+	}
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok transient alloc without ring buffer refused\n");
+
+	/* 4. DYNAMIC uniform buffer (512 bytes, per frame) bound at dynamic offset 256 over two consecutive frames */
+	world_open(&w, 1, failures);
+	{
+		s6_test_pipeline dyn_pipe;
+		abyssal_engine_graphics_pipeline dyn_pipeline = { 0 };
+		abyssal_engine_descriptor_binding ub_bind;
+		abyssal_engine_descriptor_set_layout_desc ub_layout;
+		abyssal_engine_binding_set_entry ub_entry;
+		abyssal_engine_binding_set_desc ud;
+		abyssal_engine_buffer_desc bd;
+		abyssal_engine_buffer buf = { 0 };
+		abyssal_engine_binding_set dyn_set = { 0 };
+		uint32_t dyn_offsets[2] = { 0, 0 };
+		uint32_t slots[2] = { 0, 0 };
+		uint32_t bslot = 0;
+		uint32_t f = 0;
+		uint32_t binds_before = 0;
+
+		/* Pipeline whose set 0 is the one-binding layout {b0 UNIFORM_BUFFER_DYNAMIC VERTEX} */
+		s6_pipeline_init(&dyn_pipe);
+		dyn_pipe.set_layout.binding_count = 1;
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(dyn_pipe.base.desc), &dyn_pipeline), "dynamic pipeline created");
+
+		memset(&bd, 0, sizeof(bd));
+		bd.size = 512;
+		bd.usage = ABYSSAL_BUFFER_USAGE_UNIFORM;
+		bd.update_rate = ABYSSAL_UPDATE_DYNAMIC;
+		bd.debug_name = "s6-uniform-per-frame";
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &bd, &buf) && 0u != buf.id, "per-frame uniform buffer created");
+		empty_frames(&w, 3); /* pipeline and buffer ready on the device */
+
+		memset(&ub_bind, 0, sizeof(ub_bind));
+		ub_bind.binding = 0;
+		ub_bind.type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC;
+		ub_bind.count = 1;
+		ub_bind.stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+		ub_layout.bindings = &ub_bind;
+		ub_layout.binding_count = 1;
+
+		memset(&ub_entry, 0, sizeof(ub_entry));
+		ub_entry.binding = 0;
+		ub_entry.buffer = buf;
+		ub_entry.offset = 0;
+		ub_entry.range = 64;
+
+		memset(&ud, 0, sizeof(ud));
+		ud.layout = &ub_layout;
+		ud.entries = &ub_entry;
+		ud.entry_count = 1;
+		ud.debug_name = "s6-dynamic-set";
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &ud, &dyn_set) && 0u != dyn_set.id, "dynamic binding set created");
+
+		for(f = 0; f < 2u; f++)
+		{
+			uint32_t dyn = 256u;
+			frame_begin(&w);
+			frame = frame_acquire(&w);
+			CHECK(NULL != frame, "dynamic frame acquired");
+			status = abyssal_engine_pass_begin(frame, NULL, &cmd);
+			CHECK(RETURN_SUCCESS == status, "dynamic frame: pass begin success");
+			if(RETURN_SUCCESS == status)
+			{
+				binds_before = w.gpu->binding_set_binds;
+				abyssal_engine_cmd_bind_pipeline(cmd, dyn_pipeline);
+				abyssal_engine_cmd_bind_binding_set(cmd, 0, dyn_set, 1, &dyn);
+				status = abyssal_engine_pass_end(cmd);
+				CHECK(RETURN_SUCCESS == status, "dynamic frame: bind success");
+				CHECK(binds_before + 1u == w.gpu->binding_set_binds, "dynamic frame: bind reaches the backend once");
+				CHECK(1u == w.gpu->last_dynamic_offset_count, "dynamic frame: one dynamic offset passed");
+				{
+					const renderer_buffer* backend = NULL;
+					uint32_t slot = renderer_frame_slot(w.engine->renderer);
+					CHECK(1 == buffer_store_find(&(w.engine->buffers), buf, &bslot), "dynamic frame: buffer resolves");
+					backend = buffer_store_backend(&(w.engine->buffers), bslot);
+					CHECK(0u == renderer_buffer_copy_offset(backend, 0) && 512u == renderer_buffer_copy_offset(backend, 1), "dynamic buffer: copies at 0 and 512 (stride 512)");
+					CHECK((uint32_t)(256u + renderer_buffer_copy_offset(backend, slot)) == w.gpu->last_dynamic_offsets[0], "dynamic offset 256 moved to the frame copy");
+					slots[f] = slot;
+				}
+				dyn_offsets[f] = w.gpu->last_dynamic_offsets[0];
+			}
+			CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "dynamic frame end success");
+		}
+		CHECK(slots[0] != slots[1], "dynamic: consecutive frames use different slots");
+		CHECK(dyn_offsets[0] != dyn_offsets[1], "dynamic: copy offset differs between consecutive frames");
+
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, dyn_set), "destroy dynamic binding set");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, buf), "destroy per-frame uniform buffer");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, dyn_pipeline), "destroy dynamic pipeline");
+	}
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok encoder transient alloc and dynamic buffers (size 0, copied bytes, no ring, per-frame copy offset)\n");
+}
+
 /* Ceiling of the transient ring at 512 bytes per segment (world_open_tweaked tweak). */
 static void tweak_ring_ceiling_512(abyssal_engine_config* config, fake_gpu* gpu)
 {
@@ -2211,6 +2394,7 @@ int main(void)
 	test_update_binding_set(failures);
 	test_binding_set_edge_paths(failures);
 	test_transient_ring(failures);
+	test_encoder_transient_and_dynamic_buffers(failures);
 	test_transient_ring_refused_growth(failures);
 	test_transient_ring_retry_and_alignment(failures);
 	test_destroy_in_flight(failures);
