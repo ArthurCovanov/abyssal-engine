@@ -608,6 +608,161 @@ static void test_binding_set_bind_validation(int* failures)
 	printf("  ok binding set bind validation\n");
 }
 
+static uint32_t live_binding_set_stat(const world* w, int* failures)
+{
+	abyssal_engine_memory_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &stats), "memory_stats readable");
+	return stats.live[ABYSSAL_RESOURCE_BINDING_SET];
+}
+
+/* One refused create: out comes back { 0 } (sentinel 0xFF first) and nothing is kept (GPU sets, host blocks, stats). */
+static void refuse_binding_set(world* w, const abyssal_engine_binding_set_desc* desc, abyssal_engine_status expected, const char* msg, int* failures)
+{
+	abyssal_engine_binding_set out;
+	memset(&out, 0xFF, sizeof(out));
+	const uint32_t sets_before = w->gpu->binding_sets_live;
+	const long blocks_before = w->allocator.live_blocks;
+	const uint32_t stat_before = live_binding_set_stat(w, failures);
+	CHECK(expected == abyssal_engine_create_binding_set(w->engine, desc, &out), msg);
+	CHECK(0u == out.id, "refused binding set: out handle is { 0 }");
+	CHECK(sets_before == w->gpu->binding_sets_live, "refused binding set keeps no GPU binding set");
+	CHECK(blocks_before == w->allocator.live_blocks, "refused binding set keeps no host block");
+	CHECK(stat_before == live_binding_set_stat(w, failures), "refused binding set: memory_stats live BINDING_SET unchanged");
+}
+
+static void test_binding_set_create_refusals(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(0u != tex.id && 0u != samp.id, "texture and sampler created by bsd_init");
+
+	/* Baseline: the valid description is accepted */
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u != bs.id, "baseline binding set created");
+
+	/* 1. explicit layout and pipeline both set */
+	abyssal_engine_binding_set_desc d = bsd;
+	abyssal_engine_descriptor_set_layout_desc explicit_layout = w.pipe_desc.set_layout;
+	d.layout = &explicit_layout;
+	refuse_binding_set(&w, &d, GRAPHICS_BINDING_SET_EXCEPTION, "layout and pipeline both set refused", failures);
+
+	/* 2. pipeline set_index 1 (the pipeline has one set) */
+	d = bsd;
+	d.set_index = 1;
+	refuse_binding_set(&w, &d, GRAPHICS_BINDING_SET_EXCEPTION, "set_index 1 of a one-set pipeline refused", failures);
+
+	/* 3. updatable must be 0 or 1 */
+	d = bsd;
+	d.updatable = 2;
+	refuse_binding_set(&w, &d, GRAPHICS_BINDING_SET_EXCEPTION, "updatable 2 refused", failures);
+
+	/* 4. not run: SAMPLED is the only texture usage bit and usage 0 is refused at texture creation */
+
+	/* 5a. binding 1 names a destroyed texture */
+	abyssal_engine_texture dead_tex = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "s6-dead-tex" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &dead_tex) && 0u != dead_tex.id, "destroyed-texture case: texture created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, dead_tex), "destroyed-texture case: texture destroyed");
+	abyssal_engine_binding_set_entry dead_tex_entries[2];
+	memcpy(dead_tex_entries, entries, sizeof(entries));
+	dead_tex_entries[1].texture = dead_tex;
+	d = bsd;
+	d.entries = dead_tex_entries;
+	refuse_binding_set(&w, &d, RESOURCE_INVALID_HANDLE_EXCEPTION, "destroyed texture named at binding 1 refused", failures);
+
+	/* 5b. binding 1 names a destroyed sampler */
+	abyssal_engine_sampler dead_samp = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "s6-dead-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &dead_samp) && 0u != dead_samp.id, "destroyed-sampler case: sampler created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, dead_samp), "destroyed-sampler case: sampler destroyed");
+	abyssal_engine_binding_set_entry dead_samp_entries[2];
+	memcpy(dead_samp_entries, entries, sizeof(entries));
+	dead_samp_entries[1].sampler = dead_samp;
+	d = bsd;
+	d.entries = dead_samp_entries;
+	refuse_binding_set(&w, &d, RESOURCE_INVALID_HANDLE_EXCEPTION, "destroyed sampler named at binding 1 refused", failures);
+
+	/* 6. ring entry range above the device maximum uniform range */
+	abyssal_engine_binding_set_entry big_ring[2];
+	memcpy(big_ring, entries, sizeof(entries));
+	big_ring[0].range = w.engine->caps.binding.max_uniform_range + 1;
+	d = bsd;
+	d.entries = big_ring;
+	refuse_binding_set(&w, &d, GRAPHICS_BINDING_SET_EXCEPTION, "ring range above max_uniform_range refused", failures);
+
+	/* 7. explicit layout { binding 0: UNIFORM_BUFFER, VERTEX } on buffers of each kind */
+	abyssal_engine_descriptor_binding ub_bind;
+	memset(&ub_bind, 0, sizeof(ub_bind));
+	ub_bind.binding = 0;
+	ub_bind.type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER;
+	ub_bind.count = 1;
+	ub_bind.stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+	abyssal_engine_descriptor_set_layout_desc ub_layout;
+	ub_layout.bindings = &ub_bind;
+	ub_layout.binding_count = 1;
+	abyssal_engine_binding_set_desc ud;
+	memset(&ud, 0, sizeof(ud));
+	ud.layout = &ub_layout;
+	ud.entry_count = 1;
+
+	abyssal_engine_buffer_desc bd;
+	bd.size = 256;
+	bd.usage = ABYSSAL_BUFFER_USAGE_VERTEX;
+	bd.update_rate = ABYSSAL_UPDATE_STATIC;
+	bd.initial_data = NULL;
+	bd.debug_name = "s6-vertex-only";
+	abyssal_engine_buffer buf_vertex = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &bd, &buf_vertex) && 0u != buf_vertex.id, "vertex-only buffer created");
+
+	bd.usage = ABYSSAL_BUFFER_USAGE_UNIFORM;
+	bd.update_rate = ABYSSAL_UPDATE_DYNAMIC;
+	bd.debug_name = "s6-uniform-dynamic";
+	abyssal_engine_buffer buf_dynamic = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &bd, &buf_dynamic) && 0u != buf_dynamic.id, "dynamic uniform buffer created");
+
+	bd.usage = ABYSSAL_BUFFER_USAGE_UNIFORM;
+	bd.update_rate = ABYSSAL_UPDATE_STATIC;
+	bd.debug_name = "s6-uniform-static";
+	abyssal_engine_buffer buf_uniform = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &bd, &buf_uniform) && 0u != buf_uniform.id, "static uniform buffer created");
+	empty_frames(&w, 3); /* buffers ready on the device before the valid case */
+
+	abyssal_engine_binding_set_entry ub_entry[1];
+	memset(ub_entry, 0, sizeof(ub_entry));
+	ub_entry[0].binding = 0;
+	ub_entry[0].buffer = buf_vertex;
+	ub_entry[0].offset = 0;
+	ub_entry[0].range = 64;
+	ud.entries = ub_entry;
+	refuse_binding_set(&w, &ud, GRAPHICS_BINDING_SET_EXCEPTION, "uniform descriptor on a VERTEX-only buffer refused", failures);
+
+	ub_entry[0].buffer = buf_dynamic;
+	refuse_binding_set(&w, &ud, GRAPHICS_BINDING_SET_EXCEPTION, "uniform descriptor on a DYNAMIC-rate buffer refused", failures);
+
+	/* A STATIC uniform buffer with the same layout is accepted */
+	ub_entry[0].buffer = buf_uniform;
+	abyssal_engine_binding_set bs_uniform = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &ud, &bs_uniform) && 0u != bs_uniform.id, "static uniform buffer accepted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs_uniform), "destroy uniform binding set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, buf_uniform), "destroy static uniform buffer");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, buf_dynamic), "destroy dynamic uniform buffer");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, buf_vertex), "destroy vertex-only buffer");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy baseline binding set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy texture");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp), "destroy sampler");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok binding set create refusals (nothing kept)\n");
+}
+
 static void test_update_binding_set(int* failures)
 {
 	world w;
@@ -1141,6 +1296,7 @@ int main(void)
 	test_set_layout_cache(failures);
 	test_descriptor_pools_extensible(failures);
 	test_binding_set_bind_validation(failures);
+	test_binding_set_create_refusals(failures);
 	test_update_binding_set(failures);
 	test_transient_ring(failures);
 	test_transient_ring_refused_growth(failures);
