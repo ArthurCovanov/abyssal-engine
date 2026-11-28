@@ -830,6 +830,107 @@ static void test_transient_ring(int* failures)
 	printf("  ok transient ring reserve at IDLE and inside a frame\n");
 }
 
+/* Ceiling of the transient ring at 512 bytes per segment (world_open_tweaked tweak). */
+static void tweak_ring_ceiling_512(abyssal_engine_config* config, fake_gpu* gpu)
+{
+	(void)gpu;
+	config->transient_ring_max_bytes = 512;
+}
+
+/* Growth refused at the frame_begin: ceiling, STAGING budget, ring user (binding set) allocation failure. */
+static void test_transient_ring_refused_growth(int* failures)
+{
+	world w;
+	abyssal_engine_frame_info info;
+	abyssal_engine_frame_stats stats;
+	abyssal_engine_memory_stats mem;
+	const uint32_t size_1024[1] = { 1024 };
+	void* data[1] = { NULL };
+	uint32_t offsets[1] = { 0 };
+
+	/* 1. Ceiling: the growth would go above config.transient_ring_max_bytes */
+	world_open_tweaked(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, tweak_ring_ceiling_512, failures);
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "ceiling frame 1 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "ceiling frame 1 transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "ceiling: 1024 over 512 refused at pass_end");
+	CHECK(NULL == data[0], "ceiling: refused alloc data NULL");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "ceiling frame 1 end returns the command error");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "ceiling frame 2 begin");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == info.transient_status, "ceiling frame 2 transient_status TRANSIENT_RING_EXHAUSTED");
+	CHECK(0u == transient_grows(&w, failures), "ceiling frame 2 grow count 0");
+	(void)frame_acquire(&w);
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "ceiling frame 2 end success");
+	CHECK(0u == stats.transient_grew, "ceiling frame 2 transient_grew 0");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "ceiling memory stats");
+	CHECK(512u == mem.transient_segment_bytes, "ceiling: segment stays 512");
+	world_close(&w, failures);
+
+	/* 2. STAGING budget set to the current STAGING use: the growth (512 -> 1024) is refused by the budget */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
+	      "budget: STAGING set to current use");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 1 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "budget frame 1 transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "budget: 1024 over 512 refused at pass_end");
+	CHECK(NULL == data[0], "budget: refused alloc data NULL");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "budget frame 1 end returns the command error");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats before refused growth");
+	const uint64_t refusals_before = mem.category[ABYSSAL_MEMORY_STAGING].refusals;
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 2 begin");
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.transient_status, "budget frame 2 transient_status MEMORY_BUDGET_EXCEEDED");
+	CHECK(0u == transient_grows(&w, failures), "budget frame 2 grow count 0");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats after refused growth");
+	CHECK(refusals_before + 1u == mem.category[ABYSSAL_MEMORY_STAGING].refusals, "budget: STAGING refusals +1 for the refused growth");
+	(void)frame_acquire(&w);
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "budget frame 2 end success");
+	CHECK(0u == stats.transient_grew, "budget frame 2 transient_grew 0");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, ABYSSAL_MEMORY_UNLIMITED), "budget: STAGING unlimited");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 3 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "budget frame 3 transient_status success after budget raised");
+	CHECK(1u == transient_grows(&w, failures), "budget frame 3 grow count 1");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 1, size_1024, data, offsets), "budget: 1024 alloc succeeds after growth");
+	CHECK(NULL != data[0], "budget: 1024 alloc after growth got data");
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "budget frame 3 end success");
+	CHECK(1u == stats.transient_grew, "budget frame 3 transient_grew 1");
+	CHECK(1024u == stats.transient_used, "budget frame 3 transient_used 1024");
+	world_close(&w, failures);
+
+	/* 3. Ring user failure: the growth must allocate a new descriptor set for the binding set naming the ring */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs), "ring user binding set created");
+	/* Two empty frames first: the engine releases its creation-time host blocks at the first frame_begin after the
+	 * binding set's first frame (measured without any refusal), so the baseline below is taken after that. */
+	empty_frames(&w, 2);
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "ring user frame 1 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "ring user frame 1 transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "ring user: 1024 over 512 refused at pass_end");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "ring user frame 1 end returns the command error");
+	const uint32_t buffers_before = w.gpu->buffers_live;
+	const long blocks_before = w.allocator.live_blocks;
+	w.gpu->fail_binding_set_allocs = 1;
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "ring user frame 2 begin");
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == info.transient_status, "ring user frame 2 transient_status GPU_OUT_OF_MEMORY");
+	CHECK(0u == transient_grows(&w, failures), "ring user frame 2 grow count 0");
+	CHECK(buffers_before == w.gpu->buffers_live, "ring user: failed growth releases the new ring buffer (buffers_live unchanged)");
+	CHECK(blocks_before == w.allocator.live_blocks, "ring user: failed growth keeps no host block (live_blocks unchanged)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_binding_set_status(w.engine, bs), "ring user: old binding set still usable after refused growth");
+	(void)frame_acquire(&w);
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "ring user frame 2 end success");
+	CHECK(0u == stats.transient_grew, "ring user frame 2 transient_grew 0");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy ring user binding set");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+
+	printf("  ok transient ring refused growth (ceiling, STAGING budget, ring user failure)\n");
+}
+
 static void test_destroy_in_flight(int* failures)
 {
 	world w;
@@ -1042,6 +1143,7 @@ int main(void)
 	test_binding_set_bind_validation(failures);
 	test_update_binding_set(failures);
 	test_transient_ring(failures);
+	test_transient_ring_refused_growth(failures);
 	test_destroy_in_flight(failures);
 	test_zero_allocation(failures);
 	test_leak_report(failures);
