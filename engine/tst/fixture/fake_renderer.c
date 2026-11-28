@@ -1013,9 +1013,24 @@ uint64_t renderer_buffer_copy_offset(const renderer_buffer* buffer, uint32_t cop
 	return (RENDERER_BUFFER_DYNAMIC == buffer->kind) ? buffer->stride * copy : 0u;
 }
 
+/** Public description equivalent of a resolved renderer one (the two structs differ: never cast). */
+static abyssal_engine_texture_desc public_texture_desc(const renderer_texture_desc* desc)
+{
+	abyssal_engine_texture_desc out;
+	memset(&out, 0, sizeof(out));
+	out.format = desc->format;
+	out.width = desc->width;
+	out.height = desc->height;
+	out.mip_levels = desc->mip_levels;
+	out.usage = desc->usage;
+	out.generate_mips = desc->generate_mips;
+	return out;
+}
+
 uint64_t fake_gpu_texture_logical_size(const renderer_texture_desc* desc)
 {
-	uint32_t levels = texture_mip_count((const abyssal_engine_texture_desc*)desc);
+	const abyssal_engine_texture_desc public_desc = public_texture_desc(desc);
+	uint32_t levels = texture_mip_count(&public_desc);
 	uint32_t w = desc->width;
 	uint32_t h = desc->height;
 	uint32_t texel_size = texture_format_texel_size(desc->format);
@@ -1048,16 +1063,17 @@ AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* textur
 	{
 		renderer_device_caps caps;
 		renderer_get_device_caps(r, &caps);
-		AbyssalReturnCode st = texture_desc_validate((const abyssal_engine_texture_desc*)desc);
+		const abyssal_engine_texture_desc public_desc = public_texture_desc(desc);
+		AbyssalReturnCode st = texture_desc_validate(&public_desc);
 		if(RETURN_SUCCESS != st)
 			return CREATE_RETURN_INFO(st);
-		st = texture_desc_check_device((const abyssal_engine_texture_desc*)desc, &caps.texture);
+		st = texture_desc_check_device(&public_desc, &caps.texture);
 		if(RETURN_SUCCESS != st)
 			return CREATE_RETURN_INFO(st);
 	}
 	memset(texture, 0, sizeof(*texture));
 	texture->desc = *desc;
-	texture->levels = texture_mip_count((const abyssal_engine_texture_desc*)desc);
+	texture->levels = desc->mip_levels; // resolved by the engine (>= 1) / résolu par le moteur
 	texture->logical_bytes = fake_gpu_texture_logical_size(desc);
 	texture->prepared = 1;
 	*logical_bytes = texture->logical_bytes;
