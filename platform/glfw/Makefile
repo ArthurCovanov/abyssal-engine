@@ -99,7 +99,7 @@ lib: $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
 # bin/main after its chdir to platform/glfw and passed to the engine as blobs.
 DEMO_SHADERS_SRC = demo/shaders
 DEMO_SHADERS_DIR = res/shaders
-DEMO_SHADERS     = triangle.vert quad.vert base.frag
+DEMO_SHADERS     = triangle.vert quad.vert base.frag textured.vert textured.frag
 DEMO_SPV         = $(addprefix $(DEMO_SHADERS_DIR)/,$(addsuffix .spv,$(DEMO_SHADERS)))
 GLSLANG         ?= glslangValidator
 
