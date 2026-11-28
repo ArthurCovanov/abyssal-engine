@@ -61,6 +61,7 @@ typedef struct fake_gpu
 	uint32_t fail_buffer_binds_after;  /**< ...after this many binds succeeded first (0 = at once). */
 	AbyssalReturnCode upload_begin_error; /**< Next renderer_upload_begin fails with this status (one shot). */
 	uint32_t buffers_live;             /**< Bound buffers not released (staging included). */
+	uint32_t buffers_prepared;         /**< Prepared buffers not released (bound or not). */
 	uint64_t buffer_bytes_live;        /**< Their logical bytes. */
 	uint64_t buffer_bytes_peak;        /**< Highest buffer_bytes_live (physical peak of the counters). */
 

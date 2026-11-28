@@ -711,6 +711,8 @@ AbyssalReturnInfo renderer_buffer_prepare(renderer* r, renderer_buffer* buffer, 
 	buffer->host_visible = (uint8_t)(RENDERER_BUFFER_STATIC != desc->kind || (NULL != r->gpu && r->gpu->uma));
 	buffer->id = ++r->next_buffer_id;
 	buffer->prepared = 1;
+	if(NULL != r->gpu)
+		r->gpu->buffers_prepared++;
 	*logical_bytes = buffer->logical;
 	trace_text(r->gpu, "buffer_prepare ");
 	trace_u32(r->gpu, buffer->id);
@@ -751,6 +753,8 @@ void renderer_release_buffer(renderer* r, renderer_buffer* buffer)
 {
 	if(!buffer->prepared)
 		return;
+	if(NULL != r->gpu)
+		r->gpu->buffers_prepared--;
 	trace_text(r->gpu, "buffer_release ");
 	trace_u32(r->gpu, buffer->id);
 	trace_end(r->gpu);

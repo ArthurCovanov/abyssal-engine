@@ -553,10 +553,12 @@ static void test_gpu_boundary(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, used + logical - 1u), "budget - 1");
 		const snapshot before = snap(&w);
 		w.gpu->log_warnings = 0;
+		const uint32_t prepared = w.gpu->buffers_prepared;
 		abyssal_engine_buffer r = { 99 };
 		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &r) && 0u == r.id,
 		      "one byte over the GPU budget: MEMORY_BUDGET_EXCEEDED, out zeroed");
 		CHECK(unchanged_but_refusal(&w, &before, MEMORY_CATEGORY_GPU, 0), "refusal: accounting, pool, host and GPU unchanged");
+		CHECK(prepared == w.gpu->buffers_prepared, "the prepared backend buffer was released");
 		const abyssal_engine_memory_failure f = failure_of(&w);
 		CHECK(ABYSSAL_MEMORY_FAILURE_BUDGET == f.reason && ABYSSAL_MEMORY_GPU == f.category && logical == f.requested
 		      && used == f.used && used + logical - 1u == f.budget && 0u == f.infra_over_budget,
@@ -569,6 +571,14 @@ static void test_gpu_boundary(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0u), "no ceiling");
 	world_close(&w, failures);
 	printf("  ok GPU boundary through create_buffer (3 sizes: exact accepted, -1 refused, rollback, detail)\n");
+}
+
+/** Reclaimer that "frees" by lifting the ceiling of the refused category (rescues any request). */
+static void lift_ceiling(void* user, abyssal_engine* engine, const abyssal_engine_memory_failure* need)
+{
+	(*(uint32_t*)user)++;
+	if(ABYSSAL_MEMORY_CATEGORY_COUNT > need->category && 0u < need->requested)
+		(void)abyssal_engine_set_memory_budget(engine, need->category, ABYSSAL_MEMORY_UNLIMITED);
 }
 
 static void test_staging_boundary(int* failures)
@@ -604,11 +614,24 @@ static void test_staging_boundary(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, staging), "STAGING budget exact");
 	CHECK(RETURN_SUCCESS == abyssal_engine_update_buffer(w.engine, b, 0, patch, sizeof(patch)), "update at the exact budget accepted");
 	CHECK(staging == used_of(&w, MEMORY_CATEGORY_STAGING), "staging held until its frame retires");
+	w.gpu->hold_fences = 1;
+	empty_frames(&w, 1, NULL);
+	CHECK(staging == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].pending_release
+	      && 0u == stats_of(&w).category[ABYSSAL_MEMORY_GPU].pending_release, "submitted staging pending in STAGING (not GPU)");
+	w.gpu->hold_fences = 0;
 	empty_frames(&w, 3, NULL);
 	CHECK(0 == memcmp(fake_buffer_bytes(buffer_store_backend(&(w.engine->buffers), slot), 0), patch, sizeof(patch)),
 	      "the update reached the buffer");
 	CHECK(0u == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].pending_release,
 	      "staging released after its frame");
+	/* A reclaimer rescues a STATIC update over the STAGING budget: one retry, the update is queued */
+	uint32_t lifts = 0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, staging - 1u), "STAGING budget - 1 again");
+	CHECK(RETURN_SUCCESS == abyssal_engine_add_memory_reclaimer(w.engine, lift_ceiling, &lifts), "lifting reclaimer");
+	CHECK(RETURN_SUCCESS == abyssal_engine_update_buffer(w.engine, b, 0, data, sizeof(data)), "update rescued by the reclaimer");
+	CHECK(1u == lifts && staging == used_of(&w, MEMORY_CATEGORY_STAGING), "reclaimer called once, staging taken by the retry");
+	empty_frames(&w, 3, NULL);
+	CHECK(0 == memcmp(fake_buffer_bytes(buffer_store_backend(&(w.engine->buffers), slot), 0), data, sizeof(data)), "rescued update reached the buffer");
 	world_close(&w, failures);
 	printf("  ok STAGING boundary through STATIC update_buffer (refused cleanly, contents kept, exact accepted)\n");
 }
@@ -644,9 +667,15 @@ static void test_host_boundary_pipeline(int* failures)
 	      "pipeline one byte over the HOST budget refused");
 	CHECK(unchanged_but_refusal(&w, &before, MEMORY_CATEGORY_HOST, 0), "pipeline refusal: complete rollback");
 	CHECK(ABYSSAL_MEMORY_HOST == failure_of(&w).category && ABYSSAL_MEMORY_FAILURE_BUDGET == failure_of(&w).reason, "detail: HOST");
+	/* A reclaimer rescues the pipeline (it lifts the ceiling): one retry, no refusal counted */
+	uint32_t lifts = 0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_add_memory_reclaimer(w.engine, lift_ceiling, &lifts), "lifting reclaimer");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(w.plain_desc.desc), &r) && 0u != r.id,
+	      "pipeline rescued by the reclaimer");
+	CHECK(1u == lifts && 1u == stats_of(&w).category[ABYSSAL_MEMORY_HOST].refusals, "reclaimer called once, the rescue is no refusal");
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_HOST, ABYSSAL_MEMORY_UNLIMITED), "unlimited");
 	world_close(&w, failures);
-	printf("  ok HOST boundary through create_graphics_pipeline (exact accepted, -1 refused, rollback)\n");
+	printf("  ok HOST boundary through create_graphics_pipeline (exact accepted, -1 refused, rollback, reclaimer rescue)\n");
 }
 
 static void test_total_boundary(int* failures)
@@ -868,8 +897,10 @@ static void test_reclaimers(int* failures)
 	w.gpu->hold_fences = 0;
 	/* 2. A reclaimer that frees nothing: called once, the refusal is final */
 	abyssal_engine_buffer r = { 0 };
+	const uint64_t idle_before = w.gpu->idle_waits;
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &r), "nothing freed: refused");
 	CHECK(2u == probe.calls && 1u == stats_of(&w).category[ABYSSAL_MEMORY_GPU].refusals, "called once more, one refusal");
+	CHECK(idle_before == w.gpu->idle_waits, "nothing queued for release: no device wait");
 	/* 3. Rescue inside a frame (update phase) */
 	probe.victim = b;
 	frame_begin(&w);
@@ -884,7 +915,16 @@ static void test_reclaimers(int* failures)
 	probe.nested_create = 0;
 	/* 5. Lowering a budget below the use calls the reclaimers once (requested 0) */
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 1u), "lowered below use");
-	CHECK(5u == probe.calls && 0u == probe.need.requested && 1u == probe.need.budget, "reclaimers asked to release");
+	CHECK(5u == probe.calls && 0u == probe.need.requested && 1u == probe.need.budget && ABYSSAL_MEMORY_FAILURE_BUDGET == probe.need.reason
+	      && ABYSSAL_MEMORY_GPU == probe.need.category, "reclaimers asked to release (category budget)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0u), "GPU without ceiling");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_total_budget(w.engine, 2u), "total lowered below use");
+	CHECK(6u == probe.calls && ABYSSAL_MEMORY_FAILURE_TOTAL_BUDGET == probe.need.reason && 2u == probe.need.budget
+	      && memory_total_used(&(w.engine->memory.accounting)) == probe.need.used, "reclaimers asked to release (total budget)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_total_budget(w.engine, 0u), "total off");
+	CHECK(6u == probe.calls, "raising a budget calls no reclaimer");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 1u), "GPU lowered again");
+	probe.calls = 5u;
 	/* 6. A reclaimer removing itself during the pass; then never called */
 	probe.remove_self = 1;
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &b), "refused");
@@ -1165,6 +1205,11 @@ static void test_without_device(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &a), "pending buffer");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, a), "destroyed before the device");
 	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && 0u == used_of(&w, MEMORY_CATEGORY_STAGING), "estimate and copy released at once");
+	w.allocator.fail_at = w.allocator.calls + 1u; /* the CPU copy (pool already grown) */
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &a) && 0u == a.id, "CPU copy refused by the host allocator");
+	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && 0u == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == w.engine->buffers.pool.live_count,
+	      "estimate released when the CPU copy fails");
+	w.allocator.fail_at = 0;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &a), "pending buffer leaked on purpose");
 	w.gpu->log_warnings = 0;
 	abyssal_engine_destroy(w.engine);
