@@ -353,7 +353,7 @@ TEXTURE_SAMPLER_DESC_TEST = $(TST_TDIR)/texture_sampler_description_tests
 BINDING_SET_DESC_TEST = $(TST_TDIR)/binding_set_description_tests
 TRANSIENT_RING_TEST = $(TST_TDIR)/transient_ring_tests
 DESCRIPTOR_POOL_PLAN_TEST = $(TST_TDIR)/descriptor_pool_plan_tests
-S6_PURE_TESTS = $(TEXTURE_SAMPLER_DESC_TEST) $(BINDING_SET_DESC_TEST) $(TRANSIENT_RING_TEST) $(DESCRIPTOR_POOL_PLAN_TEST)
+S6_PURE_TESTS = $(TEXTURE_SAMPLER_DESC_TEST) $(BINDING_SET_DESC_TEST) $(TRANSIENT_RING_TEST) $(DESCRIPTOR_POOL_PLAN_TEST) $(S6_STORES_TEST)
 
 $(UNIT_ODIR)/043_test_texture_sampler_description.o: $(TST_SDIR)/043_test_texture_sampler_description.c
 	mkdir -p $(UNIT_ODIR)
@@ -384,6 +384,19 @@ $(UNIT_ODIR)/046_test_descriptor_pool_plan.o: $(TST_SDIR)/046_test_descriptor_po
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(DESCRIPTOR_POOL_PLAN_TEST): $(UNIT_ODIR)/046_test_descriptor_pool_plan.o $(ENGINE_ODIR)/descriptor_pool_plan.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+# --- S6 CPU stores (047): set layout cache, binding set store, texture/sampler stores, uploads (pure, no renderer) ---
+S6_STORES_TEST = $(TST_TDIR)/s6_stores_tests
+
+$(UNIT_ODIR)/047_test_s6_stores.o: $(TST_SDIR)/047_test_s6_stores.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(S6_STORES_TEST): $(UNIT_ODIR)/047_test_s6_stores.o $(ENGINE_ODIR)/set_layout_cache.o $(ENGINE_ODIR)/binding_set_store.o \
+                   $(ENGINE_ODIR)/texture_store.o $(ENGINE_ODIR)/sampler_store.o $(RESOURCES_POOL_OBJS) $(RENDERING_DESC_OBJS) \
+                   $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
@@ -440,6 +453,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(BINDING_SET_DESC_TEST)
 	$(TRANSIENT_RING_TEST)
 	$(DESCRIPTOR_POOL_PLAN_TEST)
+	# S6 CPU stores: layout cache, binding sets, textures, samplers, uploads (047)
+	$(S6_STORES_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
