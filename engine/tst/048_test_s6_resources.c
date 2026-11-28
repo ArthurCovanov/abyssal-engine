@@ -396,6 +396,134 @@ static void bsd_init(world* w, abyssal_engine_binding_set_desc* bsd, abyssal_eng
 	bsd->entry_count = 2;
 }
 
+/* Objects created before the device whose creation on the device fails at device arrival (engine_textures / engine_bindings
+ * materialize_pending), then destroy and GPU budget before the device. */
+static void test_device_arrival_failures(int* failures)
+{
+	world w;
+	world_open(&w, 0, failures); /* headless: the objects below are created before the device */
+	const uint64_t staging_base = account(&w, MEMORY_CATEGORY_STAGING)->current;
+
+	/* T: texture with initial data (its CPU copy waits in STAGING), S: sampler, B: binding set (own texture and sampler) */
+	unsigned char tex_data[4 * 4 * 4];
+	memset(tex_data, 0x3C, sizeof(tex_data));
+	abyssal_engine_texture t = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, tex_data, "dev-tex" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t) && 0u != t.id, "create texture T before device");
+	abyssal_engine_sampler s = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "dev-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u != s.id, "create sampler S before device");
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex_b;
+	abyssal_engine_sampler samp_b;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex_b, &samp_b);
+	CHECK(0u != tex_b.id && 0u != samp_b.id, "bsd_init created its texture and sampler before device");
+	abyssal_engine_binding_set b = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &b) && 0u != b.id, "create binding set B before device");
+
+	/* Device arrives: the first texture and the first sampler (T and S, created first) fail, those of B succeed */
+	w.gpu->fail_texture_prepares = 1;
+	w.gpu->fail_sampler_creates = 1;
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_CREATED arrived (injected failures)");
+	for(int i = 0; i < 4; i++) /* one frame to create on device, then 3 so the upload copy is retired */
+		lifecycle_frame(&w, failures);
+
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_texture_status(w.engine, t), "texture T failed at device arrival (GPU out of memory)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, tex_b), "texture of B succeeded");
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_sampler_status(w.engine, s), "sampler S failed at device arrival (GPU out of memory)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_sampler_status(w.engine, samp_b), "sampler of B succeeded");
+	CHECK(0u == w.gpu->fail_texture_prepares && 0u == w.gpu->fail_sampler_creates, "each injected failure consumed once");
+	CHECK(1u == w.gpu->textures_live && 1u == w.gpu->samplers_live, "only the succeeded texture and sampler live on the fake GPU");
+	CHECK(staging_base == account(&w, MEMORY_CATEGORY_STAGING)->current, "STAGING back to its post-open value (failed texture CPU copy released)");
+
+	uint32_t slot_b = 0;
+	CHECK(texture_store_find(&(w.engine->textures), tex_b, &slot_b), "texture of B found in the store");
+	CHECK(fake_gpu_texture_logical_size(&(texture_store_entry(&(w.engine->textures), slot_b)->desc)) == gpu_resources(&w),
+	      "GPU estimate of the failed texture released: GPU holds the logical size of the succeeded texture only");
+
+	abyssal_engine_texture_region reg = { 0, 0, 0, 2, 2 };
+	unsigned char upd[4 * 4 * 4];
+	memset(upd, 0xAA, sizeof(upd));
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_update_texture(w.engine, t, &reg, upd), "update on the failed texture refused: unready");
+	CHECK(RETURN_SUCCESS == abyssal_engine_binding_set_status(w.engine, b), "binding set B succeeded (its texture and sampler are ready)");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, b), "destroy binding set B");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex_b), "destroy texture of B");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp_b), "destroy sampler of B");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t), "destroy failed texture T");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s), "destroy failed sampler S");
+	for(int i = 0; i < 3; i++)
+		lifecycle_frame(&w, failures);
+	CHECK(0u == w.gpu->textures_live && 0u == w.gpu->samplers_live && 0u == w.gpu->binding_sets_live, "all released after destroy and retire");
+	world_close(&w, failures);
+
+	/* Binding set whose descriptor set allocation fails at device arrival */
+	world w2;
+	world_open(&w2, 0, failures);
+	abyssal_engine_binding_set_entry entries2[2];
+	abyssal_engine_texture tex2;
+	abyssal_engine_sampler samp2;
+	abyssal_engine_binding_set_desc bsd2;
+	bsd_init(&w2, &bsd2, entries2, &tex2, &samp2);
+	abyssal_engine_binding_set c = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w2.engine, &bsd2, &c) && 0u != c.id, "create binding set C before device");
+	w2.gpu->fail_binding_set_allocs = 1;
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w2.engine, &ev, 1), "SURFACE_CREATED arrived (binding set failure)");
+	lifecycle_frame(&w2, failures);
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_binding_set_status(w2.engine, c), "binding set C failed at device arrival (GPU out of memory)");
+	CHECK(0u == w2.gpu->fail_binding_set_allocs && 0u == w2.gpu->binding_sets_live, "allocation failure consumed, no descriptor set live");
+	const uint32_t retire_c = w2.engine->retire.count;
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w2.engine, c), "destroy failed binding set C");
+	CHECK(retire_c == w2.engine->retire.count, "failed set holds no descriptor set: released at once (retire count unchanged)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w2.engine, tex2), "destroy texture of C");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w2.engine, samp2), "destroy sampler of C");
+	for(int i = 0; i < 3; i++)
+		lifecycle_frame(&w2, failures);
+	world_close(&w2, failures);
+
+	/* Objects created and destroyed before the device: released at once */
+	world w3;
+	world_open(&w3, 0, failures);
+	const uint64_t gpu_before = account(&w3, MEMORY_CATEGORY_GPU)->current;
+	abyssal_engine_texture t3 = { 0 };
+	abyssal_engine_texture_desc td3 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre-tex" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w3.engine, &td3, &t3) && 0u != t3.id, "create texture before device (destroy test)");
+	abyssal_engine_sampler s3 = { 0 };
+	abyssal_engine_sampler_desc sd3 = { 0 };
+	sd3.debug_name = "pre-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w3.engine, &sd3, &s3) && 0u != s3.id, "create sampler before device (destroy test)");
+	const uint32_t retire_before = w3.engine->retire.count;
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w3.engine, t3), "destroy texture before device");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w3.engine, s3), "destroy sampler before device");
+	CHECK(retire_before == w3.engine->retire.count, "destroy before device: released at once (retire count unchanged)");
+	abyssal_engine_memory_stats stats;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats after destroy before device");
+	CHECK(0u == stats.live[ABYSSAL_RESOURCE_TEXTURE] && 0u == stats.live[ABYSSAL_RESOURCE_SAMPLER], "texture and sampler live back to 0");
+	CHECK(gpu_before == stats.category[ABYSSAL_MEMORY_GPU].current, "GPU category back to its value before the create");
+
+	/* GPU budget before the device: a live texture first (budget 0 would mean no ceiling), then budget = current use */
+	abyssal_engine_texture k = { 0 };
+	abyssal_engine_texture_desc tdk = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "budget-tex" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w3.engine, &tdk, &k) && 0u != k.id, "create texture K before device");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats before budget");
+	const uint64_t gpu_used = stats.category[ABYSSAL_MEMORY_GPU].current;
+	CHECK(gpu_before + 64u == gpu_used, "texture K reserves its 64-byte estimate before device");
+	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE], "texture K live before the budget refusal");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w3.engine, ABYSSAL_MEMORY_GPU, gpu_used), "GPU budget set to the current use");
+	abyssal_engine_texture over = { 0 };
+	abyssal_engine_texture_desc tdo = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "over-tex" };
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w3.engine, &tdo, &over) && 0u == over.id, "create texture over GPU budget before device refused");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats after budget refusal");
+	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE] && gpu_used == stats.category[ABYSSAL_MEMORY_GPU].current, "live textures and GPU use unchanged by the refusal");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w3.engine, k), "destroy texture K");
+	world_close(&w3, failures);
+	printf("  ok device arrival failures (texture, sampler, binding set), destroy before the device, budget before the device\n");
+}
+
 static void test_failure_injection(int* failures)
 {
 	world w;
@@ -1135,6 +1263,7 @@ int main(void)
 	int* failures = &failure_count;
 	printf("Abyssal Engine S6 resources tests (fake renderer)\n");
 	test_texture_lifecycle(failures);
+	test_device_arrival_failures(failures);
 	test_failure_injection(failures);
 	test_host_allocation_failure_sweep(failures);
 	test_budget_refusal(failures);
