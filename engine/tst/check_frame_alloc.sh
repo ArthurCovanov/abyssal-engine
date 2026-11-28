@@ -18,9 +18,19 @@
 #     allocator. Swapchain recreation (recreateSwapchainInFrame ->
 #     createSwapchainLevelObjects, on OUT_OF_DATE / SUBOPTIMAL / resize) is the
 #     documented exception.
+#  3. S5 (controlled memory): the bodies of the engine frame primitives and of
+#     the memory functions they call on the frame path (budget checks, overrun
+#     reports, statistics) never call the host allocator hook
+#     (engine_memory_alloc*): budgets are numbers compared, nothing allocated.
+#  4. S5 (DESIGN-0003 A.1): the forced (never refused) memory functions
+#     (engine_memory_alloc_infra, engine_memory_account_infra,
+#     memory_reserve_forced) are called only from the whitelisted
+#     file:function pairs below; a new caller fails the gate (the
+#     infrastructure list is closed).
 # The runtime counterparts are tst/016_test_frame_alloc.c (--wrap=malloc,
-# headless, both frame modes) and tst/033_test_frame_state_machine.c (rendered
-# frames with passes and commands on the fake renderer, both modes).
+# headless, both frame modes), tst/033_test_frame_state_machine.c (rendered
+# frames with passes and commands on the fake renderer, both modes) and
+# tst/039_test_memory_budget.c (controlled mode, steady state).
 set -euo pipefail
 
 if [ "${1:-}" = "" ]; then
@@ -100,6 +110,61 @@ check_body '^AbyssalReturnInfo renderer_upload_begin[(]'
 check_body '^AbyssalReturnInfo renderer_upload_submit[(]'
 check_body '^void renderer_release_buffer[(]'
 check_body '^void[*] renderer_buffer_mapped[(]'
+
+# 3. No host allocator hook in the frame primitives and the memory checks they run
+HOOK_RE='(^|[^A-Za-z0-9_])engine_memory_alloc(_infra)?[[:space:]]*[(]'
+check_hook_free() {
+	# $1 = file, $2 = regex of the definition line
+	local body hits
+	body=$(awk -v re="$2" '$0 ~ re {on=1} on {print FNR": "$0} on && /^}\r?$/ {exit}' "$1")
+	if [ -z "$body" ]; then
+		echo "$1: function matching '$2' not found" >&2
+		fail=1
+		return
+	fi
+	hits=$(printf '%s\n' "$body" | grep -vE '^[0-9]+: [[:space:]]*(//|/\*|\*)' | grep -E "${HOOK_RE}" || true)
+	if [ -n "$hits" ]; then
+		fail=1
+		printf '%s\n' "$hits" | sed "s|^|$1:|"
+	fi
+}
+FRAME_C="${ENGINE_DIR}/src/core/frame/engine_frame.c"
+CONTROL_C="${ENGINE_DIR}/src/core/engine_memory_control.c"
+for fn in engine_frame_begin engine_frame_acquire engine_frame_pass_begin engine_frame_pass_end engine_frame_end; do
+	check_hook_free "$FRAME_C" "^abyssal_engine_status ${fn}[(]"
+done
+check_hook_free "$CONTROL_C" '^void engine_memory_report_overruns[(]'
+check_hook_free "$CONTROL_C" '^void engine_memory_fill_stats[(]'
+check_hook_free "$CONTROL_C" '^void engine_memory_fill_failure[(]'
+check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^int engine_memory_account_infra[(]'
+check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^void engine_memory_unaccount_infra[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^static void accountSwapchainImages[(]'
+echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate)"
+
+# 4. Closed list of forced (infrastructure) allocations: whitelisted callers only
+FORCED_WHITELIST="memory/allocator.c:engine_memory_alloc_infra
+memory/allocator.c:engine_memory_account_infra
+core/engine_core.c:engine_core_create
+rendering/vulkan/vulkan_renderer.c:accountSwapchainImages"
+FORCED_RE='(^|[^A-Za-z0-9_])(engine_memory_alloc_infra|engine_memory_account_infra|memory_reserve_forced)[[:space:]]*[(]'
+callers=$(cd "${ENGINE_DIR}/src" && find . -name '*.c' | sed 's|^\./||' | sort | while read -r f; do
+	awk -v file="$f" -v re="$FORCED_RE" '
+		/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+			name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+		}
+		/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ && $0 ~ re { print file ":" fname }
+	' "$f"
+done | sort -u)
+while read -r caller; do
+	[ -n "$caller" ] || continue
+	if ! printf '%s\n' "$FORCED_WHITELIST" | grep -qxF "$caller"; then
+		echo "forced memory call outside the closed infrastructure list: $caller"
+		fail=1
+	fi
+done <<EOF
+$callers
+EOF
+echo "  forced memory callers: $(printf '%s\n' "$callers" | tr '\n' ' ')"
 
 if [ "$fail" -ne 0 ]; then
 	echo "Frame-path allocation check: FAILED (allocation calls listed above)"
