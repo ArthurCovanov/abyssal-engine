@@ -116,8 +116,23 @@ extern "C"
  *  set_memory_budget / set_memory_total_budget / last_memory_failure,
  *  memory reclaimers (add / remove_memory_reclaimer),
  *  abyssal_engine_frame_stats.over_budget_mask, new status
- *  MEMORY_BUDGET_EXCEEDED_EXCEPTION (additive: v11 sources compile unchanged). */
-#define ABYSSAL_ENGINE_API_VERSION 12
+ *  MEMORY_BUDGET_EXCEEDED_EXCEPTION (additive: v11 sources compile unchanged),
+ *  13 = textures (create / destroy / update_texture, texture_status, formats,
+ *  optional mip generation), samplers, binding sets (create / update /
+ *  destroy, binding_set_status) with a set layout cache shared by content and
+ *  extensible descriptor pools, descriptor types UNIFORM_BUFFER_DYNAMIC and
+ *  COMBINED_IMAGE_SAMPLER, buffer usages UNIFORM and STORAGE, the transient
+ *  uniform ring (config.transient_ring_*, reserve_transient,
+ *  cmd_transient_alloc / cmd_transient_uniform), cmd_bind_binding_set with
+ *  dynamic offsets, frame_info.transient_status, frame_stats.transient_*,
+ *  memory_stats live kinds TEXTURE / SAMPLER / BINDING_SET and the descriptor
+ *  counters; new statuses GRAPHICS_TEXTURE_EXCEPTION,
+ *  GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION, GRAPHICS_SAMPLER_EXCEPTION,
+ *  GRAPHICS_BINDING_SET_EXCEPTION, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION,
+ *  GRAPHICS_RESOURCE_UNREADY_EXCEPTION, TRANSIENT_RING_EXHAUSTED_EXCEPTION
+ *  (additive: v12 sources compile unchanged; a draw now needs the non-empty
+ *  sets of its pipeline layout bound). */
+#define ABYSSAL_ENGINE_API_VERSION 13
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -253,8 +268,9 @@ typedef struct abyssal_engine_shader_desc
  *     unbound binding or past the end of a bound buffer is refused
  *     (GRAPHICS_VERTEX_BINDING_EXCEPTION). A pipeline WITHOUT attribute needs
  *     no buffer (positions from gl_VertexIndex / gl_InstanceIndex);
- *   - no descriptor set is allocated or bound (only their LAYOUTS exist):
- *     shaders must not statically use a descriptor binding yet;
+ *   - descriptor sets: binding sets (abyssal_engine_create_binding_set, API
+ *     v13) bound with abyssal_engine_cmd_bind_binding_set; a draw needs every
+ *     non-empty set of the layout bound;
  *   - one colour attachment (location 0) in the swapchain format, no
  *     depth/stencil attachment, 1 sample;
  *   - topology, rasterization, depth test, blending and multisampling: the
@@ -293,7 +309,11 @@ typedef enum abyssal_engine_descriptor_type
 	ABYSSAL_DESCRIPTOR_STORAGE_BUFFER,      /**< GLSL `buffer Block { ... }`. */
 	ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE,       /**< GLSL `texture2D` (separate image). */
 	ABYSSAL_DESCRIPTOR_SAMPLER,             /**< GLSL `sampler` (separate sampler). */
-	ABYSSAL_DESCRIPTOR_STORAGE_IMAGE,       /**< GLSL `image2D`. */
+	ABYSSAL_DESCRIPTOR_STORAGE_IMAGE,       /**< GLSL `image2D` (declared: no binding set can name one yet). */
+	ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC,  /**< GLSL `uniform Block { ... }` read at a dynamic offset given by
+	                                               abyssal_engine_cmd_bind_binding_set (transient ring, DYNAMIC
+	                                               buffers) (API v13). */
+	ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER, /**< GLSL `sampler2D` (texture + sampler in one descriptor) (API v13). */
 	ABYSSAL_DESCRIPTOR_TYPE_COUNT           /**< Number of types, not a type. */
 } abyssal_engine_descriptor_type;
 
@@ -750,8 +770,8 @@ typedef struct abyssal_engine_allocator
 typedef enum abyssal_engine_memory_category
 {
 	ABYSSAL_MEMORY_HOST = 0,  /**< Engine CPU memory: central state, description copies, pools, GPU allocator metadata. */
-	ABYSSAL_MEMORY_GPU,       /**< Device memory of persistent resources (buffers) + the swapchain images (estimated). */
-	ABYSSAL_MEMORY_STAGING,   /**< Transient: upload staging, CPU copies of buffers waiting for the device. */
+	ABYSSAL_MEMORY_GPU,       /**< Device memory of persistent resources (buffers, textures) + the swapchain images (estimated). */
+	ABYSSAL_MEMORY_STAGING,   /**< Transient: upload staging, CPU copies waiting for the device, the transient uniform ring. */
 	ABYSSAL_MEMORY_AUDIO,     /**< Audio data (always 0: audio is not wired yet). */
 	ABYSSAL_MEMORY_CATEGORY_COUNT
 } abyssal_engine_memory_category;
@@ -868,6 +888,9 @@ typedef enum abyssal_engine_resource_kind
 {
 	ABYSSAL_RESOURCE_GRAPHICS_PIPELINE = 0,
 	ABYSSAL_RESOURCE_BUFFER,
+	ABYSSAL_RESOURCE_TEXTURE,       /**< API v13. */
+	ABYSSAL_RESOURCE_SAMPLER,       /**< API v13. */
+	ABYSSAL_RESOURCE_BINDING_SET,   /**< API v13. */
 	ABYSSAL_RESOURCE_KIND_COUNT
 } abyssal_engine_resource_kind;
 
@@ -889,6 +912,12 @@ typedef struct abyssal_engine_memory_stats
 	uint32_t device_memory_allocation_limit; /**< maxMemoryAllocationCount (0 without device). */
 	uint8_t unified_memory;           /**< Integrated GPU: device-local memory is the system RAM (total_budget matters). */
 	uint32_t live[ABYSSAL_RESOURCE_KIND_COUNT]; /**< Live objects per kind (destroyed ones excluded). */
+	uint32_t set_layouts;              /**< Distinct set layouts in the cache (shared by content, API v13). */
+	uint32_t descriptor_pools;         /**< Descriptor pools alive (extensible, API v13). */
+	uint32_t descriptor_sets;          /**< Descriptor sets allocated (binding sets + sets waiting for the GPU). */
+	uint64_t transient_segment_bytes;  /**< Bytes of one transient ring segment (0 without ring). */
+	uint32_t transient_segments;       /**< Segments of the ring (one per frame in flight; 0 without ring). */
+	uint64_t transient_grow_count;     /**< Ring growths since create (abyssal_engine_reserve_transient included). */
 } abyssal_engine_memory_stats;
 
 /**
@@ -1088,6 +1117,16 @@ typedef struct abyssal_engine_app
 	void (*shutdown)(void* user, abyssal_engine* engine);
 } abyssal_engine_app;
 
+/** Growth policy of the transient uniform ring (config.transient_growth). */
+typedef enum abyssal_engine_transient_growth
+{
+	ABYSSAL_TRANSIENT_GROWTH_AUTO = 0,  /**< Default: a refused request makes the ring grow at the next frame_begin
+	                                        (the only allocation of the frame path, documented exception). */
+	ABYSSAL_TRANSIENT_GROWTH_NONE,      /**< Fixed size: requests that do not fit are refused, nothing ever grows on
+	                                        the frame path (abyssal_engine_reserve_transient still works). */
+	ABYSSAL_TRANSIENT_GROWTH_COUNT      /**< Number of policies, not a policy. */
+} abyssal_engine_transient_growth;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
@@ -1098,10 +1137,19 @@ typedef struct abyssal_engine_config
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256, at most 65536. */
 	abyssal_engine_memory_config memory; /**< Memory policy and budgets; all zero = FREE, no budget (API v12). */
+	/* Transient uniform ring (API v13): ONE host-visible buffer of one segment per frame in flight, reserved by
+	   create in the STAGING category like any resource (refusable: create returns
+	   MEMORY_BUDGET_EXCEEDED_EXCEPTION, no exemption), created on the device with the first surface. */
+	uint64_t transient_ring_bytes;      /**< Initial bytes per segment; 0 = the engine default (1 MiB, a tunable
+	                                         starting value). Rounded up to 256. */
+	uint64_t transient_ring_max_bytes;  /**< Growth ceiling per segment; 0 = only the budgets limit it. At most
+	                                         2^31 bytes per segment (dynamic offsets are 32-bit). */
+	abyssal_engine_transient_growth transient_growth; /**< AUTO (default) or NONE. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings NULL,
- *  default allocator, no app callbacks, FREE memory policy without budget). */
+ *  default allocator, no app callbacks, FREE memory policy without budget,
+ *  default transient ring with automatic growth). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -1140,6 +1188,11 @@ typedef struct abyssal_engine_frame_info
 	uint32_t events_dropped;     /**< Input events lost (pending queue full), handle_events calls included. */
 	uint8_t surface_changed;     /**< A surface event was processed since the previous frame. */
 	uint8_t quit_requested;      /**< EV_QUIT received or abyssal_engine_request_quit called (sticky). */
+	abyssal_engine_status transient_status; /**< Growth of the transient ring needed by a refusal of an earlier
+	                                             frame and not done yet: MEMORY_BUDGET_EXCEEDED_EXCEPTION,
+	                                             GPU_OUT_OF_MEMORY_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION or
+	                                             TRANSIENT_RING_EXHAUSTED_EXCEPTION (ceiling, or growth NONE);
+	                                             RETURN_SUCCESS otherwise (never a frame error) (API v13). */
 } abyssal_engine_frame_info;
 
 /** Statistics of one frame, filled by abyssal_engine_frame_end (and
@@ -1171,6 +1224,9 @@ typedef struct abyssal_engine_frame_stats
 	uint8_t quit_requested;    /**< EV_QUIT received or abyssal_engine_request_quit called: the host stops. */
 	uint32_t over_budget_mask; /**< CONTROLLED policy, at frame_end: bit k = memory category k above its budget,
 	                                ABYSSAL_MEMORY_TOTAL_BIT = the total (set on every frame while it lasts). */
+	uint64_t transient_used;   /**< Bytes of the transient ring allocated by this frame (alignment included) (API v13). */
+	uint64_t transient_refused; /**< Bytes of the requests refused because the segment was full. */
+	uint8_t transient_grew;    /**< The ring grew at the frame_begin of this frame. */
 } abyssal_engine_frame_stats;
 
 /* ------------------------------------------------------------------ */
@@ -1292,12 +1348,14 @@ typedef struct abyssal_engine_buffer
 	uint64_t id;
 } abyssal_engine_buffer;
 
-/* Usage bits of a buffer (what commands may bind it as). Uniform and storage
-   buffers come with binding sets. */
-#define ABYSSAL_BUFFER_USAGE_VERTEX 0x1u  /**< Bound by abyssal_engine_cmd_bind_vertex_buffers. */
-#define ABYSSAL_BUFFER_USAGE_INDEX  0x2u  /**< Bound by abyssal_engine_cmd_bind_index_buffer. */
+/* Usage bits of a buffer (what commands and binding sets may use it as). */
+#define ABYSSAL_BUFFER_USAGE_VERTEX  0x1u  /**< Bound by abyssal_engine_cmd_bind_vertex_buffers. */
+#define ABYSSAL_BUFFER_USAGE_INDEX   0x2u  /**< Bound by abyssal_engine_cmd_bind_index_buffer. */
+#define ABYSSAL_BUFFER_USAGE_UNIFORM 0x4u  /**< Named by UNIFORM_BUFFER(_DYNAMIC) entries of binding sets (API v13). */
+#define ABYSSAL_BUFFER_USAGE_STORAGE 0x8u  /**< Named by STORAGE_BUFFER entries of binding sets (API v13). */
 /** Every usage bit known to this API version. */
-#define ABYSSAL_BUFFER_USAGE_ALL (ABYSSAL_BUFFER_USAGE_VERTEX | ABYSSAL_BUFFER_USAGE_INDEX)
+#define ABYSSAL_BUFFER_USAGE_ALL (ABYSSAL_BUFFER_USAGE_VERTEX | ABYSSAL_BUFFER_USAGE_INDEX | ABYSSAL_BUFFER_USAGE_UNIFORM \
+                                  | ABYSSAL_BUFFER_USAGE_STORAGE)
 
 /** How often the application rewrites a buffer (selects its memory). */
 typedef enum abyssal_engine_update_rate
@@ -1408,6 +1466,364 @@ abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyss
  * invalid handle, NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation.
  */
 abyssal_engine_status abyssal_engine_buffer_status(const abyssal_engine* engine, abyssal_engine_buffer buffer);
+
+/* ------------------------------------------------------------------ */
+/* Textures, samplers, binding sets (engine API v13)                   */
+/* ------------------------------------------------------------------ */
+
+/** Texture handle: slot index (low 32 bits) and slot generation (high 32
+ *  bits, never 0), so id 0 is never a valid texture; a destroyed handle is
+ *  never valid again. In a pass description, { 0 } names the swapchain image
+ *  of the frame. No count limit other than memory. */
+typedef struct abyssal_engine_texture
+{
+	uint64_t id;
+} abyssal_engine_texture;
+
+/** Sampler handle (index + generation, 0 never valid). */
+typedef struct abyssal_engine_sampler
+{
+	uint64_t id;
+} abyssal_engine_sampler;
+
+/** Binding set handle (index + generation, 0 never valid). */
+typedef struct abyssal_engine_binding_set
+{
+	uint64_t id;
+} abyssal_engine_binding_set;
+
+/**
+ * Pixel format of a texture (and, from the render target step on, of an
+ * attachment). Value 0 is the presentation format chosen by the engine
+ * (ABYSSAL_COLOR_FORMAT_SWAPCHAIN): never a texture format. Texel bytes in
+ * parentheses. The depth formats are declared for render targets and
+ * rejected for textures (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION) until depth
+ * targets exist. Every other format is checked against the picked GPU when
+ * the texture is created on the device (sampled image feature, linear
+ * filtering and blit features for generated mips).
+ */
+typedef enum abyssal_engine_format
+{
+	ABYSSAL_FORMAT_SWAPCHAIN = 0,       /**< Presentation format (attachments only). */
+	ABYSSAL_FORMAT_RGBA8_UNORM,         /**< 4 x 8-bit normalized (4). */
+	ABYSSAL_FORMAT_RGBA8_SRGB,          /**< 4 x 8-bit sRGB colour + linear alpha (4). */
+	ABYSSAL_FORMAT_RGBA16_FLOAT,        /**< 4 x 16-bit float (8). */
+	ABYSSAL_FORMAT_R32_FLOAT,           /**< 1 x 32-bit float (4). */
+	ABYSSAL_FORMAT_D32_FLOAT,           /**< Depth 32-bit float (declared, not a texture format yet). */
+	ABYSSAL_FORMAT_D24_UNORM_S8_UINT,   /**< Depth 24 + stencil 8 (declared, not a texture format yet). */
+	ABYSSAL_FORMAT_D16_UNORM,           /**< Depth 16-bit (declared, not a texture format yet). */
+	ABYSSAL_FORMAT_R8_UNORM,            /**< 1 x 8-bit normalized (1). */
+	ABYSSAL_FORMAT_RG8_UNORM,           /**< 2 x 8-bit normalized (2). */
+	ABYSSAL_FORMAT_BGRA8_UNORM,         /**< 4 x 8-bit normalized, blue first (4). */
+	ABYSSAL_FORMAT_BGRA8_SRGB,          /**< 4 x 8-bit sRGB, blue first (4). */
+	ABYSSAL_FORMAT_RGBA32_FLOAT,        /**< 4 x 32-bit float (16). */
+	ABYSSAL_FORMAT_COUNT                /**< Number of formats, not a format. */
+} abyssal_engine_format;
+
+/* Usage bits of a texture. Render targets come with passes (later step). */
+#define ABYSSAL_TEXTURE_USAGE_SAMPLED 0x1u  /**< Read by shaders through binding sets (SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER). */
+/** Every texture usage bit known to this API version. */
+#define ABYSSAL_TEXTURE_USAGE_ALL ABYSSAL_TEXTURE_USAGE_SAMPLED
+
+/** abyssal_engine_texture_desc.mip_levels: the full chain down to 1x1
+ *  (floor(log2(max(width, height))) + 1 levels). */
+#define ABYSSAL_TEXTURE_MIP_FULL_CHAIN 0u
+
+/**
+ * Description of a 2D texture (no Vulkan type). Valid description
+ * (GRAPHICS_TEXTURE_EXCEPTION otherwise): format < ABYSSAL_FORMAT_COUNT and
+ * not ABYSSAL_FORMAT_SWAPCHAIN; width and height in [1, the maxImageDimension2D
+ * of the GPU] (checked on the device; 16384 is accepted by the pure checks,
+ * 4096 is what every Vulkan device supports); mip_levels
+ * ABYSSAL_TEXTURE_MIP_FULL_CHAIN or 1 .. the full chain; usage not 0 with
+ * known bits only; generate_mips 0 or 1, 1 only with more than one level.
+ * Declared but not supported yet (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION):
+ * the depth formats. On the device (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION):
+ * a format the GPU cannot sample, generate_mips on a format without linear
+ * filtering or blit support.
+ */
+typedef struct abyssal_engine_texture_desc
+{
+	abyssal_engine_format format;  /**< Pixel format. */
+	uint32_t width;                /**< Pixels of level 0. */
+	uint32_t height;               /**< Pixels of level 0. */
+	uint32_t mip_levels;           /**< Levels (ABYSSAL_TEXTURE_MIP_FULL_CHAIN = all). Level n is max(1, size >> n). */
+	uint32_t usage;                /**< ABYSSAL_TEXTURE_USAGE_* mask. */
+	uint32_t generate_mips;        /**< 1 = levels 1.. are computed by the GPU (linear blits, each level from the
+	                                    previous one) after every upload of level 0. 0 = each level holds what the
+	                                    application uploads (undefined until then). */
+	const void* initial_data;      /**< Optional: level 0, width x height texels, rows tightly packed (no padding),
+	                                    copied at creation (the host may free it on return). NULL: contents
+	                                    undefined until abyssal_engine_update_texture. */
+	const char* debug_name;        /**< Optional, copied: named in the leak report at destroy. */
+} abyssal_engine_texture_desc;
+
+/** Part of one mip level written by abyssal_engine_update_texture. */
+typedef struct abyssal_engine_texture_region
+{
+	uint32_t mip_level;  /**< Level written (< the level count). */
+	uint32_t x, y;       /**< Top-left texel of the region in that level. */
+	uint32_t width;      /**< Texels, > 0, x + width <= level width. */
+	uint32_t height;     /**< Texels, > 0, y + height <= level height. */
+} abyssal_engine_texture_region;
+
+/**
+ * [engine thread, outside an acquired frame: IDLE, or inside the update
+ * phase of a frame]
+ * Create a texture through the central resource lifecycle (as buffers):
+ * validate, take a slot (pool grown on demand), then, when the graphics
+ * device exists, check the format against the GPU, create the image (optimal
+ * tiling, one sampled view of every level), allocate its memory from the
+ * engine GPU allocator (GPU category: the size the driver requires, every
+ * level and padding included, checked against the budgets BEFORE the memory
+ * is allocated) and stage initial_data (STAGING category, released once the
+ * copy is done): the copy, the mip generation and the transition to the
+ * shader-read layout are recorded at the head of the next frame, before its
+ * passes (a texture without initial_data gets the layout transition alone).
+ * Before the first ABYSSAL_EV_SURFACE_CREATED (no device, e.g. in app->init)
+ * the handle is returned at once: the GPU category reserves the uncompressed
+ * size of every level (an estimate replaced by the driver size later) and the
+ * data is kept in a CPU copy (STAGING); the image is created with the device
+ * (a later failure leaves the texture unusable: abyssal_engine_texture_status
+ * returns it, a binding set naming it fails, ERROR log).
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * GRAPHICS_TEXTURE_EXCEPTION, GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION,
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION (after the reclaimers, detail in
+ * abyssal_engine_last_memory_failure), MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION. On error *out is { 0 } and nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_create_texture(abyssal_engine* engine, const abyssal_engine_texture_desc* desc,
+                                                    abyssal_engine_texture* out);
+
+/**
+ * [engine thread, any state, even inside a pass] Destroy a texture. DEFERRED
+ * like buffers: the handle is invalid at once (binding sets naming it can no
+ * longer be bound: RESOURCE_INVALID_HANDLE_EXCEPTION; a binding set bound in
+ * the current pass that names it makes the next draw fail the same way;
+ * commands already recorded stay valid); its image, view and memory are
+ * released once the GPU finished every frame that may use them. Its pending
+ * uploads are dropped. Never waits, never allocates. Errors:
+ * NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (destroyed engine),
+ * ENGINE_THREAD_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION. Textures still
+ * alive at abyssal_engine_destroy are destroyed there (one WARNING each, with
+ * the debug name).
+ */
+abyssal_engine_status abyssal_engine_destroy_texture(abyssal_engine* engine, abyssal_engine_texture texture);
+
+/**
+ * [engine thread, outside an acquired frame: IDLE or update phase]
+ * Write texels into one mip level: region NULL = the whole level 0; data =
+ * region width x height texels, rows tightly packed. The bytes are staged now
+ * (STAGING, creation path: allocates) and copied at the head of the next
+ * recorded frame (draws of frames already submitted do not see them); when
+ * the texture generates its mips and level 0 is written, the chain is
+ * regenerated after the copy. Before the device exists the bytes are kept in
+ * a CPU copy and applied with the creation. Errors: NULL_POINTER_EXCEPTION
+ * (data), ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_TEXTURE_EXCEPTION (region),
+ * GRAPHICS_RESOURCE_UNREADY_EXCEPTION (its creation on the device failed),
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION. On error nothing is queued.
+ */
+abyssal_engine_status abyssal_engine_update_texture(abyssal_engine* engine, abyssal_engine_texture texture,
+                                                    const abyssal_engine_texture_region* region, const void* data);
+
+/** [engine thread] Usability of a texture: RETURN_SUCCESS when its image
+ *  exists or will be created with the device, the status of its failed
+ *  creation on the device otherwise, RESOURCE_INVALID_HANDLE_EXCEPTION for an
+ *  invalid handle, NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation. */
+abyssal_engine_status abyssal_engine_texture_status(const abyssal_engine* engine, abyssal_engine_texture texture);
+
+/** Texel filter of a sampler. Value 0 is LINEAR. */
+typedef enum abyssal_engine_filter
+{
+	ABYSSAL_FILTER_LINEAR = 0,  /**< Default: bilinear. */
+	ABYSSAL_FILTER_NEAREST,     /**< Nearest texel. */
+	ABYSSAL_FILTER_COUNT        /**< Number of filters, not a filter. */
+} abyssal_engine_filter;
+
+/** Filter between mip levels. Value 0 is LINEAR. */
+typedef enum abyssal_engine_mipmap_mode
+{
+	ABYSSAL_MIPMAP_MODE_LINEAR = 0,  /**< Default: blend the two nearest levels. */
+	ABYSSAL_MIPMAP_MODE_NEAREST,     /**< Nearest level. */
+	ABYSSAL_MIPMAP_MODE_COUNT        /**< Number of modes, not a mode. */
+} abyssal_engine_mipmap_mode;
+
+/** Texture coordinates outside [0, 1]. Value 0 is REPEAT. No border colour mode. */
+typedef enum abyssal_engine_address_mode
+{
+	ABYSSAL_ADDRESS_MODE_REPEAT = 0,       /**< Default: tiled. */
+	ABYSSAL_ADDRESS_MODE_MIRRORED_REPEAT,  /**< Tiled, every other tile mirrored. */
+	ABYSSAL_ADDRESS_MODE_CLAMP_TO_EDGE,    /**< Edge texels repeated. */
+	ABYSSAL_ADDRESS_MODE_COUNT             /**< Number of modes, not a mode. */
+} abyssal_engine_address_mode;
+
+/**
+ * Description of a sampler (how shaders read a texture). All zero = linear
+ * filtering and mipmapping, repeat, no anisotropy, every level. Valid
+ * description (GRAPHICS_SAMPLER_EXCEPTION otherwise): enums below their
+ * COUNT; every float finite; max_anisotropy 0 or >= 1 (0 and 1 = off);
+ * min_lod >= 0; max_lod 0 (= no upper clamp) or >= min_lod; |mip_lod_bias| <=
+ * 2 (the maxSamplerLodBias every device supports). On the device: an
+ * anisotropy above 1 needs the samplerAnisotropy feature (enabled only when
+ * the GPU has it) and is clamped to its maxSamplerAnisotropy; without the
+ * feature it is GRAPHICS_SAMPLER_EXCEPTION.
+ */
+typedef struct abyssal_engine_sampler_desc
+{
+	abyssal_engine_filter mag_filter;        /**< Magnification. */
+	abyssal_engine_filter min_filter;        /**< Minification. */
+	abyssal_engine_mipmap_mode mipmap_mode;
+	abyssal_engine_address_mode address_u;
+	abyssal_engine_address_mode address_v;
+	abyssal_engine_address_mode address_w;
+	float max_anisotropy;                    /**< 0 or 1 = off; > 1 = anisotropic filtering. */
+	float min_lod;                           /**< Lowest level used (>= 0). */
+	float max_lod;                           /**< Highest level used; 0 = no clamp (every level). */
+	float mip_lod_bias;                      /**< Added to the computed level, in [-2, 2]. */
+	const char* debug_name;                  /**< Optional, copied: named in the leak report at destroy. */
+} abyssal_engine_sampler_desc;
+
+/**
+ * [engine thread, outside an acquired frame] Create a sampler (lifecycle of
+ * the buffers: slot, Vulkan object now or with the device; HOST memory only,
+ * no GPU memory is counted for a sampler). Errors: NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION, GRAPHICS_SAMPLER_EXCEPTION,
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION. On error *out is { 0 } and nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_create_sampler(abyssal_engine* engine, const abyssal_engine_sampler_desc* desc,
+                                                    abyssal_engine_sampler* out);
+
+/** [engine thread, any state] Destroy a sampler: deferred like textures (same
+ *  rules and errors). Leaked samplers are destroyed by abyssal_engine_destroy
+ *  (one WARNING each). */
+abyssal_engine_status abyssal_engine_destroy_sampler(abyssal_engine* engine, abyssal_engine_sampler sampler);
+
+/** [engine thread] Usability of a sampler (as abyssal_engine_texture_status). */
+abyssal_engine_status abyssal_engine_sampler_status(const abyssal_engine* engine, abyssal_engine_sampler sampler);
+
+/**
+ * One descriptor of a binding set: array element array_element of binding
+ * `binding` of the set layout. Which resource fields are read depends on the
+ * descriptor type of the binding (the others must be { 0 } / 0):
+ *   - UNIFORM_BUFFER, STORAGE_BUFFER: buffer (with ABYSSAL_BUFFER_USAGE_UNIFORM /
+ *     _STORAGE, update rate STATIC), offset (multiple of the GPU
+ *     min*BufferOffsetAlignment), range (> 0, offset + range <= buffer size,
+ *     <= the GPU max*BufferRange);
+ *   - UNIFORM_BUFFER_DYNAMIC: buffer as above (STATIC or DYNAMIC update rate:
+ *     the engine adds the offset of the frame copy of a DYNAMIC buffer), or
+ *     buffer { 0 } = THE TRANSIENT UNIFORM RING (offset must be 0); range =
+ *     bytes the shader reads from each dynamic offset;
+ *   - SAMPLED_IMAGE: texture (ABYSSAL_TEXTURE_USAGE_SAMPLED);
+ *   - SAMPLER: sampler;
+ *   - COMBINED_IMAGE_SAMPLER: texture and sampler.
+ * STORAGE_IMAGE bindings are declared but not supported yet (no storage
+ * texture): a layout with one cannot get a binding set
+ * (GRAPHICS_BINDING_SET_EXCEPTION).
+ */
+typedef struct abyssal_engine_binding_set_entry
+{
+	uint32_t binding;                /**< Binding number of the layout. */
+	uint32_t array_element;          /**< < the count of that binding. */
+	abyssal_engine_buffer buffer;    /**< Buffer types ({ 0 } + UNIFORM_BUFFER_DYNAMIC = the transient ring). */
+	uint64_t offset;                 /**< Buffer types: byte offset of the bound range. */
+	uint64_t range;                  /**< Buffer types: bytes of the bound range. */
+	abyssal_engine_texture texture;  /**< SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER. */
+	abyssal_engine_sampler sampler;  /**< SAMPLER, COMBINED_IMAGE_SAMPLER. */
+} abyssal_engine_binding_set_entry;
+
+/**
+ * Description of a binding set: the resources one descriptor set of a
+ * pipeline layout gives to the shaders (= a Vulkan descriptor set, neutral
+ * name). Its LAYOUT is either given explicitly (layout not NULL: pipeline
+ * must be { 0 }) or taken from set set_index of the layout of a pipeline
+ * (layout NULL: a live pipeline, set_index < its set_layout_count). The engine
+ * keeps ONE set layout per distinct content (bindings compared after sorting
+ * by binding number): equal layouts declared by several pipelines and binding
+ * sets share it, so a binding set is compatible with every pipeline whose set
+ * set_index has the same content (and, as Vulkan requires, the same push
+ * constant ranges and lower sets when bound together).
+ * Valid description (GRAPHICS_BINDING_SET_EXCEPTION otherwise): the layout is
+ * valid (rules of abyssal_engine_pipeline_layout_desc for one set) and has no
+ * STORAGE_IMAGE binding; entries not NULL when entry_count > 0; exactly one
+ * entry per descriptor (binding, array_element) of the layout, in any order;
+ * each entry valid for its type (abyssal_engine_binding_set_entry); updatable
+ * 0 or 1. Handles that are not live give RESOURCE_INVALID_HANDLE_EXCEPTION;
+ * a resource whose creation on the device failed gives
+ * GRAPHICS_RESOURCE_UNREADY_EXCEPTION.
+ */
+typedef struct abyssal_engine_binding_set_desc
+{
+	const abyssal_engine_descriptor_set_layout_desc* layout; /**< Explicit layout, or NULL (layout of the pipeline set). */
+	abyssal_engine_graphics_pipeline pipeline;  /**< With layout NULL: pipeline whose set set_index gives the layout. */
+	uint32_t set_index;                         /**< With layout NULL: set number in that pipeline layout. */
+	const abyssal_engine_binding_set_entry* entries; /**< One per descriptor of the layout. */
+	uint32_t entry_count;
+	uint32_t updatable;                         /**< 0 = immutable; 1 = abyssal_engine_update_binding_set allowed. */
+	const char* debug_name;                     /**< Optional, copied: named in the leak report at destroy. */
+} abyssal_engine_binding_set_desc;
+
+/**
+ * [engine thread, outside an acquired frame] Create a binding set: validate,
+ * resolve its layout in the engine set layout cache (shared by content,
+ * reference counted), take a slot, copy the entries (HOST) and, when the
+ * device exists, allocate its descriptor set from the engine descriptor pools
+ * (EXTENSIBLE: a new pool is created when none has room, there is no fixed
+ * capacity; pools are reclaimed when empty, the engine keeps one empty pool)
+ * and write the descriptors. Before the device exists the descriptor set is
+ * written with the device. The set keeps NO reference on its resources:
+ * destroying a buffer, texture or sampler it names makes the binding set
+ * unusable (binding it fails with RESOURCE_INVALID_HANDLE_EXCEPTION) until it
+ * is updated (updatable sets) or destroyed. Errors: NULL_POINTER_EXCEPTION,
+ * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * GRAPHICS_BINDING_SET_EXCEPTION, GRAPHICS_PIPELINE_HANDLE_EXCEPTION (layout
+ * taken from an invalid pipeline), RESOURCE_INVALID_HANDLE_EXCEPTION,
+ * GRAPHICS_RESOURCE_UNREADY_EXCEPTION, GRAPHICS_BUFFER_UNREADY_EXCEPTION,
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION (descriptor pool or set allocation). On error
+ * *out is { 0 } and nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_create_binding_set(abyssal_engine* engine, const abyssal_engine_binding_set_desc* desc,
+                                                        abyssal_engine_binding_set* out);
+
+/**
+ * [engine thread, outside an acquired frame] Replace EVERY entry of an
+ * updatable binding set (same rules as the creation, entries for the same
+ * layout). Frames in flight keep reading the previous descriptors: the engine
+ * writes a new descriptor set (creation path) and retires the old one by
+ * frame serial. Errors: those of abyssal_engine_create_binding_set, plus
+ * RESOURCE_INVALID_HANDLE_EXCEPTION (set) and GRAPHICS_BINDING_SET_EXCEPTION
+ * for an immutable set. On error the set keeps its previous entries.
+ */
+abyssal_engine_status abyssal_engine_update_binding_set(abyssal_engine* engine, abyssal_engine_binding_set set,
+                                                        const abyssal_engine_binding_set_entry* entries, uint32_t entry_count);
+
+/** [engine thread, any state] Destroy a binding set: deferred (its descriptor
+ *  set is freed once the GPU finished with it), handle invalid at once, the
+ *  set layout reference released. Errors and leak report as textures. */
+abyssal_engine_status abyssal_engine_destroy_binding_set(abyssal_engine* engine, abyssal_engine_binding_set set);
+
+/** [engine thread] Usability of a binding set: RETURN_SUCCESS when it can be
+ *  bound, RESOURCE_INVALID_HANDLE_EXCEPTION (invalid handle, or a resource it
+ *  names was destroyed), the status of its failed creation on the device
+ *  otherwise, NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation. */
+abyssal_engine_status abyssal_engine_binding_set_status(const abyssal_engine* engine, abyssal_engine_binding_set set);
+
+/**
+ * [engine thread, IDLE] Make every segment of the transient uniform ring at
+ * least bytes_per_segment bytes now (creation path: allocates, counted in
+ * STAGING, refusable), so that no growth happens later in the frames (e.g.
+ * when a level is loaded). Smaller or equal to the current size: no effect.
+ * Before the device exists the reservation is counted and applied with the
+ * device. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (not IDLE),
+ * ENGINE_THREAD_EXCEPTION, TRANSIENT_RING_EXHAUSTED_EXCEPTION (above
+ * config.transient_ring_max_bytes), MEMORY_BUDGET_EXCEEDED_EXCEPTION,
+ * MEMORY_ALLOCATION_EXCEPTION, GPU_OUT_OF_MEMORY_EXCEPTION (the previous ring
+ * is kept).
+ */
+abyssal_engine_status abyssal_engine_reserve_transient(abyssal_engine* engine, uint64_t bytes_per_segment);
 
 /* ------------------------------------------------------------------ */
 /* Memory policy: statistics, budgets, refusals, reclaimers (API v12)  */
@@ -1584,13 +2000,6 @@ abyssal_engine_status abyssal_engine_frame_acquire(abyssal_engine* engine,
  *  target), e.g. for an aspect ratio. 0x0 for NULL or a frame that ended. */
 void abyssal_engine_frame_extent(const abyssal_engine_acquired_frame* frame, uint32_t* width_px, uint32_t* height_px);
 
-/** Texture handle (index + generation, 0 never valid). No texture can be
- *  created yet: { 0 } names the swapchain image of the frame. */
-typedef struct abyssal_engine_texture
-{
-	uint64_t id;
-} abyssal_engine_texture;
-
 /** What a pass does with a target before drawing. */
 typedef enum abyssal_engine_load_op
 {
@@ -1762,6 +2171,50 @@ void abyssal_engine_cmd_bind_index_buffer(abyssal_engine_cmd* cmd, abyssal_engin
  *  is not enabled). A count of 0 records nothing and is valid. */
 void abyssal_engine_cmd_draw_indexed(abyssal_engine_cmd* cmd, uint32_t index_count, uint32_t instance_count,
                                      uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+
+/** Bind a binding set to set number set_index for the next draws, with the
+ *  layout of the bound pipeline. dynamic_offsets = one byte offset per
+ *  dynamic descriptor of the set (UNIFORM_BUFFER_DYNAMIC), in binding number
+ *  order then array element order; dynamic_offset_count = their number (0 and
+ *  NULL allowed when the set has none). Rules: a pipeline is bound
+ *  (GRAPHICS_COMMAND_EXCEPTION); set_index < the set_layout_count of its
+ *  layout and the set's layout = that set layout (same content,
+ *  GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION); the handle is valid and every
+ *  resource it names is alive (RESOURCE_INVALID_HANDLE_EXCEPTION) and it was
+ *  written on the device (GRAPHICS_RESOURCE_UNREADY_EXCEPTION); offsets: count
+ *  exact, each a multiple of the GPU minUniformBufferOffsetAlignment, entry
+ *  offset + dynamic offset + range <= the buffer size (ring: the ring size)
+ *  (GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION). Sets bound earlier stay
+ *  bound unless Vulkan's layout compatibility rules disturb them (a lower set
+ *  bound with a layout not compatible for it, or a higher set whose layout is
+ *  not compatible with this one). A draw needs, for every non-empty set of the
+ *  bound pipeline layout, a binding set bound with a layout compatible for that
+ *  set (GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION otherwise; a set whose
+ *  resource was destroyed meanwhile: RESOURCE_INVALID_HANDLE_EXCEPTION). */
+void abyssal_engine_cmd_bind_binding_set(abyssal_engine_cmd* cmd, uint32_t set_index, abyssal_engine_binding_set set,
+                                         uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets);
+
+/** Allocate size bytes (> 0) of per-frame uniform data in the TRANSIENT
+ *  UNIFORM RING: *data receives a CPU pointer valid until frame_end (write the
+ *  uniform block there), *dynamic_offset the offset to give to
+ *  abyssal_engine_cmd_bind_binding_set for a ring entry (buffer { 0 },
+ *  UNIFORM_BUFFER_DYNAMIC). Aligned on minUniformBufferOffsetAlignment. No
+ *  allocation, no GPU wait: the ring has one segment per frame in flight,
+ *  reset by frame_begin once the GPU finished with it. A request that does
+ *  not fit the rest of the segment is REFUSED WHOLE (never truncated): *data
+ *  NULL, TRANSIENT_RING_EXHAUSTED_EXCEPTION as the command error (first error
+ *  of the pass); the ring grows at the next frame_begin to hold what this
+ *  frame asked (abyssal_engine_frame_info.transient_status reports a growth
+ *  refused by the budget, the driver or config.transient_ring_max_bytes;
+ *  retried every growth_retry_frames frames or after a budget change).
+ *  data and dynamic_offset not NULL (GRAPHICS_COMMAND_EXCEPTION); no ring
+ *  (no device, ring creation refused): TRANSIENT_RING_EXHAUSTED_EXCEPTION. */
+void abyssal_engine_cmd_transient_alloc(abyssal_engine_cmd* cmd, uint32_t size, void** data, uint32_t* dynamic_offset);
+
+/** abyssal_engine_cmd_transient_alloc then copy size bytes of data into the
+ *  allocation ("push" a uniform block): *dynamic_offset receives its offset.
+ *  Same rules and errors (data NULL: GRAPHICS_COMMAND_EXCEPTION). */
+void abyssal_engine_cmd_transient_uniform(abyssal_engine_cmd* cmd, uint32_t size, const void* data, uint32_t* dynamic_offset);
 
 /* ------------------------------------------------------------------ */
 /* Engine-driven mode (built on the primitives above)                  */
