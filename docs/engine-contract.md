@@ -1237,8 +1237,10 @@ pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired ye
 11. The frame path never allocates for the policy: budget checks, overrun reports and statistics
     are numbers compared and copied (gate rule 3; test 039: 1000 frames over budget, 0 libc and 0
     hook allocations).
-12. Known limitation: a reclaimer that destroys resources during the update phase of a frame
-    relies on the same device wait as step 3; no dedicated test is claimed for that path.
+12. A reclaimer may destroy resources in the update phase of a frame too: creations are refused
+    once a frame is acquired, so no command of the current frame is recorded yet and the device
+    wait of step 3 makes every queued destruction safe to release (039 rescues a creation in the
+    update phase).
 
 **Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
 `VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets
