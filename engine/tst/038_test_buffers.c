@@ -324,7 +324,7 @@ static void test_desc_validation(int* failures)
 	d.size = 64;
 	d.usage = 0;
 	CHECK(GRAPHICS_BUFFER_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &out), "usage 0 refused");
-	d.usage = 0x4u;
+	d.usage = ABYSSAL_BUFFER_USAGE_ALL + 1u; /* first bit above every known usage (0x4 is UNIFORM since API v13) */
 	CHECK(GRAPHICS_BUFFER_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &out), "unknown usage bit refused");
 	d.usage = ABYSSAL_BUFFER_USAGE_VERTEX;
 	d.update_rate = ABYSSAL_UPDATE_RATE_COUNT;
