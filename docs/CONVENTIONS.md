@@ -311,3 +311,11 @@ engine allocator (`memory/allocator.c`, hook and accounting). A module may still
 dynamically for its **own internal operation** (setup lists, scratch tables, ...) with plain
 libc calls: this is allowed, provided it never happens on the frame path (checked by
 `check_frame_alloc.sh` and test 016) and never owns a resource.
+
+Memory policy (S5): every resource request is refusable by the budgets. Only the closed
+infrastructure list of `memory/memory_infra.h` (CORE_STATE, FRAME_CONTEXT, SWAPCHAIN,
+SWAPCHAIN_PASS) may use the forced functions `engine_memory_alloc_infra` /
+`engine_memory_account_infra`; their callers are a whitelist in `check_frame_alloc.sh` (rule 4),
+and a new entry needs a revision of DESIGN-0003 (A.1). Budget checks, overrun reports and memory
+statistics never allocate (rule 3), so they may run on the frame path. New statuses are only
+appended at the end of the last exception table (`core/gpu_resource_exceptions.h`).

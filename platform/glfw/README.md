@@ -11,6 +11,7 @@ dependency.
 ./build_win.sh                 # lib + demo shaders + bin/main.exe
 ./build_win.sh unit_tests
 make smoke                     # needs display + GPU; after demo build
+./build_win.sh gpu_tests       # GPU tests 030, 040, 041, 042 (exit 77 = skipped without GPU)
 ```
 
 ## SPIR-V (demo)
@@ -34,8 +35,9 @@ callback), no descriptor set, no vertex input (`gl_VertexIndex`), default states
 swapchain colour attachment; `update` runs its fixed-step simulation (arrows: speed, Space:
 pause, Enter: colour, Escape: quit); `render` records one pass (clear, bind, push, draw 3).
 `demo/shaders/quad.vert` (vertex attributes: position + colour per vertex, offset per instance)
-is used by the GPU buffer test `tst/041_test_gpu_buffers.c` (engine API v11: buffers, indexed
-instanced draw), not by the demo.
+is used by the GPU buffer tests `tst/041_test_gpu_buffers.c` (engine API v11: buffers, indexed
+instanced draw) and `tst/042_test_gpu_memory_budget.c` (engine API v12: controlled memory mode,
+a tight GPU budget refusing a buffer while the quad keeps rendering), not by the demo.
 
 Entry points: `abyssal_platform_glfw_run_app(argc, argv, &desc, &app)` (whole executable in
 engine-driven mode: CLI, `--help`, `--list-gpus`, chdir `<game>/`, settings, window, engine

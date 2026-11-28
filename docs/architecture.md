@@ -357,6 +357,22 @@ are accounted in GPU / STAGING; the allocator keeps the physical side (committed
 used ranges). Creation, STATIC update and destroy are creation-path operations; DYNAMIC
 updates, binds, draws, upload recording and the retirement never allocate (host or GPU).
 
+Memory policy (S5, API v12, details in `docs/engine-contract.md` §8.15): `config.memory` selects
+FREE (default: everything counted, nothing refused by the engine) or CONTROLLED (budgets per
+category HOST / GPU / STAGING / AUDIO and in total, on LOGICAL sizes known before any
+allocation). The pure policy is `memory/memory_accounting.{h,c}` (reserve refused or accepted,
+commit, cancel, release, overrun episodes); the closed list of infrastructure allocations that
+are never refused but always counted is `memory/memory_infra.h` (CORE_STATE = the central
+state, SWAPCHAIN = estimated swapchain images; FRAME_CONTEXT and SWAPCHAIN_PASS count 0 bytes
+today), reached only through `engine_memory_alloc_infra` / `engine_memory_account_infra`
+from the callers whitelisted by `tst/check_frame_alloc.sh`. `core/engine_memory_control.{h,c}`
+holds what needs the engine: the refusal sequence of the public creation calls (rollback →
+reclaimers → release of the deferred destructions after a device wait → one retry → final
+`MEMORY_BUDGET_EXCEEDED_EXCEPTION` with its detail), the overrun logs (once per episode), the
+public statistics (logical per category with `pending_release` from the retire queue, physical
+device memory apart) and the teardown balance check per category. Budget checks, reports and
+statistics never allocate (frame path).
+
 - Alignment: `_Alignof(max_align_t)` (16 on this build) for every engine allocation.
 - The measuring pass and the carving pass run the same code: sizes and offsets cannot diverge.
 - `abyssal_engine_destroy` releases everything through the allocator, the central state last.
@@ -469,6 +485,13 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   platform `abyssal_platform_glfw_gpu_buffer_tests` / `..._gpu_buffer_negative_control` =
   `tst/041_test_gpu_buffers.c` (indexed instanced quad with vertex attributes on a real GPU,
   demo shader `quad.vert`, same skip rules; §8.14 of `docs/engine-contract.md`).
+- Controlled memory mode (S5, API v12): engine `abyssal_engine_memory_budget_tests` =
+  `tst/039_test_memory_budget.c` (pure policy + engine on the fake renderer: exact boundaries per
+  category and total, refusals with rollback and detail, forced infrastructure, reclaimers,
+  failure injection, FREE equivalence, statistics, zero allocation over budget); platform
+  `abyssal_platform_glfw_gpu_memory_budget_tests` = `tst/042_test_gpu_memory_budget.c` (real GPU,
+  exit 77 skipped: tight GPU budget refusing a buffer while rendering continues, 1-byte budget
+  overrun reported, 0 validation messages); §8.15 of `docs/engine-contract.md`.
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →

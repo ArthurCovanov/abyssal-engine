@@ -21,7 +21,7 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **11** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md)).
+`ABYSSAL_ENGINE_API_VERSION` is **12** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md)).
 
 | Function | Purpose |
 |---|---|
@@ -45,6 +45,7 @@ The public API is `engine/src/api/engine.h`, installed as
 | `abyssal_engine_status_string(status)` | Static description of a status code. |
 | `abyssal_engine_list_gpus(gpus, capacity, count)` | Enumerates the Vulkan physical devices (plain instance, no surface). |
 | `abyssal_engine_version()` | Library version string, `"1.0.0"`. |
+| `abyssal_engine_get_memory_stats` / `_reset_memory_peaks` / `_set_memory_budget` / `_set_memory_total_budget` / `_last_memory_failure` / `_add_memory_reclaimer` / `_remove_memory_reclaimer` | API v12 memory policy (`config.memory`): logical bytes per category (HOST, GPU, STAGING, AUDIO) with peaks, `pending_release`, infrastructure part and refusal counters, physical device memory apart; budgets changed at run time (never frees); detail of the last refusal; reclaimer callbacks asked to release memory before a refusal is final. Contract §8.15. |
 
 Removed in API v10: `config.graphics_pipeline`, `abyssal_engine_render`, `abyssal_engine_state_hash`,
 `abyssal_engine_render_extract_size` and the render extracts; the engine pushes no constant and
