@@ -2175,8 +2175,9 @@ static void unlinkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline
 }
 
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
-                                        uint64_t tag)
+                                        uint64_t tag, renderer_set_layout* const* set_layouts)
 {
+	(void)set_layouts; // S6: wired with the set layout cache
 	pipeline->desc = desc;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;

@@ -105,6 +105,9 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/frame/frame_serial.c
 	src/core/engine_buffers.c
 	src/core/engine_memory_control.c
+	src/core/engine_textures.c
+	src/core/engine_bindings.c
+	src/core/engine_transient.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
@@ -125,6 +128,8 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/vulkan/vulkan_version.c
 	src/rendering/vulkan/vulkan_gpu_memory.c
 	src/rendering/vulkan/vulkan_buffer.c
+	src/rendering/vulkan/vulkan_texture.c
+	src/rendering/vulkan/vulkan_binding.c
 	src/rendering/description/shader_description.c
 	src/rendering/description/pipeline_layout_description.c
 	src/rendering/description/vertex_input_description.c
@@ -139,6 +144,10 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/buffer/buffer_store.c
 	src/rendering/binding/transient_ring.c
 	src/rendering/binding/descriptor_pool_plan.c
+	src/rendering/texture/texture_store.c
+	src/rendering/texture/sampler_store.c
+	src/rendering/binding/set_layout_cache.c
+	src/rendering/binding/binding_set_store.c
 	src/rendering/cmd/command_encoder.c
 	src/rendering/gpu/gpu_selection.c)
 
@@ -422,6 +431,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/frame/frame_serial.c
 		src/core/engine_buffers.c
 		src/core/engine_memory_control.c
+		src/core/engine_textures.c
+		src/core/engine_bindings.c
+		src/core/engine_transient.c
 		src/events/event_queue.c
 		src/memory/arena.c
 		src/memory/memory_accounting.c
@@ -430,6 +442,12 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/resources/core/retire_queue.c
 		src/rendering/pipeline/pipeline_store.c
 		src/rendering/buffer/buffer_store.c
+		src/rendering/texture/texture_store.c
+		src/rendering/texture/sampler_store.c
+		src/rendering/binding/set_layout_cache.c
+		src/rendering/binding/binding_set_store.c
+		src/rendering/binding/transient_ring.c
+		src/rendering/binding/descriptor_pool_plan.c
 		src/rendering/cmd/command_encoder.c
 		src/rendering/description/shader_description.c
 		src/rendering/description/pipeline_layout_description.c
@@ -437,6 +455,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/rendering/description/pipeline_state_description.c
 		src/rendering/description/graphics_pipeline_description.c
 		src/rendering/description/buffer_description.c
+		src/rendering/description/texture_description.c
+		src/rendering/description/sampler_description.c
+		src/rendering/description/binding_set_description.c
 		src/api/engine.c
 		tst/fixture/fake_renderer.c
 		tst/fixture/test_simulation.c)

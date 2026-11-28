@@ -26,4 +26,10 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->gpu_empty_blocks_kept = 1u;
 	tuning->gpu_block_ranges_initial = 16u;
 	tuning->reclaimers_initial = 4u;
+
+	tuning->transient_ring_segment_bytes = 1024ull * 1024ull;
+	tuning->transient_growth_retry_frames = 60u;
+	tuning->descriptor_pool_sets = 64u;
+	tuning->descriptor_pool_descriptors_per_set = 4u;
+	tuning->descriptor_pools_empty_kept = 1u;
 }

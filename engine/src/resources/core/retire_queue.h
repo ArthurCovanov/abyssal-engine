@@ -40,6 +40,13 @@ typedef enum retire_kind
 	RETIRE_KIND_GRAPHICS_PIPELINE = 0,  /**< A graphics pipeline slot (rendering/pipeline/pipeline_store.h). */
 	RETIRE_KIND_BUFFER,                 /**< A buffer slot (rendering/buffer/buffer_store.h). */
 	RETIRE_KIND_UPLOAD,                 /**< A recorded upload: staging buffer + record (buffer_store.h). */
+	RETIRE_KIND_TEXTURE,                /**< A texture slot (rendering/texture/texture_store.h). */
+	RETIRE_KIND_TEXTURE_UPLOAD,         /**< A recorded texture upload: staging buffer + record (texture_store.h). */
+	RETIRE_KIND_SAMPLER,                /**< A sampler slot (rendering/texture/sampler_store.h). */
+	RETIRE_KIND_BINDING_SET,            /**< A binding set slot (rendering/binding/binding_set_store.h). */
+	RETIRE_KIND_BINDING_SET_RETIREE,    /**< A replaced descriptor set (binding_set_store.h). */
+	RETIRE_KIND_SET_LAYOUT,             /**< A set layout whose last reference went (rendering/binding/set_layout_cache.h). */
+	RETIRE_KIND_TRANSIENT_RING,         /**< A transient ring buffer replaced by a growth (core/engine_transient.c). */
 	RETIRE_KIND_COUNT
 } retire_kind;
 

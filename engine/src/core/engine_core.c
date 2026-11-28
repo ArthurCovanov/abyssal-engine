@@ -441,7 +441,7 @@ abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const 
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	const abyssal_engine_graphics_pipeline handle = pipeline_store_handle(&(engine->pipelines), slot);
 	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, pipeline_backend(engine, slot),
-	                                               &(pipeline_store_entry(&(engine->pipelines), slot)->desc), handle.id);
+	                                               &(pipeline_store_entry(&(engine->pipelines), slot)->desc), handle.id, NULL);
 	if(RETURN_SUCCESS != info.code)
 	{
 		// No handle was returned: copy released, slot freed without spending a generation

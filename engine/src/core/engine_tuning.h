@@ -55,6 +55,16 @@ typedef struct engine_tuning
 	/* Controlled memory mode (DESIGN-0003 step S5) */
 	uint32_t reclaimers_initial;            /**< First capacity of the reclaimer array (start: 4); grows by
 	                                             doubling, on the creation path only. */
+
+	/* Textures, binding sets, transient uniform ring (DESIGN-0003 step S6, A.3) */
+	uint64_t transient_ring_segment_bytes;  /**< Bytes per ring segment when config.transient_ring_bytes is 0
+	                                             (start: 1 MiB; a starting value, never structural). */
+	uint32_t transient_growth_retry_frames; /**< Frames between two failed ring growth attempts (start: 60). */
+	uint32_t descriptor_pool_sets;          /**< Sets of a new descriptor pool (start: 64). */
+	uint32_t descriptor_pool_descriptors_per_set; /**< Descriptors per type and per set of a new pool (start: 4):
+	                                             a pool holds sets x this of every type, or what a larger set needs. */
+	uint32_t descriptor_pools_empty_kept;   /**< Empty descriptor pools kept for reuse (start: 1); the others are
+	                                             destroyed when their last set is retired. */
 } engine_tuning;
 
 /** Fill tuning with the initial values. / Valeurs initiales. */

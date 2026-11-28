@@ -41,6 +41,15 @@
  *                      RENDERER_FRAMES_IN_FLIGHT copies (renderer_frame_slot selects the
  *                      one of the frame), STAGING = host-visible upload source. The GPU
  *                      allocator lives with the device and is destroyed before it.
+ *            TEXTURE   renderer_texture_prepare (VkImage without memory, driver size) ->
+ *                      renderer_texture_bind_memory (engine GPU allocator, OPTIMAL kind, + view)
+ *                      -> uploads recorded at the head of a frame (renderer_cmd_texture_upload,
+ *                      layout tracked in the backend part) -> renderer_release_texture
+ *                      (deferred by the engine). SAMPLER, SET LAYOUT (created on demand from
+ *                      the engine cache key, shared by pipelines and binding sets), DESCRIPTOR
+ *                      POOL (the engine keeps an extensible list) and BINDING SET (descriptor
+ *                      set freed back to its pool) follow the same deferred release. All need
+ *                      the device and live with it.
  *            SURFACE   VkSurfaceKHR from host->vk_create_surface on every
  *                      renderer_create_resources; destroyed by renderer_destroy_resources.
  *            SWAPCHAIN swapchain (+ oldSwapchain on recreation), image views, framebuffers,
@@ -88,6 +97,10 @@
 #include "core/engine_tuning.h"
 #include "core/return_codes.h"
 #include "memory/allocator.h"
+#include "rendering/binding/descriptor_pool_plan.h"
+#include "rendering/description/binding_set_description.h"
+#include "rendering/description/sampler_description.h"
+#include "rendering/description/texture_description.h"
 #include "rendering/gpu/gpu_selection.h"
 
 typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_renderer.h. */
@@ -98,6 +111,9 @@ typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_rende
 /** Backend state of one graphics pipeline (defined in rendering/vulkan/vulkan_renderer.h);
  *  storage of renderer_pipeline_size() bytes owned by the engine, zeroed before registration. */
 typedef struct renderer_pipeline renderer_pipeline;
+
+/** Backend part of a cached set layout (defined by the backend; see "Set layouts" below). */
+typedef struct renderer_set_layout renderer_set_layout;
 
 /** Everything the renderer needs from the outside, fixed at engine create. */
 typedef struct renderer_desc
@@ -144,7 +160,9 @@ typedef enum renderer_buffer_kind
 {
 	RENDERER_BUFFER_STATIC = 0,   /**< Device memory, filled by copies (or mapped on an integrated GPU). */
 	RENDERER_BUFFER_DYNAMIC,      /**< Host-visible, RENDERER_FRAMES_IN_FLIGHT copies, persistently mapped. */
-	RENDERER_BUFFER_STAGING       /**< Host-visible upload source (transfer source only). */
+	RENDERER_BUFFER_STAGING,      /**< Host-visible upload source (transfer source only). */
+	RENDERER_BUFFER_TRANSIENT     /**< Transient uniform ring: host-visible, persistently mapped, uniform usage, one copy,
+	                                  STAGING category (API v13). */
 } renderer_buffer_kind;
 
 /** What renderer_buffer_prepare creates. */
@@ -183,9 +201,12 @@ void renderer_setup(renderer* r, const renderer_desc* desc);
  * Register pipeline (zeroed storage that must not move until
  * renderer_remove_pipeline) with the validated description desc (must stay
  * valid as long); tag identifies it in renderer_take_pipeline_failure (the
- * engine passes the handle id). When the render pass exists its Vulkan
- * objects are built now; otherwise with the next swapchain. On a build
- * failure now the pipeline is left unregistered.
+ * engine passes the handle id). set_layouts = the cached set layouts of
+ * desc->layout, one per set (desc->layout.set_layout_count entries, kept
+ * alive by the engine while the pipeline is registered or retired): the
+ * pipeline layout is built from them (created on demand). When the render
+ * pass exists its Vulkan objects are built now; otherwise with the next
+ * swapchain. On a build failure now the pipeline is left unregistered.
  * Errors: GRAPHICS_SHADER_EXCEPTION, GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION, GRAPHICS_INIT_EXCEPTION.
  *
@@ -195,7 +216,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc);
  * renderer_take_pipeline_failure. No allocation (intrusive registration list).
  */
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
-                                        uint64_t tag);
+                                        uint64_t tag, renderer_set_layout* const* set_layouts);
 
 /** Build state of a registered pipeline: RETURN_SUCCESS when built or not
  *  built yet (no render pass), the status of its failed build otherwise.
@@ -373,6 +394,161 @@ void renderer_cmd_bind_vertex_buffers(renderer* r, uint32_t first, uint32_t coun
 void renderer_cmd_bind_index_buffer(renderer* r, const renderer_buffer* buffer, uint64_t offset, abyssal_engine_index_type type);
 void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t instance_count, uint32_t first_index,
                                int32_t vertex_offset, uint32_t first_instance);
+
+/* ---- Device capabilities (S6: textures, samplers, binding sets) ---- */
+
+/** What the device supports for the S6 resources (backend neutral, filled
+ *  once when the device is created). */
+typedef struct renderer_device_caps
+{
+	texture_device_caps texture;    /**< maxImageDimension2D + format features per abyssal_engine_format. */
+	sampler_device_caps sampler;    /**< samplerAnisotropy (enabled only when supported) + its maximum. */
+	binding_device_limits binding;  /**< Uniform / storage buffer offset alignments and ranges. */
+} renderer_device_caps;
+
+/** Capabilities of the device: 1 and *caps when the device exists, 0 and *caps zeroed otherwise. */
+int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps);
+
+/** Byte offset of copy `copy` inside a bound buffer (DYNAMIC: copy x stride; 0 for single-copy kinds):
+ *  added to the dynamic offset of a DYNAMIC buffer bound through UNIFORM_BUFFER_DYNAMIC. */
+uint64_t renderer_buffer_copy_offset(const renderer_buffer* buffer, uint32_t copy);
+
+/* ---- Textures (creation path, except the upload recording) ---- */
+
+/** Backend state of one texture (image + view + GPU allocation + current layout);
+ *  storage of renderer_texture_size() bytes owned by the engine, zeroed before prepare. */
+typedef struct renderer_texture renderer_texture;
+
+/** What renderer_texture_prepare creates (a description validated by the engine). */
+typedef struct renderer_texture_desc
+{
+	abyssal_engine_format format;
+	uint32_t width, height;
+	uint32_t mip_levels;          /**< Resolved level count (>= 1). */
+	uint32_t usage;               /**< ABYSSAL_TEXTURE_USAGE_* mask. */
+	uint8_t generate_mips;        /**< Levels > 0 are blitted from level 0 (adds the transfer source usage). */
+} renderer_texture_desc;
+
+size_t renderer_texture_size(void);
+
+/** Create the image without memory (optimal tiling, sampled + transfer usages)
+ *  and report the size the driver requires (every level): the logical GPU size
+ *  counted before allocating. Errors: ENGINE_STATE_EXCEPTION (no device),
+ *  GPU_OUT_OF_MEMORY_EXCEPTION, GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION (format
+ *  without Vulkan equivalent). Nothing kept on error. */
+AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* texture, const renderer_texture_desc* desc,
+                                           uint64_t* logical_bytes);
+
+/** Allocate memory from the engine GPU allocator (OPTIMAL kind, GPU category),
+ *  bind it and create the view of every level. Errors: GPU_OUT_OF_MEMORY_EXCEPTION,
+ *  MEMORY_ALLOCATION_EXCEPTION. On error the memory is released; the caller
+ *  releases the texture (renderer_release_texture). */
+AbyssalReturnInfo renderer_texture_bind_memory(renderer* r, renderer_texture* texture);
+
+/** Destroy view, image and allocation (safe on a partly created or zeroed
+ *  texture). The caller guarantees the GPU finished with it. No wait, no allocation. */
+void renderer_release_texture(renderer* r, renderer_texture* texture);
+
+/** Record (frame head, outside any pass, in the command buffer of the acquired
+ *  frame or of renderer_upload_begin) a copy of region->width x region->height
+ *  texels from the start of staging into region of texture, then, when
+ *  regenerate_mips, the blit chain of every level from level 0, and the
+ *  transition of the whole image to the shader-read layout. The barriers
+ *  before the copy order it after earlier shader reads of the texture. */
+void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, renderer_texture* texture,
+                                 const abyssal_engine_texture_region* region, int regenerate_mips);
+
+/** Record the transition of a texture never written to the shader-read layout
+ *  (contents undefined): a texture without initial data can be bound at once.
+ *  No-op when the texture already left the initial layout. */
+void renderer_cmd_texture_initialize(renderer* r, renderer_texture* texture);
+
+/* ---- Samplers ---- */
+
+typedef struct renderer_sampler renderer_sampler;   /**< Backend state of one sampler (engine-owned storage). */
+
+size_t renderer_sampler_size(void);
+
+/** Create the sampler of a validated description; anisotropy = the effective
+ *  value (1 = off). Errors: ENGINE_STATE_EXCEPTION (no device), GPU_OUT_OF_MEMORY_EXCEPTION. */
+AbyssalReturnInfo renderer_sampler_create(renderer* r, renderer_sampler* sampler, const abyssal_engine_sampler_desc* desc,
+                                          float anisotropy);
+
+/** Destroy the sampler (safe on a zeroed one). The caller guarantees the GPU finished with it. */
+void renderer_release_sampler(renderer* r, renderer_sampler* sampler);
+
+/* ---- Set layouts (one per distinct content, cached by the engine) ---- */
+
+size_t renderer_set_layout_size(void);
+
+/** Bind a zeroed backend part to its content (key owned by the engine, stable
+ *  while the part lives). No Vulkan call: the object is created on demand. */
+void renderer_set_layout_init(renderer_set_layout* layout, const set_layout_key* key);
+
+/** Create the Vulkan object of the layout when it does not exist yet (device
+ *  required). Errors: ENGINE_STATE_EXCEPTION (no device), GPU_OUT_OF_MEMORY_EXCEPTION.
+ *  Also called by the pipeline builds. */
+AbyssalReturnInfo renderer_set_layout_ensure(renderer* r, renderer_set_layout* layout);
+
+/** Destroy the Vulkan object (no-op when never created). The caller
+ *  guarantees no descriptor set of it is in use and no pipeline will be built from it. */
+void renderer_release_set_layout(renderer* r, renderer_set_layout* layout);
+
+/* ---- Descriptor pools and binding sets ---- */
+
+typedef struct renderer_descriptor_pool renderer_descriptor_pool;  /**< Backend part of one descriptor pool. */
+typedef struct renderer_binding_set renderer_binding_set;          /**< Backend part of one descriptor set. */
+
+size_t renderer_descriptor_pool_size(void);
+size_t renderer_binding_set_size(void);
+
+/** Create a pool of capacity (sets that can be freed one by one). Errors:
+ *  ENGINE_STATE_EXCEPTION (no device), GPU_OUT_OF_MEMORY_EXCEPTION (also the
+ *  test hook renderer_test_fail_descriptor_pools). */
+AbyssalReturnInfo renderer_descriptor_pool_create(renderer* r, renderer_descriptor_pool* pool,
+                                                  const descriptor_pool_counts* capacity);
+
+/** Destroy a pool whose sets were all released (safe on a zeroed one). */
+void renderer_release_descriptor_pool(renderer* r, renderer_descriptor_pool* pool);
+
+/** Allocate a descriptor set of layout (ensured) from pool. *pool_full = 1
+ *  when the pool has no room (out of pool memory / fragmented: not an error,
+ *  the caller tries another pool); errors: GPU_OUT_OF_MEMORY_EXCEPTION. */
+AbyssalReturnInfo renderer_binding_set_allocate(renderer* r, renderer_binding_set* set, renderer_descriptor_pool* pool,
+                                                renderer_set_layout* layout, int* pool_full);
+
+/** One descriptor to write (resources already resolved and ready). */
+typedef struct renderer_descriptor_write
+{
+	uint32_t binding;
+	uint32_t array_element;
+	abyssal_engine_descriptor_type type;
+	const renderer_buffer* buffer;      /**< Buffer types: the buffer (the ring buffer for a ring entry). */
+	uint64_t offset;                    /**< Buffer types: offset in the buffer (copy 0 for DYNAMIC buffers). */
+	uint64_t range;                     /**< Buffer types: bytes. */
+	const renderer_texture* texture;    /**< Image types. */
+	const renderer_sampler* sampler;    /**< Sampler types. */
+} renderer_descriptor_write;
+
+/** Write count descriptors into an allocated set (never fails; creation path). */
+void renderer_binding_set_write(renderer* r, renderer_binding_set* set, const renderer_descriptor_write* writes, uint32_t count);
+
+/** Free the set back to its pool (safe on a zeroed one). The caller guarantees the GPU finished with it. */
+void renderer_release_binding_set(renderer* r, renderer_binding_set* set);
+
+/** Bind set at set_index with the layout of pipeline and count dynamic offsets
+ *  (already validated, frame copies included). No allocation. */
+void renderer_cmd_bind_binding_set(renderer* r, const renderer_pipeline* pipeline, uint32_t set_index,
+                                   const renderer_binding_set* set, uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets);
+
+/** TEST ONLY (white box, never used by the engine): the next count descriptor
+ *  pool creations fail as VK_ERROR_OUT_OF_DEVICE_MEMORY. */
+void renderer_test_fail_descriptor_pools(renderer* r, uint32_t count);
+
+/** TEST ONLY (white box): copy the texels of level `level` of a READY texture
+ *  into out (size bytes = the tightly packed level), waiting for the device.
+ *  Errors: ENGINE_STATE_EXCEPTION, INVALID_PARAMETER_EXCEPTION, GRAPHICS_RENDER_EXCEPTION. */
+AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture* texture, uint32_t level, void* out, uint64_t size);
 
 /** Plain instance enumeration (no surface, no window), same instance version negotiation as renderer_init. */
 AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count);

@@ -232,8 +232,9 @@ static void wait_device_idle(renderer* r)
 }
 
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
-                                        uint64_t tag)
+                                        uint64_t tag, renderer_set_layout* const* set_layouts)
 {
+	(void)set_layouts; // S6: wired with the set layout cache
 	pipeline->desc = desc;
 	pipeline->tag = tag;
 	pipeline->built = 0;
@@ -900,4 +901,212 @@ void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t insta
 	trace_text(r->gpu, " ");
 	trace_u32(r->gpu, first_instance);
 	trace_end(r->gpu);
+}
+
+/* ------------------------------------------------------------------ */
+/* S6: textures, samplers, set layouts, descriptor pools, binding sets */
+/* STUBS (build wiring): the fake backend of these is delegated.        */
+/* ------------------------------------------------------------------ */
+
+struct renderer_texture
+{
+	uint32_t live;
+};
+
+struct renderer_sampler
+{
+	uint32_t live;
+};
+
+struct renderer_set_layout
+{
+	const set_layout_key* key;
+	uint32_t created;
+};
+
+struct renderer_descriptor_pool
+{
+	uint32_t live;
+};
+
+struct renderer_binding_set
+{
+	uint32_t live;
+};
+
+int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps)
+{
+	(void)r;
+	memset(caps, 0, sizeof(*caps));
+	return 0;
+}
+
+uint64_t renderer_buffer_copy_offset(const renderer_buffer* buffer, uint32_t copy)
+{
+	return (RENDERER_BUFFER_DYNAMIC == buffer->kind) ? buffer->stride * copy : 0u;
+}
+
+size_t renderer_texture_size(void)
+{
+	return sizeof(struct renderer_texture);
+}
+
+AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* texture, const renderer_texture_desc* desc,
+                                           uint64_t* logical_bytes)
+{
+	(void)r;
+	(void)texture;
+	(void)desc;
+	*logical_bytes = 0;
+	return CREATE_RETURN_INFO(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION);
+}
+
+AbyssalReturnInfo renderer_texture_bind_memory(renderer* r, renderer_texture* texture)
+{
+	(void)r;
+	(void)texture;
+	return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+}
+
+void renderer_release_texture(renderer* r, renderer_texture* texture)
+{
+	(void)r;
+	memset(texture, 0, sizeof(*texture));
+}
+
+void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, renderer_texture* texture,
+                                 const abyssal_engine_texture_region* region, int regenerate_mips)
+{
+	(void)r;
+	(void)staging;
+	(void)texture;
+	(void)region;
+	(void)regenerate_mips;
+}
+
+void renderer_cmd_texture_initialize(renderer* r, renderer_texture* texture)
+{
+	(void)r;
+	(void)texture;
+}
+
+size_t renderer_sampler_size(void)
+{
+	return sizeof(struct renderer_sampler);
+}
+
+AbyssalReturnInfo renderer_sampler_create(renderer* r, renderer_sampler* sampler, const abyssal_engine_sampler_desc* desc,
+                                          float anisotropy)
+{
+	(void)r;
+	(void)sampler;
+	(void)desc;
+	(void)anisotropy;
+	return CREATE_RETURN_INFO(GRAPHICS_SAMPLER_EXCEPTION);
+}
+
+void renderer_release_sampler(renderer* r, renderer_sampler* sampler)
+{
+	(void)r;
+	memset(sampler, 0, sizeof(*sampler));
+}
+
+size_t renderer_set_layout_size(void)
+{
+	return sizeof(struct renderer_set_layout);
+}
+
+void renderer_set_layout_init(renderer_set_layout* layout, const set_layout_key* key)
+{
+	layout->key = key;
+	layout->created = 0;
+}
+
+AbyssalReturnInfo renderer_set_layout_ensure(renderer* r, renderer_set_layout* layout)
+{
+	(void)r;
+	(void)layout;
+	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+}
+
+void renderer_release_set_layout(renderer* r, renderer_set_layout* layout)
+{
+	(void)r;
+	layout->created = 0;
+}
+
+size_t renderer_descriptor_pool_size(void)
+{
+	return sizeof(struct renderer_descriptor_pool);
+}
+
+size_t renderer_binding_set_size(void)
+{
+	return sizeof(struct renderer_binding_set);
+}
+
+AbyssalReturnInfo renderer_descriptor_pool_create(renderer* r, renderer_descriptor_pool* pool, const descriptor_pool_counts* capacity)
+{
+	(void)r;
+	(void)pool;
+	(void)capacity;
+	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+}
+
+void renderer_release_descriptor_pool(renderer* r, renderer_descriptor_pool* pool)
+{
+	(void)r;
+	memset(pool, 0, sizeof(*pool));
+}
+
+AbyssalReturnInfo renderer_binding_set_allocate(renderer* r, renderer_binding_set* set, renderer_descriptor_pool* pool,
+                                                renderer_set_layout* layout, int* pool_full)
+{
+	(void)r;
+	(void)set;
+	(void)pool;
+	(void)layout;
+	*pool_full = 0;
+	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+}
+
+void renderer_binding_set_write(renderer* r, renderer_binding_set* set, const renderer_descriptor_write* writes, uint32_t count)
+{
+	(void)r;
+	(void)set;
+	(void)writes;
+	(void)count;
+}
+
+void renderer_release_binding_set(renderer* r, renderer_binding_set* set)
+{
+	(void)r;
+	memset(set, 0, sizeof(*set));
+}
+
+void renderer_cmd_bind_binding_set(renderer* r, const renderer_pipeline* pipeline, uint32_t set_index,
+                                   const renderer_binding_set* set, uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets)
+{
+	(void)r;
+	(void)pipeline;
+	(void)set_index;
+	(void)set;
+	(void)dynamic_offset_count;
+	(void)dynamic_offsets;
+}
+
+void renderer_test_fail_descriptor_pools(renderer* r, uint32_t count)
+{
+	(void)r;
+	(void)count;
+}
+
+AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture* texture, uint32_t level, void* out, uint64_t size)
+{
+	(void)r;
+	(void)texture;
+	(void)level;
+	(void)out;
+	(void)size;
+	return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
 }

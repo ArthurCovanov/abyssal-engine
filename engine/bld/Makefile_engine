@@ -20,7 +20,8 @@ PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
                 $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o \
-                $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o
+                $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o $(ENGINE_ODIR)/vulkan_texture.o \
+                $(ENGINE_ODIR)/vulkan_binding.o
 # Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
 RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o \
                       $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
@@ -33,18 +34,22 @@ RENDERING_GPU_MEMORY_OBJS = $(ENGINE_ODIR)/gpu_alloc.o
 RENDERING_PIPELINE_OBJS = $(ENGINE_ODIR)/pipeline_store.o
 # Buffers created at run time: pool slots, pending uploads, dirty DYNAMIC buffers (CPU side, no Vulkan)
 RENDERING_BUFFER_OBJS = $(ENGINE_ODIR)/buffer_store.o
-# Binding sets and transient ring, pure parts (ring arithmetic, descriptor pool capacities; no Vulkan)
-RENDERING_BINDING_OBJS = $(ENGINE_ODIR)/transient_ring.o $(ENGINE_ODIR)/descriptor_pool_plan.o
+# Textures and samplers created at run time: pool slots, pending uploads (CPU side, no Vulkan)
+RENDERING_TEXTURE_OBJS = $(ENGINE_ODIR)/texture_store.o $(ENGINE_ODIR)/sampler_store.o
+# Binding sets and transient ring (ring arithmetic, descriptor pool capacities, set layout cache, binding set slots; no Vulkan)
+RENDERING_BINDING_OBJS = $(ENGINE_ODIR)/transient_ring.o $(ENGINE_ODIR)/descriptor_pool_plan.o \
+                         $(ENGINE_ODIR)/set_layout_cache.o $(ENGINE_ODIR)/binding_set_store.o
 # Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
 RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
-                $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o
+                $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o $(ENGINE_ODIR)/engine_textures.o \
+                $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/memory_accounting.o $(ENGINE_ODIR)/allocator.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_BINDING_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_TEXTURE_OBJS) $(RENDERING_BINDING_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -246,11 +251,47 @@ $(ENGINE_ODIR)/descriptor_pool_plan.o: $(SDIR)/rendering/binding/descriptor_pool
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
+$(ENGINE_ODIR)/set_layout_cache.o: $(SDIR)/rendering/binding/set_layout_cache.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/binding_set_store.o: $(SDIR)/rendering/binding/binding_set_store.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/texture_store.o: $(SDIR)/rendering/texture/texture_store.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/sampler_store.o: $(SDIR)/rendering/texture/sampler_store.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_textures.o: $(SDIR)/core/engine_textures.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_bindings.o: $(SDIR)/core/engine_bindings.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_transient.o: $(SDIR)/core/engine_transient.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
 $(ENGINE_ODIR)/pipeline_store.o: $(SDIR)/rendering/pipeline/pipeline_store.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/vulkan_gpu_memory.o: $(SDIR)/rendering/vulkan/vulkan_gpu_memory.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_texture.o: $(SDIR)/rendering/vulkan/vulkan_texture.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_binding.o: $(SDIR)/rendering/vulkan/vulkan_binding.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
