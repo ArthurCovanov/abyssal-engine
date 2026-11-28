@@ -597,15 +597,21 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			tst/047_test_s6_stores.c
 			src/rendering/binding/set_layout_cache.c
 			src/rendering/binding/binding_set_store.c
+			src/rendering/buffer/buffer_store.c
 			src/rendering/texture/texture_store.c
 			src/rendering/texture/sampler_store.c
 			src/resources/core/resource_pool.c
 			src/resources/core/retire_queue.c
 			src/rendering/description/shader_description.c
 			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/vertex_input_description.c
+			src/rendering/description/pipeline_state_description.c
+			src/rendering/description/graphics_pipeline_description.c
+			src/rendering/description/buffer_description.c
 			src/rendering/description/texture_description.c
 			src/rendering/description/sampler_description.c
 			src/rendering/description/binding_set_description.c
+			src/memory/arena.c
 			src/memory/memory_accounting.c
 			src/memory/allocator.c
 			src/core/return_codes.c)

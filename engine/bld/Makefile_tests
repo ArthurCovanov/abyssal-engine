@@ -395,7 +395,7 @@ $(UNIT_ODIR)/047_test_s6_stores.o: $(TST_SDIR)/047_test_s6_stores.c
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(S6_STORES_TEST): $(UNIT_ODIR)/047_test_s6_stores.o $(ENGINE_ODIR)/set_layout_cache.o $(ENGINE_ODIR)/binding_set_store.o \
-                   $(ENGINE_ODIR)/texture_store.o $(ENGINE_ODIR)/sampler_store.o $(RESOURCES_POOL_OBJS) $(RENDERING_DESC_OBJS) \
+                   $(ENGINE_ODIR)/buffer_store.o $(ENGINE_ODIR)/texture_store.o $(ENGINE_ODIR)/sampler_store.o $(RESOURCES_POOL_OBJS) $(RENDERING_DESC_OBJS) \
                    $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
