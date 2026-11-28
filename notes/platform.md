@@ -29,9 +29,9 @@ Chaque runtime est le **pont hôte** (`abyssal_engine_host`) entre l'OS et le mo
 
 ## Liens vers le workspace
 
-- [Workspace principal (vault racine)](../../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/notes/README.md)
+- [Workspace principal (vault racine)](../../notes/README.md)
 - [Moteur](../engine/README.md)
-- [Contrat externe (INI / CLI)](../../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/abyssal-engine/docs/engine-contract.md)
+- [Contrat externe (INI / CLI)](../docs/engine-contract.md)
 
 ## Graph de dépendances internes
 

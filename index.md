@@ -6,17 +6,53 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 
 ## Notes (anciennement dans `.obsidian/`)
 
-- [notes/engine.md](notes/engine.md) — moteur `libabyssal_engine` (README, Architecture, Fonctionnement, IDEA)
+- [notes/engine.md](notes/engine.md) — moteur `libabyssal_engine` (README, Architecture, Fonctionnement, Points d'entrée host, Contrat de thread, Règle de langage, IDEA)
 - [notes/launcher.md](notes/launcher.md) — lanceur GTK4 `libabyssal_launcher`
 - [notes/platform-glfw.md](notes/platform-glfw.md) — runtime PC `platform/glfw`
 - [notes/platform.md](notes/platform.md) — runtimes `platform/` (PC / Android)
 
 ## Documentation technique
 
-- [docs/architecture.md](docs/architecture.md) — architecture du moteur (API v10)
-- [docs/engine-contract.md](../../../../../../../../../../msys64/home/112165/workspace/AbyssalEngine/abyssal-engine/docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12)
+- [docs/architecture.md](docs/architecture.md) — architecture du moteur tel qu'implémenté (couches, frontière hôte/moteur, frame walkthrough, modèle mémoire) ; le numéro d'API est dans [engine.h](engine/src/api/engine.h) : **v11** (`ABYSSAL_ENGINE_API_VERSION == 11`)
+- [docs/engine-contract.md](docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12), avec les contrats S1–S4 (§8.10 Vulkan 1.1, §8.11 allocateur hôte, §8.12 frame API, §8.13 cycle de vie et retrait différé, §8.14 buffers et allocateur GPU)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — règles de codage et conventions
-- [docs/design/](docs/design/) — notes de conception (phase B, resource manager)
+- [docs/design/resource-manager.md](docs/design/resource-manager.md) — notes de conception (phase B, resource manager)
+
+## Références de conception (Mission-0003)
+
+Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce coffre) :
+
+- [../Mission-0003.txt](../Mission-0003.txt) — mission texte (étapes S1–S8, décisions A.1–A.6)
+- [../DESIGN-0003-phases6-8.md](../DESIGN-0003-phases6-8.md) — phases 6 à 8 de la conception (S5–S8 à venir)
+- [../REVIEW-0003-phases3-5-doc.md](../REVIEW-0003-phases3-5-doc.md) — revue documentaire des phases 3 à 5
+- [../REVIEW-0003-phases3-5-devl.md](../REVIEW-0003-phases3-5-devl.md) — revue de développement des phases 3 à 5
+- [../AUDIT-0003-phase0.md](../AUDIT-0003-phase0.md) — audit phase 0
+
+## S-steps (résumé)
+
+| Étape | Contenu | Statut |
+|---|---|---|
+| S1 | Allocateur hôte (`config.allocator`) + comptage par catégorie (HOST / GPU / STAGING / AUDIO), politique FREE | fait |
+| S2 | Pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes ; deux modes (application conduite / engine conduite) | fait |
+| S3 | Numéros de série GPU + slots de frame (2 en vol) + file de retrait intrusive (`retire_per_frame`) + attentes device résiduelles uniquement | fait |
+| S4 | Allocateur GPU propre (pools de blocs, meilleur choix, dédiées) + buffers STATIC/DYNAMIC + staging + liaisons vertex/index et dessins indexés | fait |
+| S5 | Budgets et refus sur la comptabilité | en attente |
+| S6 | Textures, sampleurs, tampons uniformes / de stockage, jeux de descripteurs | en attente |
+| S7 | Cibles de rendu | en attente |
+| S8 | Assets | en attente |
+
+## État d'avancement Mission-0003
+
+| Étape | Intitulé court | État |
+|---|---|---|
+| S1 | Allocateur hôte + comptabilité | terminé |
+| S2 | Handles, magasin de pipelines, Vulkan 1.1, primitives de frame, encodeur, deux modes | terminé |
+| S3 | Serials GPU, file de retrait, slots de frame, attentes device | terminé |
+| S4 | Allocateur GPU, buffers, staging, vertex/index | terminé |
+| S5 | Budgets et refus | non commencé |
+| S6 | Textures, sampleurs, UBO/SSBO, descripteurs | non commencé |
+| S7 | Cibles de rendu | non commencé |
+| S8 | Assets | non commencé |
 
 ## Graphe de dépendances internes
 
