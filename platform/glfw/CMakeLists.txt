@@ -171,6 +171,25 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/041_test_gpu_buffers.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
+# GPU test of the controlled memory mode (S5): per-category budgets, refusal with detail
+# (no device memory taken), infrastructure overrun with a 1-byte budget, release drained.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/042_test_gpu_memory_budget.c")
+	add_executable(abyssal_platform_glfw_gpu_memory_budget_tests tst/042_test_gpu_memory_budget.c)
+	set_target_properties(abyssal_platform_glfw_gpu_memory_budget_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_memory_budget_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_memory_budget_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_memory_budget_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_memory_budget_tests
+		COMMAND abyssal_platform_glfw_gpu_memory_budget_tests --log 042_test_gpu_memory_budget.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_memory_budget_tests
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
+endif()
+
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)

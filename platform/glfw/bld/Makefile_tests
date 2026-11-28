@@ -38,6 +38,8 @@ GPU_TEST_EXE = $(TDIR)/030_test_gpu_pipelines.exe
 GPU_LIFECYCLE_TEST_EXE = $(TDIR)/040_test_gpu_lifecycle.exe
 # Buffers + GPU allocator (S4): indexed instanced quad with vertex attributes, uploads, OOM, destroy in flight
 GPU_BUFFERS_TEST_EXE = $(TDIR)/041_test_gpu_buffers.exe
+# Controlled memory mode (S5): budgets, refusal with detail, infrastructure overrun, release (no negative control)
+GPU_MEMORY_BUDGET_TEST_EXE = $(TDIR)/042_test_gpu_memory_budget.exe
 
 # Built every time like the other tests (LIB_STATIC is defined after this file is included)
 gpu_tests: lib shaders
@@ -51,6 +53,9 @@ gpu_tests: lib shaders
 	$(GCC) -o $(TESTS_ODIR)/041_test_gpu_buffers.o -c tst/041_test_gpu_buffers.c $(INCLUDES) $(PKGCCFLAGS)
 	$(GPP) -o $(GPU_BUFFERS_TEST_EXE) $(TESTS_ODIR)/041_test_gpu_buffers.o $(LIB_STATIC) $(ENGINE_LIB) \
 		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+	$(GCC) -o $(TESTS_ODIR)/042_test_gpu_memory_budget.o -c tst/042_test_gpu_memory_budget.c $(INCLUDES) $(PKGCCFLAGS)
+	$(GPP) -o $(GPU_MEMORY_BUDGET_TEST_EXE) $(TESTS_ODIR)/042_test_gpu_memory_budget.o $(LIB_STATIC) $(ENGINE_LIB) \
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
 	@mkdir -p tst/out; \
 	for exe in $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE); do \
 		name=$$(basename $$exe .exe); \
@@ -60,8 +65,12 @@ gpu_tests: lib shaders
 			if [ $$rc -eq 77 ]; then echo "SKIPPED: $$exe $$opt"; \
 			elif [ $$rc -ne 0 ]; then echo "FAILED: $$exe $$opt"; exit 1; fi; \
 		done; \
-	done
+	done; \
+	name=$$(basename $(GPU_MEMORY_BUDGET_TEST_EXE) .exe); \
+	timeout 120 $(GPU_MEMORY_BUDGET_TEST_EXE) --log tst/out/$${name}.log; rc=$$?; \
+	if [ $$rc -eq 77 ]; then echo "SKIPPED: $(GPU_MEMORY_BUDGET_TEST_EXE)"; \
+	elif [ $$rc -ne 0 ]; then echo "FAILED: $(GPU_MEMORY_BUDGET_TEST_EXE)"; exit 1; fi
 
 clean_tests:
 	rm -rf $(TESTS_ODIR)
-	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE)
+	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE)
