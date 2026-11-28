@@ -471,28 +471,130 @@ static void test_binding_set_bind_validation(int* failures)
 	printf("  ok binding set bind validation\n");
 }
 
+/* Begin a frame and report its info (transient_status). */
+static abyssal_engine_status transient_begin(world* w, abyssal_engine_frame_info* info)
+{
+	w->now += STEP_NS;
+	return abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, info);
+}
+
+/* One pass with count transient allocs of sizes[i]; returns the pass_end status (first command error). */
+static abyssal_engine_status transient_pass(world* w, uint32_t count, const uint32_t* sizes, void** data, uint32_t* offsets)
+{
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_acquired_frame* frame = frame_acquire(w);
+	abyssal_engine_status status = abyssal_engine_pass_begin(frame, NULL, &cmd);
+	if(RETURN_SUCCESS != status)
+		return status;
+	for(uint32_t i = 0; i < count; i++)
+		abyssal_engine_cmd_transient_alloc(cmd, sizes[i], &(data[i]), &(offsets[i]));
+	return abyssal_engine_pass_end(cmd);
+}
+
+static uint64_t transient_grows(world* w, int* failures)
+{
+	abyssal_engine_memory_stats mem;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats");
+	return mem.transient_grow_count;
+}
+
 static void test_transient_ring(int* failures)
 {
 	world w;
-	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
-
-	frame_begin(&w);
-	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
-	abyssal_engine_cmd* cmd = NULL;
-	if(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
-	{
-		void* ptr = NULL;
-		uint32_t offset = 0;
-		abyssal_engine_cmd_transient_alloc(cmd, 128, &ptr, &offset);
-		CHECK(NULL != ptr, "transient alloc success");
-		abyssal_engine_pass_end(cmd);
-	}
+	abyssal_engine_frame_info info;
 	abyssal_engine_frame_stats stats;
-	(void)frame_end(&w, &stats);
-	CHECK(stats.transient_used > 0, "transient used recorded");
+	abyssal_engine_memory_stats mem;
+	const uint32_t sizes_128x2[2] = { 128, 128 };
+	const uint32_t size_1024[1] = { 1024 };
+	void* data[2] = { NULL, NULL };
+	uint32_t offsets[2] = { 0, 0 };
 
+	/* 1. Two allocs of 128 in one pass: the uniform alignment is 256 (fake renderer) */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "frame 1 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "frame 1 transient_status success");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 2, sizes_128x2, data, offsets), "two 128 allocs in one pass success");
+	CHECK(NULL != data[0] && NULL != data[1], "two 128 allocs got data");
+	CHECK(256u == offsets[1] - offsets[0], "second 128 alloc offset is 256 after the first");
+	CHECK(0u == offsets[0] % 256u && 0u == offsets[1] % 256u, "both offsets multiples of 256");
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "frame 1 end success");
+	CHECK(384u == stats.transient_used, "transient_used 384 = cursor 256 + 128 (alignment included)");
+	CHECK(0u == stats.transient_refused && 0u == stats.transient_grew, "frame 1 no refusal, no growth");
+	CHECK(0u == transient_grows(&w, failures), "frame 1 grow count 0");
 	world_close(&w, failures);
 	printf("  ok transient ring allocation and usage\n");
+
+	/* 2. Overflow (AUTO): 1024 > 512 is refused whole; the next frame grows the ring to 1024 */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "overflow frame 2 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "frame 2 transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "1024 over 512: pass_end TRANSIENT_RING_EXHAUSTED_EXCEPTION");
+	CHECK(NULL == data[0], "refused 1024 alloc: data NULL");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "frame 2 end returns the command error");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == stats.command_error, "frame 2 stats command_error");
+	CHECK(0u == stats.command_error_index, "frame 2 command_error_index 0");
+	CHECK(1024u == stats.transient_refused, "frame 2 transient_refused 1024");
+	CHECK(0u == stats.transient_used, "frame 2 transient_used 0 (refused request not counted)");
+	CHECK(0u == transient_grows(&w, failures), "frame 2 no growth yet");
+
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "frame 3 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "frame 3 transient_status success after growth");
+	CHECK(1u == transient_grows(&w, failures), "frame 3 grow count 1");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "frame 3 memory stats");
+	CHECK(1024u == mem.transient_segment_bytes, "frame 3 segment grown to 1024");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 1, size_1024, data, offsets), "1024 alloc succeeds after growth");
+	CHECK(NULL != data[0], "1024 alloc after growth got data");
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "frame 3 end success");
+	CHECK(1024u == stats.transient_used, "frame 3 transient_used 1024");
+	CHECK(0u == stats.transient_refused, "frame 3 nothing refused");
+	CHECK(1u == stats.transient_grew, "frame 3 transient_grew 1");
+	world_close(&w, failures);
+	printf("  ok transient ring overflow and growth\n");
+
+	/* 3. Fixed ring (NONE): the same overflow is refused and the ring never grows */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_NONE, failures);
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "fixed ring frame 1 begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "fixed ring frame 1 transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "fixed ring: 1024 over 512 refused");
+	CHECK(NULL == data[0], "fixed ring: refused alloc data NULL");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "fixed ring frame 1 end returns the command error");
+	CHECK(1024u == stats.transient_refused, "fixed ring frame 1 transient_refused 1024");
+	CHECK(0u == transient_grows(&w, failures), "fixed ring frame 1 grow count 0");
+	for(int f = 2; f <= 3; f++)
+	{
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "fixed ring later frame begin");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == info.transient_status, "fixed ring later frame: refusal still reported, nothing grows");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "fixed ring later frame: 1024 still refused");
+		CHECK(NULL == data[0], "fixed ring later frame: refused alloc data NULL");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "fixed ring later frame end returns the command error");
+		CHECK(0u == stats.transient_grew, "fixed ring later frame: transient_grew 0");
+		CHECK(0u == transient_grows(&w, failures), "fixed ring later frame: grow count 0");
+	}
+	world_close(&w, failures);
+	printf("  ok transient ring fixed size (no growth)\n");
+
+	/* 4. reserve_transient: sizes the segments at IDLE; refused inside a frame */
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(w.engine, 4096), "reserve 4096 at IDLE success");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "memory stats after reserve");
+	CHECK(4096u == mem.transient_segment_bytes, "segment 4096 after reserve");
+	CHECK(1u == mem.transient_grow_count, "reserve counted as one growth");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "reserved frame begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "reserved frame transient_status success");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 1, size_1024, data, offsets), "1024 alloc after reserve success");
+	CHECK(NULL != data[0], "1024 alloc after reserve got data");
+	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "reserved frame end success");
+	CHECK(1024u == stats.transient_used, "reserved frame transient_used 1024");
+	CHECK(0u == stats.transient_refused && 0u == stats.transient_grew, "reserved frame no refusal, no growth");
+	CHECK(1u == transient_grows(&w, failures), "no growth after reserve (grow count still 1)");
+
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "in-frame reserve frame begin");
+	(void)frame_acquire(&w);
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_reserve_transient(w.engine, 8192), "reserve inside a frame: ENGINE_STATE_EXCEPTION");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "in-frame reserve frame end success");
+	CHECK(1u == transient_grows(&w, failures), "refused in-frame reserve: grow count still 1");
+	world_close(&w, failures);
+	printf("  ok transient ring reserve at IDLE and inside a frame\n");
 }
 
 static void test_destroy_in_flight(int* failures)
