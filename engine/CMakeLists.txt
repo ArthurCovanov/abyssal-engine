@@ -104,6 +104,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/frame/engine_frame.c
 	src/core/frame/frame_serial.c
 	src/core/engine_buffers.c
+	src/core/engine_memory_control.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
@@ -415,6 +416,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/frame/engine_frame.c
 		src/core/frame/frame_serial.c
 		src/core/engine_buffers.c
+		src/core/engine_memory_control.c
 		src/events/event_queue.c
 		src/memory/arena.c
 		src/memory/memory_accounting.c

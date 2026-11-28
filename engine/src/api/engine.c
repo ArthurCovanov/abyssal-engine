@@ -131,7 +131,13 @@ abyssal_engine_status abyssal_engine_create_graphics_pipeline(abyssal_engine* en
 	// The command buffer being recorded must not see the pool change / pas pendant une frame acquise
 	if(!engine_frame_allows_resources(engine))
 		return ENGINE_STATE_EXCEPTION;
-	return engine_core_create_pipeline(engine, desc, out);
+	// Refusal sequence: rollback, reclaimers, one retry (core/engine_memory_control.h)
+	// Séquence de refus : annulation, reclaimers, un nouvel essai
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_create_pipeline(engine, desc, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_create_pipeline(engine, desc, out);
+	return engine_memory_finish(engine, status, mark);
 }
 
 abyssal_engine_status abyssal_engine_destroy_graphics_pipeline(abyssal_engine* engine,
@@ -172,7 +178,11 @@ abyssal_engine_status abyssal_engine_create_buffer(abyssal_engine* engine, const
 	// Same rule as pipelines: never while a frame is acquired / jamais pendant une frame acquise
 	if(!engine_frame_allows_resources(engine))
 		return ENGINE_STATE_EXCEPTION;
-	return engine_core_create_buffer(engine, desc, out);
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_create_buffer(engine, desc, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_create_buffer(engine, desc, out);
+	return engine_memory_finish(engine, status, mark);
 }
 
 abyssal_engine_status abyssal_engine_destroy_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer)
@@ -192,7 +202,96 @@ abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyss
 		return status;
 	if(NULL == data)
 		return NULL_POINTER_EXCEPTION;
-	return engine_core_update_buffer(engine, buffer, offset, data, size);
+	// Only a STATIC staging copy can be refused; nothing is queued on failure, so the retry is clean
+	// Seule une copie de staging STATIC peut être refusée ; rien n'est mis en file en cas d'échec
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_update_buffer(engine, buffer, offset, data, size);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_update_buffer(engine, buffer, offset, data, size);
+	return engine_memory_finish(engine, status, mark);
+}
+
+/* ------------------------------------------------------------------ */
+/* Memory policy (API v12)                                             */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == stats)
+		return NULL_POINTER_EXCEPTION;
+	engine_memory_fill_stats(engine, stats);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_reset_memory_peaks(abyssal_engine* engine)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	memory_reset_peaks(&(engine->memory.accounting));
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_set_memory_budget(abyssal_engine* engine, abyssal_engine_memory_category category,
+                                                       uint64_t bytes)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if((uint32_t)category >= (uint32_t)ABYSSAL_MEMORY_CATEGORY_COUNT)
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_memory_set_budget(engine, (uint32_t)category, bytes);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_set_memory_total_budget(abyssal_engine* engine, uint64_t bytes)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	engine_memory_set_budget(engine, (uint32_t)ABYSSAL_MEMORY_CATEGORY_COUNT, bytes);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_last_memory_failure(const abyssal_engine* engine, abyssal_engine_memory_failure* failure)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == failure)
+		return NULL_POINTER_EXCEPTION;
+	engine_memory_fill_failure(engine, failure);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_add_memory_reclaimer(abyssal_engine* engine, abyssal_engine_memory_reclaimer reclaimer,
+                                                          void* user)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == reclaimer)
+		return NULL_POINTER_EXCEPTION;
+	if(ENGINE_FRAME_RECORDING == engine->frame.phase)
+		return ENGINE_STATE_EXCEPTION;
+	// Its record is HOST memory: refusable like any request, never rescued by the reclaimers
+	// Son enregistrement est de la mémoire HOST : refusable, jamais sauvé par les reclaimers
+	const uint64_t mark = engine_memory_mark(engine);
+	return engine_memory_finish(engine, engine_memory_add_reclaimer(engine, reclaimer, user), mark);
+}
+
+abyssal_engine_status abyssal_engine_remove_memory_reclaimer(abyssal_engine* engine,
+                                                             abyssal_engine_memory_reclaimer reclaimer, void* user)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == reclaimer)
+		return NULL_POINTER_EXCEPTION;
+	return engine_memory_remove_reclaimer(engine, reclaimer, user);
 }
 
 abyssal_engine_status abyssal_engine_buffer_status(const abyssal_engine* engine, abyssal_engine_buffer buffer)

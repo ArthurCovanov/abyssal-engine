@@ -321,7 +321,11 @@ abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_fr
 		stats->has_surface = (uint8_t)renderer_has_surface(engine->renderer);
 		stats->surface_changed = frame->surface_changed;
 		stats->quit_requested = engine->quit_requested;
+		stats->over_budget_mask = engine->memory.accounting.over_mask;
 	}
+	// Swapchain recreations and retirements of this frame may start / end an overrun episode (no allocation)
+	// Recréations de swapchain et retraits de la frame : début / fin d'épisode (sans allocation)
+	engine_memory_report_overruns(engine);
 	frame->phase = ENGINE_FRAME_IDLE;
 	frame_serial_end(&(engine->serials));
 	return frame->error;

@@ -73,19 +73,29 @@ abyssal_engine_status engine_memory_init(engine_memory* memory, const abyssal_en
 	return RETURN_SUCCESS;
 }
 
-void* engine_memory_alloc(engine_memory* memory, memory_category category, size_t size, size_t alignment)
+/** Allocate a reserved block; on failure the reservation is cancelled and the failure counted. */
+static void* allocate_reserved(engine_memory* memory, memory_category category, size_t size, size_t alignment)
 {
-	if(0 == size)
-		return NULL;
-	memory_reserve(&(memory->accounting), category, size);
 	void* pointer = memory->allocator.allocate(memory->allocator.user, size, alignment);
 	if(NULL == pointer)
 	{
 		memory_cancel(&(memory->accounting), category, size);
-		memory_note_failure(&(memory->accounting), category);
-		return NULL;
+		memory_note_failure(&(memory->accounting), category, MEMORY_FAILURE_HOST_ALLOCATOR, size);
 	}
-	memory_commit(&(memory->accounting), category, size, size);
+	return pointer;
+}
+
+void* engine_memory_alloc(engine_memory* memory, memory_category category, size_t size, size_t alignment)
+{
+	if(0 == size)
+		return NULL;
+	// CONTROLLED: refused before the allocator is called (detail in the accounting)
+	// CONTRÔLÉ : refus avant tout appel à l'allocateur (détail dans la comptabilité)
+	if(!memory_reserve(&(memory->accounting), category, size))
+		return NULL;
+	void* pointer = allocate_reserved(memory, category, size, alignment);
+	if(NULL != pointer)
+		memory_commit(&(memory->accounting), category, size, size);
 	return pointer;
 }
 
@@ -95,4 +105,36 @@ void engine_memory_free(engine_memory* memory, memory_category category, void* p
 		return;
 	memory->allocator.release(memory->allocator.user, pointer, size, alignment);
 	memory_release(&(memory->accounting), category, size);
+}
+
+void* engine_memory_alloc_infra(engine_memory* memory, memory_category category, size_t size, size_t alignment,
+                                engine_infra_kind kind)
+{
+	if(0 == size || !memory_reserve_forced(&(memory->accounting), category, size, kind))
+		return NULL;
+	void* pointer = allocate_reserved(memory, category, size, alignment);
+	if(NULL != pointer)
+		memory_commit_forced(&(memory->accounting), category, size, size, kind);
+	return pointer;
+}
+
+void engine_memory_free_infra(engine_memory* memory, memory_category category, void* pointer, size_t size, size_t alignment)
+{
+	if(NULL == pointer)
+		return;
+	memory->allocator.release(memory->allocator.user, pointer, size, alignment);
+	memory_release_forced(&(memory->accounting), category, size);
+}
+
+int engine_memory_account_infra(engine_memory* memory, memory_category category, uint64_t bytes, engine_infra_kind kind)
+{
+	if(!memory_reserve_forced(&(memory->accounting), category, bytes, kind))
+		return 0;
+	memory_commit_forced(&(memory->accounting), category, bytes, bytes, kind);
+	return 1;
+}
+
+void engine_memory_unaccount_infra(engine_memory* memory, memory_category category, uint64_t bytes)
+{
+	memory_release_forced(&(memory->accounting), category, bytes);
 }

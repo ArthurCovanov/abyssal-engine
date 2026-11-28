@@ -36,18 +36,24 @@ static abyssal_engine_status create_gpu_buffer(abyssal_engine* engine, renderer_
 	AbyssalReturnInfo info = renderer_buffer_prepare(engine->renderer, backend, desc, logical);
 	if(RETURN_SUCCESS != info.code)
 	{
-		memory_note_failure(accounting_of(engine), category);
+		memory_note_failure(accounting_of(engine), category, MEMORY_FAILURE_GPU_DRIVER, desc->size);
+		*logical = 0;
 		return engine_fail(engine, info);
 	}
-	// Logical size (driver requirement) counted BEFORE the memory exists (S5: refusal point)
-	// Taille logique comptée AVANT que la mémoire existe (S5 : point de refus)
-	memory_reserve(accounting_of(engine), category, *logical);
+	// Logical size (driver requirement) checked and counted BEFORE any GPU memory exists (S5)
+	// Taille logique vérifiée et comptée AVANT toute mémoire GPU (S5)
+	if(!memory_reserve(accounting_of(engine), category, *logical))
+	{
+		renderer_release_buffer(engine->renderer, backend);
+		*logical = 0;
+		return engine_fail(engine, CREATE_RETURN_INFO(MEMORY_BUDGET_EXCEEDED_EXCEPTION));
+	}
 	info = renderer_buffer_bind_memory(engine->renderer, backend);
 	if(RETURN_SUCCESS != info.code)
 	{
 		renderer_release_buffer(engine->renderer, backend);
 		memory_cancel(accounting_of(engine), category, *logical);
-		memory_note_failure(accounting_of(engine), category);
+		memory_note_failure(accounting_of(engine), category, MEMORY_FAILURE_GPU_DRIVER, *logical);
 		*logical = 0;
 		return engine_fail(engine, info);
 	}
@@ -118,6 +124,12 @@ static abyssal_engine_status materialize(abyssal_engine* engine, uint32_t slot, 
 	renderer_buffer* backend = buffer_store_backend(&(engine->buffers), slot);
 	renderer_buffer_desc desc;
 	uint32_t copy = 0;
+	// The estimate reserved without device is replaced by the driver size / l'estimation est remplacée
+	if(0u != entry->logical_bytes)
+	{
+		memory_release(accounting_of(engine), MEMORY_CATEGORY_GPU, entry->logical_bytes);
+		entry->logical_bytes = 0;
+	}
 	desc.size = entry->size;
 	desc.usage = entry->usage;
 	desc.kind = (ABYSSAL_UPDATE_DYNAMIC == entry->update_rate) ? RENDERER_BUFFER_DYNAMIC : RENDERER_BUFFER_STATIC;
@@ -153,12 +165,23 @@ static abyssal_engine_status materialize(abyssal_engine* engine, uint32_t slot, 
 	return RETURN_SUCCESS;
 }
 
-/** Final release of a destroyed buffer: GPU part (when it has one), CPU part, slot. Never allocates. */
-static void release_destroyed_buffer(abyssal_engine* engine, uint32_t slot)
+/** Release the GPU bytes of a buffer: its GPU buffer when READY, else the estimate reserved without device. */
+static void release_gpu_part(abyssal_engine* engine, uint32_t slot)
 {
 	buffer_entry* entry = buffer_store_entry(&(engine->buffers), slot);
 	if(BUFFER_STATE_READY == entry->state)
 		release_gpu_buffer(engine, buffer_store_backend(&(engine->buffers), slot), MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
+	else if(0u != entry->logical_bytes)
+	{
+		memory_release(accounting_of(engine), MEMORY_CATEGORY_GPU, entry->logical_bytes);
+		entry->logical_bytes = 0;
+	}
+}
+
+/** Final release of a destroyed buffer: GPU part (when it has one), CPU part, slot. Never allocates. */
+static void release_destroyed_buffer(abyssal_engine* engine, uint32_t slot)
+{
+	release_gpu_part(engine, slot);
 	buffer_store_reclaim(&(engine->buffers), slot);
 }
 
@@ -188,6 +211,31 @@ void engine_buffers_init(abyssal_engine* engine)
 /* Public operations                                                   */
 /* ------------------------------------------------------------------ */
 
+/**
+ * No device yet: reserve the GPU bytes now (size x copies: the driver size is
+ * unknown until the device exists) so the budget refuses at creation, then
+ * keep the data in a CPU copy (STAGING). On failure nothing is kept.
+ */
+static abyssal_engine_status reserve_without_device(abyssal_engine* engine, buffer_entry* entry, const void* data)
+{
+	const uint64_t copies = (ABYSSAL_UPDATE_DYNAMIC == entry->update_rate) ? (uint64_t)RENDERER_FRAMES_IN_FLIGHT : 1u;
+	if(entry->size > UINT64_MAX / copies)
+		return GRAPHICS_BUFFER_EXCEPTION;
+	const uint64_t estimate = entry->size * copies;
+	if(!memory_reserve(accounting_of(engine), MEMORY_CATEGORY_GPU, estimate))
+		return engine_fail(engine, CREATE_RETURN_INFO(MEMORY_BUDGET_EXCEEDED_EXCEPTION));
+	memory_commit(accounting_of(engine), MEMORY_CATEGORY_GPU, estimate, estimate);
+	entry->logical_bytes = estimate;
+	abyssal_engine_status status = buffer_store_alloc_shadow(&(engine->buffers), entry, data);
+	if(RETURN_SUCCESS != status)
+	{
+		memory_release(accounting_of(engine), MEMORY_CATEGORY_GPU, estimate);
+		entry->logical_bytes = 0;
+		return engine_fail(engine, CREATE_RETURN_INFO(status));
+	}
+	return RETURN_SUCCESS;
+}
+
 abyssal_engine_status engine_core_create_buffer(abyssal_engine* engine, const abyssal_engine_buffer_desc* desc,
                                                 abyssal_engine_buffer* out)
 {
@@ -203,8 +251,8 @@ abyssal_engine_status engine_core_create_buffer(abyssal_engine* engine, const ab
 	// 3. GPU part now, or CPU copy until the device exists / partie GPU, ou copie CPU sans device
 	if(renderer_has_device(engine->renderer))
 		status = materialize(engine, slot, desc->initial_data);
-	else if(RETURN_SUCCESS != (status = buffer_store_alloc_shadow(&(engine->buffers), entry, desc->initial_data)))
-		(void)engine_fail(engine, CREATE_RETURN_INFO(status));
+	else
+		status = reserve_without_device(engine, entry, desc->initial_data);
 	if(RETURN_SUCCESS != status)
 	{
 		// No handle was returned: slot freed without spending a generation / aucune poignée rendue
@@ -231,7 +279,8 @@ abyssal_engine_status engine_core_destroy_buffer(abyssal_engine* engine, abyssal
 	if(BUFFER_STATE_READY != entry->state || engine->retire_immediately)
 		release_destroyed_buffer(engine, slot);
 	else
-		retire_queue_push(&(engine->retire), &(entry->retire), RETIRE_KIND_BUFFER, frame_serial_destroy_serial(&(engine->serials)));
+		retire_queue_push_counted(&(engine->retire), &(entry->retire), RETIRE_KIND_BUFFER, frame_serial_destroy_serial(&(engine->serials)),
+		                          MEMORY_CATEGORY_GPU, entry->logical_bytes);
 	return RETURN_SUCCESS;
 }
 
@@ -307,6 +356,9 @@ void engine_buffers_materialize_pending(abyssal_engine* engine)
 		const abyssal_engine_status status = materialize(engine, slot, entry->shadow);
 		if(RETURN_SUCCESS != status)
 		{
+			// A refusal here is final: no creation call to retry / refus final : aucun appel à réessayer
+			if(MEMORY_BUDGET_EXCEEDED_EXCEPTION == status)
+				memory_count_refusal(accounting_of(engine));
 			buffer_store_set_state(store, entry, BUFFER_STATE_FAILED);
 			entry->failure = status;
 			engine_log(engine, ABYSSAL_LOG_ERROR, "buffer 0x%016" PRIx64 " (%s): creation on the device failed (%s), unusable until destroyed",
@@ -372,7 +424,8 @@ static void record_chain(abyssal_engine* engine, buffer_upload* chain)
 		buffer_upload* next = upload->next;
 		upload->next = NULL;
 		// Released once the submit of this frame is finished / libéré après la soumission de la frame
-		retire_queue_push(&(engine->retire), &(upload->retire), RETIRE_KIND_UPLOAD, engine->frame.serial);
+		retire_queue_push_counted(&(engine->retire), &(upload->retire), RETIRE_KIND_UPLOAD, engine->frame.serial,
+		                          MEMORY_CATEGORY_STAGING, upload->logical_bytes);
 		upload = next;
 	}
 }
@@ -416,8 +469,7 @@ void engine_buffers_teardown(abyssal_engine* engine)
 		engine_log(engine, ABYSSAL_LOG_WARNING, "buffer 0x%016" PRIx64 " (%s) still alive at destroy: destroyed (leak)",
 		           buffer_store_handle(store, slot).id, (NULL != entry->debug_name) ? entry->debug_name : "unnamed");
 		// The device is idle / le device est inactif
-		if(BUFFER_STATE_READY == entry->state)
-			release_gpu_buffer(engine, buffer_store_backend(store, slot), MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
+		release_gpu_part(engine, slot);
 		buffer_store_remove(store, slot);
 	}
 	buffer_store_destroy(store);

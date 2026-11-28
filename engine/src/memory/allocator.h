@@ -27,9 +27,11 @@
 #define _INC_ENGINE_ALLOCATOR_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "api/engine.h"
 #include "memory/memory_accounting.h"
+#include "memory/memory_infra.h"
 
 /** Alignment of an allocation without a stricter need (malloc's). */
 #define ENGINE_MEMORY_DEFAULT_ALIGNMENT _Alignof(max_align_t)
@@ -58,7 +60,9 @@ abyssal_engine_status engine_memory_init(engine_memory* memory, const abyssal_en
  * @par Français
  *          Alloue size octets alignés, comptés dans category.
  *
- * @return  The block, or NULL when size is 0 (nothing counted) or when the
+ * @return  The block, or NULL when size is 0 (nothing counted), when the
+ *          CONTROLLED policy refused the reservation (nothing counted but the
+ *          refusal detail, memory_failure_sequence changes) or when the
  *          allocator failed (reservation cancelled, failure counted).
  */
 void* engine_memory_alloc(engine_memory* memory, memory_category category, size_t size, size_t alignment);
@@ -71,5 +75,41 @@ void* engine_memory_alloc(engine_memory* memory, memory_category category, size_
  *          Libère un bloc avec la même catégorie, taille et alignement.
  */
 void engine_memory_free(engine_memory* memory, memory_category category, void* pointer, size_t size, size_t alignment);
+
+/**
+ * @brief   FORCED allocation of the closed infrastructure list
+ *          (memory/memory_infra.h): never refused by the budgets, counted in
+ *          category and in its infra_current; an overrun starts an episode.
+ *          Callers are whitelisted by tst/check_frame_alloc.sh.
+ *
+ * @par Français
+ *          Allocation forcée de la liste fermée d'infrastructure : jamais
+ *          refusée, toujours comptée ; appelants en liste blanche.
+ *
+ * @return  The block, or NULL (size 0, kind outside the list, allocator failure).
+ */
+void* engine_memory_alloc_infra(engine_memory* memory, memory_category category, size_t size, size_t alignment,
+                                engine_infra_kind kind);
+
+/** Release a block of engine_memory_alloc_infra (same category, size, alignment). NULL is a no-op. */
+void engine_memory_free_infra(engine_memory* memory, memory_category category, void* pointer, size_t size, size_t alignment);
+
+/**
+ * @brief   Count bytes the engine does not allocate itself but must budget
+ *          as infrastructure (the swapchain images the presentation engine
+ *          owns: ESTIMATED size). Forced like engine_memory_alloc_infra; no
+ *          allocator call, so it is safe on the frame path (swapchain
+ *          recreation). Callers whitelisted by tst/check_frame_alloc.sh.
+ *
+ * @par Français
+ *          Compte des octets d'infrastructure que le moteur n'alloue pas
+ *          lui-même (images swapchain estimées) ; sans allocation.
+ *
+ * @return  1 when counted, 0 when kind is outside the closed list.
+ */
+int engine_memory_account_infra(engine_memory* memory, memory_category category, uint64_t bytes, engine_infra_kind kind);
+
+/** Undo engine_memory_account_infra (same category and bytes). */
+void engine_memory_unaccount_infra(engine_memory* memory, memory_category category, uint64_t bytes);
 
 #endif /* _INC_ENGINE_ALLOCATOR_H_ */

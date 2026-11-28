@@ -162,7 +162,9 @@ typedef struct renderer_gpu_memory_counters
 	uint32_t device_allocations;  /**< Live driver allocations (blocks + dedicated). */
 	uint32_t allocation_limit;    /**< maxMemoryAllocationCount. */
 	uint64_t committed[2];        /**< Physical bytes per category (0 GPU, 1 STAGING). */
+	uint64_t committed_peak[2];   /**< Highest committed per category. */
 	uint64_t used[2];             /**< Sub-allocated (logical) bytes per category. */
+	uint64_t used_peak[2];        /**< Highest used per category. */
 	uint32_t blocks[2];           /**< Sub-allocated blocks per category. */
 	uint32_t dedicated[2];        /**< Dedicated allocations per category. */
 	uint8_t unified;              /**< Integrated GPU or every device-local heap host visible. */

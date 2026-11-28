@@ -32,6 +32,8 @@
 
 #include <stdint.h>
 
+#include "memory/memory_accounting.h"
+
 /** Kinds of retirable resources (one handler each). */
 typedef enum retire_kind
 {
@@ -49,6 +51,8 @@ typedef struct retire_link
 {
 	struct retire_link* next;  /**< Next entry (NULL = last). */
 	uint64_t serial;           /**< Released once the completed serial reaches it. */
+	uint64_t bytes;            /**< Logical bytes the resource still holds (pending_release statistics). */
+	uint32_t category;         /**< memory_category of bytes. */
 	uint32_t kind;             /**< retire_kind: selects the handler. */
 	uint8_t queued;            /**< 1 between push and its handler call. */
 } retire_link;
@@ -64,6 +68,8 @@ typedef struct retire_queue
 	uint32_t count;                             /**< Entries queued. */
 	uint64_t pushed;                            /**< Entries pushed since init. */
 	uint64_t released;                          /**< Entries handed to their handler since init. */
+	uint64_t pending_bytes[MEMORY_CATEGORY_COUNT]; /**< Sum of the queued links' bytes per category
+	                                                    (pending_release of the memory statistics). */
 	retire_handler handlers[RETIRE_KIND_COUNT]; /**< Per kind; NULL = entry released without callback. */
 	void* context;                              /**< First argument of every handler. */
 } retire_queue;
@@ -83,6 +89,17 @@ void retire_queue_set_handler(retire_queue* queue, retire_kind kind, retire_hand
  *          Ajoute le maillon (jamais d'allocation, jamais d'échec).
  */
 void retire_queue_push(retire_queue* queue, retire_link* link, retire_kind kind, uint64_t serial);
+
+/**
+ * @brief   retire_queue_push for a resource still holding bytes of category
+ *          (category < MEMORY_CATEGORY_COUNT): counted in pending_bytes until
+ *          its handler runs. Never allocates.
+ *
+ * @par Français
+ *          Ajout avec les octets encore détenus (statistique pending_release).
+ */
+void retire_queue_push_counted(retire_queue* queue, retire_link* link, retire_kind kind, uint64_t serial,
+                               memory_category category, uint64_t bytes);
 
 /**
  * @brief   Release the oldest entries whose serial <= completed_serial, at most

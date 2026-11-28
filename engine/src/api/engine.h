@@ -47,8 +47,12 @@
  *          events), never per frame; destroy_* never allocates. GPU memory
  *          (buffers, staging) comes from the engine's own GPU allocator: few
  *          large device allocations sub-allocated per resource; none per frame
- *          in steady state. Counted per use (HOST, GPU, STAGING); no budget is
- *          enforced yet (FREE policy).
+ *          in steady state. Every byte is counted per use (HOST, GPU, STAGING,
+ *          AUDIO) by the memory policy of config.memory: FREE (default: counted,
+ *          never refused) or CONTROLLED (budgets per category and in total,
+ *          explicit refusals with MEMORY_BUDGET_EXCEEDED_EXCEPTION and a
+ *          refusal detail, reclaimer callbacks, forced infrastructure
+ *          allocations counted and reported); see "Memory policy" below.
  *
  *          GPU lifetime: a destroyed object is released (Vulkan objects, copy,
  *          slot) only once the GPU finished every frame that may use it
@@ -106,8 +110,14 @@ extern "C"
  *  cmd_draw_indexed); a draw on a pipeline with vertex attributes is valid when
  *  its vertex buffers are bound; new statuses GPU_OUT_OF_MEMORY_EXCEPTION,
  *  GRAPHICS_BUFFER_EXCEPTION, GRAPHICS_BUFFER_UNREADY_EXCEPTION,
- *  GRAPHICS_VERTEX_BINDING_EXCEPTION (additive: v10 sources compile unchanged). */
-#define ABYSSAL_ENGINE_API_VERSION 11
+ *  GRAPHICS_VERTEX_BINDING_EXCEPTION (additive: v10 sources compile unchanged),
+ *  12 = memory policy (config.memory: FREE or CONTROLLED budgets per category
+ *  and in total), abyssal_engine_get_memory_stats / reset_memory_peaks /
+ *  set_memory_budget / set_memory_total_budget / last_memory_failure,
+ *  memory reclaimers (add / remove_memory_reclaimer),
+ *  abyssal_engine_frame_stats.over_budget_mask, new status
+ *  MEMORY_BUDGET_EXCEEDED_EXCEPTION (additive: v11 sources compile unchanged). */
+#define ABYSSAL_ENGINE_API_VERSION 12
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -724,6 +734,175 @@ typedef struct abyssal_engine_allocator
 } abyssal_engine_allocator;
 
 /* ------------------------------------------------------------------ */
+/* Memory policy, budgets, statistics (API v12)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Use of the memory the engine counts. Each byte is counted in exactly one
+ * category (no double counting). Sizes are LOGICAL: what a resource needs
+ * (host: the size asked to the allocator; GPU / STAGING: the size the driver
+ * requires for the resource, padding included, x frames in flight for a
+ * DYNAMIC buffer), known BEFORE the allocation, so a budget is checked
+ * before anything is allocated. The physical device memory the engine GPU
+ * allocator took from the driver (blocks) is reported apart
+ * (abyssal_engine_memory_stats.physical) and never compared with a budget.
+ */
+typedef enum abyssal_engine_memory_category
+{
+	ABYSSAL_MEMORY_HOST = 0,  /**< Engine CPU memory: central state, description copies, pools, GPU allocator metadata. */
+	ABYSSAL_MEMORY_GPU,       /**< Device memory of persistent resources (buffers) + the swapchain images (estimated). */
+	ABYSSAL_MEMORY_STAGING,   /**< Transient: upload staging, CPU copies of buffers waiting for the device. */
+	ABYSSAL_MEMORY_AUDIO,     /**< Audio data (always 0: audio is not wired yet). */
+	ABYSSAL_MEMORY_CATEGORY_COUNT
+} abyssal_engine_memory_category;
+
+/** A budget without ceiling (0 means the same). */
+#define ABYSSAL_MEMORY_UNLIMITED UINT64_MAX
+
+/** Bit of the total in over_budget_mask (bit k = category k). */
+#define ABYSSAL_MEMORY_TOTAL_BIT (1u << ABYSSAL_MEMORY_CATEGORY_COUNT)
+
+/** Memory policy of an instance (config.memory.policy). */
+typedef enum abyssal_engine_memory_policy
+{
+	ABYSSAL_MEMORY_POLICY_FREE = 0,  /**< Default: everything is counted, nothing is refused by the engine; a
+	                                      failure can only come from the host allocator or the driver. */
+	ABYSSAL_MEMORY_POLICY_CONTROLLED /**< Budgets enforced: a request that would exceed one is refused before
+	                                      anything is allocated (MEMORY_BUDGET_EXCEEDED_EXCEPTION). */
+} abyssal_engine_memory_policy;
+
+/**
+ * Memory policy of abyssal_engine_config.memory (all zero = FREE, no budget).
+ * CONTROLLED: a request is refused when
+ *   current + pending + requested > budget[category]   (category with a ceiling), or
+ *   sum over the categories of (current + pending) + requested > total_budget.
+ * Exactly reaching a ceiling is accepted, one byte more is refused. A budget
+ * of 0 or ABYSSAL_MEMORY_UNLIMITED is "no ceiling" (the category is still
+ * counted, and still limited by total_budget). total_budget sums the LOGICAL
+ * sizes of every category: on unified memory (integrated / mobile GPU) it is
+ * the way to cap the shared RAM. Budgets can be changed at run time
+ * (abyssal_engine_set_memory_budget / _set_memory_total_budget). In FREE the
+ * values are stored and reported but never enforced.
+ */
+typedef struct abyssal_engine_memory_config
+{
+	abyssal_engine_memory_policy policy;
+	uint64_t budget[ABYSSAL_MEMORY_CATEGORY_COUNT]; /**< Bytes per category; 0 or UNLIMITED = no ceiling. */
+	uint64_t total_budget;                          /**< Bytes of all categories; 0 or UNLIMITED = no ceiling. */
+} abyssal_engine_memory_config;
+
+/**
+ * Infrastructure allocations (CLOSED list, DESIGN-0003 A.1): what the engine
+ * needs to exist and present an image, sized only by the device and the
+ * surface. They are NEVER refused by the budgets but always counted
+ * (infra_current); when one makes a category or the total exceed its budget
+ * the overrun is reported: over_budget_mask of the frame stats, the
+ * overrun_episodes counters, one WARNING log line when the episode starts and
+ * one INFO line when it ends (never one per frame). Every other allocation,
+ * the application's render targets included, is refusable.
+ */
+typedef enum abyssal_engine_memory_infra
+{
+	ABYSSAL_MEMORY_INFRA_NONE = 0,       /**< Not infrastructure (or: the episode was started by a lowered budget). */
+	ABYSSAL_MEMORY_INFRA_CORE_STATE,     /**< Central state of abyssal_engine_create (HOST). */
+	ABYSSAL_MEMORY_INFRA_FRAME_CONTEXT,  /**< Command pool, per frame slot command buffer / fence / semaphore (0 bytes:
+	                                          Vulkan objects without engine memory). */
+	ABYSSAL_MEMORY_INFRA_SWAPCHAIN,      /**< Swapchain images: GPU, ESTIMATED width x height x texel size x images
+	                                          (owned by the presentation engine, invisible otherwise). */
+	ABYSSAL_MEMORY_INFRA_SWAPCHAIN_PASS  /**< Render pass and framebuffers of the default pass (0 bytes). */
+} abyssal_engine_memory_infra;
+
+/** Why the last memory request failed (abyssal_engine_memory_failure.reason). */
+typedef enum abyssal_engine_memory_failure_reason
+{
+	ABYSSAL_MEMORY_FAILURE_NONE = 0,        /**< No failure since create. */
+	ABYSSAL_MEMORY_FAILURE_BUDGET,          /**< Refused by the budget of `category` (MEMORY_BUDGET_EXCEEDED_EXCEPTION). */
+	ABYSSAL_MEMORY_FAILURE_TOTAL_BUDGET,    /**< Refused by total_budget (MEMORY_BUDGET_EXCEEDED_EXCEPTION). */
+	ABYSSAL_MEMORY_FAILURE_HOST_ALLOCATOR,  /**< config.allocator returned NULL (MEMORY_ALLOCATION_EXCEPTION). */
+	ABYSSAL_MEMORY_FAILURE_GPU_DRIVER       /**< Driver out of memory or allocation count limit (GPU_OUT_OF_MEMORY_EXCEPTION). */
+} abyssal_engine_memory_failure_reason;
+
+/** Detail of the last refused or failed memory request (abyssal_engine_last_memory_failure). */
+typedef struct abyssal_engine_memory_failure
+{
+	abyssal_engine_memory_failure_reason reason;
+	abyssal_engine_memory_category category; /**< Category of the request. */
+	uint64_t requested;          /**< Logical bytes requested. */
+	uint64_t used;               /**< BUDGET: current + pending of the category; TOTAL_BUDGET: of all categories;
+	                                  allocator / driver failures: current of the category. */
+	uint64_t budget;             /**< The ceiling that refused (0 for allocator / driver failures). */
+	uint8_t infra_over_budget;   /**< That ceiling is exceeded by infrastructure allocations alone: nothing of
+	                                  that category (or nothing at all for the total) can be created until the
+	                                  budget is raised. */
+	uint64_t sequence;           /**< Failures recorded since create, this one included: changes on every new one. */
+} abyssal_engine_memory_failure;
+
+/** Counters of one category (bytes, except the counts). */
+typedef struct abyssal_engine_memory_category_stats
+{
+	uint64_t current;           /**< Logical bytes held now (pending_release and infra_current included). */
+	uint64_t peak;              /**< Highest current (since create or abyssal_engine_reset_memory_peaks). */
+	uint64_t budget;            /**< Current ceiling (0 or UNLIMITED = none; enforced only by CONTROLLED). */
+	uint64_t pending_release;   /**< Destroyed resources waiting for the GPU (deferred destruction), in current. */
+	uint64_t infra_current;     /**< Held by infrastructure allocations, in current. */
+	uint64_t infra_peak;        /**< Highest infra_current. */
+	uint64_t allocations;       /**< Successful allocations since create. */
+	uint64_t refusals;          /**< Requests refused by the policy (returned MEMORY_BUDGET_EXCEEDED_EXCEPTION). */
+	uint64_t failures;          /**< Allocations the host allocator or the driver failed. */
+	uint64_t overrun_episodes;  /**< Times current went above the budget (forced allocation or lowered budget). */
+} abyssal_engine_memory_category_stats;
+
+/** Physical device memory of one category (GPU allocator blocks: diagnostics, never budgeted). */
+typedef struct abyssal_engine_memory_physical_stats
+{
+	uint64_t committed;         /**< Bytes of the live device allocations (blocks + dedicated). */
+	uint64_t committed_peak;
+	uint64_t used;              /**< Bytes of them sub-allocated to live resources (committed - used = slack). */
+	uint64_t used_peak;
+	uint32_t block_count;       /**< Live sub-allocated blocks. */
+	uint32_t dedicated_count;   /**< Live dedicated allocations. */
+} abyssal_engine_memory_physical_stats;
+
+/** Run-time object kinds counted in abyssal_engine_memory_stats.live (diagnostics, never a quota). */
+typedef enum abyssal_engine_resource_kind
+{
+	ABYSSAL_RESOURCE_GRAPHICS_PIPELINE = 0,
+	ABYSSAL_RESOURCE_BUFFER,
+	ABYSSAL_RESOURCE_KIND_COUNT
+} abyssal_engine_resource_kind;
+
+/** Memory statistics of an instance (abyssal_engine_get_memory_stats). */
+typedef struct abyssal_engine_memory_stats
+{
+	abyssal_engine_memory_policy policy;
+	abyssal_engine_memory_category_stats category[ABYSSAL_MEMORY_CATEGORY_COUNT];
+	uint64_t total_current;           /**< Sum of category[].current. */
+	uint64_t total_peak;              /**< Highest total_current. */
+	uint64_t total_budget;            /**< 0 or UNLIMITED = none. */
+	uint64_t total_refusals;          /**< Refusals caused by total_budget (also counted in their category). */
+	uint64_t total_overrun_episodes;  /**< Times total_current went above total_budget. */
+	uint32_t over_budget_mask;        /**< Now: bit k = category k above its budget, ABYSSAL_MEMORY_TOTAL_BIT = the total. */
+	abyssal_engine_memory_infra last_overrun_infra; /**< Infrastructure allocation that started the last episode
+	                                                     (NONE: a lowered budget, or no episode yet). */
+	abyssal_engine_memory_physical_stats physical[ABYSSAL_MEMORY_CATEGORY_COUNT]; /**< GPU and STAGING; others 0. */
+	uint32_t device_memory_allocations;      /**< Live driver allocations (0 without device). */
+	uint32_t device_memory_allocation_limit; /**< maxMemoryAllocationCount (0 without device). */
+	uint8_t unified_memory;           /**< Integrated GPU: device-local memory is the system RAM (total_budget matters). */
+	uint32_t live[ABYSSAL_RESOURCE_KIND_COUNT]; /**< Live objects per kind (destroyed ones excluded). */
+} abyssal_engine_memory_stats;
+
+/**
+ * Reclaimer: called by the engine, on the engine thread, from inside a
+ * creation call that the CONTROLLED policy is about to refuse, BEFORE the
+ * refusal is final (DESIGN-0003 Q10). need describes the refused request. It
+ * may release memory: destroy resources (abyssal_engine_destroy_*), lower its
+ * caches, or raise budgets. It must not destroy the engine; a creation it
+ * makes is never itself rescued by reclaimers (no recursion).
+ */
+typedef void (*abyssal_engine_memory_reclaimer)(void* user, abyssal_engine* engine,
+                                                const abyssal_engine_memory_failure* need);
+
+/* ------------------------------------------------------------------ */
 /* Events (POD, timestamped, 32 bytes)                                 */
 /* ------------------------------------------------------------------ */
 
@@ -918,10 +1097,11 @@ typedef struct abyssal_engine_config
 	uint64_t sim_step_ns;              /**< Fixed timestep; 0 = 16 666 667 (60 Hz). */
 	uint32_t max_steps_per_frame;      /**< Catch-up clamp; 0 = 5. */
 	uint32_t max_pending_events;       /**< Input events kept until the next step; 0 = 256, at most 65536. */
+	abyssal_engine_memory_config memory; /**< Memory policy and budgets; all zero = FREE, no budget (API v12). */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings NULL,
- *  default allocator, no app callbacks). */
+ *  default allocator, no app callbacks, FREE memory policy without budget). */
 void abyssal_engine_config_init(abyssal_engine_config* config);
 
 /* ------------------------------------------------------------------ */
@@ -989,6 +1169,8 @@ typedef struct abyssal_engine_frame_stats
 	uint8_t surface_changed;   /**< Surface created/destroyed/resized or swapchain recreated since the
 	                                previous frame: exclude it from performance statistics. */
 	uint8_t quit_requested;    /**< EV_QUIT received or abyssal_engine_request_quit called: the host stops. */
+	uint32_t over_budget_mask; /**< CONTROLLED policy, at frame_end: bit k = memory category k above its budget,
+	                                ABYSSAL_MEMORY_TOTAL_BIT = the total (set on every frame while it lasts). */
 } abyssal_engine_frame_stats;
 
 /* ------------------------------------------------------------------ */
@@ -1058,8 +1240,10 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
  * frame), ENGINE_THREAD_EXCEPTION, the description statuses
  * (GRAPHICS_SHADER_*, GRAPHICS_PIPELINE_LAYOUT_EXCEPTION,
  * GRAPHICS_VERTEX_INPUT_EXCEPTION, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION,
- * GRAPHICS_PIPELINE_STATE_*), MEMORY_ALLOCATION_EXCEPTION (the allocator
- * returned NULL for a block of slots or for the copy), and the build
+ * GRAPHICS_PIPELINE_STATE_*), MEMORY_BUDGET_EXCEEDED_EXCEPTION (CONTROLLED
+ * policy: the HOST bytes of the copy or of a block of slots refused by the
+ * HOST or total budget, after the reclaimers), MEMORY_ALLOCATION_EXCEPTION
+ * (the allocator returned NULL for a block of slots or for the copy), and the build
  * statuses (GRAPHICS_SHADER_EXCEPTION for a module the driver rejects,
  * GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION, GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION,
  * GRAPHICS_INIT_EXCEPTION). On error *out is { 0 } and nothing is kept.
@@ -1157,11 +1341,20 @@ typedef struct abyssal_engine_buffer_desc
  * the device: if that later creation fails, the buffer stays unusable
  * (abyssal_engine_buffer_status returns the failure, binding it is a
  * GRAPHICS_BUFFER_UNREADY_EXCEPTION command error, ERROR log) until destroyed.
+ * Memory policy (CONTROLLED): the logical GPU size is checked against the
+ * budgets BEFORE any GPU memory is allocated; without a device the buffer
+ * reserves size x copies (copies = 2 for DYNAMIC, 1 for STATIC) in the GPU
+ * category at once, replaced by the driver size when the device appears (if
+ * that larger size is then refused, the buffer becomes unusable with
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION as its status). A buffer as large as a
+ * render target gets no exemption.
  * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (during an acquired
  * frame), ENGINE_THREAD_EXCEPTION, GRAPHICS_BUFFER_EXCEPTION,
- * MEMORY_ALLOCATION_EXCEPTION (host allocator), GPU_OUT_OF_MEMORY_EXCEPTION
- * (driver out of memory or allocation count limit). On error *out is { 0 }
- * and nothing is kept.
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION (CONTROLLED policy, after the reclaimers:
+ * detail in abyssal_engine_last_memory_failure), MEMORY_ALLOCATION_EXCEPTION
+ * (host allocator), GPU_OUT_OF_MEMORY_EXCEPTION (driver out of memory or
+ * allocation count limit). On error *out is { 0 } and nothing is kept (pool,
+ * accounting and GPU allocator as before the call).
  */
 abyssal_engine_status abyssal_engine_create_buffer(abyssal_engine* engine, const abyssal_engine_buffer_desc* desc,
                                                    abyssal_engine_buffer* out);
@@ -1199,8 +1392,10 @@ abyssal_engine_status abyssal_engine_destroy_buffer(abyssal_engine* engine, abys
  * (state not allowed above), ENGINE_THREAD_EXCEPTION,
  * RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_BUFFER_EXCEPTION,
  * GRAPHICS_BUFFER_UNREADY_EXCEPTION (its creation on the device failed),
- * MEMORY_ALLOCATION_EXCEPTION, GPU_OUT_OF_MEMORY_EXCEPTION (STATIC staging).
- * On error nothing is written.
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION (STATIC staging refused by the STAGING or
+ * total budget, after the reclaimers), MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION (STATIC staging). On error nothing is written
+ * and nothing is queued: the buffer keeps its previous contents.
  */
 abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyssal_engine_buffer buffer,
                                                    uint64_t offset, const void* data, uint64_t size);
@@ -1213,6 +1408,90 @@ abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyss
  * invalid handle, NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION. No allocation.
  */
 abyssal_engine_status abyssal_engine_buffer_status(const abyssal_engine* engine, abyssal_engine_buffer buffer);
+
+/* ------------------------------------------------------------------ */
+/* Memory policy: statistics, budgets, refusals, reclaimers (API v12)  */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Refusal sequence of a creation call in the CONTROLLED policy
+ * (create_graphics_pipeline, create_buffer, update_buffer of a STATIC buffer;
+ * add_memory_reclaimer is refused at step 1 without the next steps):
+ *   1. the request is refused before anything is allocated; the call rolls
+ *      back whatever it had done (nothing kept);
+ *   2. the reclaimers run once each, in registration order, with the detail;
+ *   3. destroyed resources still waiting for the GPU are released: the engine
+ *      waits for the device when any is queued (creation path only, never
+ *      inside an acquired frame);
+ *   4. the call is retried once; a second refusal is final:
+ *      MEMORY_BUDGET_EXCEEDED_EXCEPTION, refusals + 1, detail kept for
+ *      abyssal_engine_last_memory_failure, one WARNING log line.
+ * Statistics after a final refusal equal the ones before the call except the
+ * refusal counters, the failure detail and what the reclaimers released.
+ * FREE never refuses (and never calls the reclaimers).
+ */
+
+/**
+ * [engine thread, any state] Fill stats with the memory statistics of the
+ * instance: logical bytes per category (current, peak, budget,
+ * pending_release, infrastructure part, counters), totals, the over-budget
+ * state and the physical device memory apart. Never allocates (usable on the
+ * frame path). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
+ * (destroyed engine), ENGINE_THREAD_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats);
+
+/** [engine thread, any state] Every logical peak (categories, infrastructure,
+ *  total) back to its current value. Errors as abyssal_engine_get_memory_stats. */
+abyssal_engine_status abyssal_engine_reset_memory_peaks(abyssal_engine* engine);
+
+/**
+ * [engine thread, any state] Change the budget of a category at run time
+ * (bytes; 0 or ABYSSAL_MEMORY_UNLIMITED = no ceiling). Lowering it below the
+ * current use frees NOTHING by itself: existing resources stay, later
+ * requests of that category are refused, the over-budget episode is reported
+ * (overrun_episodes, over_budget_mask, WARNING) and the reclaimers are called
+ * once with a detail whose requested is 0. Raising it accepts later requests
+ * again. In FREE the value is stored and reported only.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * INVALID_PARAMETER_EXCEPTION (category >= ABYSSAL_MEMORY_CATEGORY_COUNT).
+ */
+abyssal_engine_status abyssal_engine_set_memory_budget(abyssal_engine* engine, abyssal_engine_memory_category category,
+                                                       uint64_t bytes);
+
+/** [engine thread, any state] Same as abyssal_engine_set_memory_budget for
+ *  config.memory.total_budget (the sum of the logical bytes of all categories). */
+abyssal_engine_status abyssal_engine_set_memory_total_budget(abyssal_engine* engine, uint64_t bytes);
+
+/**
+ * [engine thread, any state] Detail of the last refused (budget) or failed
+ * (host allocator, driver) memory request of the instance: which category,
+ * how many logical bytes were requested, how many were used, which ceiling
+ * refused. reason ABYSSAL_MEMORY_FAILURE_NONE when there was none. sequence
+ * changes on every new failure. Errors as abyssal_engine_get_memory_stats.
+ */
+abyssal_engine_status abyssal_engine_last_memory_failure(const abyssal_engine* engine,
+                                                         abyssal_engine_memory_failure* failure);
+
+/**
+ * [engine thread, outside a pass] Register a reclaimer (see the refusal
+ * sequence above). The same (reclaimer, user) pair twice is
+ * INVALID_PARAMETER_EXCEPTION. Its record is HOST memory (counted, refusable).
+ * Errors: NULL_POINTER_EXCEPTION (engine or reclaimer), ENGINE_STATE_EXCEPTION,
+ * ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION,
+ * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_add_memory_reclaimer(abyssal_engine* engine, abyssal_engine_memory_reclaimer reclaimer,
+                                                          void* user);
+
+/**
+ * [engine thread, any state, a reclaimer included] Unregister the pair
+ * (reclaimer, user); it is never called again. Never allocates.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * INVALID_PARAMETER_EXCEPTION (pair not registered).
+ */
+abyssal_engine_status abyssal_engine_remove_memory_reclaimer(abyssal_engine* engine,
+                                                             abyssal_engine_memory_reclaimer reclaimer, void* user);
 
 /* ------------------------------------------------------------------ */
 /* Frame primitives (application-driven mode)                          */

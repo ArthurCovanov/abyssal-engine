@@ -51,6 +51,10 @@ typedef struct engine_tuning
 	uint32_t gpu_empty_blocks_kept;         /**< Empty blocks a pool keeps (hysteresis, start: 1). */
 	uint32_t gpu_block_ranges_initial;      /**< Initial range-node capacity of a block (start: 16);
 	                                             grows by doubling. */
+
+	/* Controlled memory mode (DESIGN-0003 step S5) */
+	uint32_t reclaimers_initial;            /**< First capacity of the reclaimer array (start: 4); grows by
+	                                             doubling, on the creation path only. */
 } engine_tuning;
 
 /** Fill tuning with the initial values. / Valeurs initiales. */

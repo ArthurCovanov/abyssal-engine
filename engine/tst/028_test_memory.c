@@ -123,7 +123,7 @@ static void test_accounting_counters(int* failures)
 	memory_cancel(&acc, MEMORY_CATEGORY_HOST, 30);
 	CHECK(account_is(&acc.category[MEMORY_CATEGORY_HOST], 50, 0, 150, 2, 0), "reserve 30 then cancel: nothing counted");
 
-	memory_note_failure(&acc, MEMORY_CATEGORY_HOST);
+	memory_note_failure(&acc, MEMORY_CATEGORY_HOST, MEMORY_FAILURE_HOST_ALLOCATOR, 30u);
 	CHECK(account_is(&acc.category[MEMORY_CATEGORY_HOST], 50, 0, 150, 2, 1), "note failure: failures 1, other fields unchanged");
 
 	memory_reserve(&acc, MEMORY_CATEGORY_HOST, 64);
@@ -143,7 +143,7 @@ static void test_accounting_counters(int* failures)
 	memory_release(&acc, MEMORY_CATEGORY_GPU, 200);
 	CHECK(account_is(&acc.category[MEMORY_CATEGORY_GPU], 0, 0, 200, 1, 0), "GPU release 200: current 0, peak stays 200");
 
-	memory_note_failure(&acc, MEMORY_CATEGORY_STAGING);
+	memory_note_failure(&acc, MEMORY_CATEGORY_STAGING, MEMORY_FAILURE_GPU_DRIVER, 1u);
 	CHECK(account_is(&acc.category[MEMORY_CATEGORY_STAGING], 0, 0, 0, 0, 1), "STAGING failure counted in STAGING only");
 	CHECK(account_is(&acc.category[MEMORY_CATEGORY_HOST], 130, 0, 150, 3, 1), "STAGING failure leaves HOST unchanged");
 

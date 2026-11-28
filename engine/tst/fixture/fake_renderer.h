@@ -62,6 +62,10 @@ typedef struct fake_gpu
 	AbyssalReturnCode upload_begin_error; /**< Next renderer_upload_begin fails with this status (one shot). */
 	uint32_t buffers_live;             /**< Bound buffers not released (staging included). */
 	uint64_t buffer_bytes_live;        /**< Their logical bytes. */
+	uint64_t buffer_bytes_peak;        /**< Highest buffer_bytes_live (physical peak of the counters). */
+
+	/* Memory policy (engine API v12) */
+	uint64_t swapchain_bytes;          /**< GPU bytes the fake swapchain counts as infrastructure (0 without one). */
 	uint64_t driver_allocations;       /**< Successful binds (renderer_get_gpu_memory_counters). */
 	uint32_t uploads;                  /**< Copies recorded. */
 	uint32_t upload_submits;           /**< Submits of uploads alone. */
@@ -70,6 +74,7 @@ typedef struct fake_gpu
 	/* Log lines received by fake_gpu_log (host.log) */
 	uint32_t log_warnings;
 	uint32_t log_errors;
+	uint32_t log_infos;
 	char last_log[256];
 
 	/* Counters */
@@ -88,7 +93,13 @@ abyssal_engine_status fake_gpu_create_surface(void* user, void* vk_instance, uin
  *  each copy padded to 256 bytes (like a driver alignment). */
 uint64_t fake_gpu_logical_size(uint64_t size, uint32_t copies);
 
-/** host.log for tests: counts WARNING / ERROR lines and keeps the last one (user = fake_gpu). */
+/** Images of the fake swapchain: its infrastructure estimate is width x height x 4 x FAKE_SWAPCHAIN_IMAGES. */
+#define FAKE_SWAPCHAIN_IMAGES 2u
+
+/** GPU bytes the fake counts for a swapchain of width x height (like the Vulkan estimate). */
+uint64_t fake_gpu_swapchain_bytes(uint32_t width, uint32_t height);
+
+/** host.log for tests: counts INFO / WARNING / ERROR lines and keeps the last one (user = fake_gpu). */
 void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* message);
 
 struct renderer_buffer;

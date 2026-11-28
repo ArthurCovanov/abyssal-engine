@@ -34,7 +34,7 @@ RENDERING_BUFFER_OBJS = $(ENGINE_ODIR)/buffer_store.o
 # Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
 RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
-                $(ENGINE_ODIR)/engine_buffers.o
+                $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -59,6 +59,10 @@ $(ENGINE_ODIR)/engine_frame.o: $(SDIR)/core/frame/engine_frame.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_buffers.o: $(SDIR)/core/engine_buffers.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_memory_control.o: $(SDIR)/core/engine_memory_control.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

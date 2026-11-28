@@ -29,6 +29,7 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "core/engine_memory_control.h"
 #include "core/engine_tuning.h"
 #include "core/frame/frame_serial.h"
 #include "core/return_codes.h"
@@ -104,6 +105,11 @@ struct abyssal_engine
 	engine_memory memory;                     /**< Host allocator + accounting (every host byte of the instance). */
 	size_t state_size;                        /**< Bytes of the central state allocation (this struct and its sub-blocks). */
 	engine_tuning tuning;                     /**< Tunable parameters (initial values: engine_tuning_defaults). */
+	engine_reclaimer* reclaimers;             /**< Memory reclaimers (HOST array, grown by doubling). */
+	uint32_t reclaimer_count;
+	uint32_t reclaimer_capacity;
+	uint8_t reclaiming;                       /**< A reclaim pass runs: no nested pass. */
+	uint64_t memory_mark;                     /**< Failure sequence at the start of the current public call. */
 
 	/* Application (engine-driven mode) */
 	abyssal_engine_app app;                   /**< Copy of *config.app (all zero = none). */

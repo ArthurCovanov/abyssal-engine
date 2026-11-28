@@ -1811,6 +1811,54 @@ static void destroyRenderPassAndPipelines(VulkanDatas *vulkanDatas)
  * @brief	Destroy swapchain-level objects only (surface optional, device kept).
  * @param destroy_swapchain_handle 0 when the handle is consumed as oldSwapchain of a new create.
  */
+/** Bytes of one texel of a swapchain format (estimate of the presentation images; 4 for the 8-bit formats). */
+static uint64_t swapchainTexelBytes(VkFormat format)
+{
+	switch(format)
+	{
+	case VK_FORMAT_R16G16B16A16_SFLOAT:
+	case VK_FORMAT_R16G16B16A16_UNORM:
+		return 8u;
+	case VK_FORMAT_R32G32B32A32_SFLOAT:
+		return 16u;
+	case VK_FORMAT_R5G6B5_UNORM_PACK16:
+	case VK_FORMAT_B5G6R5_UNORM_PACK16:
+	case VK_FORMAT_A1R5G5B5_UNORM_PACK16:
+		return 2u;
+	default:
+		return 4u;
+	}
+}
+
+/**
+ * @brief	Count the swapchain images in the GPU category as forced
+ *		infrastructure (DESIGN-0003 A.1 SWAPCHAIN): their memory belongs to
+ *		the presentation engine, so the size is ESTIMATED. Never refused,
+ *		an overrun is reported by the engine. Arithmetic only (safe when the
+ *		swapchain is recreated on the frame path).
+ * @par Français
+ *		Compte les images swapchain (estimées) en infrastructure forcée.
+ */
+static void accountSwapchainImages(VulkanDatas *vulkanDatas)
+{
+	const VkExtent2D extent = vulkanDatas->swapChainExtent;
+	const uint64_t bytes = (uint64_t)extent.width * (uint64_t)extent.height * swapchainTexelBytes(vulkanDatas->swapChainImageFormat)
+	                       * (uint64_t)vulkanDatas->swapChainImagesCount;
+	if(NULL == vulkanDatas->engineMemory || 0u != vulkanDatas->swapChainEstimateBytes || 0u == bytes)
+		return;
+	if(engine_memory_account_infra(vulkanDatas->engineMemory, MEMORY_CATEGORY_GPU, bytes, ENGINE_INFRA_SWAPCHAIN))
+		vulkanDatas->swapChainEstimateBytes = bytes;
+}
+
+/** @brief	Undo accountSwapchainImages (images destroyed or about to be replaced). */
+static void unaccountSwapchainImages(VulkanDatas *vulkanDatas)
+{
+	if(NULL == vulkanDatas->engineMemory || 0u == vulkanDatas->swapChainEstimateBytes)
+		return;
+	engine_memory_unaccount_infra(vulkanDatas->engineMemory, MEMORY_CATEGORY_GPU, vulkanDatas->swapChainEstimateBytes);
+	vulkanDatas->swapChainEstimateBytes = 0;
+}
+
 static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swapchain_handle)
 {
 	size_t i = 0;
@@ -1843,6 +1891,7 @@ static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_s
 	free(vulkanDatas->swapChainImages);
 	vulkanDatas->swapChainImages = NULL;
 	vulkanDatas->swapChainImagesCount = 0;
+	unaccountSwapchainImages(vulkanDatas);
 
 	if(destroy_swapchain_handle && VK_NULL_HANDLE != vulkanDatas->swapChain)
 	{
@@ -1999,6 +2048,7 @@ static int createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 	/* After successful create, destroy the retired old swapchain handle. */
 	if(VK_NULL_HANDLE != oldSwapchain && oldSwapchain != vulkanDatas->swapChain)
 		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, oldSwapchain, NULL);
+	accountSwapchainImages(vulkanDatas);
 
 	if(0 != (code = createImageViews(vulkanDatas)))
 		return code;
@@ -2746,7 +2796,9 @@ void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_cou
 	for(category = 0; category < GPU_CATEGORY_COUNT && category < 2u; category++)
 	{
 		counters->committed[category] = allocator->physical[category].committed;
+		counters->committed_peak[category] = allocator->physical[category].committed_peak;
 		counters->used[category] = allocator->physical[category].used;
+		counters->used_peak[category] = allocator->physical[category].used_peak;
 		counters->blocks[category] = allocator->physical[category].block_count;
 		counters->dedicated[category] = allocator->physical[category].dedicated_count;
 	}

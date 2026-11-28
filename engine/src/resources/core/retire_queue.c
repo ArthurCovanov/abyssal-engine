@@ -22,6 +22,8 @@ void retire_queue_init(retire_queue* queue, void* context)
 	queue->count = 0;
 	queue->pushed = 0;
 	queue->released = 0;
+	for(kind = 0; kind < (uint32_t)MEMORY_CATEGORY_COUNT; kind++)
+		queue->pending_bytes[kind] = 0;
 	for(kind = 0; kind < (uint32_t)RETIRE_KIND_COUNT; kind++)
 		queue->handlers[kind] = NULL;
 	queue->context = context;
@@ -34,6 +36,12 @@ void retire_queue_set_handler(retire_queue* queue, retire_kind kind, retire_hand
 
 void retire_queue_push(retire_queue* queue, retire_link* link, retire_kind kind, uint64_t serial)
 {
+	retire_queue_push_counted(queue, link, kind, serial, MEMORY_CATEGORY_HOST, 0u);
+}
+
+void retire_queue_push_counted(retire_queue* queue, retire_link* link, retire_kind kind, uint64_t serial,
+                               memory_category category, uint64_t bytes)
+{
 	// Never earlier than an entry already queued: FIFO order stays serial order
 	// Jamais avant une entrée déjà en file : l'ordre FIFO reste l'ordre des numéros
 	if(NULL != queue->tail && serial < queue->tail->serial)
@@ -41,7 +49,10 @@ void retire_queue_push(retire_queue* queue, retire_link* link, retire_kind kind,
 	link->next = NULL;
 	link->serial = serial;
 	link->kind = (uint32_t)kind;
+	link->bytes = bytes;
+	link->category = (uint32_t)category;
 	link->queued = 1u;
+	queue->pending_bytes[category] += bytes;
 	if(NULL == queue->tail)
 		queue->head = link;
 	else
@@ -62,6 +73,8 @@ static void release_head(retire_queue* queue)
 	queue->released++;
 	link->next = NULL;
 	link->queued = 0u;
+	queue->pending_bytes[link->category] -= link->bytes;
+	link->bytes = 0;
 	const uint32_t kind = link->kind;
 	if(kind < (uint32_t)RETIRE_KIND_COUNT && NULL != queue->handlers[kind])
 		queue->handlers[kind](queue->context, link);

@@ -25,4 +25,5 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->gpu_alloc_count_soft_percent = 90u;
 	tuning->gpu_empty_blocks_kept = 1u;
 	tuning->gpu_block_ranges_initial = 16u;
+	tuning->reclaimers_initial = 4u;
 }

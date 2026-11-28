@@ -55,6 +55,7 @@ struct renderer
 	uint32_t next_buffer_id;                         /**< Trace ids of prepared buffers. */
 	uint32_t fail_allocations;                       /**< renderer_test_fail_gpu_allocations. */
 	uint8_t upload_recording;                        /**< renderer_upload_begin .. renderer_upload_submit. */
+	uint64_t swapchain_bytes;                        /**< GPU infrastructure bytes counted for the swapchain. */
 };
 
 /* ------------------------------------------------------------------ */
@@ -152,11 +153,35 @@ static void build_pipeline(renderer* r, renderer_pipeline* pipeline)
 	trace_end(r->gpu);
 }
 
+uint64_t fake_gpu_swapchain_bytes(uint32_t width, uint32_t height)
+{
+	return (uint64_t)width * (uint64_t)height * 4u * FAKE_SWAPCHAIN_IMAGES;
+}
+
+/** The swapchain images leave the GPU category (forced infrastructure, like the Vulkan estimate). */
+static void drop_swapchain_bytes(renderer* r)
+{
+	if(0u == r->swapchain_bytes)
+		return;
+	engine_memory_unaccount_infra(r->desc.memory, MEMORY_CATEGORY_GPU, r->swapchain_bytes);
+	r->swapchain_bytes = 0;
+	if(NULL != r->gpu)
+		r->gpu->swapchain_bytes = 0;
+}
+
 /** Swapchain (re)built: every registered pipeline not built and not failed gets built. */
 static void build_swapchain(renderer* r)
 {
 	renderer_pipeline* pipeline = NULL;
 	r->swapchain = 1;
+	drop_swapchain_bytes(r);
+	const uint64_t bytes = fake_gpu_swapchain_bytes(r->width, r->height);
+	if(NULL != r->desc.memory && 0u != bytes && engine_memory_account_infra(r->desc.memory, MEMORY_CATEGORY_GPU, bytes, ENGINE_INFRA_SWAPCHAIN))
+	{
+		r->swapchain_bytes = bytes;
+		if(NULL != r->gpu)
+			r->gpu->swapchain_bytes = bytes;
+	}
 	for(pipeline = r->pipelines; NULL != pipeline; pipeline = pipeline->next)
 	{
 		if(!pipeline->built && 0 == pipeline->build_failure)
@@ -363,6 +388,7 @@ void renderer_destroy_resources(renderer* r)
 		wait_device_idle(r);
 	r->surface = 0;
 	r->swapchain = 0;
+	drop_swapchain_bytes(r);
 	trace_text(r->gpu, "destroy_resources\n");
 }
 
@@ -630,6 +656,8 @@ void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* messag
 		gpu->log_warnings++;
 	else if(ABYSSAL_LOG_ERROR == level)
 		gpu->log_errors++;
+	else if(ABYSSAL_LOG_INFO == level)
+		gpu->log_infos++;
 	snprintf(gpu->last_log, sizeof(gpu->last_log), "%s", message);
 }
 
@@ -710,6 +738,8 @@ AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buff
 	{
 		r->gpu->buffers_live++;
 		r->gpu->buffer_bytes_live += buffer->logical;
+		if(r->gpu->buffer_bytes_live > r->gpu->buffer_bytes_peak)
+			r->gpu->buffer_bytes_peak = r->gpu->buffer_bytes_live;
 		r->gpu->driver_allocations++;
 	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -748,7 +778,13 @@ void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_cou
 		return;
 	counters->driver_allocations = r->gpu->driver_allocations;
 	counters->device_allocations = r->gpu->buffers_live;
+	// The fake has no blocks: one driver allocation per buffer, committed = used (both categories in [0])
+	// Le faux n'a pas de blocs : committed = used
 	counters->used[0] = r->gpu->buffer_bytes_live;
+	counters->used_peak[0] = r->gpu->buffer_bytes_peak;
+	counters->committed[0] = r->gpu->buffer_bytes_live;
+	counters->committed_peak[0] = r->gpu->buffer_bytes_peak;
+	counters->dedicated[0] = r->gpu->buffers_live;
 }
 
 void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count)

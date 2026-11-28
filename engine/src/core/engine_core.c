@@ -74,6 +74,17 @@ void engine_log(const abyssal_engine* engine, abyssal_engine_log_level level, co
 
 abyssal_engine_status engine_fail(abyssal_engine* engine, AbyssalReturnInfo info)
 {
+	// A host allocation the CONTROLLED policy refused is a budget refusal, not an allocator failure;
+	// engine_memory_finish logs it once when it is final (no ERROR line for a rescued attempt)
+	// Une allocation refusée par la politique est un refus de budget, journalisé une fois quand il est final
+	if((MEMORY_ALLOCATION_EXCEPTION == info.code || MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.code)
+	   && engine_memory_refused_since(engine, engine->memory_mark))
+	{
+		info.code = MEMORY_BUDGET_EXCEEDED_EXCEPTION;
+		info.message = abyssalReturnCodeToString(MEMORY_BUDGET_EXCEEDED_EXCEPTION);
+		engine->last_error = info;
+		return info.code;
+	}
 	engine->last_error = info;
 	engine_log(engine, ABYSSAL_LOG_ERROR, "Error(%i) in %s:%i : %s", info.code, info.file, info.line, info.message);
 	return info.code;
@@ -124,7 +135,7 @@ static void release_state(abyssal_engine* engine)
 	engine_memory memory = engine->memory;
 	const size_t size = engine->state_size;
 	engine->magic = 0;
-	engine_memory_free(&memory, MEMORY_CATEGORY_HOST, engine, size, ENGINE_MEMORY_DEFAULT_ALIGNMENT);
+	engine_memory_free_infra(&memory, MEMORY_CATEGORY_HOST, engine, size, ENGINE_MEMORY_DEFAULT_ALIGNMENT);
 }
 
 _Static_assert(FRAME_SERIAL_SLOTS == RENDERER_FRAMES_IN_FLIGHT, "one serial per frame slot");
@@ -243,18 +254,13 @@ static void engine_core_release(abyssal_engine* engine)
 	engine_buffers_teardown(engine);
 	renderer_shutdown(engine->renderer);
 	pipeline_store_destroy(&(engine->pipelines));
+	engine_memory_release_reclaimers(engine);
 	engine->state = ENGINE_STATE_DESTROYED;
 
-	// Everything but the central state must be released by now / seul l'état central reste compté
-	uint32_t category = 0;
-	for(category = 0; category < MEMORY_CATEGORY_COUNT; category++)
-	{
-		const memory_category_account* account = &(engine->memory.accounting.category[category]);
-		const uint64_t expected = (MEMORY_CATEGORY_HOST == category) ? (uint64_t)engine->state_size : 0u;
-		if(account->current != expected || 0u != account->pending)
-			engine_log(engine, ABYSSAL_LOG_WARNING, "engine memory: category %u still holds %" PRIu64 " bytes (%" PRIu64 " pending) at destroy",
-			           (unsigned int)category, account->current - expected, account->pending);
-	}
+	// A.4 step 7: everything but the central state is released by now (WARNING per category otherwise)
+	// Étape 7 de A.4 : seul l'état central reste compté
+	(void)engine_memory_check_teardown(engine);
+	engine_memory_report_overruns(engine);
 	release_state(engine);
 }
 
@@ -265,16 +271,23 @@ abyssal_engine_status engine_core_create(const abyssal_engine_host* host, const 
 	abyssal_engine_status status = engine_memory_init(&memory, &(config->allocator));
 	if(RETURN_SUCCESS != status)
 		return status;
+	if(RETURN_SUCCESS != (status = engine_memory_check_config(&(config->memory))))
+		return status;
+	// The budgets apply from the first byte: the central state is infrastructure (forced, counted)
+	// Les budgets s'appliquent dès le premier octet : l'état central est de l'infrastructure (forcé, compté)
+	engine_memory_apply_config(&memory, &(config->memory));
 	(void)engine_memory_carve(config, NULL, 0, &required);
 	if(0 == required)
 		return INVALID_PARAMETER_EXCEPTION;
-	void* state = engine_memory_alloc(&memory, MEMORY_CATEGORY_HOST, required, ENGINE_MEMORY_DEFAULT_ALIGNMENT);
+	void* state = engine_memory_alloc_infra(&memory, MEMORY_CATEGORY_HOST, required, ENGINE_MEMORY_DEFAULT_ALIGNMENT,
+	                                        ENGINE_INFRA_CORE_STATE);
 	if(NULL == state)
 		return MEMORY_ALLOCATION_EXCEPTION;
 	abyssal_engine* engine = engine_memory_carve(config, state, required, &required);
 	// The accounting already counts the central state / la comptabilité compte déjà l'état central
 	engine->memory = memory;
 	engine->state_size = required;
+	engine->memory_mark = memory_failure_sequence(&(engine->memory.accounting));
 	status = engine_core_init(engine, host);
 	if(RETURN_SUCCESS != status)
 	{
@@ -297,6 +310,8 @@ abyssal_engine_status engine_core_create(const abyssal_engine_host* host, const 
 		}
 	}
 	engine->app_initialized = 1;
+	// A central state above a tight budget is reported once / un état central au-dessus du budget est signalé
+	engine_memory_report_overruns(engine);
 	*out = engine;
 	return RETURN_SUCCESS;
 }
@@ -389,6 +404,8 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 	}
 	// Surface events may have waited for the device / les événements de surface ont pu attendre le device
 	(void)engine_retire_after_idle(engine);
+	// A swapchain (infrastructure) may have started an overrun episode / une swapchain a pu dépasser
+	engine_memory_report_overruns(engine);
 	return first_error;
 }
 
@@ -451,8 +468,8 @@ abyssal_engine_status engine_core_destroy_pipeline(abyssal_engine* engine, abyss
 	if(engine->retire_immediately)
 		release_destroyed_pipeline(engine, slot);
 	else
-		retire_queue_push(&(engine->retire), &(entry->retire), RETIRE_KIND_GRAPHICS_PIPELINE,
-		                  frame_serial_destroy_serial(&(engine->serials)));
+		retire_queue_push_counted(&(engine->retire), &(entry->retire), RETIRE_KIND_GRAPHICS_PIPELINE,
+		                          frame_serial_destroy_serial(&(engine->serials)), MEMORY_CATEGORY_HOST, (uint64_t)entry->copy_size);
 	return RETURN_SUCCESS;
 }
 

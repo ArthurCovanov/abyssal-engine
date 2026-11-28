@@ -152,6 +152,8 @@ typedef struct
 	VkSwapchainCreateInfoKHR swapchainCreateInfo; /**< Swapchain create parameters / Paramètres de la swapchain. */
 	VkSwapchainKHR swapChain; /**< Swapchain handle / Handle de la swapchain. */
 	uint32_t swapChainImagesCount; /**< Number of swapchain images / Nombre d'images swapchain. */
+	uint64_t swapChainEstimateBytes; /**< GPU bytes counted for the swapchain images (forced infrastructure
+	                                      SWAPCHAIN, estimated: width x height x texel size x images). */
 	VkImage* swapChainImages; /**< Swapchain image handles / Handles des images swapchain. */
 	VkFormat swapChainImageFormat; /**< Chosen swapchain image format / Format d'image choisi. */
 	VkExtent2D swapChainExtent; /**< Swapchain pixel extent / Étendue en pixels. */

@@ -207,6 +207,13 @@ static const memory_category_account* account(const world* w, memory_category ca
 	return &(w->engine->memory.accounting.category[category]);
 }
 
+/** GPU bytes of the resources: the GPU category without the swapchain estimate (infrastructure, API v12). */
+static uint64_t gpu_resources(const world* w)
+{
+	const memory_category_account* gpu = account(w, MEMORY_CATEGORY_GPU);
+	return gpu->current - gpu->infra_current;
+}
+
 static uint32_t slot_of(const world* w, abyssal_engine_buffer buffer)
 {
 	uint32_t slot = UINT32_MAX;
@@ -368,7 +375,7 @@ static void test_static_upload(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_buffer_status(w.engine, b), "status READY");
 		const uint32_t slot = slot_of(&w, b);
 		const uint64_t logical = fake_gpu_logical_size(sizeof(data), 1u);
-		CHECK(logical == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending,
+		CHECK(logical == gpu_resources(&w) && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending,
 		      "GPU category = driver size of the buffer");
 		if(uma)
 		{
@@ -408,7 +415,7 @@ static void test_static_upload(int* failures)
 		CHECK(1u == w.gpu->buffers_live && logical == w.gpu->buffer_bytes_live, "only the buffer remains on the GPU");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, b), "destroy");
 		empty_frames(&w, 3);
-		CHECK(0u == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == w.gpu->buffers_live, "GPU category 0 after the release");
+		CHECK(0u == gpu_resources(&w) && 0u == w.gpu->buffers_live, "GPU category 0 after the release");
 		world_close(&w, failures);
 	}
 	printf("  ok STATIC uploads at the head of the frame (discrete staging, UMA direct)\n");
@@ -425,7 +432,7 @@ static void test_dynamic_copies(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &b), "DYNAMIC with initial data");
 	const uint32_t slot = slot_of(&w, b);
 	const renderer_buffer* gpu = backend_of(&w, slot);
-	CHECK(fake_gpu_logical_size(sizeof(init), RENDERER_FRAMES_IN_FLIGHT) == account(&w, MEMORY_CATEGORY_GPU)->current,
+	CHECK(fake_gpu_logical_size(sizeof(init), RENDERER_FRAMES_IN_FLIGHT) == gpu_resources(&w),
 	      "GPU category counts every frame copy");
 	CHECK(0u == w.engine->buffers.upload_count && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current, "no staging for DYNAMIC");
 	uint32_t c = 0;
@@ -517,8 +524,9 @@ static void test_pending_device(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &f), "second STATIC before the device");
 	d.update_rate = ABYSSAL_UPDATE_DYNAMIC;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &dyn), "DYNAMIC before the device");
-	CHECK(3u == w.engine->buffers.pending_device && 0u == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == w.gpu->buffers_live,
-	      "three PENDING_DEVICE buffers, no GPU memory");
+	/* API v12: without device each one reserves size x copies in the GPU category (no driver size yet) */
+	CHECK(3u == w.engine->buffers.pending_device && 4u * sizeof(data) == gpu_resources(&w) && 0u == w.gpu->buffers_live,
+	      "three PENDING_DEVICE buffers, no GPU memory, estimates reserved");
 	const unsigned char patch = 0x55;
 	CHECK(RETURN_SUCCESS == abyssal_engine_update_buffer(w.engine, a, 3, &patch, 1), "update kept in the CPU copy");
 	/* The second STATIC fails on the device (driver out of memory on its bind) */
@@ -617,7 +625,7 @@ static void test_failure_injection(int* failures)
 		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_last_error(w.engine).code, "last_error set");
 		CHECK(blocks == w.allocator.live_blocks && 0u == w.gpu->buffers_live && 0u == w.gpu->buffer_bytes_live,
 		      "GPU failure: nothing kept (host or GPU)");
-		CHECK(0u == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending
+		CHECK(0u == gpu_resources(&w) && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending
 		      && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == account(&w, MEMORY_CATEGORY_STAGING)->pending,
 		      "GPU failure: accounting back to 0");
 		const memory_category failed = (2 == point) ? MEMORY_CATEGORY_STAGING : MEMORY_CATEGORY_GPU;
@@ -673,7 +681,7 @@ static void test_destroy(int* failures)
 	w.gpu->hold_fences = 0;
 	empty_frames(&w, 3);
 	CHECK(NULL != strstr(w.gpu->trace, "buffer_release 1\n") && 0u == w.engine->retire.count, "released once its serial completed");
-	CHECK(0u == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current
+	CHECK(0u == gpu_resources(&w) && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current
 	      && 0u == w.gpu->buffers_live, "GPU and STAGING back to 0");
 
 	/* Destroy inside the pass between bind and draw: the draw is refused (destroyed binding) */
