@@ -1182,6 +1182,94 @@ static void test_binding_set_create_refusals(int* failures)
 	printf("  ok binding set create refusals (nothing kept)\n");
 }
 
+/** Edge paths of binding sets: destroyed resources named before the device, a set naming a texture that failed on
+ *  the device, a set naming the ring when the ring could not be created, descriptor sets of updates given back to
+ *  their pool, a set destroyed while bound in an open pass. */
+static void test_binding_set_edge_paths(int* failures)
+{
+	world w;
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	abyssal_engine_binding_set set = { 7 };
+
+	/* 1. Before the device: a destroyed texture or sampler is refused at create (no device check can catch it later) */
+	world_open(&w, 0, failures);
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "texture destroyed before the device");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &set) && 0u == set.id,
+	      "before the device: destroyed texture refused at create");
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp), "sampler destroyed before the device");
+	set.id = 7;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &set) && 0u == set.id,
+	      "before the device: destroyed sampler refused at create");
+	world_close(&w, failures);
+
+	/* 2. A set created before the device naming a texture whose creation fails on the device: the set fails too */
+	world_open(&w, 0, failures);
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set), "pending set naming a pending texture");
+	w.gpu->fail_texture_prepares = 1;
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "device arrives (texture fails)");
+	empty_frames(&w, 1);
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_texture_status(w.engine, tex), "its texture failed on the device");
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_binding_set_status(w.engine, set), "the set fails: its texture is not ready");
+	CHECK(0u == w.gpu->binding_sets_live, "no descriptor set for it");
+	world_close(&w, failures);
+
+	/* 3. Ring buffer not created at device arrival: a set naming the ring cannot be made */
+	world_open(&w, 0, failures);
+	w.gpu->fail_buffer_prepares = 1;
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "device arrives (ring buffer fails)");
+	CHECK(NULL == w.engine->transient.view.buffer, "no ring buffer");
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	set.id = 7;
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &set) && 0u == set.id,
+	      "a set naming the missing ring is refused (TRANSIENT_RING_EXHAUSTED_EXCEPTION)");
+	world_close(&w, failures);
+
+	/* 4. Descriptor sets replaced by updates go back to their pool */
+	world_open(&w, 1, failures);
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	bsd.updatable = 1;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set), "updatable set");
+	for(int i = 0; i < 5; i++)
+		CHECK(RETURN_SUCCESS == abyssal_engine_update_binding_set(w.engine, set, entries, 2), "update");
+	abyssal_engine_memory_stats mem;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem) && 6u == mem.descriptor_sets, "five old descriptor sets waiting for the GPU");
+	empty_frames(&w, 3);
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem) && 1u == mem.descriptor_sets, "old descriptor sets given back to the pool");
+
+	/* 5. A set destroyed while bound in an open pass: the next draw is refused */
+	{
+		abyssal_engine_cmd* cmd = NULL;
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		frame_begin(&w);
+		abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+		CHECK(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "pass for the destroy while bound");
+		if(NULL != cmd)
+		{
+			const uint32_t draws = w.gpu->draws;
+			abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+			abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 1, &offset);
+			CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set), "destroy while bound");
+			abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+			CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_end(cmd), "draw after the destroy refused (RESOURCE_INVALID_HANDLE_EXCEPTION)");
+			CHECK(draws == w.gpu->draws, "nothing drawn");
+		}
+		(void)frame_end(&w, NULL);
+	}
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok binding set edge paths (destroyed before the device, failed texture, missing ring, update retirees, destroy while bound)\n");
+}
+
 static void test_update_binding_set(int* failures)
 {
 	world w;
@@ -2086,6 +2174,7 @@ int main(void)
 	test_binding_set_create_refusals(failures);
 	test_descriptor_write_contents(failures);
 	test_update_binding_set(failures);
+	test_binding_set_edge_paths(failures);
 	test_transient_ring(failures);
 	test_transient_ring_refused_growth(failures);
 	test_transient_ring_retry_and_alignment(failures);
