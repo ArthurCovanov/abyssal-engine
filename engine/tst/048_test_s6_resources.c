@@ -739,6 +739,83 @@ static void test_descriptor_pools_extensible(int* failures)
 	printf("  ok extensible descriptor pools\n");
 }
 
+/* Kept empty pool reuse, empty count, and a failed new pool (injection) leaves no pool nor host block behind. */
+static void test_descriptor_pool_reuse(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+
+	const uint32_t sets_per_pool = w.engine->tuning.descriptor_pool_sets;
+	const uint32_t pools_kept = w.engine->tuning.descriptor_pools_empty_kept;
+	enum { POOL_REUSE_SET_CAPACITY = 256 };
+	const uint32_t set_count = 2u * sets_per_pool + 1u;
+	CHECK(set_count <= POOL_REUSE_SET_CAPACITY, "test array holds 2 pools of sets plus one");
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set sets[POOL_REUSE_SET_CAPACITY];
+	abyssal_engine_memory_stats mem;
+
+	/* 1. 2P+1 sets need exactly 3 pools */
+	for(uint32_t i = 0; i < set_count; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[i]), "reuse: create set (2P+1)");
+	}
+	CHECK(3u == w.gpu->descriptor_pools_live, "reuse: 3 pools live for 2P+1 sets");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reuse: memory stats after create");
+	CHECK(3u == mem.descriptor_pools, "reuse: memory_stats.descriptor_pools 3");
+
+	/* 2. All destroyed and retired: the empty pools beyond the kept count are destroyed */
+	for(uint32_t i = 0; i < set_count; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, sets[i]), "reuse: destroy set (2P+1)");
+	}
+	empty_frames(&w, 3);
+	CHECK(pools_kept == w.gpu->descriptor_pools_live, "reuse: live pools equal the empty pools kept after retire");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reuse: memory stats after retire");
+	CHECK(0u == mem.descriptor_sets, "reuse: memory_stats.descriptor_sets 0 after retire");
+
+	/* 3. One set into the kept pool: reused, no new pool created */
+	const uint32_t created_before_reuse = w.gpu->descriptor_pools_created;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[0]), "reuse: create one set into the kept pool");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, sets[0]), "reuse: destroy the one set");
+	empty_frames(&w, 3);
+	CHECK(pools_kept == w.gpu->descriptor_pools_live, "reuse: live pools still equal the empty pools kept");
+	CHECK(created_before_reuse == w.gpu->descriptor_pools_created, "reuse: no pool created (the kept pool was reused)");
+
+	/* 4. Kept pool full (P sets), then a new pool whose set allocation fails */
+	for(uint32_t i = 0; i < sets_per_pool; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[i]), "reuse: fill the kept pool");
+	}
+	CHECK(pools_kept == w.gpu->descriptor_pools_live, "reuse: P sets fit the kept pool (no new pool)");
+	const uint32_t live_before_fail = w.gpu->descriptor_pools_live;
+	const long blocks_before_fail = w.allocator.live_blocks;
+	abyssal_engine_binding_set failed = { 0 };
+	w.gpu->fail_binding_set_allocs = 1;
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &failed) && 0u == failed.id,
+	      "reuse: set in a new pool with failed allocation refused");
+	CHECK(live_before_fail == w.gpu->descriptor_pools_live, "reuse: failed new pool destroyed (pools live unchanged)");
+	CHECK(blocks_before_fail == w.allocator.live_blocks, "reuse: failed new pool gives back its host block (live_blocks unchanged)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[sets_per_pool]), "reuse: same create without injection succeeds");
+	CHECK(live_before_fail + 1u == w.gpu->descriptor_pools_live, "reuse: successful create adds one pool");
+
+	/* Destroy everything */
+	for(uint32_t i = 0; i <= sets_per_pool; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, sets[i]), "reuse: destroy set (final)");
+	}
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->binding_sets_live, "reuse: no binding set live after destroy");
+
+	world_close(&w, failures);
+	printf("  ok descriptor pool reuse (kept pool, empty count, failure in a new pool)\n");
+}
+
 /* One frame whose bind of set_index (dynamic_offset_count offsets: the ring offset + offset_add) must be refused
  * by the encoder with expected at pass_end, and must never reach the backend. */
 static void bind_refused_frame(world* w, abyssal_engine_binding_set set, uint32_t set_index, uint32_t dynamic_offset_count, uint32_t offset_add, abyssal_engine_status expected, const char* msg, int* failures)
@@ -1788,6 +1865,7 @@ int main(void)
 	test_budget_refusal(failures);
 	test_set_layout_cache(failures);
 	test_descriptor_pools_extensible(failures);
+	test_descriptor_pool_reuse(failures);
 	test_binding_set_bind_validation(failures);
 	test_binding_set_create_refusals(failures);
 	test_descriptor_write_contents(failures);
