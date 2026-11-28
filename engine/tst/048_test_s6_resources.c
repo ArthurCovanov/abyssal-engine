@@ -396,6 +396,123 @@ static void bsd_init(world* w, abyssal_engine_binding_set_desc* bsd, abyssal_eng
 	bsd->entry_count = 2;
 }
 
+/** One frame binding set with a fresh ring offset; returns pass_end's status. */
+static abyssal_engine_status bind_frame(world* w, abyssal_engine_binding_set set, int* failures)
+{
+	abyssal_engine_status status = GRAPHICS_COMMAND_EXCEPTION;
+	abyssal_engine_cmd* cmd = NULL;
+	frame_begin(w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(w);
+	CHECK(NULL != frame, "bind frame acquired");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_bind_pipeline(cmd, w->pipeline);
+		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 1, &offset);
+		status = abyssal_engine_pass_end(cmd);
+	}
+	(void)frame_end(w, NULL);
+	return status;
+}
+
+/** Texture paths around uploads and liveness: mip regeneration after an update of level 0, update refused while
+ *  recording, staging failure, initialization of a texture without data, binding sets re-validated after a
+ *  destroy (texture and sampler), uploads dropped with their texture, staging failure at device arrival. */
+static void test_texture_paths(int* failures)
+{
+	world w;
+	unsigned char texels[8 * 8 * 4];
+	for(uint32_t i = 0; i < sizeof(texels); i++)
+		texels[i] = (unsigned char)(i * 11u + 3u);
+
+	/* 1. Update of level 0 regenerates the chain (after the device) */
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+	abyssal_engine_texture tex = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, NULL, "paths" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "mipmapped texture without data");
+	empty_frames(&w, 1);
+	CHECK(1u == w.gpu->texture_initializes, "no data: layout initialized once");
+	abyssal_engine_texture_region whole = { 0, 0, 0, 8, 8 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_update_texture(w.engine, tex, &whole, texels), "update level 0");
+	empty_frames(&w, 1);
+	uint32_t slot = 0;
+	CHECK(texture_store_find(&(w.engine->textures), tex, &slot), "texture slot");
+	const unsigned char* lvl1 = fake_texture_level(texture_store_backend(&(w.engine->textures), slot), 1);
+	unsigned char mip1[4 * 4 * 4];
+	for(uint32_t y = 0; y < 4; y++)
+		for(uint32_t x = 0; x < 4; x++)
+			memcpy(&mip1[(y * 4 + x) * 4], &texels[((2 * y) * 8 + 2 * x) * 4], 4);
+	CHECK(NULL != lvl1 && 0 == memcmp(lvl1, mip1, sizeof(mip1)), "level 1 regenerated from the updated level 0");
+
+	/* 2. Update refused while recording; staging failure keeps nothing */
+	frame_begin(&w);
+	(void)frame_acquire(&w);
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_update_texture(w.engine, tex, &whole, texels), "update while recording refused");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "frame after the refused update");
+	const long blocks = w.allocator.live_blocks;
+	const uint64_t staging = account(&w, MEMORY_CATEGORY_STAGING)->current;
+	const uint32_t uploads = w.gpu->texture_uploads;
+	w.gpu->fail_buffer_prepares = 1;
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_update_texture(w.engine, tex, &whole, texels), "staging buffer failure");
+	CHECK(blocks == w.allocator.live_blocks && staging == account(&w, MEMORY_CATEGORY_STAGING)->current, "staging failure keeps nothing");
+	empty_frames(&w, 1);
+	CHECK(uploads == w.gpu->texture_uploads, "nothing recorded for the failed update");
+
+	/* 3. Uploads never recorded are dropped with their texture */
+	CHECK(RETURN_SUCCESS == abyssal_engine_update_texture(w.engine, tex, &whole, texels), "update queued");
+	CHECK(staging < account(&w, MEMORY_CATEGORY_STAGING)->current, "staging held by the queued update");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy with an update queued");
+	CHECK(staging == account(&w, MEMORY_CATEGORY_STAGING)->current, "queued upload released with the texture at once");
+	empty_frames(&w, 3);
+	CHECK(uploads == w.gpu->texture_uploads, "the dropped upload is never recorded");
+
+	/* 4. A destroyed texture or sampler makes a bound set refused at the next bind (liveness epoch) */
+	{
+		abyssal_engine_binding_set_entry entries[2];
+		abyssal_engine_texture t2;
+		abyssal_engine_sampler s2;
+		abyssal_engine_binding_set_desc bsd;
+		abyssal_engine_binding_set set = { 0 };
+		bsd_init(&w, &bsd, entries, &t2, &s2);
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set), "set for the liveness checks");
+		CHECK(RETURN_SUCCESS == bind_frame(&w, set, failures), "bind with live resources");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t2), "destroy its texture");
+		CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == bind_frame(&w, set, failures), "bind refused after the texture destroy");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set), "destroy the set");
+		bsd_init(&w, &bsd, entries, &t2, &s2);
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set), "second set");
+		CHECK(RETURN_SUCCESS == bind_frame(&w, set, failures), "bind with live resources (second set)");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s2), "destroy its sampler");
+		CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == bind_frame(&w, set, failures), "bind refused after the sampler destroy");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set), "destroy the second set");
+		(void)abyssal_engine_destroy_texture(w.engine, t2);
+		empty_frames(&w, 3);
+	}
+	world_close(&w, failures);
+
+	/* 5. Staging failure at device arrival: the texture fails, nothing kept */
+	world_open(&w, 0, failures);
+	abyssal_engine_texture pending = { 0 };
+	abyssal_engine_texture_desc pd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "pending" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &pd, &pending), "texture with data before the device");
+	w.gpu->fail_buffer_prepares = 1;
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "device arrives");
+	empty_frames(&w, 1);
+	const uint64_t ring_staging = account(&w, MEMORY_CATEGORY_STAGING)->current;
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_texture_status(w.engine, pending), "texture failed at arrival (staging)");
+	CHECK(0u == w.gpu->textures_prepared && 0u == w.gpu->textures_live, "its image released");
+	CHECK(0u == gpu_resources(&w), "no GPU bytes kept for it (estimate and image released)");
+	CHECK(fake_gpu_logical_size(256u * RENDERER_FRAMES_IN_FLIGHT, 1u) == ring_staging, "STAGING holds the ring only (CPU copy released)");
+	CHECK(0u == w.gpu->texture_uploads, "nothing recorded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, pending), "destroy the failed texture");
+	world_close(&w, failures);
+	printf("  ok texture paths (mip regeneration, refused updates, dropped uploads, liveness at bind, staging failure at arrival)\n");
+}
+
 static void test_failure_injection(int* failures)
 {
 	world w;
@@ -1135,6 +1252,7 @@ int main(void)
 	int* failures = &failure_count;
 	printf("Abyssal Engine S6 resources tests (fake renderer)\n");
 	test_texture_lifecycle(failures);
+	test_texture_paths(failures);
 	test_failure_injection(failures);
 	test_host_allocation_failure_sweep(failures);
 	test_budget_refusal(failures);
