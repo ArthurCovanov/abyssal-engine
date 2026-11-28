@@ -1399,7 +1399,13 @@ starting value (no change of `engine_tuning`); a discrete GPU and Android are st
 
 **Tests**: engine 043 (texture / sampler descriptions), 044 (binding set rules), 045 (ring
 arithmetic), 046 (descriptor pool plan), 047 (CPU stores, set layout cache), 038/039
-(rebaselined on the ring), 048 (lifecycle on the fake renderer with failure injection);
+(rebaselined on the ring), 048 (lifecycle on the fake renderer with failure injection: device
+arrival, uploads and mips, failure and host-allocation sweeps, budgets, set layout cache, pool
+growth, encoder bind refusals, updatable sets, ring growth / refusal / ceiling / reserve, destroy
+in flight, leak report), 033 (zero allocation of the S6 frame path in both frame modes; the ring
+growth as the only frame-path allocation, inside `frame_begin` of the frame after the overflow);
 platform 050 (GPU: textured quad with read-back, region update, ring overflow and growth,
-budget refusals, misaligned offset, destroy in flight, leak report, validation negative
-control).
+budget refusals, misaligned offset, destroy in flight, updatable set rewritten and
+`reserve_transient` with frames in flight, leak report, measurement, validation negative
+control). The engine tests are mutation-checked (S6 core files: `engine_textures.c`,
+`engine_bindings.c`, `engine_transient.c`).

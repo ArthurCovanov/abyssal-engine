@@ -508,7 +508,8 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   overrun reported, 0 validation messages); §8.15 of `docs/engine-contract.md`.
 - Textures, binding sets, transient ring (S6, API v13): engine 043 / 044 / 045 / 046 / 047 (pure:
   descriptions, binding rules, ring arithmetic, pool plan, CPU stores), 048 (engine on the fake
-  renderer with failure injection); platform `abyssal_platform_glfw_gpu_texture_tests` /
+  renderer with failure injection), 033 (S6 frame path zero allocation, ring growth the only
+  frame-path allocation); platform `abyssal_platform_glfw_gpu_texture_tests` /
   `..._gpu_texture_negative_control` = `tst/050_test_gpu_textures.c` (textured quad with read-back,
   demo shaders `textured.vert` / `textured.frag`, ring growth, budgets, destroy in flight); §8.16.
 
