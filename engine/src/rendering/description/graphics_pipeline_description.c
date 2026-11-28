@@ -17,23 +17,37 @@
 #include "rendering/description/pipeline_layout_description.h"
 #include "rendering/description/pipeline_state_description.h"
 #include "rendering/description/shader_description.h"
+#include "rendering/description/texture_description.h"
 #include "rendering/description/vertex_input_description.h"
 
 uint32_t graphics_pipeline_color_attachment_count(const abyssal_engine_pipeline_attachments_desc* attachments)
 {
-	return (0u == attachments->color_attachment_count) ? 1u : attachments->color_attachment_count;
+	// 0 = the default swapchain attachment, or none for a depth-only pipeline / 0 = défaut, ou aucun (profondeur seule)
+	if(0u == attachments->color_attachment_count)
+		return (ABYSSAL_FORMAT_NONE == attachments->depth_format) ? 1u : 0u;
+	return attachments->color_attachment_count;
+}
+
+abyssal_engine_format graphics_pipeline_color_format(const abyssal_engine_pipeline_attachments_desc* attachments, uint32_t index)
+{
+	return (0u == attachments->color_attachment_count) ? ABYSSAL_FORMAT_SWAPCHAIN : attachments->color_formats[index];
 }
 
 abyssal_engine_status graphics_pipeline_attachments_validate(const abyssal_engine_pipeline_attachments_desc* attachments)
 {
 	uint32_t i = 0;
+	const uint32_t depth = (uint32_t)attachments->depth_format;
+	if(ABYSSAL_FORMAT_NONE != attachments->depth_format
+	   && (depth >= (uint32_t)ABYSSAL_FORMAT_COUNT || !texture_format_is_depth(attachments->depth_format)))
+		return GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION;
 	if(0u == attachments->color_attachment_count)
 		return RETURN_SUCCESS;
 	if(NULL == attachments->color_formats || attachments->color_attachment_count > ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS)
 		return GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION;
 	for(i = 0; i < attachments->color_attachment_count; i++)
 	{
-		if((uint32_t)attachments->color_formats[i] >= (uint32_t)ABYSSAL_COLOR_FORMAT_COUNT)
+		const abyssal_engine_format format = attachments->color_formats[i];
+		if((uint32_t)format >= (uint32_t)ABYSSAL_FORMAT_COUNT || texture_format_is_depth(format))
 			return GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION;
 	}
 	return RETURN_SUCCESS;
@@ -53,7 +67,7 @@ abyssal_engine_status graphics_pipeline_desc_validate(const abyssal_engine_graph
 	if(RETURN_SUCCESS != (status = graphics_pipeline_attachments_validate(&(desc->attachments))))
 		return status;
 	return pipeline_state_check_status(pipeline_state_desc_check(&(desc->state),
-		graphics_pipeline_color_attachment_count(&(desc->attachments))));
+		graphics_pipeline_color_attachment_count(&(desc->attachments)), ABYSSAL_FORMAT_NONE != desc->attachments.depth_format));
 }
 
 /** Copy of the shader set: description array, SPIR-V words, entry point names. count 0 -> NULL. */
@@ -111,8 +125,8 @@ abyssal_engine_graphics_pipeline_desc graphics_pipeline_desc_copy(engine_arena* 
 	out.state.color_blend_attachments = (const abyssal_engine_color_blend_attachment_state*)engine_arena_copy(arena, desc->state.color_blend_attachments,
 		(size_t)desc->state.color_blend_attachment_count * sizeof(abyssal_engine_color_blend_attachment_state),
 		_Alignof(abyssal_engine_color_blend_attachment_state));
-	out.attachments.color_formats = (const abyssal_engine_color_format*)engine_arena_copy(arena, desc->attachments.color_formats,
-		(size_t)desc->attachments.color_attachment_count * sizeof(abyssal_engine_color_format), _Alignof(abyssal_engine_color_format));
+	out.attachments.color_formats = (const abyssal_engine_format*)engine_arena_copy(arena, desc->attachments.color_formats,
+		(size_t)desc->attachments.color_attachment_count * sizeof(abyssal_engine_format), _Alignof(abyssal_engine_format));
 	return out;
 }
 

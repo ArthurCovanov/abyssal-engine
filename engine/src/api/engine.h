@@ -131,8 +131,21 @@ extern "C"
  *  GRAPHICS_BINDING_SET_EXCEPTION, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION,
  *  GRAPHICS_RESOURCE_UNREADY_EXCEPTION, TRANSIENT_RING_EXHAUSTED_EXCEPTION
  *  (additive: v12 sources compile unchanged; a draw now needs the non-empty
- *  sets of its pipeline layout bound). */
-#define ABYSSAL_ENGINE_API_VERSION 13
+ *  sets of its pipeline layout bound), 14 = render targets and
+ *  application-defined passes: texture usage ABYSSAL_TEXTURE_USAGE_RENDER_TARGET,
+ *  depth formats for render targets, texture_desc.size_mode (render targets
+ *  that follow the swapchain size), abyssal_engine_pass_desc with several
+ *  colour targets (render target textures or the swapchain image), a typed
+ *  depth target (abyssal_engine_depth_target) and every load / store
+ *  operation, render targets sampled by later passes (layout transitions and
+ *  barriers by the engine), pipeline attachments in abyssal_engine_format
+ *  (abyssal_engine_color_format removed) with depth_format, depth test,
+ *  ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS = 8 (GPU limit checked); new statuses
+ *  GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION, GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION
+ *  (pipeline_attachments_desc.color_formats changes type: sources naming
+ *  abyssal_engine_color_format / ABYSSAL_COLOR_FORMAT_SWAPCHAIN use
+ *  abyssal_engine_format / ABYSSAL_FORMAT_SWAPCHAIN). */
+#define ABYSSAL_ENGINE_API_VERSION 14
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -553,12 +566,13 @@ typedef enum abyssal_engine_compare_op
 	ABYSSAL_COMPARE_OP_COUNT              /**< Number of operations, not an operation. */
 } abyssal_engine_compare_op;
 
-/** Depth test state. The renderer has no depth attachment yet: test_enable
- *  (and therefore write_enable) is declared but rejected with
- *  GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION. No stencil state yet. */
+/** Depth test state (API v14). test_enable = 1 needs a pipeline depth
+ *  attachment (abyssal_engine_pipeline_attachments_desc.depth_format), else
+ *  GRAPHICS_PIPELINE_STATE_EXCEPTION. No stencil state yet (the stencil
+ *  aspect of D24_UNORM_S8_UINT is cleared by a pass and otherwise unused). */
 typedef struct abyssal_engine_depth_state
 {
-	uint32_t test_enable;                  /**< 0 (default) or 1; 1 needs a depth attachment (not supported yet). */
+	uint32_t test_enable;                  /**< 0 (default) or 1; 1 needs a depth attachment in the pipeline. */
 	uint32_t write_enable;                 /**< 0 (default) or 1; 1 needs test_enable = 1. */
 	abyssal_engine_compare_op compare_op;  /**< Used when test_enable = 1; default LESS. */
 } abyssal_engine_depth_state;
@@ -644,9 +658,11 @@ typedef struct abyssal_engine_multisample_state
  * each state with blend_enable 0 or 1, factors and operations below their
  * COUNT, color_write_mask without bits above ABYSSAL_COLOR_WRITE_ALL;
  * multisample sample_count 0, 1, 2, 4, 8, 16, 32 or 64.
+ * depth test_enable = 1 only when the pipeline has a depth attachment.
  * Declared but not supported yet (GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION,
  * reported where the rule is met in the order above): polygon_mode LINE or
- * POINT, rasterizer_discard = 1, depth test_enable = 1, sample_count above 1.
+ * POINT, rasterizer_discard = 1, sample_count above 1 (render targets have
+ * one sample).
  */
 typedef struct abyssal_engine_pipeline_state_desc
 {
@@ -662,32 +678,71 @@ typedef struct abyssal_engine_pipeline_state_desc
 /* Graphics pipelines (described by the application)                   */
 /* ------------------------------------------------------------------ */
 
-/** Most colour attachments a graphics pipeline may declare. Today the only
- *  render target is the swapchain image, hence 1 (raised when render targets
- *  become describable). */
-#define ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS 1u
-
-/** Format of a colour attachment of a pipeline. */
-typedef enum abyssal_engine_color_format
+/**
+ * Pixel format of a texture and of a pipeline attachment. Value 0 is the
+ * presentation format chosen by the engine (ABYSSAL_FORMAT_SWAPCHAIN):
+ * attachments only, never a texture format. Texel bytes in parentheses. The
+ * depth formats are render target formats only (usage RENDER_TARGET without
+ * SAMPLED). Every format is checked against the picked GPU when the texture
+ * is created on the device (sampled image feature, colour / depth attachment
+ * feature for render targets, linear filtering and blit features for
+ * generated mips). Depth: D16_UNORM is a depth attachment on every Vulkan
+ * GPU; D24_UNORM_S8_UINT is missing on some GPUs. Since API v14 this enum
+ * also types the pipeline attachments.
+ */
+typedef enum abyssal_engine_format
 {
-	ABYSSAL_COLOR_FORMAT_SWAPCHAIN = 0,  /**< Default: the presentation surface format, chosen by the engine;
-	                                          the pipeline is rebuilt when it changes. */
-	ABYSSAL_COLOR_FORMAT_COUNT           /**< Number of formats, not a format. */
-} abyssal_engine_color_format;
+	ABYSSAL_FORMAT_SWAPCHAIN = 0,       /**< Presentation format (attachments only). */
+	ABYSSAL_FORMAT_RGBA8_UNORM,         /**< 4 x 8-bit normalized (4). */
+	ABYSSAL_FORMAT_RGBA8_SRGB,          /**< 4 x 8-bit sRGB colour + linear alpha (4). */
+	ABYSSAL_FORMAT_RGBA16_FLOAT,        /**< 4 x 16-bit float (8). */
+	ABYSSAL_FORMAT_R32_FLOAT,           /**< 1 x 32-bit float (4). */
+	ABYSSAL_FORMAT_D32_FLOAT,           /**< Depth 32-bit float (render targets only). */
+	ABYSSAL_FORMAT_D24_UNORM_S8_UINT,   /**< Depth 24 + stencil 8 (render targets only). */
+	ABYSSAL_FORMAT_D16_UNORM,           /**< Depth 16-bit (render targets only). */
+	ABYSSAL_FORMAT_R8_UNORM,            /**< 1 x 8-bit normalized (1). */
+	ABYSSAL_FORMAT_RG8_UNORM,           /**< 2 x 8-bit normalized (2). */
+	ABYSSAL_FORMAT_BGRA8_UNORM,         /**< 4 x 8-bit normalized, blue first (4). */
+	ABYSSAL_FORMAT_BGRA8_SRGB,          /**< 4 x 8-bit sRGB, blue first (4). */
+	ABYSSAL_FORMAT_RGBA32_FLOAT,        /**< 4 x 32-bit float (16). */
+	ABYSSAL_FORMAT_COUNT                /**< Number of formats, not a format. */
+} abyssal_engine_format;
+
+/** Most colour attachments a pipeline or a pass may declare (structural
+ *  limit of the descriptions). The GPU limit maxColorAttachments (at least 4
+ *  on every Vulkan device) is checked apart: a pass above it is refused
+ *  (GRAPHICS_PASS_EXCEPTION), a pipeline above it fails its build
+ *  (GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION). */
+#define ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS 8u
+
+/** abyssal_engine_pipeline_attachments_desc.depth_format and
+ *  abyssal_engine_texture_desc formats: value 0 in a DEPTH field means "no
+ *  depth attachment" (the swapchain is never a depth format). */
+#define ABYSSAL_FORMAT_NONE ABYSSAL_FORMAT_SWAPCHAIN
 
 /**
- * Attachments a pipeline renders to (render pass compatibility). Today the
- * swapchain image is the only render target: color_attachment_count 0 means
- * one ABYSSAL_COLOR_FORMAT_SWAPCHAIN attachment, the only accepted layout
- * (no depth/stencil attachment, 1 sample).
+ * Attachments a pipeline renders to (render pass compatibility, API v14):
+ * the formats of the targets of the passes it is drawn in, in
+ * abyssal_engine_format (see "Textures" below; ABYSSAL_FORMAT_SWAPCHAIN = the
+ * presentation format, the pipeline being rebuilt when it changes). All zero
+ * = one swapchain colour attachment, no depth (the default pass).
+ * color_attachment_count 0 with a depth_format = a depth-only pipeline (no
+ * colour output). A pipeline can be bound only in a pass whose targets have
+ * EXACTLY these formats, in this order, with the same depth format (or none)
+ * and one sample (GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION otherwise: a render
+ * target texture whose Vulkan format equals the swapchain one still differs
+ * from ABYSSAL_FORMAT_SWAPCHAIN).
  * Valid (GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION otherwise): color_formats not
  * NULL when color_attachment_count > 0, count <= ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS,
- * each format < ABYSSAL_COLOR_FORMAT_COUNT.
+ * each colour format < ABYSSAL_FORMAT_COUNT and not a depth format,
+ * depth_format ABYSSAL_FORMAT_NONE or a depth format.
  */
 typedef struct abyssal_engine_pipeline_attachments_desc
 {
-	const abyssal_engine_color_format* color_formats;  /**< One per colour attachment (fragment output location). */
-	uint32_t color_attachment_count;                    /**< 0 = one SWAPCHAIN colour attachment. */
+	const abyssal_engine_format* color_formats;  /**< One per colour attachment (fragment output location). */
+	uint32_t color_attachment_count;             /**< 0 = one SWAPCHAIN colour attachment (none when depth_format is set). */
+	abyssal_engine_format depth_format;          /**< ABYSSAL_FORMAT_NONE (0) = no depth attachment, else D32_FLOAT,
+	                                                  D24_UNORM_S8_UINT or D16_UNORM. */
 } abyssal_engine_pipeline_attachments_desc;
 
 /**
@@ -1500,38 +1555,36 @@ typedef struct abyssal_engine_binding_set
 	uint64_t id;
 } abyssal_engine_binding_set;
 
-/**
- * Pixel format of a texture (and, from the render target step on, of an
- * attachment). Value 0 is the presentation format chosen by the engine
- * (ABYSSAL_COLOR_FORMAT_SWAPCHAIN): never a texture format. Texel bytes in
- * parentheses. The depth formats are declared for render targets and
- * rejected for textures (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION) until depth
- * targets exist. Every other format is checked against the picked GPU when
- * the texture is created on the device (sampled image feature, linear
- * filtering and blit features for generated mips).
- */
-typedef enum abyssal_engine_format
-{
-	ABYSSAL_FORMAT_SWAPCHAIN = 0,       /**< Presentation format (attachments only). */
-	ABYSSAL_FORMAT_RGBA8_UNORM,         /**< 4 x 8-bit normalized (4). */
-	ABYSSAL_FORMAT_RGBA8_SRGB,          /**< 4 x 8-bit sRGB colour + linear alpha (4). */
-	ABYSSAL_FORMAT_RGBA16_FLOAT,        /**< 4 x 16-bit float (8). */
-	ABYSSAL_FORMAT_R32_FLOAT,           /**< 1 x 32-bit float (4). */
-	ABYSSAL_FORMAT_D32_FLOAT,           /**< Depth 32-bit float (declared, not a texture format yet). */
-	ABYSSAL_FORMAT_D24_UNORM_S8_UINT,   /**< Depth 24 + stencil 8 (declared, not a texture format yet). */
-	ABYSSAL_FORMAT_D16_UNORM,           /**< Depth 16-bit (declared, not a texture format yet). */
-	ABYSSAL_FORMAT_R8_UNORM,            /**< 1 x 8-bit normalized (1). */
-	ABYSSAL_FORMAT_RG8_UNORM,           /**< 2 x 8-bit normalized (2). */
-	ABYSSAL_FORMAT_BGRA8_UNORM,         /**< 4 x 8-bit normalized, blue first (4). */
-	ABYSSAL_FORMAT_BGRA8_SRGB,          /**< 4 x 8-bit sRGB, blue first (4). */
-	ABYSSAL_FORMAT_RGBA32_FLOAT,        /**< 4 x 32-bit float (16). */
-	ABYSSAL_FORMAT_COUNT                /**< Number of formats, not a format. */
-} abyssal_engine_format;
+/* abyssal_engine_format (texture and attachment formats): see "Graphics pipelines" above. */
 
-/* Usage bits of a texture. Render targets come with passes (later step). */
-#define ABYSSAL_TEXTURE_USAGE_SAMPLED 0x1u  /**< Read by shaders through binding sets (SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER). */
+/* Usage bits of a texture. */
+#define ABYSSAL_TEXTURE_USAGE_SAMPLED 0x1u        /**< Read by shaders through binding sets (SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER). */
+#define ABYSSAL_TEXTURE_USAGE_RENDER_TARGET 0x2u  /**< Target of passes (API v14): colour target, or depth target for a
+                                                       depth format. With SAMPLED a colour target can be read by later
+                                                       passes (the engine transitions its layout at pass_begin /
+                                                       pass_end). Its contents are written by passes only (no initial
+                                                       data, no update_texture, one mip level). */
 /** Every texture usage bit known to this API version. */
-#define ABYSSAL_TEXTURE_USAGE_ALL ABYSSAL_TEXTURE_USAGE_SAMPLED
+#define ABYSSAL_TEXTURE_USAGE_ALL (ABYSSAL_TEXTURE_USAGE_SAMPLED | ABYSSAL_TEXTURE_USAGE_RENDER_TARGET)
+
+/** Size of a texture (API v14). Value 0 is FIXED. */
+typedef enum abyssal_engine_texture_size_mode
+{
+	ABYSSAL_TEXTURE_SIZE_FIXED = 0,  /**< Default: width x height of the description. */
+	ABYSSAL_TEXTURE_SIZE_SWAPCHAIN,  /**< Render targets only (width = height = 0 in the description): the extent of
+	                                      the swapchain. Recreated by the engine when the swapchain is recreated
+	                                      with another extent (the device is idle then; binding sets naming it are
+	                                      rewritten; contents undefined after it). Its memory is reserved like any
+	                                      other creation, never forced (DESIGN-0003 A.1): when the new size is
+	                                      refused (MEMORY_BUDGET_EXCEEDED_EXCEPTION) or fails, the texture is left
+	                                      WITHOUT image (abyssal_engine_texture_status returns the status, a pass
+	                                      naming it is refused with it, a binding set naming it cannot be bound:
+	                                      GRAPHICS_RESOURCE_UNREADY_EXCEPTION) until the next recreation of the
+	                                      swapchain; the application may free memory and recreate it. Before a
+	                                      swapchain exists it has no image either (status RETURN_SUCCESS: created
+	                                      with the swapchain). */
+	ABYSSAL_TEXTURE_SIZE_COUNT       /**< Number of modes, not a mode. */
+} abyssal_engine_texture_size_mode;
 
 /** abyssal_engine_texture_desc.mip_levels: the full chain down to 1x1
  *  (floor(log2(max(width, height))) + 1 levels). */
@@ -1539,16 +1592,21 @@ typedef enum abyssal_engine_format
 
 /**
  * Description of a 2D texture (no Vulkan type). Valid description
- * (GRAPHICS_TEXTURE_EXCEPTION otherwise): format < ABYSSAL_FORMAT_COUNT and
- * not ABYSSAL_FORMAT_SWAPCHAIN; width and height in [1, the maxImageDimension2D
- * of the GPU] (checked on the device; 16384 is accepted by the pure checks,
- * 4096 is what every Vulkan device supports); mip_levels
- * ABYSSAL_TEXTURE_MIP_FULL_CHAIN or 1 .. the full chain; usage not 0 with
- * known bits only; generate_mips 0 or 1, 1 only with more than one level.
- * Declared but not supported yet (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION):
- * the depth formats. On the device (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION):
- * a format the GPU cannot sample, generate_mips on a format without linear
- * filtering or blit support.
+ * (GRAPHICS_TEXTURE_EXCEPTION otherwise), checked in this order: format <
+ * ABYSSAL_FORMAT_COUNT and not ABYSSAL_FORMAT_SWAPCHAIN; size_mode <
+ * ABYSSAL_TEXTURE_SIZE_COUNT; usage not 0 with known bits only; FIXED: width
+ * and height in [1, the maxImageDimension2D of the GPU] (checked on the
+ * device; 16384 is accepted by the pure checks, 4096 is what every Vulkan
+ * device supports), SWAPCHAIN: usage with RENDER_TARGET and width = height =
+ * 0; mip_levels ABYSSAL_TEXTURE_MIP_FULL_CHAIN or 1 .. the full chain;
+ * generate_mips 0 or 1, 1 only with more than one level; a RENDER_TARGET
+ * texture has mip_levels = 1, generate_mips = 0 and no initial_data.
+ * Not supported (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION): a depth format
+ * without RENDER_TARGET or with SAMPLED (depth targets cannot be sampled
+ * yet). On the device (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION): a format the
+ * GPU cannot sample (SAMPLED) or render to (RENDER_TARGET: colour or depth
+ * attachment feature), generate_mips on a format without linear filtering or
+ * blit support.
  */
 typedef struct abyssal_engine_texture_desc
 {
@@ -1564,6 +1622,7 @@ typedef struct abyssal_engine_texture_desc
 	                                    copied at creation (the host may free it on return). NULL: contents
 	                                    undefined until abyssal_engine_update_texture. */
 	const char* debug_name;        /**< Optional, copied: named in the leak report at destroy. */
+	abyssal_engine_texture_size_mode size_mode; /**< FIXED (default) or SWAPCHAIN (render targets, API v14). */
 } abyssal_engine_texture_desc;
 
 /** Part of one mip level written by abyssal_engine_update_texture. */
@@ -1628,7 +1687,8 @@ abyssal_engine_status abyssal_engine_destroy_texture(abyssal_engine* engine, aby
  * regenerated after the copy. Before the device exists the bytes are kept in
  * a CPU copy and applied with the creation. Errors: NULL_POINTER_EXCEPTION
  * (data), ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
- * RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_TEXTURE_EXCEPTION (region),
+ * RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION
+ * (a RENDER_TARGET texture: written by passes only), GRAPHICS_TEXTURE_EXCEPTION (region),
  * GRAPHICS_RESOURCE_UNREADY_EXCEPTION (its creation on the device failed),
  * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
  * GPU_OUT_OF_MEMORY_EXCEPTION. On error nothing is queued.
@@ -2013,39 +2073,69 @@ void abyssal_engine_frame_extent(const abyssal_engine_acquired_frame* frame, uin
 /** What a pass does with a target before drawing. */
 typedef enum abyssal_engine_load_op
 {
-	ABYSSAL_LOAD_CLEAR = 0,  /**< Cleared to the clear value (the only op supported yet). */
-	ABYSSAL_LOAD_KEEP,       /**< Previous content kept (declared, not supported yet). */
-	ABYSSAL_LOAD_DONT_CARE   /**< Content undefined (declared, not supported yet). */
+	ABYSSAL_LOAD_CLEAR = 0,  /**< Cleared to the clear value. */
+	ABYSSAL_LOAD_KEEP,       /**< Previous content kept (what earlier passes wrote; undefined for the swapchain
+	                              image before the first pass of the frame, and for a new render target). */
+	ABYSSAL_LOAD_DONT_CARE,  /**< Content undefined (every pixel will be drawn). */
+	ABYSSAL_LOAD_COUNT       /**< Number of operations, not an operation. */
 } abyssal_engine_load_op;
 
 /** What a pass does with a target after drawing. */
 typedef enum abyssal_engine_store_op
 {
 	ABYSSAL_STORE_KEEP = 0,  /**< Stored (required for the swapchain image, which is presented). */
-	ABYSSAL_STORE_DONT_CARE  /**< Discarded (declared, not supported yet). */
+	ABYSSAL_STORE_DONT_CARE, /**< Discarded after the pass (e.g. a depth buffer used by this pass only). */
+	ABYSSAL_STORE_COUNT      /**< Number of operations, not an operation. */
 } abyssal_engine_store_op;
 
 /** One colour target of a pass. */
 typedef struct abyssal_engine_color_target
 {
-	abyssal_engine_texture texture;  /**< { 0 } = the swapchain image of the frame (the only target yet). */
+	abyssal_engine_texture texture;  /**< { 0 } = the swapchain image of the frame; else a RENDER_TARGET texture of a
+	                                      colour format. */
 	abyssal_engine_load_op load;
 	abyssal_engine_store_op store;
 	float clear[4];                  /**< RGBA clear value when load == ABYSSAL_LOAD_CLEAR. */
 } abyssal_engine_color_target;
 
+/** Depth target of a pass (API v14). */
+typedef struct abyssal_engine_depth_target
+{
+	abyssal_engine_texture texture;  /**< A RENDER_TARGET texture of a depth format (never { 0 }). */
+	abyssal_engine_load_op load;     /**< Depth (and stencil) aspect. */
+	abyssal_engine_store_op store;
+	float clear_depth;               /**< In [0, 1] when load == ABYSSAL_LOAD_CLEAR (1 = far for a LESS test). */
+	uint32_t clear_stencil;          /**< Stencil clear value (D24_UNORM_S8_UINT), low 8 bits used. */
+} abyssal_engine_depth_target;
+
 /**
- * Targets of a pass. NULL pass description = the swapchain image cleared to
- * opaque black. Supported today (GRAPHICS_PASS_EXCEPTION otherwise): colors
- * not NULL, color_count == 1, colors[0].texture { 0 }, load CLEAR, store
- * KEEP, depth NULL. Render targets, depth and several colour targets come
- * with textures.
+ * Targets of a pass ("a pass" = targets + commands; no render pass, subpass,
+ * layout or framebuffer concept). NULL pass description = the swapchain image
+ * cleared to opaque black. Rules (GRAPHICS_PASS_EXCEPTION unless noted),
+ * checked in this order by pass_begin:
+ *   - color_count <= ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS, colors not NULL
+ *     when color_count > 0, at least one target (a colour or the depth);
+ *   - each operation below its COUNT; clear_depth in [0, 1] when cleared;
+ *   - at most one swapchain colour target ({ 0 }), stored with STORE_KEEP;
+ *   - each named texture valid (RESOURCE_INVALID_HANDLE_EXCEPTION), with its
+ *     image (GRAPHICS_RESOURCE_UNREADY_EXCEPTION, or the status that left a
+ *     swapchain-sized target without image, e.g.
+ *     MEMORY_BUDGET_EXCEEDED_EXCEPTION), usage RENDER_TARGET, a colour
+ *     format for colours and a depth format for the depth, not named twice;
+ *   - every target of the same size (the swapchain image size when it is
+ *     one of them); color_count <= the GPU maxColorAttachments.
+ * The engine moves each target to its attachment layout before the pass
+ * (barrier after the earlier passes that wrote or sampled it) and, at
+ * pass_end, every SAMPLED colour render target to the shader-read layout, so
+ * a later pass can sample it through a binding set; a binding set naming a
+ * target of the open pass cannot be bound in it
+ * (GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION). Passes run in submission order.
  */
 typedef struct abyssal_engine_pass_desc
 {
-	const abyssal_engine_color_target* colors;
+	const abyssal_engine_color_target* colors;  /**< color_count targets (fragment output locations 0..). */
 	uint32_t color_count;
-	const void* depth;  /**< Depth target (reserved): must be NULL. */
+	const abyssal_engine_depth_target* depth;   /**< NULL = no depth target. */
 } abyssal_engine_pass_desc;
 
 /**
@@ -2053,11 +2143,18 @@ typedef struct abyssal_engine_pass_desc
  * (pass NULL = swapchain image cleared to black) and give its command
  * encoder in *cmd (valid until pass_end). The viewport and the scissor are
  * set to the whole target. One pass at a time; several passes per frame are
- * allowed (each one clears its target). frame_end records a black clear pass
- * when the frame recorded none (the acquired image must be presented).
+ * allowed, recorded and executed in call order. frame_end records a black
+ * clear pass when the frame recorded none on the swapchain image (the
+ * acquired image must be presented). The first use of a new combination of
+ * targets creates its backend objects (render pass, framebuffer: HOST
+ * memory, refusable; documented creation-path exception like a swapchain
+ * recreation); the following frames reuse them (no allocation).
  * Errors (nothing recorded, *cmd NULL): NULL_POINTER_EXCEPTION,
  * ENGINE_STATE_EXCEPTION (frame not acquired or already ended, pass already
- * open), ENGINE_THREAD_EXCEPTION, GRAPHICS_PASS_EXCEPTION.
+ * open), ENGINE_THREAD_EXCEPTION, GRAPHICS_PASS_EXCEPTION and the target
+ * statuses of abyssal_engine_pass_desc, MEMORY_BUDGET_EXCEEDED_EXCEPTION /
+ * MEMORY_ALLOCATION_EXCEPTION (backend objects of a new combination),
+ * GRAPHICS_RENDER_EXCEPTION (their creation failed).
  */
 abyssal_engine_status abyssal_engine_pass_begin(abyssal_engine_acquired_frame* frame,
                                                 const abyssal_engine_pass_desc* pass,
@@ -2109,7 +2206,10 @@ abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_e
  * belong to the pass: a new pass starts with nothing bound.
  */
 
-/** Bind a graphics pipeline for the next push constants and draws. */
+/** Bind a graphics pipeline for the next push constants and draws. Its
+ *  attachments must match the targets of the pass (formats in order, depth
+ *  format, one sample): GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION otherwise, so
+ *  no draw of the pass can use an incompatible pipeline. */
 void abyssal_engine_cmd_bind_pipeline(abyssal_engine_cmd* cmd, abyssal_engine_graphics_pipeline pipeline);
 
 /** Set push constant bytes [offset, offset + size) for the stages of

@@ -76,7 +76,7 @@ static void test_color_attachment_count(int* failures)
 static void test_attachments_validate(int* failures)
 {
 	abyssal_engine_pipeline_attachments_desc att = { 0 };
-	abyssal_engine_color_format fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
 
 	att.color_attachment_count = 0;
 	att.color_formats = NULL;
@@ -87,7 +87,7 @@ static void test_attachments_validate(int* failures)
 	CHECK(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION == graphics_pipeline_attachments_validate(&att), "attachments count 1 with NULL formats -> EXCEPTION");
 
 	/* Valid formats beyond the maximum: only the count can reject them / formats valides au-delà du maximum */
-	abyssal_engine_color_format many[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 2];
+	abyssal_engine_format many[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 2];
 	memset(many, 0, sizeof(many));
 	att.color_formats = many;
 	att.color_attachment_count = ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS;
@@ -101,10 +101,10 @@ static void test_attachments_validate(int* failures)
 	CHECK(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION == graphics_pipeline_attachments_validate(&att), "attachments count > max -> EXCEPTION");
 
 	att.color_attachment_count = 1;
-	fmt = (abyssal_engine_color_format)ABYSSAL_COLOR_FORMAT_COUNT;
+	fmt = (abyssal_engine_format)ABYSSAL_FORMAT_COUNT;
 	CHECK(GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION == graphics_pipeline_attachments_validate(&att), "attachments format == COUNT -> EXCEPTION");
 
-	fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	fmt = ABYSSAL_FORMAT_SWAPCHAIN;
 	CHECK(RETURN_SUCCESS == graphics_pipeline_attachments_validate(&att), "attachments valid -> OK");
 
 	printf("  ok attachments validate\n");
@@ -151,7 +151,10 @@ static void test_desc_validate(int* failures)
 	CHECK(GRAPHICS_PIPELINE_STATE_EXCEPTION == graphics_pipeline_desc_validate(&desc), "invalid state -> GRAPHICS_PIPELINE_STATE_EXCEPTION");
 	desc.state.topology = ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	desc.state.depth.test_enable = 1;
-	CHECK(GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION == graphics_pipeline_desc_validate(&desc), "depth test -> GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION");
+	CHECK(GRAPHICS_PIPELINE_STATE_EXCEPTION == graphics_pipeline_desc_validate(&desc), "depth test without depth attachment -> GRAPHICS_PIPELINE_STATE_EXCEPTION");
+	desc.attachments.depth_format = ABYSSAL_FORMAT_D32_FLOAT;
+	CHECK(RETURN_SUCCESS == graphics_pipeline_desc_validate(&desc), "depth test with a depth attachment (depth-only pipeline) -> OK");
+	desc.attachments.depth_format = ABYSSAL_FORMAT_NONE;
 	desc.state.depth.test_enable = 0;
 
 	/* The blend array is checked against the colour attachment count of the pipeline */
@@ -225,7 +228,7 @@ static void test_desc_copy(int* failures)
 	abyssal_engine_color_blend_attachment_state blend = { 0, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_COLOR_WRITE_ALL };
 	abyssal_engine_pipeline_state_desc state = { ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, { ABYSSAL_POLYGON_MODE_FILL, ABYSSAL_CULL_MODE_BACK, ABYSSAL_FRONT_FACE_CLOCKWISE, 0 }, { 0, 0, ABYSSAL_COMPARE_OP_LESS }, &blend, 1, { 1 } };
 
-	abyssal_engine_color_format fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
 	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
 
 	abyssal_engine_graphics_pipeline_desc desc = { shaders, 2, layout, vi, state, att };
@@ -275,7 +278,7 @@ static void test_desc_copy(int* failures)
 	      && 0 == memcmp(copy.state.color_blend_attachments, &blend, sizeof(blend)), "blend states copied");
 	CHECK(ABYSSAL_COMPARE_OP_LESS == copy.state.depth.compare_op && 1 == copy.state.multisample.sample_count, "scalar states copied");
 	CHECK(inside(copy.attachments.color_formats, sizeof(fmt), buf, copy_size) && 1 == copy.attachments.color_attachment_count
-	      && ABYSSAL_COLOR_FORMAT_SWAPCHAIN == copy.attachments.color_formats[0], "colour formats copied");
+	      && ABYSSAL_FORMAT_SWAPCHAIN == copy.attachments.color_formats[0], "colour formats copied");
 
 	/* Test buffer too small (copy_size - 1) -> overflow */
 	if(copy_size > 0)
@@ -294,7 +297,7 @@ static void test_desc_copy(int* failures)
 	memset(&vb, 0xFF, sizeof(vb));
 	memset(&attr, 0xFF, sizeof(attr));
 	memset(&blend, 0xFF, sizeof(blend));
-	fmt = ABYSSAL_COLOR_FORMAT_COUNT;
+	fmt = ABYSSAL_FORMAT_COUNT;
 	CHECK(ABYSSAL_SHADER_STAGE_FRAGMENT == copy.shaders[1].stage && 0 == strcmp("main", copy.shaders[0].entry_point)
 	      && 0 == memcmp(copy.shaders[1].code, k_spv, sizeof(k_spv)), "shaders independent of the source");
 	CHECK(16u == copy.layout.push_constant_ranges[0].size && 1 == copy.layout.set_layouts[0].binding_count
@@ -302,7 +305,7 @@ static void test_desc_copy(int* failures)
 	CHECK(16u == copy.vertex_input.bindings[0].stride && ABYSSAL_VERTEX_FORMAT_FLOAT32X4 == copy.vertex_input.attributes[0].format,
 	      "vertex input independent of the source");
 	CHECK(ABYSSAL_COLOR_WRITE_ALL == copy.state.color_blend_attachments[0].color_write_mask
-	      && ABYSSAL_COLOR_FORMAT_SWAPCHAIN == copy.attachments.color_formats[0], "blend and formats independent of the source");
+	      && ABYSSAL_FORMAT_SWAPCHAIN == copy.attachments.color_formats[0], "blend and formats independent of the source");
 
 	/* Size grows with each array, also with a second set / la taille croît avec chaque tableau */
 	abyssal_engine_graphics_pipeline_desc smaller = copy;

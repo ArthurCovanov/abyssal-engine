@@ -41,7 +41,7 @@ typedef enum
 	PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG,             /**< depth test_enable or write_enable not 0 or 1. */
 	PIPELINE_STATE_CHECK_DEPTH_WRITE_WITHOUT_TEST,   /**< write_enable = 1 with test_enable = 0. */
 	PIPELINE_STATE_CHECK_BAD_COMPARE_OP,             /**< compare_op >= ABYSSAL_COMPARE_OP_COUNT. */
-	PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST,     /**< test_enable = 1: no depth attachment yet. */
+	PIPELINE_STATE_CHECK_DEPTH_TEST_WITHOUT_ATTACHMENT, /**< test_enable = 1 in a pipeline without depth attachment (API v14). */
 	PIPELINE_STATE_CHECK_NULL_ARRAY,                 /**< color_blend_attachments NULL with a count > 0. */
 	PIPELINE_STATE_CHECK_BAD_BLEND_COUNT,            /**< Count neither 0 nor the colour attachment count of the pipeline. */
 	PIPELINE_STATE_CHECK_BAD_BLEND_ENABLE,           /**< blend_enable not 0 or 1. */
@@ -62,10 +62,13 @@ typedef enum
  * @param[in] desc                    States, not NULL (all zero = defaults, valid).
  * @param[in] color_attachment_count  Colour attachments of the pipeline (an
  *                                    explicit blend array has one state per attachment).
+ * @param[in] has_depth_attachment    1 when the pipeline has a depth attachment
+ *                                    (a depth test needs one).
  * @return  PIPELINE_STATE_CHECK_OK or the first broken rule (blend states in
  *          array order).
  */
-pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count);
+pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count,
+                                               int has_depth_attachment);
 
 /**
  * @brief   Status reported for a check result: RETURN_SUCCESS,

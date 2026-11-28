@@ -40,7 +40,7 @@ static pipeline_state_check rasterization_check(const abyssal_engine_rasterizati
 	return PIPELINE_STATE_CHECK_OK;
 }
 
-static pipeline_state_check depth_check(const abyssal_engine_depth_state* state)
+static pipeline_state_check depth_check(const abyssal_engine_depth_state* state, int has_depth_attachment)
 {
 	if(!flag_valid(state->test_enable) || !flag_valid(state->write_enable))
 		return PIPELINE_STATE_CHECK_BAD_DEPTH_FLAG;
@@ -48,10 +48,10 @@ static pipeline_state_check depth_check(const abyssal_engine_depth_state* state)
 		return PIPELINE_STATE_CHECK_DEPTH_WRITE_WITHOUT_TEST;
 	if((uint32_t)state->compare_op >= (uint32_t)ABYSSAL_COMPARE_OP_COUNT)
 		return PIPELINE_STATE_CHECK_BAD_COMPARE_OP;
-	// A depth test needs a depth attachment; the render pass has none yet
-	// Un test de profondeur exige un attachment de profondeur, absent pour l'instant
-	if(1u == state->test_enable)
-		return PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST;
+	// A depth test needs a depth attachment in the pipeline (API v14)
+	// Un test de profondeur exige un attachment de profondeur dans le pipeline
+	if(1u == state->test_enable && !has_depth_attachment)
+		return PIPELINE_STATE_CHECK_DEPTH_TEST_WITHOUT_ATTACHMENT;
 	return PIPELINE_STATE_CHECK_OK;
 }
 
@@ -108,14 +108,15 @@ static pipeline_state_check multisample_check(const abyssal_engine_multisample_s
 	return PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT;
 }
 
-pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count)
+pipeline_state_check pipeline_state_desc_check(const abyssal_engine_pipeline_state_desc* desc, uint32_t color_attachment_count,
+                                               int has_depth_attachment)
 {
 	pipeline_state_check check = PIPELINE_STATE_CHECK_OK;
 	if((uint32_t)desc->topology >= (uint32_t)ABYSSAL_PRIMITIVE_TOPOLOGY_COUNT)
 		return PIPELINE_STATE_CHECK_BAD_TOPOLOGY;
 	if(PIPELINE_STATE_CHECK_OK != (check = rasterization_check(&(desc->rasterization))))
 		return check;
-	if(PIPELINE_STATE_CHECK_OK != (check = depth_check(&(desc->depth))))
+	if(PIPELINE_STATE_CHECK_OK != (check = depth_check(&(desc->depth), has_depth_attachment)))
 		return check;
 	if(PIPELINE_STATE_CHECK_OK != (check = color_blend_check(desc, color_attachment_count)))
 		return check;
@@ -130,7 +131,6 @@ abyssal_engine_status pipeline_state_check_status(pipeline_state_check check)
 		return RETURN_SUCCESS;
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_POLYGON_MODE:
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_RASTERIZER_DISCARD:
-	case PIPELINE_STATE_CHECK_UNSUPPORTED_DEPTH_TEST:
 	case PIPELINE_STATE_CHECK_UNSUPPORTED_SAMPLE_COUNT:
 		return GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION;
 	default:

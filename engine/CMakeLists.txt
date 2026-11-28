@@ -137,6 +137,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/description/graphics_pipeline_description.c
 	src/rendering/description/buffer_description.c
 	src/rendering/description/texture_description.c
+	src/rendering/description/pass_description.c
 	src/rendering/description/sampler_description.c
 	src/rendering/description/binding_set_description.c
 	src/rendering/gpu_memory/gpu_alloc.c
@@ -404,6 +405,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_executable(abyssal_engine_graphics_pipeline_description_tests
 			tst/027_test_graphics_pipeline_description.c
 			src/rendering/description/graphics_pipeline_description.c
+			src/rendering/description/texture_description.c
 			src/rendering/description/shader_description.c
 			src/rendering/description/pipeline_layout_description.c
 			src/rendering/description/vertex_input_description.c
@@ -456,6 +458,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/rendering/description/graphics_pipeline_description.c
 		src/rendering/description/buffer_description.c
 		src/rendering/description/texture_description.c
+		src/rendering/description/pass_description.c
 		src/rendering/description/sampler_description.c
 		src/rendering/description/binding_set_description.c
 		src/api/engine.c
@@ -574,6 +577,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 				src/rendering/description/shader_description.c
 				src/rendering/description/pipeline_layout_description.c
 				src/rendering/description/texture_description.c
+				src/rendering/description/pass_description.c
 				src/rendering/description/sampler_description.c
 				src/rendering/description/binding_set_description.c
 				src/memory/memory_accounting.c
@@ -603,6 +607,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_compile_options(abyssal_engine_descriptor_pool_plan_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_descriptor_pool_plan_tests COMMAND abyssal_engine_descriptor_pool_plan_tests)
 	endif()
+	# --- S7 pure suite (049): pass descriptions, resolved pass targets, pass / pipeline signatures ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/049_test_pass_description.c")
+		add_executable(abyssal_engine_pass_description_tests
+			tst/049_test_pass_description.c
+			src/rendering/description/pass_description.c
+			src/rendering/description/texture_description.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_pass_description_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_pass_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_pass_description_tests COMMAND abyssal_engine_pass_description_tests)
+	endif()
 	# --- S6 CPU stores (047): set layout cache, binding set store, texture/sampler stores, uploads (pure) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/047_test_s6_stores.c")
 		add_executable(abyssal_engine_s6_stores_tests
@@ -621,6 +637,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			src/rendering/description/graphics_pipeline_description.c
 			src/rendering/description/buffer_description.c
 			src/rendering/description/texture_description.c
+			src/rendering/description/pass_description.c
 			src/rendering/description/sampler_description.c
 			src/rendering/description/binding_set_description.c
 			src/memory/arena.c

@@ -37,6 +37,10 @@ extern "C"
 #define TEXTURE_FEATURE_BLIT_SRC      0x4u   /**< Blit source (VK_FORMAT_FEATURE_BLIT_SRC_BIT). */
 #define TEXTURE_FEATURE_BLIT_DST      0x8u   /**< Blit destination (VK_FORMAT_FEATURE_BLIT_DST_BIT). */
 #define TEXTURE_FEATURE_TRANSFER_DST  0x10u  /**< Copy destination (VK_FORMAT_FEATURE_TRANSFER_DST_BIT, core 1.1). */
+#define TEXTURE_FEATURE_COLOR_ATTACHMENT 0x20u /**< Colour render target (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT, API v14). */
+#define TEXTURE_FEATURE_DEPTH_ATTACHMENT 0x40u /**< Depth render target (..._DEPTH_STENCIL_ATTACHMENT_BIT, API v14). */
+#define TEXTURE_FEATURE_TRANSFER_SRC  0x80u  /**< Copy source (VK_FORMAT_FEATURE_TRANSFER_SRC_BIT): render targets get
+                                                  the transfer source usage when present (test read-back). */
 
 /** What the picked GPU supports for textures (backend neutral). */
 typedef struct texture_device_caps
@@ -67,25 +71,32 @@ uint32_t texture_level_extent(uint32_t size, uint32_t level);
 
 /**
  * @brief   Structural check of a texture description (api/engine.h rules), in
- *          this order: format (< COUNT, not SWAPCHAIN), depth format
- *          (unsupported), width and height (1 .. TEXTURE_DESC_MAX_DIMENSION),
- *          mip_levels (0 or 1 .. the full chain), usage (not 0, known bits
- *          only), generate_mips (0 or 1, 1 needs at least 2 levels).
+ *          this order: format (< COUNT, not SWAPCHAIN), size_mode (< COUNT),
+ *          usage (not 0, known bits only), depth format (only RENDER_TARGET
+ *          without SAMPLED: unsupported otherwise), size (FIXED: width and
+ *          height 1 .. TEXTURE_DESC_MAX_DIMENSION, mip_levels 0 or 1 .. the
+ *          full chain; SWAPCHAIN: RENDER_TARGET with width = height = 0),
+ *          generate_mips (0 or 1), RENDER_TARGET (mip_levels 1, generate_mips
+ *          0, no initial_data), else generate_mips 1 needs at least 2 levels.
  *
  * @par Français
  *          Contrôle structurel d'une description de texture.
  *
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION (desc NULL),
- *          GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION (depth format) or
+ *          GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION (depth format not allowed) or
  *          GRAPHICS_TEXTURE_EXCEPTION (any other broken rule).
  */
 abyssal_engine_status texture_desc_validate(const abyssal_engine_texture_desc* desc);
 
 /**
  * @brief   Check a VALID description against the picked GPU: width and height
- *          <= caps->max_dimension_2d (GRAPHICS_TEXTURE_EXCEPTION); a SAMPLED
- *          texture needs TEXTURE_FEATURE_SAMPLED and TEXTURE_FEATURE_TRANSFER_DST
- *          on its format; generate_mips needs TEXTURE_FEATURE_FILTER_LINEAR,
+ *          <= caps->max_dimension_2d (GRAPHICS_TEXTURE_EXCEPTION; a
+ *          swapchain-sized texture is checked with its resolved size); a
+ *          SAMPLED texture needs TEXTURE_FEATURE_SAMPLED (and
+ *          TEXTURE_FEATURE_TRANSFER_DST unless it is a render target) on its
+ *          format; a RENDER_TARGET texture needs TEXTURE_FEATURE_COLOR_ATTACHMENT
+ *          (or TEXTURE_FEATURE_DEPTH_ATTACHMENT for a depth format);
+ *          generate_mips needs TEXTURE_FEATURE_FILTER_LINEAR,
  *          TEXTURE_FEATURE_BLIT_SRC and TEXTURE_FEATURE_BLIT_DST
  *          (GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION).
  *

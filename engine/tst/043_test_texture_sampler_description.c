@@ -317,7 +317,7 @@ static void test_validate_order(int* failures)
 	d = tex_ok();
 	d.format = ABYSSAL_FORMAT_D32_FLOAT;
 	d.usage = 0u;
-	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_validate(&d), "depth before usage: UNSUPPORTED first");
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "usage before depth (API v14): EXCEPTION first");
 	d = tex_ok();
 	d.format = ABYSSAL_FORMAT_D24_UNORM_S8_UINT;
 	d.generate_mips = 2u;

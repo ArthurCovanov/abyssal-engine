@@ -33,16 +33,23 @@ extern "C"
 #endif
 
 /**
- * @brief   Colour attachments of a pipeline (0 in the description = one).
+ * @brief   Colour attachments of a pipeline (0 in the description = one
+ *          swapchain attachment, or none when a depth_format is set).
  *
  * @par Français
- *          Nombre d'attachments couleur du pipeline (0 dans la description = un).
+ *          Nombre d'attachments couleur du pipeline (0 dans la description = un,
+ *          ou aucun avec un format de profondeur).
  */
 uint32_t graphics_pipeline_color_attachment_count(const abyssal_engine_pipeline_attachments_desc* attachments);
 
+/** Format of colour attachment index (< graphics_pipeline_color_attachment_count) of VALID attachments. */
+abyssal_engine_format graphics_pipeline_color_format(const abyssal_engine_pipeline_attachments_desc* attachments, uint32_t index);
+
 /**
- * @brief   Check the attachment rules: color_formats not NULL with a count,
- *          count <= ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS, known formats.
+ * @brief   Check the attachment rules (API v14): depth_format NONE or a depth
+ *          format; color_formats not NULL with a count, count <=
+ *          ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS, known colour formats (no depth
+ *          format, SWAPCHAIN allowed).
  *
  * @par Français
  *          Contrôle des règles des attachments.

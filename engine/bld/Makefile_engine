@@ -27,7 +27,7 @@ RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipelin
                       $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
                       $(ENGINE_ODIR)/graphics_pipeline_description.o $(ENGINE_ODIR)/buffer_description.o \
                       $(ENGINE_ODIR)/texture_description.o $(ENGINE_ODIR)/sampler_description.o \
-                      $(ENGINE_ODIR)/binding_set_description.o
+                      $(ENGINE_ODIR)/binding_set_description.o $(ENGINE_ODIR)/pass_description.o
 # GPU memory allocator, pure logic (no Vulkan header; the Vulkan backend is in ENGINES_OBJS)
 RENDERING_GPU_MEMORY_OBJS = $(ENGINE_ODIR)/gpu_alloc.o
 # Pipeline description table (slots + handles in the engine block, no Vulkan, no allocation)
@@ -236,6 +236,10 @@ $(ENGINE_ODIR)/texture_description.o: $(SDIR)/rendering/description/texture_desc
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/sampler_description.o: $(SDIR)/rendering/description/sampler_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/pass_description.o: $(SDIR)/rendering/description/pass_description.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

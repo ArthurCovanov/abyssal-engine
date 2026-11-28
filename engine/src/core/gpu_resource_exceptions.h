@@ -33,6 +33,8 @@
 	EXCEPTION(GRAPHICS_BINDING_SET_EXCEPTION,    "Binding set description or update invalid (layout, missing or extra entry, resource type, usage, offset or range)") \
 	EXCEPTION(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, "Binding set not compatible with the bound pipeline layout, required set not bound, or dynamic offsets invalid") \
 	EXCEPTION(GRAPHICS_RESOURCE_UNREADY_EXCEPTION, "Texture, sampler or binding set has no GPU object (no graphics device yet, or its creation on the device failed)") \
-	EXCEPTION(TRANSIENT_RING_EXHAUSTED_EXCEPTION, "Transient uniform ring full for this frame (request refused whole), ring ceiling reached, or no ring")
+	EXCEPTION(TRANSIENT_RING_EXHAUSTED_EXCEPTION, "Transient uniform ring full for this frame (request refused whole), ring ceiling reached, or no ring") \
+	EXCEPTION(GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION, "Pipeline attachments (colour formats, depth format, sample count) differ from the targets of the current pass") \
+	EXCEPTION(GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION, "Binding set names a render target of the current pass (a pass cannot sample its own targets)")
 
 #endif /* GPU_RESOURCE_EXCEPTIONS_H */

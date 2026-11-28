@@ -398,6 +398,18 @@ $(DESCRIPTOR_POOL_PLAN_TEST): $(UNIT_ODIR)/046_test_descriptor_pool_plan.o $(ENG
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- S7 pure suite (049): pass descriptions, resolved pass targets, pass / pipeline signatures (no Vulkan) ---
+PASS_DESC_TEST = $(TST_TDIR)/pass_description_tests
+
+$(UNIT_ODIR)/049_test_pass_description.o: $(TST_SDIR)/049_test_pass_description.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(PASS_DESC_TEST): $(UNIT_ODIR)/049_test_pass_description.o $(ENGINE_ODIR)/pass_description.o $(ENGINE_ODIR)/texture_description.o \
+                   $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- S6 CPU stores (047): set layout cache, binding set store, texture/sampler stores, uploads (pure, no renderer) ---
 S6_STORES_TEST = $(TST_TDIR)/s6_stores_tests
 
@@ -422,7 +434,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -468,6 +480,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(S6_STORES_TEST)
 	# S6 resources on the fake renderer: textures, samplers, binding sets, transient ring, validation (048)
 	$(S6_RESOURCES_TEST)
+	# S7 pure suite: pass descriptions, resolved targets, signatures (049)
+	$(PASS_DESC_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -489,7 +503,7 @@ clean_tests:
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
 	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST)
-	rm -f $(S6_PURE_TESTS)
+	rm -f $(S6_PURE_TESTS) $(PASS_DESC_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

@@ -3,7 +3,8 @@
  * @brief   Pure checks and arithmetic of texture descriptions (see texture_description.h).
  *
  * @details No allocation, no Vulkan, no engine state. The rules are the ones of
- *          api/engine.h (section textures, samplers, binding sets, API v13).
+ *          api/engine.h (section textures, samplers, binding sets, API v13;
+ *          render targets and swapchain-sized textures, API v14).
  *
  * @par Français
  *          Contrôles purs et calculs des descriptions de textures : règles de
@@ -91,19 +92,37 @@ abyssal_engine_status texture_desc_validate(const abyssal_engine_texture_desc* d
 	// Format below COUNT and not SWAPCHAIN / format < COUNT et différent de SWAPCHAIN
 	if((uint32_t)desc->format >= (uint32_t)ABYSSAL_FORMAT_COUNT || ABYSSAL_FORMAT_SWAPCHAIN == desc->format)
 		return GRAPHICS_TEXTURE_EXCEPTION;
-	if(0 != texture_format_is_depth(desc->format))
-		return GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION;
-	if(0u == desc->width || TEXTURE_DESC_MAX_DIMENSION < desc->width)
-		return GRAPHICS_TEXTURE_EXCEPTION;
-	if(0u == desc->height || TEXTURE_DESC_MAX_DIMENSION < desc->height)
-		return GRAPHICS_TEXTURE_EXCEPTION;
-	full = texture_full_mip_count(desc->width, desc->height);
-	if(ABYSSAL_TEXTURE_MIP_FULL_CHAIN != desc->mip_levels && desc->mip_levels > full)
+	if((uint32_t)desc->size_mode >= (uint32_t)ABYSSAL_TEXTURE_SIZE_COUNT)
 		return GRAPHICS_TEXTURE_EXCEPTION;
 	if(0u == desc->usage || 0u != (desc->usage & ~(uint32_t)ABYSSAL_TEXTURE_USAGE_ALL))
 		return GRAPHICS_TEXTURE_EXCEPTION;
+	const int render_target = 0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET);
+	// Depth formats: render targets that are not sampled (no depth sampling yet)
+	// Formats de profondeur : cibles de rendu non échantillonnées (pas encore d'échantillonnage)
+	if(0 != texture_format_is_depth(desc->format) && (!render_target || 0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_SAMPLED)))
+		return GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION;
+	if(ABYSSAL_TEXTURE_SIZE_SWAPCHAIN == desc->size_mode)
+	{
+		// Sized by the swapchain: no size in the description / taille donnée par la swapchain
+		if(!render_target || 0u != desc->width || 0u != desc->height)
+			return GRAPHICS_TEXTURE_EXCEPTION;
+	}
+	else
+	{
+		if(0u == desc->width || TEXTURE_DESC_MAX_DIMENSION < desc->width)
+			return GRAPHICS_TEXTURE_EXCEPTION;
+		if(0u == desc->height || TEXTURE_DESC_MAX_DIMENSION < desc->height)
+			return GRAPHICS_TEXTURE_EXCEPTION;
+		full = texture_full_mip_count(desc->width, desc->height);
+		if(ABYSSAL_TEXTURE_MIP_FULL_CHAIN != desc->mip_levels && desc->mip_levels > full)
+			return GRAPHICS_TEXTURE_EXCEPTION;
+	}
 	if(desc->generate_mips > 1u)
 		return GRAPHICS_TEXTURE_EXCEPTION;
+	// Render targets: one level written by passes only / un niveau, écrit par les passes seulement
+	if(render_target)
+		return (1u == desc->mip_levels && 0u == desc->generate_mips && NULL == desc->initial_data) ? RETURN_SUCCESS
+		                                                                                          : GRAPHICS_TEXTURE_EXCEPTION;
 	// generate_mips needs two levels at least / il faut deux niveaux au moins pour générer les mips
 	if(1u == desc->generate_mips && texture_mip_count(desc) < 2u)
 		return GRAPHICS_TEXTURE_EXCEPTION;
@@ -121,9 +140,18 @@ abyssal_engine_status texture_desc_check_device(const abyssal_engine_texture_des
 	if((uint32_t)desc->format >= (uint32_t)ABYSSAL_FORMAT_COUNT)
 		return GRAPHICS_TEXTURE_EXCEPTION;
 	features = caps->format_features[desc->format];
+	const int render_target = 0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET);
 	if(0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_SAMPLED))
 	{
-		needed = TEXTURE_FEATURE_SAMPLED | TEXTURE_FEATURE_TRANSFER_DST;
+		// Uploaded textures are copy destinations; render targets are written by passes
+		// Les textures envoyées sont destinations de copie ; les cibles sont écrites par les passes
+		needed = TEXTURE_FEATURE_SAMPLED | (render_target ? 0u : TEXTURE_FEATURE_TRANSFER_DST);
+		if(needed != (features & needed))
+			return GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION;
+	}
+	if(render_target)
+	{
+		needed = texture_format_is_depth(desc->format) ? TEXTURE_FEATURE_DEPTH_ATTACHMENT : TEXTURE_FEATURE_COLOR_ATTACHMENT;
 		if(needed != (features & needed))
 			return GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION;
 	}
