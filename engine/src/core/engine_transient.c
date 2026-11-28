@@ -168,7 +168,7 @@ void engine_transient_materialize(abyssal_engine* engine)
 		if(MEMORY_BUDGET_EXCEEDED_EXCEPTION == status)
 			memory_count_refusal(accounting_of(engine));
 		transient_ring_clear_storage(&(transient->ring));
-		engine_log(engine, ABYSSAL_LOG_ERROR, "transient uniform ring: creation on the device failed (%s)", abyssalReturnCodeToString(status));
+		engine_log(engine, ABYSSAL_LOG_ERROR, "transient uniform ring: buffer not created (%s): requests refused until a growth succeeds", abyssalReturnCodeToString(status));
 		report_failure(engine, status);
 		return;
 	}
