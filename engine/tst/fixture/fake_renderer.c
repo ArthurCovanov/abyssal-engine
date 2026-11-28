@@ -654,6 +654,8 @@ void fake_gpu_log(void* user, abyssal_engine_log_level level, const char* messag
 		return;
 	if(ABYSSAL_LOG_WARNING == level)
 		gpu->log_warnings++;
+	if(ABYSSAL_LOG_WARNING == level && NULL != strstr(message, "out of balance"))
+		gpu->log_unbalanced++;
 	else if(ABYSSAL_LOG_ERROR == level)
 		gpu->log_errors++;
 	else if(ABYSSAL_LOG_INFO == level)

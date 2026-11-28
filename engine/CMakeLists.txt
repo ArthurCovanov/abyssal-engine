@@ -468,6 +468,19 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_buffers_tests COMMAND abyssal_engine_buffers_tests)
 	endif()
 
+	# --- Controlled memory mode 039 (fake renderer, --wrap for the zero-allocation run) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/039_test_memory_budget.c")
+		add_executable(abyssal_engine_memory_budget_tests
+			tst/039_test_memory_budget.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_memory_budget_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_options(abyssal_engine_memory_budget_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		target_compile_options(abyssal_engine_memory_budget_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_memory_budget_tests COMMAND abyssal_engine_memory_budget_tests)
+	endif()
+
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/036_test_deferred_destruction.c")
 		add_executable(abyssal_engine_deferred_destruction_tests
 			tst/036_test_deferred_destruction.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})

@@ -75,6 +75,7 @@ typedef struct fake_gpu
 	uint32_t log_warnings;
 	uint32_t log_errors;
 	uint32_t log_infos;
+	uint32_t log_unbalanced;           /**< WARNING lines of the teardown balance check ("out of balance"). */
 	char last_log[256];
 
 	/* Counters */
