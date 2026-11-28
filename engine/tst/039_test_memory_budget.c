@@ -292,6 +292,20 @@ static void test_pure_forced_and_episodes(int* failures)
 	CHECK(0u == started && 1u == ended, "transition: ended");
 	CHECK(1 == take(&a, MEMORY_CATEGORY_HOST, 40u) && 0 == memory_reserve(&a, MEMORY_CATEGORY_HOST, 1u),
 	      "exact boundary again with the forced bytes counted");
+	/* Episode ends then starts again before memory_take_transitions: started set, ended clear */
+	{
+		uint64_t eb[MEMORY_CATEGORY_COUNT] = { 100u, 0, 0, 0 };
+		memory_accounting ea = controlled(eb, 0u);
+		CHECK(1 == memory_reserve_forced(&ea, MEMORY_CATEGORY_HOST, 110u, ENGINE_INFRA_CORE_STATE), "force over budget");
+		memory_commit_forced(&ea, MEMORY_CATEGORY_HOST, 110u, 110u, ENGINE_INFRA_CORE_STATE);
+		memory_release_forced(&ea, MEMORY_CATEGORY_HOST, 110u);
+		CHECK(1 == memory_reserve_forced(&ea, MEMORY_CATEGORY_HOST, 110u, ENGINE_INFRA_CORE_STATE), "force over budget again");
+		memory_commit_forced(&ea, MEMORY_CATEGORY_HOST, 110u, 110u, ENGINE_INFRA_CORE_STATE);
+		uint32_t st = 0, en = 0;
+		memory_take_transitions(&ea, &st, &en);
+		CHECK(0u != (st & 1u) && 0u == (en & 1u), "episode started again before take_transitions: started bit set, ended bit clear");
+		memory_release_forced(&ea, MEMORY_CATEGORY_HOST, 110u);
+	}
 	/* Total episode from a forced allocation */
 	memory_accounting t = controlled(NULL, 50u);
 	CHECK(1 == memory_reserve_forced(&t, MEMORY_CATEGORY_GPU, 51u, ENGINE_INFRA_SWAPCHAIN), "forced beyond the total");
