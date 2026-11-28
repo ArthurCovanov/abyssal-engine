@@ -438,6 +438,35 @@ static void test_descriptor_pools_extensible(int* failures)
 	printf("  ok extensible descriptor pools\n");
 }
 
+/* One frame whose bind of set_index (dynamic_offset_count offsets: the ring offset + offset_add) must be refused
+ * by the encoder with expected at pass_end, and must never reach the backend. */
+static void bind_refused_frame(world* w, abyssal_engine_binding_set set, uint32_t set_index, uint32_t dynamic_offset_count, uint32_t offset_add, abyssal_engine_status expected, const char* msg, int* failures)
+{
+	uint32_t binds_before = w->gpu->binding_set_binds;
+	frame_begin(w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(w);
+	CHECK(NULL != frame, "frame acquired for refused bind");
+	if(NULL != frame)
+	{
+		abyssal_engine_cmd* cmd = NULL;
+		abyssal_engine_status begin = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == begin, "pass begin for refused bind");
+		if(RETURN_SUCCESS == begin)
+		{
+			void* ptr = NULL;
+			uint32_t offset = 0;
+			abyssal_engine_cmd_bind_pipeline(cmd, w->pipeline);
+			abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+			CHECK(NULL != ptr, "transient alloc for refused bind");
+			uint32_t offsets[1] = { offset + offset_add };
+			abyssal_engine_cmd_bind_binding_set(cmd, set_index, set, dynamic_offset_count, offsets);
+			CHECK(expected == abyssal_engine_pass_end(cmd), msg);
+		}
+	}
+	CHECK(expected == frame_end(w, NULL), "frame end returns the same command error (first error of the frame)");
+	CHECK(binds_before == w->gpu->binding_set_binds, "refused bind does not reach the backend");
+}
+
 static void test_binding_set_bind_validation(int* failures)
 {
 	world w;
@@ -458,12 +487,33 @@ static void test_binding_set_bind_validation(int* failures)
 	{
 		void* ptr = NULL;
 		uint32_t offset = 1u;
+		uint32_t binds_before = w.gpu->binding_set_binds;
 		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
 		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		CHECK(NULL != ptr, "transient alloc for correct bind");
 		abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &offset);
+		CHECK(binds_before + 1u == w.gpu->binding_set_binds, "correct bind reaches the backend once");
+		CHECK(1u == w.gpu->last_dynamic_offset_count, "correct bind passes one dynamic offset");
+		CHECK(offset == w.gpu->last_dynamic_offsets[0], "dynamic offset is the transient allocation offset");
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "correct bind binding set success");
 	}
-	(void)frame_end(&w, NULL);
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "frame end after correct bind");
+
+	bind_refused_frame(&w, bs, 0, 1, 4, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, "dynamic offset off the 256 alignment refused", failures);
+	bind_refused_frame(&w, bs, 0, 0, 0, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, "dynamic_offset_count 0 refused", failures);
+	bind_refused_frame(&w, bs, 1, 1, 0, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, "set_index 1 refused (one set layout)", failures);
+
+	abyssal_engine_binding_set_entry entries2[2];
+	abyssal_engine_texture tex2;
+	abyssal_engine_sampler samp2;
+	abyssal_engine_binding_set_desc bsd2;
+	bsd_init(&w, &bsd2, entries2, &tex2, &samp2);
+	abyssal_engine_binding_set bs2 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd2, &bs2), "second binding set created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_binding_set_status(w.engine, bs2), "second binding set usable before destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex2), "destroy texture of second binding set");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_binding_set_status(w.engine, bs2), "binding set with destroyed texture reports invalid handle");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs2), "destroy bs2");
 
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy bs");
 	empty_frames(&w, 3);
