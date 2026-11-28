@@ -43,6 +43,7 @@
 /* Accepted exception X3 (docs/audit-globals-and-jumps.md): ld --wrap interposers have the libc signature and no user pointer, so the counters must be file-scope. Test-only, never linked into the engine. */
 static volatile int g_counting = 0;
 static unsigned long g_alloc_calls = 0;
+static unsigned long g_free_calls = 0; /* free() while counting, also counted in g_alloc_calls */
 
 void* __real_malloc(size_t size);
 void* __real_calloc(size_t count, size_t size);
@@ -73,7 +74,10 @@ void* __wrap_realloc(void* ptr, size_t size)
 void __wrap_free(void* ptr)
 {
 	if(g_counting)
+	{
 		g_alloc_calls++;
+		g_free_calls++;
+	}
 	__real_free(ptr);
 }
 
@@ -915,6 +919,9 @@ typedef struct draw_app
 	uint64_t updates, last_index, inputs;
 	uint64_t renders;
 	int quit_at;
+	abyssal_engine_binding_set set; /**< S6: set 0 {ring UBO dynamic, texture + sampler}; id 0 = no S6 commands. */
+	uint32_t transient_bytes;       /**< S6: bytes of the per-frame transient uniform. */
+	uint32_t last_offset;           /**< S6: dynamic offset of the last transient uniform. */
 } draw_app;
 
 static void draw_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
@@ -935,6 +942,14 @@ static void draw_frame(draw_app* app, abyssal_engine_acquired_frame* frame)
 		return;
 	abyssal_engine_cmd_bind_pipeline(cmd, app->pipeline);
 	abyssal_engine_cmd_push_constants(cmd, FT_VERTEX_BIT, 0, 8, push);
+	if(0u != app->set.id)
+	{
+		/* S6 frame-path commands: transient uniform then bind with its dynamic offset */
+		static const float uniform[16] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+		app->last_offset = UINT32_MAX;
+		abyssal_engine_cmd_transient_uniform(cmd, app->transient_bytes, uniform, &(app->last_offset));
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, app->set, 1, &(app->last_offset));
+	}
 	abyssal_engine_cmd_set_viewport(cmd, 0.0f, 0.0f, 64.0f, 64.0f);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	(void)abyssal_engine_pass_end(cmd);
@@ -987,7 +1002,80 @@ static void test_steps_and_quit(int* failures)
 	printf("  ok steps, step indices, quit request\n");
 }
 
-/** 1000 rendered frames with a pass, binds, push constants and draws: 0 libc and 0 hook allocations. */
+/** S6 pipeline description: frame_test_pipeline plus set 0 {b0 UBO dynamic VERTEX, b1 combined image sampler FRAGMENT}. */
+typedef struct s6_pipeline
+{
+	frame_test_pipeline base;
+	abyssal_engine_descriptor_binding bindings[2];
+	abyssal_engine_descriptor_set_layout_desc set_layout;
+} s6_pipeline;
+
+static void s6_pipeline_init(s6_pipeline* p, uint32_t range_count)
+{
+	frame_test_pipeline_init(&(p->base), range_count, 0);
+	memset(p->bindings, 0, sizeof(p->bindings));
+	p->bindings[0].binding = 0;
+	p->bindings[0].type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC;
+	p->bindings[0].count = 1;
+	p->bindings[0].stage_flags = FT_VERTEX_BIT;
+	p->bindings[1].binding = 1;
+	p->bindings[1].type = ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER;
+	p->bindings[1].count = 1;
+	p->bindings[1].stage_flags = FT_FRAGMENT_BIT;
+	p->set_layout.bindings = p->bindings;
+	p->set_layout.binding_count = 2;
+	p->base.desc.layout.set_layouts = &(p->set_layout);
+	p->base.desc.layout.set_layout_count = 1;
+}
+
+/** S6 resources of a draw_app (creation path): a 4x4 texture, a sampler and a binding set naming the ring (range 64). */
+typedef struct s6_resources
+{
+	abyssal_engine_texture texture;
+	abyssal_engine_sampler sampler;
+	unsigned char texels[4 * 4 * 4];
+} s6_resources;
+
+static void s6_resources_create(abyssal_engine* engine, draw_app* app, s6_resources* r, int* failures)
+{
+	abyssal_engine_texture_desc td;
+	abyssal_engine_sampler_desc sd;
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_binding_set_desc bsd;
+	memset(r, 0, sizeof(*r));
+	for(uint32_t i = 0; i < sizeof(r->texels); i++)
+		r->texels[i] = (unsigned char)(i * 13u);
+	memset(&td, 0, sizeof(td));
+	td.format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	td.width = 4;
+	td.height = 4;
+	td.mip_levels = 1;
+	td.usage = ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	td.initial_data = r->texels;
+	td.debug_name = "s6 texture";
+	memset(&sd, 0, sizeof(sd));
+	sd.debug_name = "s6 sampler";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(r->texture)), "S6 texture");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(engine, &sd, &(r->sampler)), "S6 sampler");
+	memset(entries, 0, sizeof(entries));
+	entries[0].binding = 0;
+	entries[0].range = 64; /* buffer { 0 } = the transient ring */
+	entries[1].binding = 1;
+	entries[1].texture = r->texture;
+	entries[1].sampler = r->sampler;
+	memset(&bsd, 0, sizeof(bsd));
+	bsd.pipeline = app->pipeline;
+	bsd.set_index = 0;
+	bsd.entries = entries;
+	bsd.entry_count = 2;
+	bsd.debug_name = "s6 set";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(engine, &bsd, &(app->set)), "S6 binding set");
+	app->transient_bytes = 64;
+}
+
+/** 1000 rendered frames with a pass, binds, push constants, a transient uniform, a binding set bind with its
+ *  dynamic offset and draws, plus a texture update queued (outside the counted window) every 100 frames and
+ *  recorded at the next frame head: 0 libc and 0 hook allocations. */
 static void test_zero_allocation(int* failures)
 {
 	for(int mode = 0; mode < 2; mode++)
@@ -998,7 +1086,8 @@ static void test_zero_allocation(int* failures)
 		abyssal_engine_app app;
 		draw_app ctx;
 		counting_allocator allocator;
-		frame_test_pipeline desc;
+		s6_pipeline desc;
+		s6_resources res;
 		fake_gpu* gpu = frame_test_gpu_new();
 		memset(&ctx, 0, sizeof(ctx));
 		memset(&app, 0, sizeof(app));
@@ -1006,9 +1095,9 @@ static void test_zero_allocation(int* failures)
 		app.user = &ctx;
 		app.update = draw_update;
 		app.render = draw_render;
-		frame_test_pipeline_init(&desc, 1, 0);
-		desc.ranges[0].stage_flags = FT_VERTEX_BIT;
-		desc.ranges[0].size = 8;
+		s6_pipeline_init(&desc, 1);
+		desc.base.ranges[0].stage_flags = FT_VERTEX_BIT;
+		desc.base.ranges[0].size = 8;
 		frame_test_host(&host, gpu);
 		abyssal_engine_config_init(&config);
 		config.sim_step_ns = STEP_NS;
@@ -1019,19 +1108,37 @@ static void test_zero_allocation(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create");
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(engine, &ev, 1), "surface");
-		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.desc), &(ctx.pipeline)), "pipeline");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.base.desc), &(ctx.pipeline)), "pipeline");
+		s6_resources_create(engine, &ctx, &res, failures);
 		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL), "warm-up frame");
 		const unsigned long hook_before = allocator.calls;
 		const uint32_t draws_before = gpu->draws;
+		const uint32_t binds_before = gpu->binding_set_binds;
+		const uint32_t uploads_before = gpu->texture_uploads;
+		unsigned long hook_outside = 0; /* engine allocator calls of the uncounted update_texture calls */
+		uint32_t updates = 0;
+		uint32_t bad_offsets = 0;
+		const abyssal_engine_texture_region region = { 0, 1, 1, 2, 2 };
 		abyssal_engine_status failed = RETURN_SUCCESS;
 		uint64_t rendered = 0, steps = 0;
 		g_alloc_calls = 0;
+		g_free_calls = 0;
 		g_counting = 1;
 		for(uint32_t i = 1; i <= 1000u; i++)
 		{
 			abyssal_engine_event input = frame_test_event((i & 1u) ? ABYSSAL_EV_KEY_DOWN : ABYSSAL_EV_KEY_UP, ABYSSAL_KEY_SPACE, 0);
 			abyssal_engine_frame_stats stats;
 			abyssal_engine_status status = RETURN_SUCCESS;
+			if(0u == i % 100u)
+			{
+				/* Creation-path call (copies the texels): outside the counted window */
+				const unsigned long hook_mark = allocator.calls;
+				g_counting = 0;
+				if(RETURN_SUCCESS == abyssal_engine_update_texture(engine, res.texture, &region, res.texels))
+					updates++;
+				hook_outside += allocator.calls - hook_mark;
+				g_counting = 1;
+			}
 			if(0 == mode)
 				status = abyssal_engine_frame(engine, (uint64_t)i * STEP_NS, &input, 1, &stats);
 			else
@@ -1048,6 +1155,8 @@ static void test_zero_allocation(int* failures)
 				failed = status;
 			rendered += stats.rendered;
 			steps += stats.steps;
+			if(1u != gpu->last_dynamic_offset_count || ctx.last_offset != gpu->last_dynamic_offsets[0] || 0u != ctx.last_offset % 256u)
+				bad_offsets++;
 		}
 		g_counting = 0;
 		const char* name = (0 == mode) ? "engine-driven" : "application-driven";
@@ -1056,8 +1165,16 @@ static void test_zero_allocation(int* failures)
 		CHECK(RETURN_SUCCESS == failed, "1000 frames succeed");
 		CHECK(1000u == rendered && 1000u == steps, "every frame rendered with one step");
 		CHECK(1000u == gpu->draws - draws_before, "one draw recorded per frame");
-		CHECK(0u == g_alloc_calls, "0 libc allocation in 1000 rendered frames");
-		CHECK(hook_before == allocator.calls, "0 engine allocator call in 1000 rendered frames");
+		/* The only libc calls are the fake renderer's free() of each retired upload staging buffer (test double
+		 * storage; the Vulkan backend destroys the buffer and gives its range back to the GPU allocator) */
+		CHECK(updates == g_free_calls && g_free_calls == g_alloc_calls, "0 libc allocation in 1000 rendered frames (only the fake's staging frees)");
+		CHECK(hook_before + hook_outside == allocator.calls, "0 engine allocator call in 1000 rendered frames");
+		CHECK(1000u == gpu->binding_set_binds - binds_before, "one binding set bind per frame");
+		CHECK(0u == bad_offsets, "every bind carries the frame's ring offset (aligned to 256)");
+		CHECK(10u == updates && 10u == gpu->texture_uploads - uploads_before, "10 texture updates recorded at the frame head");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, ctx.set), "destroy S6 set");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(engine, res.sampler), "destroy S6 sampler");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, res.texture), "destroy S6 texture");
 		abyssal_engine_destroy(engine);
 		CHECK(0 == allocator.live_blocks, "balance 0");
 		free(gpu);
