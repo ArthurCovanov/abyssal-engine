@@ -146,7 +146,11 @@ static void s6_pipeline_init(s6_test_pipeline* p)
 	p->base.desc.layout.set_layout_count = 1;
 }
 
-static void world_open_custom(world* w, int surface, uint64_t transient_bytes, abyssal_engine_transient_growth growth, int* failures)
+/** Optional change of the config and the fake GPU before abyssal_engine_create (world_open_tweaked). */
+typedef void (*world_tweak)(abyssal_engine_config* config, fake_gpu* gpu);
+
+static void world_open_tweaked(world* w, int surface, uint64_t transient_bytes, abyssal_engine_transient_growth growth, world_tweak tweak,
+                               int* failures)
 {
 	abyssal_engine_host host;
 	abyssal_engine_config config;
@@ -162,6 +166,8 @@ static void world_open_custom(world* w, int surface, uint64_t transient_bytes, a
 	config.allocator.user = &(w->allocator);
 	config.allocator.allocate = test_allocate;
 	config.allocator.release = test_release;
+	if(NULL != tweak)
+		tweak(&config, w->gpu);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(w->engine)) && NULL != w->engine, "create engine on fake GPU");
 	s6_pipeline_init(&(w->pipe_desc));
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w->engine, &(w->pipe_desc.base.desc), &(w->pipeline)), "pipeline created");
@@ -172,6 +178,11 @@ static void world_open_custom(world* w, int surface, uint64_t transient_bytes, a
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w->engine, &ev, 1), "SURFACE_CREATED");
 	}
+}
+
+static void world_open_custom(world* w, int surface, uint64_t transient_bytes, abyssal_engine_transient_growth growth, int* failures)
+{
+	world_open_tweaked(w, surface, transient_bytes, growth, NULL, failures);
 }
 
 static void world_open(world* w, int surface, int* failures)
