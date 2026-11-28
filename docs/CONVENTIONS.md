@@ -123,6 +123,9 @@ engine/src/
 │   │                 (pure validation of the app descriptions, deep copy of a pipeline description)
 │   ├── pipeline/     pipeline_store (run-time pipelines in a resource pool, 64-bit handles)
 │   ├── buffer/       buffer_store (run-time buffers in a resource pool, upload records, DYNAMIC dirty list)
+│   ├── texture/      texture_store, sampler_store (run-time textures / samplers in resource pools, upload records)
+│   ├── binding/      set_layout_cache (set layouts shared by content), binding_set_store, descriptor_pool_plan
+│   │                 (pool capacity arithmetic), transient_ring (ring arithmetic)
 │   ├── gpu_memory/   gpu_alloc (engine GPU memory allocator, pure, behind the gpu_memory_backend seam)
 │   ├── vulkan/       vulkan_renderer (render pass, frame, pipeline slots), vulkan_graphics_pipeline
 │   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
@@ -311,6 +314,12 @@ engine allocator (`memory/allocator.c`, hook and accounting). A module may still
 dynamically for its **own internal operation** (setup lists, scratch tables, ...) with plain
 libc calls: this is allowed, provided it never happens on the frame path (checked by
 `check_frame_alloc.sh` and test 016) and never owns a resource.
+
+The one documented exception of the frame path (DESIGN-0003 A.3, S6): the growth of the
+transient uniform ring at `frame_begin` after a frame refused a request
+(`core/engine_transient.c`, only `create_buffer` reaches the allocator; whitelisted by
+`check_frame_alloc.sh`). Ring allocations themselves, binding set binds and texture upload
+recording never allocate.
 
 Memory policy (S5): every resource request is refusable by the budgets. Only the closed
 infrastructure list of `memory/memory_infra.h` (CORE_STATE, FRAME_CONTEXT, SWAPCHAIN,

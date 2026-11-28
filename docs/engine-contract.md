@@ -207,7 +207,7 @@ input**, **pipeline states**, colour **attachments**) with
 `abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
 fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **12**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **13**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -227,7 +227,10 @@ demos) and a test fixture (`engine/tst/fixture/test_simulation.c`); **11** (S4, 
 status), vertex and index bindings, indexed and instanced draws, and the engine GPU memory allocator;
 **12** (S5, §8.15) added the memory policy (`config.memory`: FREE or CONTROLLED budgets per category and in
 total), the memory statistics, the budget setters, the last-failure detail, the reclaimers and
-`frame_stats.over_budget_mask`. Both are additive: v10 sources compile unchanged with v11, v11 sources with v12.
+`frame_stats.over_budget_mask`; **13** (S6, §8.16) added textures, samplers, binding sets (set
+layout cache, extensible descriptor pools), the transient uniform ring, `cmd_bind_binding_set`
+with dynamic offsets, `cmd_transient_alloc` / `cmd_transient_uniform` and the UNIFORM / STORAGE
+buffer usages. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13.
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -1272,3 +1275,120 @@ pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired ye
 * `engine/tst/check_frame_alloc.sh`: rule 3 (the hook-free bodies of the frame primitives, the
   memory reports and statistics, the swapchain estimate) and rule 4 (whitelist of the forced
   callers).
+
+### 8.16 Textures, samplers, binding sets and the transient uniform ring (S6, API v13)
+
+> **Français** : l'application crée des textures 2D (données initiales, mips générés par le
+> GPU), des samplers et des binding sets (descripteurs liés à un layout de set) sans type
+> Vulkan. Les layouts de sets sont partagés par contenu (cache), les descriptor sets viennent
+> d'une liste extensible de pools. Les uniformes par draw passent par un anneau transitoire
+> (un segment par frame en vol, offset dynamique) : une requête trop grosse est refusée en
+> entier, l'anneau grandit au `frame_begin` suivant (seule allocation documentée du chemin de
+> frame). Même cycle de vie central, même destruction différée et mêmes budgets que les
+> buffers.
+
+API **v13**, additive (v12 sources compile unchanged; buffer usage bit `0x4` is now
+`ABYSSAL_BUFFER_USAGE_UNIFORM`, `0x8` `ABYSSAL_BUFFER_USAGE_STORAGE`).
+
+**Public surface** (`engine.h`, no Vulkan type; every error listed next to its declaration):
+
+| Function | Rule |
+|---|---|
+| `abyssal_engine_create_texture(engine, desc, &texture)` | Any state but an acquired frame (`ENGINE_STATE_EXCEPTION`). 2D, `format` (colour formats; SWAPCHAIN and depth formats refused), `width`/`height` ≥ 1, `mip_levels` (`ABYSSAL_TEXTURE_MIP_FULL_CHAIN` = all), `usage` = `ABYSSAL_TEXTURE_USAGE_SAMPLED`, `generate_mips` (levels 1.. blitted from level 0 after every upload of level 0), optional `initial_data` (level 0, rows tightly packed, copied), optional `debug_name`. Invalid → `GRAPHICS_TEXTURE_EXCEPTION`; format / size / blit not supported by the device → `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`. |
+| `abyssal_engine_update_texture(engine, texture, region, data)` | Region of one level (`NULL` = all of level 0) inside the level; staged and copied at the head of the next recorded frame (creation path). An upload of level 0 of a `generate_mips` texture regenerates the chain. |
+| `abyssal_engine_create_sampler(engine, desc, &sampler)` | Filters, mipmap mode, address modes, `max_anisotropy` (0/1 = off, clamped to the device limit; refused when the device has no anisotropy), LOD range and bias in [-2, 2]. Invalid → `GRAPHICS_SAMPLER_EXCEPTION`. No GPU memory (HOST slot only). |
+| `abyssal_engine_create_binding_set(engine, desc, &set)` | Layout: explicit `desc.layout`, or `layout NULL` + (`pipeline`, `set_index`) = that set of a live pipeline. One entry per descriptor of the layout; each names a resource of the right type and usage (UNIFORM_BUFFER / UNIFORM_BUFFER_DYNAMIC: `ABYSSAL_BUFFER_USAGE_UNIFORM`, STORAGE_BUFFER: `_STORAGE`, texture: `ABYSSAL_TEXTURE_USAGE_SAMPLED`); offsets aligned on the device minimum and ranges within the device limits (the guaranteed Vulkan minimums before the device exists). A DYNAMIC buffer can only follow a `_DYNAMIC` descriptor. `buffer {0}` + UNIFORM_BUFFER_DYNAMIC = **the transient ring**. Invalid → `GRAPHICS_BINDING_SET_EXCEPTION`. `updatable` 1 allows `abyssal_engine_update_binding_set`. |
+| `abyssal_engine_update_binding_set(engine, set, entries, count)` | Same checks; a READY set gets a new descriptor set, the old one is retired by serial (frames in flight keep reading it). |
+| `abyssal_engine_reserve_transient(engine, bytes_per_segment)` | IDLE only (`ENGINE_STATE_EXCEPTION`). Grows the ring now (refusable like a creation). |
+| `destroy_texture / destroy_sampler / destroy_binding_set` | Any frame state, never allocate; handle stale at once, GPU part retired by serial (§8.13). |
+| `texture_status / sampler_status / binding_set_status` | `RETURN_SUCCESS`, `RESOURCE_INVALID_HANDLE_EXCEPTION` (for a binding set: also when a resource it names was destroyed), or the creation status of an object whose GPU part failed (FAILED). |
+| `cmd_bind_binding_set(cmd, set_index, set, dynamic_offset_count, offsets)` | A pipeline bound; `set_index` inside its layout and the set's layout equal to the pipeline's set layout (same cache entry), one dynamic offset per dynamic descriptor (binding order), each aligned on `minUniformBufferOffsetAlignment` with `offset + range` inside the bound buffer (ring: the whole ring buffer; DYNAMIC buffer: one copy, the engine adds the copy of the current frame slot). Else `GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`; a set naming a destroyed resource → `RESOURCE_INVALID_HANDLE_EXCEPTION`; a set without GPU part → `GRAPHICS_RESOURCE_UNREADY_EXCEPTION`. |
+| `cmd_transient_alloc(cmd, size, &data, &offset)` / `cmd_transient_uniform(cmd, size, data, &offset)` | `size` bytes of the current ring segment, aligned; `data` valid until `frame_end`; `offset` = the dynamic offset for a ring entry. **No allocation, no wait.** A request that does not fit is refused whole: `*data` NULL, command error `TRANSIENT_RING_EXHAUSTED_EXCEPTION`. |
+
+**Draw validation** adds: every set of the bound pipeline layout must be bound with a
+compatible set before `cmd_draw` / `cmd_draw_indexed` (`GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`),
+and the resources of a bound set must still be alive (`RESOURCE_INVALID_HANDLE_EXCEPTION`,
+checked through `engine->destroy_epoch`: a destroy of a texture, sampler or buffer moves the
+epoch, a set is re-checked once per epoch). Bindings of sets do not survive the pass; the
+first-error rule of §8.12 is unchanged.
+
+**New statuses** (appended at the end of `core/gpu_resource_exceptions.h`, earlier values
+unchanged): `GRAPHICS_TEXTURE_EXCEPTION`, `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`,
+`GRAPHICS_SAMPLER_EXCEPTION`, `GRAPHICS_BINDING_SET_EXCEPTION`,
+`GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_RESOURCE_UNREADY_EXCEPTION`,
+`TRANSIENT_RING_EXHAUSTED_EXCEPTION`.
+
+**Central lifecycle** (`core/engine_textures.c`, `core/engine_bindings.c`, same steps as §8.14):
+validate (nothing allocated) → slot + name copy (HOST) → device part → commit; every failure
+undoes the earlier steps and returns no handle (`*_rollback`: the slot generation is not
+spent). Textures: image created without memory (driver size), that size **reserved in GPU
+before the memory exists**, memory from the engine GPU allocator (OPTIMAL kind), one view of
+every level, then the initial data in a staging buffer (STAGING) or a layout initialization
+queued. Binding sets: a reference on the cached set layout, the entries copied (HOST), a
+descriptor set from the pools, descriptors written. The retire link lives in the slot record.
+
+**Before the device**: a texture keeps its data in a CPU copy (STAGING) and reserves the
+uncompressed size of every level in GPU (refusable); when the first surface brings the device
+the image is created (`engine_textures_materialize_pending`), the estimate is replaced by the
+driver size and the copies are staged. Samplers and binding sets get their Vulkan objects at
+the same point (binding sets last, they name the others and the ring). A failure there leaves
+the object FAILED (status returned, ERROR logged, destroy is the only operation; a FAILED
+binding set may also be updated, which retries).
+
+**Uploads** are recorded at the head of the next frame after the buffer uploads (or in an
+upload-only submit): whole-image barrier to TRANSFER_DST after earlier shader reads, buffer→image
+copy, optional blit chain (each level from the previous one, linear), every level to
+SHADER_READ_ONLY_OPTIMAL. The staging buffers retire with the frame serial.
+
+**Set layout cache** (`rendering/binding/set_layout_cache.c`): one `VkDescriptorSetLayout` per
+distinct content (bindings sorted, types, counts, stages), reference-counted by pipelines (one
+per set) and binding sets; created on demand on the device, destroyed with its last reference.
+Pipeline layouts **borrow** these layouts (`owns_set_layouts = 0`): a binding set is
+compatible with any pipeline whose set has the same content.
+
+**Descriptor pools**: an extensible list. A set is allocated from the first pool with room
+(`descriptor_pool_fits`), else a new pool sized for `descriptor_pool_sets` sets of
+`descriptor_pool_descriptors_per_set` descriptors per type (or for this set when larger) is
+created (creation path). Freed sets go back to their pool (`FREE_DESCRIPTOR_SET`); emptied
+pools beyond `descriptor_pools_empty_kept` are destroyed.
+
+**Transient uniform ring** (`core/engine_transient.c`, DESIGN-0003 A.3): one buffer of
+`RENDERER_FRAMES_IN_FLIGHT` segments (renderer kind TRANSIENT: uniform usage only, host
+visible, persistently mapped, one copy, category STAGING). Initial segment size
+`config.transient_ring_bytes` (0 = tunable `transient_ring_segment_bytes`, 1 MiB), reserved at
+create (refusable: `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, no exemption) and replaced by the driver
+size when the device exists. `frame_begin` resets the segment of the slot whose fence was
+waited. A refused request marks a growth: at the next `frame_begin` (step 6) the segment
+becomes `max(2 × segment, smallest power of two ≥ what the frame asked)`, capped at
+`config.transient_ring_max_bytes` (≤ 2 GiB). The growth creates a new buffer, rewrites the
+descriptor sets of every binding set naming the ring and retires the old buffer and sets by
+frame serial (no wait). **It is the only allocation of the frame path** (whitelisted by
+`tst/check_frame_alloc.sh`). A refused growth (budget, driver, ceiling) keeps the old ring,
+is reported in `frame_info.transient_status` and a WARNING, and is retried after
+`transient_growth_retry_frames` frames (60) or at once after a budget change;
+`config.transient_growth = ABYSSAL_TRANSIENT_GROWTH_NONE` disables it.
+`frame_stats.transient_used / transient_refused / transient_grew` and
+`memory_stats.transient_segment_bytes / transient_segments / transient_grow_count` report it.
+
+**Accounting**: GPU = images; STAGING = upload buffers, CPU copies of textures created
+without the device, the ring; HOST = slots, names, entries of binding sets, descriptor pool
+records. `memory_stats.live[TEXTURE / SAMPLER / BINDING_SET]`, `set_layouts`,
+`descriptor_pools`, `descriptor_sets`.
+
+**Decisions** (S6):
+1. Pipeline layouts borrow the cached set layouts and never destroy them; a pipeline holds one
+   cache reference per set (released after its retirement).
+2. The ring is a dedicated renderer buffer kind (TRANSIENT) rather than a DYNAMIC buffer: one
+   copy only, segments handled by the engine.
+3. A ring growth rewrites every binding set naming the ring: their descriptor sets are swapped,
+   the old ones retire with the old buffer.
+4. `renderer_test_read_texture` (read-back of a level) is TEST ONLY: it waits for the device.
+5. The fake renderer generates mips with nearest 2× sampling (the Vulkan backend blits with a
+   linear filter): tests compare contents of level 0 exactly, deeper levels only on the fake.
+
+**Tests**: engine 043 (texture / sampler descriptions), 044 (binding set rules), 045 (ring
+arithmetic), 046 (descriptor pool plan), 047 (CPU stores, set layout cache), 038/039
+(rebaselined on the ring), 048 (lifecycle on the fake renderer with failure injection);
+platform 050 (GPU: textured quad with read-back, region update, ring overflow and growth,
+budget refusals, misaligned offset, destroy in flight, leak report, validation negative
+control).

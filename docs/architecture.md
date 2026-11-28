@@ -121,6 +121,13 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
 | resources | `resources/core/resource_pool.{h,c}` | Generic pool of fixed-size slots grown by blocks that never move (directory doubled by copy, no reallocate); 64-bit ids = generation (high 32, from 1) + index (low 32), id 0 never valid; FIFO reuse; a slot whose generation would wrap is retired; allocation only in `resource_pool_acquire`. `resource_pool_defer` / `_reclaim`: the handle dies at destroy, the slot is reused only after the deferred release. |
 | resources | `resources/core/retire_queue.{h,c}` | Deferred destruction queue (S3): intrusive `retire_link` stored in each resource's slot record (push never allocates, never fails), FIFO = serial order, release by completed serial with a per-call bound, one handler per resource kind (graphics pipelines, buffers, uploads), flush at teardown. No Vulkan, no allocation. |
+| core | `core/engine_textures.{h,c}` | Textures and samplers through the central lifecycle (S6): validate → slot → image prepared (driver size) → reserve GPU → memory + view → commit, symmetric rollback; created before the device: CPU copy (STAGING) + GPU estimate, materialized with the surface; uploads (staging per upload) recorded at the head of the frame after the buffer uploads; retire handlers TEXTURE / TEXTURE_UPLOAD / SAMPLER; every destroy moves `destroy_epoch`. |
+| core | `core/engine_bindings.{h,c}` | Binding sets (S6): set layout cache references (pipelines hold one per set), extensible descriptor pool list (`engine_descriptor_pools`), descriptor writes, updatable sets (old descriptor set retired), ring users rewritten on growth; retire handlers BINDING_SET / BINDING_SET_RETIREE. |
+| core | `core/engine_transient.{h,c}` | Transient uniform ring (S6, A.3): one TRANSIENT buffer of one segment per frame in flight, reserved at create, created with the device, segment reset at `frame_begin` (step 6), growth there after a refusal (the only frame-path allocation), retire handler TRANSIENT_RING. |
+| rendering | `rendering/texture/{texture_store,sampler_store}.{h,c}` | Texture / sampler tables (S6): pool slots (resolved description, state, logical bytes, retire link) + backend parts; texture upload records (COPY with a staging backend part, or INITIALIZE) in a FIFO. CPU side only. |
+| rendering | `rendering/binding/{set_layout_cache,binding_set_store,descriptor_pool_plan,transient_ring}.{h,c}` | Set layouts keyed by content and reference-counted, binding set table (entries copied, ring users list, retirees), pool capacity arithmetic, ring arithmetic (alignment, refusal whole, growth plan, retry timer). Pure. |
+| rendering | `rendering/description/{texture,sampler,binding_set}_description.{h,c}` | Pure validation of texture / sampler descriptions, regions, device capabilities, binding set entries and dynamic offsets. |
+| rendering | `rendering/vulkan/vulkan_{texture,binding}.{h,c}` | `VkImage` + view + memory from the GPU allocator, uploads with barriers and the blit mip chain, `VkSampler`; `VkDescriptorSetLayout` on demand, `VkDescriptorPool` (FREE_DESCRIPTOR_SET), descriptor sets and writes, `vkCmdBindDescriptorSets` with dynamic offsets. Pipeline layouts borrow the cached set layouts. |
 | rendering | `rendering/buffer/buffer_store.{h,c}` | Buffer table (S4): pool slots = `buffer_entry` (size, usage, rate, state, logical bytes, retire link, DYNAMIC stale ranges) + backend `renderer_buffer`; upload records (one host allocation with the staging backend part) in a FIFO; dirty DYNAMIC list. CPU side only, no Vulkan. |
 | rendering | `rendering/description/buffer_description.{h,c}` | Pure validation of buffer descriptions and update ranges, index sizes. |
 | rendering | `rendering/gpu_memory/gpu_alloc.{h,c}` | The engine GPU memory allocator (S4a, pure C, VMA principles without its code) behind the `gpu_memory_backend` seam: memory type choice per intent, pools per (type, category, kind), blocks of variable size, best fit + O(1) coalescing, dedicated allocations, `maxMemoryAllocationCount` awareness, physical metrics. Free never allocates. Tested with a simulated backend (037). |
@@ -357,6 +364,13 @@ are accounted in GPU / STAGING; the allocator keeps the physical side (committed
 used ranges). Creation, STATIC update and destroy are creation-path operations; DYNAMIC
 updates, binds, draws, upload recording and the retirement never allocate (host or GPU).
 
+Textures, binding sets and the transient ring (S6, API v13, details in `docs/engine-contract.md`
+§8.16): init order buffers → textures / samplers → binding sets → ring; at device arrival the
+GPU parts are created in that order (binding sets last: they name the others and the ring);
+teardown in reverse (binding sets, then textures / samplers, ring, buffers) before the device.
+`frame_begin` adds step 6 (ring segment reset, deferred growth); texture uploads follow the
+buffer uploads at the head of the frame.
+
 Memory policy (S5, API v12, details in `docs/engine-contract.md` §8.15): `config.memory` selects
 FREE (default: everything counted, nothing refused by the engine) or CONTROLLED (budgets per
 category HOST / GPU / STAGING / AUDIO and in total, on LOGICAL sizes known before any
@@ -492,6 +506,11 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   `abyssal_platform_glfw_gpu_memory_budget_tests` = `tst/042_test_gpu_memory_budget.c` (real GPU,
   exit 77 skipped: tight GPU budget refusing a buffer while rendering continues, 1-byte budget
   overrun reported, 0 validation messages); §8.15 of `docs/engine-contract.md`.
+- Textures, binding sets, transient ring (S6, API v13): engine 043 / 044 / 045 / 046 / 047 (pure:
+  descriptions, binding rules, ring arithmetic, pool plan, CPU stores), 048 (engine on the fake
+  renderer with failure injection); platform `abyssal_platform_glfw_gpu_texture_tests` /
+  `..._gpu_texture_negative_control` = `tst/050_test_gpu_textures.c` (textured quad with read-back,
+  demo shaders `textured.vert` / `textured.frag`, ring growth, budgets, destroy in flight); §8.16.
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →

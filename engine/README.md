@@ -21,7 +21,7 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **12** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md)).
+`ABYSSAL_ENGINE_API_VERSION` is **13** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md)).
 
 | Function | Purpose |
 |---|---|
