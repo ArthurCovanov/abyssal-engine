@@ -1062,6 +1062,147 @@ static void test_binding_set_bind_validation(int* failures)
 	printf("  ok binding set bind validation\n");
 }
 
+/* One frame, one pass: the world pipeline bound, the set bound at set_index with one dynamic offset. Returns the
+ * pass_end status; frame_end must return the same (first error of the frame). */
+static abyssal_engine_status bind_offset_frame(world* w, abyssal_engine_binding_set set, uint32_t set_index, uint32_t offset, int* failures)
+{
+	abyssal_engine_status status = GRAPHICS_COMMAND_EXCEPTION;
+	abyssal_engine_cmd* cmd = NULL;
+	frame_begin(w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(w);
+	CHECK(NULL != frame, "frame acquired for offset bind");
+	if(NULL != frame)
+	{
+		abyssal_engine_status begin = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == begin, "pass begin for offset bind");
+		if(RETURN_SUCCESS == begin)
+		{
+			abyssal_engine_cmd_bind_pipeline(cmd, w->pipeline);
+			abyssal_engine_cmd_bind_binding_set(cmd, set_index, set, 1, &offset);
+			status = abyssal_engine_pass_end(cmd);
+		}
+	}
+	CHECK(status == frame_end(w, NULL), "frame end returns the pass command error (offset bind)");
+	return status;
+}
+
+/* Total bytes of the transient ring: segment bytes x segments (memory_stats). */
+static uint64_t ring_total_bytes(const world* w, int* failures)
+{
+	abyssal_engine_memory_stats mem;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats for ring total");
+	return mem.transient_segment_bytes * mem.transient_segments;
+}
+
+/* Encoder bind rules, one frame and one pass per case: refused binds give the exact pass_end status and never
+ * reach the backend (binding_set_binds unchanged). */
+static void test_encoder_bind_rules(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u != bs.id, "bind rules: binding set created");
+
+	/* 1. Explicit layout (b0 dynamic UBO, VERTEX only) differs from the pipeline's set 0 */
+	abyssal_engine_descriptor_binding layout1_bindings[1];
+	memset(layout1_bindings, 0, sizeof(layout1_bindings));
+	layout1_bindings[0].binding = 0;
+	layout1_bindings[0].type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC;
+	layout1_bindings[0].count = 1;
+	layout1_bindings[0].stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+	abyssal_engine_descriptor_set_layout_desc layout1 = { layout1_bindings, 1 };
+	abyssal_engine_binding_set_entry entries1[1];
+	memset(entries1, 0, sizeof(entries1));
+	entries1[0].binding = 0;
+	entries1[0].range = 16;
+	abyssal_engine_binding_set_desc bsd1;
+	memset(&bsd1, 0, sizeof(bsd1));
+	bsd1.layout = &layout1;
+	bsd1.entries = entries1;
+	bsd1.entry_count = 1;
+	abyssal_engine_binding_set bs1 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd1, &bs1) && 0u != bs1.id, "explicit layout binding set created");
+	uint32_t binds_before = w.gpu->binding_set_binds;
+	CHECK(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION == bind_offset_frame(&w, bs1, 0, 0, failures), "incompatible layout refused at pass_end");
+	CHECK(binds_before == w.gpu->binding_set_binds, "incompatible layout: backend not reached");
+
+	/* 3. Stale handle: the set is destroyed before the frame */
+	abyssal_engine_binding_set stale = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &stale) && 0u != stale.id, "stale-to-be binding set created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, stale), "stale binding set destroyed before the frame");
+	binds_before = w.gpu->binding_set_binds;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == bind_offset_frame(&w, stale, 0, 0, failures), "stale handle refused at pass_end");
+	CHECK(binds_before == w.gpu->binding_set_binds, "stale handle: backend not reached");
+
+	/* 4. Dynamic offsets against the ring: the first multiple of 256 past the ring end is refused, the last valid one binds */
+	empty_frames(&w, 1);
+	const uint64_t total = ring_total_bytes(&w, failures);
+	CHECK(0u == total % 256u && total >= 256u, "ring total is a multiple of 256 and holds one block");
+	binds_before = w.gpu->binding_set_binds;
+	CHECK(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION == bind_offset_frame(&w, bs, 0, (uint32_t)total, failures), "offset beyond the ring refused");
+	CHECK(binds_before == w.gpu->binding_set_binds, "offset beyond the ring: backend not reached");
+	const uint32_t last = (uint32_t)(total - 256u);
+	binds_before = w.gpu->binding_set_binds;
+	CHECK(RETURN_SUCCESS == bind_offset_frame(&w, bs, 0, last, failures), "last valid ring offset binds");
+	CHECK(binds_before + 1u == w.gpu->binding_set_binds, "last valid ring offset reaches the backend once");
+	CHECK(1u == w.gpu->last_dynamic_offset_count && last == w.gpu->last_dynamic_offsets[0], "last valid ring offset passed to the backend");
+
+	/* 5. No pipeline bound in the pass: GRAPHICS_COMMAND_EXCEPTION (unbound_status, no pipeline ever destroyed) */
+	frame_begin(&w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+	CHECK(NULL != frame, "frame acquired for unbound bind");
+	if(NULL != frame)
+	{
+		abyssal_engine_cmd* cmd = NULL;
+		abyssal_engine_status begin = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == begin, "pass begin for unbound bind");
+		if(RETURN_SUCCESS == begin)
+		{
+			uint32_t zero_offset = 0;
+			binds_before = w.gpu->binding_set_binds;
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &zero_offset);
+			CHECK(GRAPHICS_COMMAND_EXCEPTION == abyssal_engine_pass_end(cmd), "bind without a bound pipeline refused at pass_end");
+			CHECK(binds_before == w.gpu->binding_set_binds, "bind without a bound pipeline: backend not reached");
+		}
+	}
+	CHECK(GRAPHICS_COMMAND_EXCEPTION == frame_end(&w, NULL), "frame end returns the no-pipeline command error");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs1), "destroy explicit layout set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy bs");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+
+	/* 2. A set whose descriptor set allocation fails at device arrival: GRAPHICS_RESOURCE_UNREADY_EXCEPTION when bound */
+	world w2;
+	world_open(&w2, 0, failures);
+	abyssal_engine_binding_set_entry entries2[2];
+	abyssal_engine_texture tex2;
+	abyssal_engine_sampler samp2;
+	abyssal_engine_binding_set_desc bsd2;
+	bsd_init(&w2, &bsd2, entries2, &tex2, &samp2);
+	abyssal_engine_binding_set failed = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w2.engine, &bsd2, &failed) && 0u != failed.id, "failing binding set created before the device");
+	w2.gpu->fail_binding_set_allocs = 1;
+	abyssal_engine_event ev2 = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w2.engine, &ev2, 1), "SURFACE_CREATED arrived (failing binding set)");
+	lifecycle_frame(&w2, failures);
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_binding_set_status(w2.engine, failed), "failed binding set reports GPU out of memory");
+	binds_before = w2.gpu->binding_set_binds;
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == bind_offset_frame(&w2, failed, 0, 0, failures), "failed binding set refused at pass_end");
+	CHECK(binds_before == w2.gpu->binding_set_binds, "failed binding set: backend not reached");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w2.engine, failed), "destroy failed binding set");
+	empty_frames(&w2, 3);
+	world_close(&w2, failures);
+
+	printf("  ok encoder bind rules (incompatible layout, failed set, stale handle, offset beyond the ring, no pipeline)\n");
+}
+
 static uint32_t live_binding_set_stat(const world* w, int* failures)
 {
 	abyssal_engine_memory_stats stats;
@@ -2206,6 +2347,7 @@ int main(void)
 	test_descriptor_pools_extensible(failures);
 	test_descriptor_pool_reuse(failures);
 	test_binding_set_bind_validation(failures);
+	test_encoder_bind_rules(failures);
 	test_binding_set_create_refusals(failures);
 	test_descriptor_write_contents(failures);
 	test_update_binding_set(failures);
