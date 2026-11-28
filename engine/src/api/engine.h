@@ -918,6 +918,9 @@ typedef struct abyssal_engine_memory_stats
 	uint64_t transient_segment_bytes;  /**< Bytes of one transient ring segment (0 without ring). */
 	uint32_t transient_segments;       /**< Segments of the ring (one per frame in flight; 0 without ring). */
 	uint64_t transient_grow_count;     /**< Ring growths since create (abyssal_engine_reserve_transient included). */
+	uint64_t transient_high_water;     /**< Highest ring bytes one frame used since create (alignment included; the frame in
+	                                        progress counts): size config.transient_ring_bytes or reserve_transient with it
+	                                        so the ring never grows during play (DESIGN-0003 A.3). */
 } abyssal_engine_memory_stats;
 
 /**

@@ -1251,6 +1251,7 @@ static void test_ring_growth_allocation(int* failures)
 	const uint32_t buffers_steady = gpu->buffers_live;
 	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 0u == mem.transient_grow_count
 	      && 256u == mem.transient_segment_bytes, "ring of 256 bytes, never grown");
+	CHECK(0u == mem.transient_high_water, "high water 0: the warm-up frames used no ring byte");
 
 	/* Frame N: a request larger than the segment is refused whole, without any allocation */
 	g_alloc_calls = 0;
@@ -1289,6 +1290,7 @@ static void test_ring_growth_allocation(int* failures)
 	CHECK(0u == rest.libc_allocs && 0u == rest.libc_frees && 0u == rest.hook, "frame N+1: 0 allocation after frame_begin");
 	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 1u == mem.transient_grow_count
 	      && 1024u <= mem.transient_segment_bytes, "one growth, segment holds the request");
+	CHECK(1024u == mem.transient_high_water, "high water: the 1024 bytes of frame N+1 (a refused request never counts)");
 	CHECK(buffers_steady + 1u == gpu->buffers_live, "old and new rings coexist until the old one retires");
 
 	/* Following frames: 0 allocation, the old ring retired (one fake free) */

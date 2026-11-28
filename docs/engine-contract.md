@@ -1369,6 +1369,10 @@ is reported in `frame_info.transient_status` and a WARNING, and is retried after
 `config.transient_growth = ABYSSAL_TRANSIENT_GROWTH_NONE` disables it.
 `frame_stats.transient_used / transient_refused / transient_grew` and
 `memory_stats.transient_segment_bytes / transient_segments / transient_grow_count` report it.
+`memory_stats.transient_high_water` is the highest number of ring bytes one frame used since
+create (alignment included, the frame in progress counts): an application that must never grow
+during play sizes `config.transient_ring_bytes` (or calls `abyssal_engine_reserve_transient` at
+load time) with it.
 
 **Accounting**: GPU = images; STAGING = upload buffers, CPU copies of textures created
 without the device, the ring; HOST = slots, names, entries of binding sets, descriptor pool

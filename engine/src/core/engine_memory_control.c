@@ -240,6 +240,9 @@ void engine_memory_fill_stats(const abyssal_engine* engine, abyssal_engine_memor
 		stats->transient_segments = engine->transient.ring.segment_count;
 	}
 	stats->transient_grow_count = engine->transient.ring.grow_count;
+	// The current frame counts too / la frame en cours compte aussi
+	stats->transient_high_water = (engine->transient.ring.used > engine->transient.high_water) ? engine->transient.ring.used
+	                                                                                          : engine->transient.high_water;
 }
 
 void engine_memory_set_budget(abyssal_engine* engine, uint32_t category, uint64_t bytes)

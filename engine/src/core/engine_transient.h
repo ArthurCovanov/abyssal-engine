@@ -60,6 +60,7 @@ typedef struct engine_transient
 	abyssal_engine_status status;        /**< frame_info.transient_status of the current frame. */
 	uint8_t warned;                      /**< WARNING given for the current failure episode. */
 	uint8_t grew;                        /**< The ring grew at the frame_begin of the current frame. */
+	uint64_t high_water;                 /**< Highest bytes used by one finished frame since create (stats.transient_high_water). */
 } engine_transient;
 
 /** Ring arithmetic from the config and tunables, retire handler (no allocation). */

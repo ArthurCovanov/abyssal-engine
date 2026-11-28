@@ -182,6 +182,8 @@ void engine_transient_frame_begin(abyssal_engine* engine, abyssal_engine_frame_i
 	uint64_t target = 0;
 	const int refused_before = 0u != ring->frame_refused;
 	transient->grew = 0;
+	if(ring->used > transient->high_water)
+		transient->high_water = ring->used; // the previous frame / la frame précédente
 	// The fence of this slot was waited: its segment is free (A.3) / la fence du créneau est passée
 	transient_ring_begin_frame(ring, renderer_frame_slot(engine->renderer));
 	if(!ring->growth_enabled)
