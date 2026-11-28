@@ -31,6 +31,10 @@
  *              Vulkan objects released once the serial completes, no wait;
  *            - misaligned dynamic offset: GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION
  *              as the command error, nothing recorded;
+ *            - updatable binding set updated right after the submit of a frame
+ *              reading it (new descriptor set, old one retired by serial),
+ *              then reserve_transient at IDLE with frames in flight (sets
+ *              naming the ring rewritten), no device wait;
  *            - leak report: a named sampler left alive at destroy.
  *          Validation: every message fails the test. `--negative-control`
  *          sets the test-only switch retire_immediately and destroys the
@@ -575,6 +579,60 @@ static void scenario_textures(gpu_test* t, int* failures)
 		CHECK(idle == renderer_idle_count(r), "no vkDeviceWaitIdle from destroy to release");
 		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 1u == memory.live[ABYSSAL_RESOURCE_TEXTURE]
 		      && 1u == memory.descriptor_sets, "live counts back (one texture, one descriptor set)");
+	}
+
+	/* 7b. Updatable binding set rewritten right after the submit of a frame reading it (a new descriptor set,
+	 *     the old one retired by serial: the validation layer reports any update of a set in use), then
+	 *     reserve_transient at IDLE: the ring grows and every set naming it is rewritten the same way */
+	{
+		abyssal_engine_texture other = { 0 };
+		abyssal_engine_binding_set live_set = { 0 };
+		abyssal_engine_binding_set_entry entries[2];
+		abyssal_engine_binding_set_desc bdesc;
+		abyssal_engine_texture_desc desc = texture_desc(texels, "other");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(engine, &desc, &other), "second texture");
+		memset(entries, 0, sizeof(entries));
+		entries[0].binding = 0;
+		entries[0].range = BLOCK_SIZE;
+		entries[1].binding = 1;
+		entries[1].texture = t->texture;
+		entries[1].sampler = t->sampler;
+		memset(&bdesc, 0, sizeof(bdesc));
+		bdesc.pipeline = t->pipeline;
+		bdesc.entries = entries;
+		bdesc.entry_count = 2;
+		bdesc.updatable = 1;
+		bdesc.debug_name = "updatable-set";
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(engine, &bdesc, &live_set), "updatable binding set");
+		frame_plan plan;
+		memset(&plan, 0, sizeof(plan));
+		plan.draws = 2;
+		plan.set = live_set;
+		(void)frame(t, &plan, &stats);
+		CHECK(1u == stats.rendered && RETURN_SUCCESS == stats.command_error, "frame reading the updatable set submitted");
+		const uint64_t idle = renderer_idle_count(r);
+		entries[1].texture = other;
+		CHECK(RETURN_SUCCESS == abyssal_engine_update_binding_set(engine, live_set, entries, 2), "update while the frame is in flight");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 3u == memory.descriptor_sets,
+		      "a new descriptor set written, the old one kept for the frame in flight");
+		(void)frame(t, &plan, &stats);
+		CHECK(1u == stats.rendered && RETURN_SUCCESS == stats.command_error, "next frame draws with the updated set");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the reserve");
+		const uint64_t grows = memory.transient_grow_count;
+		CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(engine, memory.transient_segment_bytes * 2u),
+		      "reserve_transient at IDLE while frames are in flight");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && grows + 1u == memory.transient_grow_count,
+		      "reserve counted as one growth");
+		frames(t, 4, &stats);
+		plan.set = live_set;
+		(void)frame(t, &plan, &stats);
+		CHECK(1u == stats.rendered && RETURN_SUCCESS == stats.command_error, "sets naming the ring rewritten for the grown ring");
+		CHECK(idle == renderer_idle_count(r), "no vkDeviceWaitIdle for the update nor the reserve");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, live_set) && RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, other),
+		      "updatable set and second texture destroyed");
+		frames(t, 4, &stats);
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 1u == memory.descriptor_sets,
+		      "every retired descriptor set released (one left: the main set)");
 	}
 
 	/* 8. Leak at teardown: a named sampler left alive */
