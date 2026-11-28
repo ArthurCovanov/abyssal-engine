@@ -40,6 +40,8 @@ GPU_LIFECYCLE_TEST_EXE = $(TDIR)/040_test_gpu_lifecycle.exe
 GPU_BUFFERS_TEST_EXE = $(TDIR)/041_test_gpu_buffers.exe
 # Controlled memory mode (S5): budgets, refusal with detail, infrastructure overrun, release (no negative control)
 GPU_MEMORY_BUDGET_TEST_EXE = $(TDIR)/042_test_gpu_memory_budget.exe
+# Textures, samplers, binding sets, transient ring (S6): textured quad, read-back, ring growth, budgets, destroy in flight
+GPU_TEXTURES_TEST_EXE = $(TDIR)/050_test_gpu_textures.exe
 
 # Built every time like the other tests (LIB_STATIC is defined after this file is included)
 gpu_tests: lib shaders
@@ -56,8 +58,11 @@ gpu_tests: lib shaders
 	$(GCC) -o $(TESTS_ODIR)/042_test_gpu_memory_budget.o -c tst/042_test_gpu_memory_budget.c $(INCLUDES) $(PKGCCFLAGS)
 	$(GPP) -o $(GPU_MEMORY_BUDGET_TEST_EXE) $(TESTS_ODIR)/042_test_gpu_memory_budget.o $(LIB_STATIC) $(ENGINE_LIB) \
 		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+	$(GCC) -o $(TESTS_ODIR)/050_test_gpu_textures.o -c tst/050_test_gpu_textures.c $(INCLUDES) $(PKGCCFLAGS)
+	$(GPP) -o $(GPU_TEXTURES_TEST_EXE) $(TESTS_ODIR)/050_test_gpu_textures.o $(LIB_STATIC) $(ENGINE_LIB) \
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
 	@mkdir -p tst/out; \
-	for exe in $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE); do \
+	for exe in $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_TEXTURES_TEST_EXE); do \
 		name=$$(basename $$exe .exe); \
 		for mode in normal negative; do \
 			opt=""; if [ "$$mode" = negative ]; then opt="--negative-control"; fi; \
@@ -73,4 +78,4 @@ gpu_tests: lib shaders
 
 clean_tests:
 	rm -rf $(TESTS_ODIR)
-	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE)
+	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE) $(GPU_TEXTURES_TEST_EXE)
