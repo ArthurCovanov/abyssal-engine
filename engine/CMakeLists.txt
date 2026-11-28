@@ -591,6 +591,29 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_compile_options(abyssal_engine_descriptor_pool_plan_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_descriptor_pool_plan_tests COMMAND abyssal_engine_descriptor_pool_plan_tests)
 	endif()
+	# --- S6 CPU stores (047): set layout cache, binding set store, texture/sampler stores, uploads (pure) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/047_test_s6_stores.c")
+		add_executable(abyssal_engine_s6_stores_tests
+			tst/047_test_s6_stores.c
+			src/rendering/binding/set_layout_cache.c
+			src/rendering/binding/binding_set_store.c
+			src/rendering/texture/texture_store.c
+			src/rendering/texture/sampler_store.c
+			src/resources/core/resource_pool.c
+			src/resources/core/retire_queue.c
+			src/rendering/description/shader_description.c
+			src/rendering/description/pipeline_layout_description.c
+			src/rendering/description/texture_description.c
+			src/rendering/description/sampler_description.c
+			src/rendering/description/binding_set_description.c
+			src/memory/memory_accounting.c
+			src/memory/allocator.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_s6_stores_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_s6_stores_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_s6_stores_tests COMMAND abyssal_engine_s6_stores_tests)
+	endif()
 
 	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/028_test_memory.c")
