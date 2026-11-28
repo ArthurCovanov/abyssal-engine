@@ -26,7 +26,9 @@ static const VkDescriptorType k_vulkan_descriptor_types[ABYSSAL_DESCRIPTOR_TYPE_
 	VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  /* ABYSSAL_DESCRIPTOR_STORAGE_BUFFER */
 	VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   /* ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE */
 	VK_DESCRIPTOR_TYPE_SAMPLER,         /* ABYSSAL_DESCRIPTOR_SAMPLER */
-	VK_DESCRIPTOR_TYPE_STORAGE_IMAGE    /* ABYSSAL_DESCRIPTOR_STORAGE_IMAGE */
+	VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   /* ABYSSAL_DESCRIPTOR_STORAGE_IMAGE */
+	VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,  /* ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC */
+	VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER   /* ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER */
 };
 
 void vulkan_pipeline_layout_limits(const VkPhysicalDeviceLimits* device_limits, pipeline_layout_limits* limits)
@@ -37,11 +39,17 @@ void vulkan_pipeline_layout_limits(const VkPhysicalDeviceLimits* device_limits, 
 	limits->max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE] = device_limits->maxPerStageDescriptorSampledImages;
 	limits->max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_SAMPLER] = device_limits->maxPerStageDescriptorSamplers;
 	limits->max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_STORAGE_IMAGE] = device_limits->maxPerStageDescriptorStorageImages;
+	// Mirrors of the group limits (read through the group's main entry, see pipeline_layout_description.h)
+	// Miroirs des limites de groupe (lues par l'entrée principale du groupe, voir pipeline_layout_description.h)
+	limits->max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC] = device_limits->maxPerStageDescriptorUniformBuffers;
+	limits->max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER] = device_limits->maxPerStageDescriptorSamplers;
 	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER] = device_limits->maxDescriptorSetUniformBuffers;
 	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_STORAGE_BUFFER] = device_limits->maxDescriptorSetStorageBuffers;
 	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE] = device_limits->maxDescriptorSetSampledImages;
 	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_SAMPLER] = device_limits->maxDescriptorSetSamplers;
 	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_STORAGE_IMAGE] = device_limits->maxDescriptorSetStorageImages;
+	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC] = device_limits->maxDescriptorSetUniformBuffersDynamic;
+	limits->max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER] = device_limits->maxDescriptorSetSamplers;
 	limits->max_per_stage_resources = device_limits->maxPerStageResources;
 }
 

@@ -121,6 +121,38 @@ pipeline_layout_check pipeline_layout_desc_check(const abyssal_engine_pipeline_l
 	return PIPELINE_LAYOUT_CHECK_OK;
 }
 
+/**
+ * Vulkan 1.1 limit groups of one scope (a whole layout, or one stage), checked together.
+ * Groupes de limites Vulkan 1.1 d'une portée (layout entier ou un étage), contrôlés ensemble.
+ * - UNIFORM_BUFFER + UNIFORM_BUFFER_DYNAMIC against max[UNIFORM_BUFFER];
+ *   UNIFORM_BUFFER_DYNAMIC alone against max[UNIFORM_BUFFER_DYNAMIC] (per stage the mirror
+ *   entry equals the UNIFORM_BUFFER limit, so it adds nothing beyond the group above).
+ * - SAMPLER + COMBINED_IMAGE_SAMPLER against max[SAMPLER].
+ * - SAMPLED_IMAGE + COMBINED_IMAGE_SAMPLER against max[SAMPLED_IMAGE].
+ * - STORAGE_BUFFER and STORAGE_IMAGE each against their own limit.
+ * Returns 1 if within the limits, 0 otherwise. Sums are 64-bit.
+ */
+static int descriptor_groups_within(const uint64_t counts[ABYSSAL_DESCRIPTOR_TYPE_COUNT],
+                                    const uint32_t max[ABYSSAL_DESCRIPTOR_TYPE_COUNT])
+{
+	if(counts[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER] + counts[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC]
+		> max[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER])
+		return 0;
+	if(counts[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC] > max[ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC])
+		return 0;
+	if(counts[ABYSSAL_DESCRIPTOR_SAMPLER] + counts[ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER]
+		> max[ABYSSAL_DESCRIPTOR_SAMPLER])
+		return 0;
+	if(counts[ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE] + counts[ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER]
+		> max[ABYSSAL_DESCRIPTOR_SAMPLED_IMAGE])
+		return 0;
+	if(counts[ABYSSAL_DESCRIPTOR_STORAGE_BUFFER] > max[ABYSSAL_DESCRIPTOR_STORAGE_BUFFER])
+		return 0;
+	if(counts[ABYSSAL_DESCRIPTOR_STORAGE_IMAGE] > max[ABYSSAL_DESCRIPTOR_STORAGE_IMAGE])
+		return 0;
+	return 1;
+}
+
 pipeline_layout_check pipeline_layout_check_limits(const abyssal_engine_pipeline_layout_desc* desc,
                                                    const pipeline_layout_limits* limits)
 {
@@ -143,20 +175,19 @@ pipeline_layout_check pipeline_layout_check_limits(const abyssal_engine_pipeline
 			}
 		}
 	}
-	for(type = 0; type < (uint32_t)ABYSSAL_DESCRIPTOR_TYPE_COUNT; type++)
-	{
-		if(per_layout[type] > limits->max_per_layout_descriptors[type])
-			return PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT;
-	}
+	if(!descriptor_groups_within(per_layout, limits->max_per_layout_descriptors))
+		return PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT;
 	for(stage = 0; stage < (uint32_t)ABYSSAL_SHADER_STAGE_COUNT; stage++)
 	{
 		// The single colour attachment of the render pass counts for the fragment stage
 		// L'unique attachement couleur de la render pass compte pour l'étage fragment
 		uint64_t resources = ((uint32_t)ABYSSAL_SHADER_STAGE_FRAGMENT == stage) ? 1u : 0u;
+		if(!descriptor_groups_within(per_stage[stage], limits->max_per_stage_descriptors))
+			return PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT;
+		// Every descriptor of the stage counts once, except plain samplers
+		// Chaque descripteur de l'étage compte une fois, sauf les samplers seuls
 		for(type = 0; type < (uint32_t)ABYSSAL_DESCRIPTOR_TYPE_COUNT; type++)
 		{
-			if(per_stage[stage][type] > limits->max_per_stage_descriptors[type])
-				return PIPELINE_LAYOUT_CHECK_DEVICE_LIMIT;
 			if((uint32_t)ABYSSAL_DESCRIPTOR_SAMPLER != type)
 				resources += per_stage[stage][type];
 		}

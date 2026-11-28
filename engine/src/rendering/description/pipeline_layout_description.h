@@ -57,12 +57,29 @@ typedef enum
  * VkPhysicalDeviceLimits by the Vulkan side). Index = abyssal_engine_descriptor_type.
  * Push constant size and set count need no entry: the engine maxima are the
  * values every Vulkan device supports.
+ *
+ * Entries read by pipeline_layout_check_limits (Vulkan 1.1 groups, see its .c):
+ * - per stage: [UNIFORM_BUFFER] (UB + UBD together), [UNIFORM_BUFFER_DYNAMIC] (UBD alone,
+ *   mirror of the UB limit: adds nothing), [SAMPLER] (SAMPLER + COMBINED),
+ *   [SAMPLED_IMAGE] (SAMPLED + COMBINED), [STORAGE_BUFFER], [STORAGE_IMAGE];
+ * - per layout: the same, with [UNIFORM_BUFFER_DYNAMIC] a real Vulkan limit
+ *   (maxDescriptorSetUniformBuffersDynamic).
+ * Not read (informative mirror of the sampler limit, filled for consistency):
+ * [COMBINED_IMAGE_SAMPLER] per stage and per layout. COMBINED is checked through the
+ * SAMPLER entry and the SAMPLED_IMAGE entry, never through its own entry.
+ *
+ * Entries de limites de groupe (Vulkan 1.1) lues par la vérification : par étage
+ * [UNIFORM_BUFFER] (UB + UBD ensemble), [UNIFORM_BUFFER_DYNAMIC] (UBD seul, miroir de la
+ * limite UB : n'ajoute rien), [SAMPLER], [SAMPLED_IMAGE], [STORAGE_BUFFER], [STORAGE_IMAGE] ;
+ * par layout les mêmes, [UNIFORM_BUFFER_DYNAMIC] étant une vraie limite Vulkan.
+ * Non lues (miroir informatif, renseigné par cohérence) : [COMBINED_IMAGE_SAMPLER] par étage
+ * et par layout. COMBINED est contrôlé via les entrées SAMPLER et SAMPLED_IMAGE.
  */
 typedef struct pipeline_layout_limits
 {
-	uint32_t max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_TYPE_COUNT]; /**< Descriptors of a type one stage may access. */
-	uint32_t max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_TYPE_COUNT]; /**< Descriptors of a type in the whole layout. */
-	uint32_t max_per_stage_resources;  /**< Buffers + images one stage may access (samplers excluded, fragment colour attachments included). */
+	uint32_t max_per_stage_descriptors[ABYSSAL_DESCRIPTOR_TYPE_COUNT]; /**< Descriptors of a type one stage may access (groups: see above). */
+	uint32_t max_per_layout_descriptors[ABYSSAL_DESCRIPTOR_TYPE_COUNT]; /**< Descriptors of a type in the whole layout (groups: see above). */
+	uint32_t max_per_stage_resources;  /**< Buffers + images one stage may access (samplers excluded, fragment colour attachment included). */
 } pipeline_layout_limits;
 
 /**
