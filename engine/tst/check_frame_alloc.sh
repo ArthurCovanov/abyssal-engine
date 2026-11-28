@@ -2,9 +2,11 @@
 # check_frame_alloc.sh - static gate for "zero allocation in the frame path".
 # Usage: check_frame_alloc.sh <engine_dir>
 #  1. engine/src/{api,core,core/frame,events,memory,resources/core,rendering/description,rendering/pipeline,
-#     rendering/cmd,rendering/buffer,rendering/gpu_memory}/*.c (resources/core = pool + retire queue, run by
-#     frame_begin since S3; buffer + gpu_memory = buffers and the GPU allocator since S4) and the Vulkan
-#     buffer / GPU memory backend files (rendering/vulkan/vulkan_buffer.c, vulkan_gpu_memory.c):
+#     rendering/cmd,rendering/buffer,rendering/gpu_memory,rendering/texture,rendering/binding}/*.c
+#     (resources/core = pool + retire queue, run by frame_begin since S3; buffer + gpu_memory = buffers
+#     and the GPU allocator since S4; texture + binding = texture / sampler / binding set stores, set
+#     layout cache, ring arithmetic since S6) and the Vulkan backend files of resources
+#     (rendering/vulkan/vulkan_buffer.c, vulkan_gpu_memory.c, vulkan_texture.c, vulkan_binding.c):
 #     no malloc/calloc/realloc/
 #     strdup/strndup/free call at all: every host byte goes through the host
 #     allocator hook (memory/allocator.h), on the creation path only. The one
@@ -27,6 +29,12 @@
 #     memory_reserve_forced) are called only from the whitelisted
 #     file:function pairs below; a new caller fails the gate (the
 #     infrastructure list is closed).
+#  5. S6 (DESIGN-0003 A.3): the transient ring growth is the ONLY documented
+#     allocation of the frame path: in core/engine_transient.c the host
+#     allocator hook is called only by create_buffer (reached from
+#     engine_transient_grow, called by engine_transient_frame_begin when a
+#     growth is due, and by abyssal_engine_reserve_transient); the frame-head
+#     texture upload recording and the ring frame functions are hook-free.
 # The runtime counterparts are tst/016_test_frame_alloc.c (--wrap=malloc,
 # headless, both frame modes), tst/033_test_frame_state_machine.c (rendered
 # frames with passes and commands on the fake renderer, both modes) and
@@ -45,7 +53,8 @@ fail=0
 # Drop comment-only lines (// ..., /* ..., * ...) before matching.
 code_lines() { grep -nvE '^[[:space:]]*(//|/\*|\*)' "$1" || true; }
 
-for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd            rendering/buffer rendering/gpu_memory; do
+for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd \
+           rendering/buffer rendering/gpu_memory rendering/texture rendering/binding; do
 	for f in "${ENGINE_DIR}/src/${dir}"/*.c; do
 		[ -f "$f" ] || continue
 		case "$f" in */threads_manager.c) continue ;; esac  # kept, not wired in the frame (design D7)
@@ -58,8 +67,9 @@ for dir in api core core/frame events memory resources/core rendering/descriptio
 	done
 done
 
-# S4: the Vulkan buffer + GPU memory backend never call the C library allocator
-for f in "${ENGINE_DIR}/src/rendering/vulkan/vulkan_buffer.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_gpu_memory.c"; do
+# S4 / S6: the Vulkan resource backends never call the C library allocator
+for f in "${ENGINE_DIR}/src/rendering/vulkan/vulkan_buffer.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_gpu_memory.c" \
+         "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_binding.c"; do
 	[ -f "$f" ] || { echo "$f: missing" >&2; fail=1; continue; }
 	hits=$(code_lines "$f" | grep -E "${ALLOC_RE}" || true)
 	if [ -n "$hits" ]; then
@@ -139,7 +149,38 @@ check_hook_free "$CONTROL_C" '^void engine_memory_fill_failure[(]'
 check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^int engine_memory_account_infra[(]'
 check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^void engine_memory_unaccount_infra[(]'
 check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^static void accountSwapchainImages[(]'
-echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate)"
+# S6: frame-head texture uploads, ring frame steps, encoder commands of binding sets and the ring
+TEXTURES_C="${ENGINE_DIR}/src/core/engine_textures.c"
+TRANSIENT_C="${ENGINE_DIR}/src/core/engine_transient.c"
+ENCODER_C="${ENGINE_DIR}/src/rendering/cmd/command_encoder.c"
+check_hook_free "$TEXTURES_C" '^void engine_textures_record_uploads[(]'
+check_hook_free "$TRANSIENT_C" '^void engine_transient_frame_begin[(]'
+check_hook_free "$TRANSIENT_C" '^void engine_transient_frame_stats[(]'
+check_hook_free "$ENCODER_C" '^void command_encoder_bind_binding_set[(]'
+check_hook_free "$ENCODER_C" '^void command_encoder_transient_alloc[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_binding.c" '^void renderer_cmd_bind_binding_set[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" '^void renderer_cmd_texture_upload[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" '^void renderer_cmd_texture_initialize[(]'
+echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate, S6 frame steps)"
+
+# 5. The ring growth is the only documented allocation of the frame path: whitelisted hook callers of engine_transient.c
+RING_WHITELIST="core/engine_transient.c:create_buffer"
+ring_callers=$(cd "${ENGINE_DIR}/src" && awk -v file="core/engine_transient.c" -v re="$HOOK_RE" '
+	/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+		name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+	}
+	/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ && $0 ~ re { print file ":" fname }
+' core/engine_transient.c | sort -u)
+while read -r caller; do
+	[ -n "$caller" ] || continue
+	if ! printf '%s\n' "$RING_WHITELIST" | grep -qxF "$caller"; then
+		echo "host allocation in the transient ring outside the documented growth: $caller"
+		fail=1
+	fi
+done <<EOF
+$ring_callers
+EOF
+echo "  transient ring allocation callers: $(printf '%s\n' "$ring_callers" | tr '\n' ' ')"
 
 # 4. Closed list of forced (infrastructure) allocations: whitelisted callers only
 FORCED_WHITELIST="memory/allocator.c:engine_memory_alloc_infra
