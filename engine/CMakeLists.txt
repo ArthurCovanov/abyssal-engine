@@ -131,9 +131,14 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/description/pipeline_state_description.c
 	src/rendering/description/graphics_pipeline_description.c
 	src/rendering/description/buffer_description.c
+	src/rendering/description/texture_description.c
+	src/rendering/description/sampler_description.c
+	src/rendering/description/binding_set_description.c
 	src/rendering/gpu_memory/gpu_alloc.c
 	src/rendering/pipeline/pipeline_store.c
 	src/rendering/buffer/buffer_store.c
+	src/rendering/binding/transient_ring.c
+	src/rendering/binding/descriptor_pool_plan.c
 	src/rendering/cmd/command_encoder.c
 	src/rendering/gpu/gpu_selection.c)
 
@@ -520,6 +525,50 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_gpu_alloc_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_gpu_alloc_tests COMMAND abyssal_engine_gpu_alloc_tests)
+	endif()
+
+	# --- Step S6 pure suites (no Vulkan, no GPU): 043 texture + sampler descriptions, 044 binding set
+	#     rules, 045 transient ring arithmetic, 046 descriptor pool capacities ---
+	foreach(s6_test
+			"043_test_texture_sampler_description:texture_sampler_description"
+			"044_test_binding_set_description:binding_set_description")
+		string(REPLACE ":" ";" s6_parts "${s6_test}")
+		list(GET s6_parts 0 s6_file)
+		list(GET s6_parts 1 s6_name)
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/${s6_file}.c")
+			add_executable(abyssal_engine_${s6_name}_tests
+				tst/${s6_file}.c
+				src/rendering/description/shader_description.c
+				src/rendering/description/pipeline_layout_description.c
+				src/rendering/description/texture_description.c
+				src/rendering/description/sampler_description.c
+				src/rendering/description/binding_set_description.c
+				src/memory/memory_accounting.c
+				src/memory/allocator.c
+				src/core/return_codes.c)
+			target_include_directories(abyssal_engine_${s6_name}_tests PRIVATE
+				"${CMAKE_CURRENT_SOURCE_DIR}/src")
+			target_compile_options(abyssal_engine_${s6_name}_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+			add_test(NAME abyssal_engine_${s6_name}_tests COMMAND abyssal_engine_${s6_name}_tests)
+		endif()
+	endforeach()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/045_test_transient_ring.c")
+		add_executable(abyssal_engine_transient_ring_tests
+			tst/045_test_transient_ring.c
+			src/rendering/binding/transient_ring.c)
+		target_include_directories(abyssal_engine_transient_ring_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_transient_ring_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_transient_ring_tests COMMAND abyssal_engine_transient_ring_tests)
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/046_test_descriptor_pool_plan.c")
+		add_executable(abyssal_engine_descriptor_pool_plan_tests
+			tst/046_test_descriptor_pool_plan.c
+			src/rendering/binding/descriptor_pool_plan.c)
+		target_include_directories(abyssal_engine_descriptor_pool_plan_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_descriptor_pool_plan_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_descriptor_pool_plan_tests COMMAND abyssal_engine_descriptor_pool_plan_tests)
 	endif()
 
 	# --- Memory system 028: accounting, host allocator hook, default aligned allocator (pure) ---

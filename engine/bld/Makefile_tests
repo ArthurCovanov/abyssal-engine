@@ -273,7 +273,7 @@ $(RETIRE_QUEUE_TEST): $(UNIT_ODIR)/035_test_retire_queue.o $(RESOURCES_POOL_OBJS
 
 # --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
 # Engine objects WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (no GPU, no loader).
-FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) \
+FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_BINDING_OBJS) \
                   $(RENDERING_CMD_OBJS) $(RENDERING_DESC_OBJS) $(API_OBJS)
 FIXTURE_OBJS = $(UNIT_ODIR)/fake_renderer.o $(UNIT_ODIR)/test_simulation.o
 FRAME_STATE_TEST = $(TST_TDIR)/frame_state_machine_tests
@@ -347,6 +347,46 @@ $(GPU_ALLOC_TEST): $(UNIT_ODIR)/037_test_gpu_alloc.o $(RENDERING_GPU_MEMORY_OBJS
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- Step S6 pure suites (no Vulkan, no GPU): texture + sampler descriptions (043), binding set rules
+#     (044), transient ring arithmetic (045), descriptor pool capacities (046) ---
+TEXTURE_SAMPLER_DESC_TEST = $(TST_TDIR)/texture_sampler_description_tests
+BINDING_SET_DESC_TEST = $(TST_TDIR)/binding_set_description_tests
+TRANSIENT_RING_TEST = $(TST_TDIR)/transient_ring_tests
+DESCRIPTOR_POOL_PLAN_TEST = $(TST_TDIR)/descriptor_pool_plan_tests
+S6_PURE_TESTS = $(TEXTURE_SAMPLER_DESC_TEST) $(BINDING_SET_DESC_TEST) $(TRANSIENT_RING_TEST) $(DESCRIPTOR_POOL_PLAN_TEST)
+
+$(UNIT_ODIR)/043_test_texture_sampler_description.o: $(TST_SDIR)/043_test_texture_sampler_description.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(TEXTURE_SAMPLER_DESC_TEST): $(UNIT_ODIR)/043_test_texture_sampler_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+$(UNIT_ODIR)/044_test_binding_set_description.o: $(TST_SDIR)/044_test_binding_set_description.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(BINDING_SET_DESC_TEST): $(UNIT_ODIR)/044_test_binding_set_description.o $(RENDERING_DESC_OBJS) $(MEMORY_OBJS) $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+$(UNIT_ODIR)/045_test_transient_ring.o: $(TST_SDIR)/045_test_transient_ring.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(TRANSIENT_RING_TEST): $(UNIT_ODIR)/045_test_transient_ring.o $(ENGINE_ODIR)/transient_ring.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+$(UNIT_ODIR)/046_test_descriptor_pool_plan.o: $(TST_SDIR)/046_test_descriptor_pool_plan.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(DESCRIPTOR_POOL_PLAN_TEST): $(UNIT_ODIR)/046_test_descriptor_pool_plan.o $(ENGINE_ODIR)/descriptor_pool_plan.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- Vulkan version negotiation (031): Vulkan headers only, no GPU, no loader ---
 VULKAN_VERSION_TEST = $(TST_TDIR)/vulkan_version_tests
 
@@ -358,7 +398,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -394,6 +434,12 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(GPU_ALLOC_TEST)
 	$(BUFFERS_TEST)
 	$(MEMORY_BUDGET_TEST)
+	# Step S6 pure suites: texture / sampler descriptions (043), binding set rules (044), transient ring (045),
+	# descriptor pool capacities (046)
+	$(TEXTURE_SAMPLER_DESC_TEST)
+	$(BINDING_SET_DESC_TEST)
+	$(TRANSIENT_RING_TEST)
+	$(DESCRIPTOR_POOL_PLAN_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
@@ -415,6 +461,7 @@ clean_tests:
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
 	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST)
+	rm -f $(S6_PURE_TESTS)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)
