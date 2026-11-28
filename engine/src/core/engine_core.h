@@ -36,11 +36,17 @@
 #include "core/timing.h"
 #include "events/event_queue.h"
 #include "memory/allocator.h"
+#include "core/engine_bindings.h"
+#include "core/engine_transient.h"
+#include "rendering/binding/binding_set_store.h"
+#include "rendering/binding/set_layout_cache.h"
 #include "rendering/buffer/buffer_store.h"
 #include "rendering/cmd/command_encoder.h"
 #include "rendering/description/graphics_pipeline_description.h"
 #include "rendering/pipeline/pipeline_store.h"
 #include "rendering/renderer.h"
+#include "rendering/texture/sampler_store.h"
+#include "rendering/texture/texture_store.h"
 #include "resources/core/retire_queue.h"
 
 /** Defaults applied when the matching config field is 0 (engine.h). */
@@ -134,6 +140,16 @@ struct abyssal_engine
 	renderer* renderer;                       /**< In the central state; untouched until the first surface. */
 	pipeline_store pipelines;                 /**< Pipelines created at run time (resource pool). */
 	buffer_store buffers;                     /**< Buffers created at run time (resource pool) + pending uploads. */
+	texture_store textures;                   /**< Textures created at run time (resource pool) + pending uploads (API v13). */
+	sampler_store samplers;                   /**< Samplers created at run time (resource pool, API v13). */
+	set_layout_cache set_layouts;             /**< Descriptor set layouts by content, shared by pipelines and binding sets. */
+	binding_set_store binding_sets;           /**< Binding sets created at run time (resource pool, API v13). */
+	engine_descriptor_pools descriptor_pools; /**< Extensible list of descriptor pools (core/engine_bindings.h). */
+	engine_transient transient;               /**< Transient uniform ring (core/engine_transient.h, DESIGN-0003 A.3). */
+	renderer_device_caps caps;                /**< Device capabilities (valid once caps_ready). */
+	uint8_t caps_ready;                       /**< caps were read from the device. */
+	uint64_t destroy_epoch;                   /**< +1 at every destroy of a buffer, texture or sampler: binding sets
+	                                               re-check the liveness of what they name when it moved. */
 	uint32_t drawable_width, drawable_height; /**< From the last surface event. */
 
 	/* Deferred destruction (DESIGN-0003 A.4) */

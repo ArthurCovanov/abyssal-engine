@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "core/engine_buffers.h"
+#include "core/engine_textures.h"
 #include "core/frame/engine_frame.h"
 #include "rendering/description/buffer_description.h"
 
@@ -30,7 +31,7 @@ static memory_accounting* accounting_of(abyssal_engine* engine)
  * prepare (driver size known) -> reserve -> bind memory -> commit; every
  * failure undoes what was done (nothing kept, failure counted).
  */
-static abyssal_engine_status create_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, const renderer_buffer_desc* desc,
+abyssal_engine_status engine_create_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, const renderer_buffer_desc* desc,
                                                memory_category category, uint64_t* logical)
 {
 	AbyssalReturnInfo info = renderer_buffer_prepare(engine->renderer, backend, desc, logical);
@@ -62,7 +63,7 @@ static abyssal_engine_status create_gpu_buffer(abyssal_engine* engine, renderer_
 }
 
 /** Release the GPU part of a buffer (or staging) and its accounting. Never allocates. */
-static void release_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, memory_category category, uint64_t* logical)
+void engine_release_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, memory_category category, uint64_t* logical)
 {
 	renderer_release_buffer(engine->renderer, backend);
 	memory_release(accounting_of(engine), category, *logical);
@@ -72,7 +73,7 @@ static void release_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend,
 /** Release an upload record: staging buffer, STAGING bytes, host record. */
 static void release_upload(abyssal_engine* engine, buffer_upload* upload)
 {
-	release_gpu_buffer(engine, buffer_store_upload_backend(&(engine->buffers), upload), MEMORY_CATEGORY_STAGING,
+	engine_release_gpu_buffer(engine, buffer_store_upload_backend(&(engine->buffers), upload), MEMORY_CATEGORY_STAGING,
 	                   &(upload->logical_bytes));
 	buffer_store_free_upload(&(engine->buffers), upload);
 }
@@ -99,7 +100,7 @@ static abyssal_engine_status queue_upload(abyssal_engine* engine, buffer_entry* 
 	desc.size = size;
 	desc.usage = 0;
 	desc.kind = RENDERER_BUFFER_STAGING;
-	abyssal_engine_status status = create_gpu_buffer(engine, staging, &desc, MEMORY_CATEGORY_STAGING, &(upload->logical_bytes));
+	abyssal_engine_status status = engine_create_gpu_buffer(engine, staging, &desc, MEMORY_CATEGORY_STAGING, &(upload->logical_bytes));
 	if(RETURN_SUCCESS != status)
 	{
 		buffer_store_free_upload(&(engine->buffers), upload);
@@ -133,7 +134,7 @@ static abyssal_engine_status materialize(abyssal_engine* engine, uint32_t slot, 
 	desc.size = entry->size;
 	desc.usage = entry->usage;
 	desc.kind = (ABYSSAL_UPDATE_DYNAMIC == entry->update_rate) ? RENDERER_BUFFER_DYNAMIC : RENDERER_BUFFER_STATIC;
-	abyssal_engine_status status = create_gpu_buffer(engine, backend, &desc, MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
+	abyssal_engine_status status = engine_create_gpu_buffer(engine, backend, &desc, MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
 	if(RETURN_SUCCESS != status)
 		return status;
 	if(RENDERER_BUFFER_DYNAMIC == desc.kind)
@@ -157,7 +158,7 @@ static abyssal_engine_status materialize(abyssal_engine* engine, uint32_t slot, 
 			memcpy(mapped, data, (size_t)entry->size);
 		else if(RETURN_SUCCESS != (status = queue_upload(engine, entry, 0u, data, entry->size)))
 		{
-			release_gpu_buffer(engine, backend, MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
+			engine_release_gpu_buffer(engine, backend, MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
 			return status;
 		}
 	}
@@ -170,7 +171,7 @@ static void release_gpu_part(abyssal_engine* engine, uint32_t slot)
 {
 	buffer_entry* entry = buffer_store_entry(&(engine->buffers), slot);
 	if(BUFFER_STATE_READY == entry->state)
-		release_gpu_buffer(engine, buffer_store_backend(&(engine->buffers), slot), MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
+		engine_release_gpu_buffer(engine, buffer_store_backend(&(engine->buffers), slot), MEMORY_CATEGORY_GPU, &(entry->logical_bytes));
 	else if(0u != entry->logical_bytes)
 	{
 		memory_release(accounting_of(engine), MEMORY_CATEGORY_GPU, entry->logical_bytes);
@@ -441,12 +442,14 @@ AbyssalReturnInfo engine_buffers_submit_uploads(abyssal_engine* engine)
 {
 	renderer_frame_result result;
 	memset(&result, 0, sizeof(result));
-	if(0u == engine->buffers.upload_count || !renderer_has_device(engine->renderer))
+	if((0u == engine->buffers.upload_count && 0u == engine_textures_pending_uploads(engine)) || !renderer_has_device(engine->renderer))
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	AbyssalReturnInfo info = renderer_upload_begin(engine->renderer);
 	if(RETURN_SUCCESS != info.code)
 		return info; // kept pending for the next frame / gardés pour la frame suivante
-	record_chain(engine, buffer_store_take_uploads(&(engine->buffers)));
+	if(0u != engine->buffers.upload_count)
+		record_chain(engine, buffer_store_take_uploads(&(engine->buffers)));
+	engine_textures_record_uploads(engine); // texture uploads ride the same submit / même soumission
 	info = renderer_upload_submit(engine->renderer, &result);
 	// An upload submit is a submit: the slot fence will signal this frame's serial
 	// Un envoi seul est une soumission : la fence du créneau signalera le numéro de cette frame

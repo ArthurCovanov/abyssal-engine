@@ -13,6 +13,30 @@
 
 #include "rendering/binding/binding_set_store.h"
 
+int binding_set_store_refs_alive(binding_set_entry* entry, uint64_t epoch, const buffer_store* buffers, const texture_store* textures,
+                                 const sampler_store* samplers)
+{
+	uint32_t i = 0;
+	uint32_t index = 0;
+	if(entry->validated_epoch == epoch)
+		return entry->refs_valid;
+	entry->refs_valid = 1u;
+	// Handles carry generations: a destroyed resource never resolves again
+	// Les poignées portent une génération : une ressource détruite ne se résout plus jamais
+	for(i = 0; i < entry->storage.entry_count && entry->refs_valid; i++)
+	{
+		const abyssal_engine_binding_set_entry* named = &(entry->storage.entries[i]);
+		if(0u != named->buffer.id && !buffer_store_find(buffers, named->buffer, &index))
+			entry->refs_valid = 0u;
+		if(0u != named->texture.id && !texture_store_find(textures, named->texture, &index))
+			entry->refs_valid = 0u;
+		if(0u != named->sampler.id && !sampler_store_find(samplers, named->sampler, &index))
+			entry->refs_valid = 0u;
+	}
+	entry->validated_epoch = epoch;
+	return entry->refs_valid;
+}
+
 static size_t align_size(size_t value)
 {
 	const size_t alignment = ENGINE_MEMORY_DEFAULT_ALIGNMENT;

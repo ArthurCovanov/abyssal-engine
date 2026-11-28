@@ -228,6 +228,18 @@ void engine_memory_fill_stats(const abyssal_engine* engine, abyssal_engine_memor
 	stats->unified_memory = gpu.unified;
 	stats->live[ABYSSAL_RESOURCE_GRAPHICS_PIPELINE] = engine->pipelines.pool.live_count;
 	stats->live[ABYSSAL_RESOURCE_BUFFER] = engine->buffers.pool.live_count;
+	stats->live[ABYSSAL_RESOURCE_TEXTURE] = engine->textures.pool.live_count;
+	stats->live[ABYSSAL_RESOURCE_SAMPLER] = engine->samplers.pool.live_count;
+	stats->live[ABYSSAL_RESOURCE_BINDING_SET] = engine->binding_sets.pool.live_count;
+	stats->set_layouts = engine->set_layouts.live;
+	stats->descriptor_pools = engine->descriptor_pools.count;
+	stats->descriptor_sets = engine->descriptor_pools.sets;
+	if(NULL != engine->transient.buffer)
+	{
+		stats->transient_segment_bytes = engine->transient.ring.segment_bytes;
+		stats->transient_segments = engine->transient.ring.segment_count;
+	}
+	stats->transient_grow_count = engine->transient.ring.grow_count;
 }
 
 void engine_memory_set_budget(abyssal_engine* engine, uint32_t category, uint64_t bytes)
@@ -246,6 +258,8 @@ void engine_memory_set_budget(abyssal_engine* engine, uint32_t category, uint64_
 		used = accounting->category[category].current + accounting->category[category].pending;
 	}
 	engine_memory_report_overruns(engine);
+	// A ring growth refused by the old budget is retried at the next frame_begin (A.3) / nouvel essai de croissance
+	engine_transient_budget_changed(engine);
 	// Below the use: frees nothing, asks the reclaimers once (Q6) / sous l'usage : rien n'est libéré
 	if(accounting->enforce && memory_budget_limits(bytes) && used > bytes && !engine->reclaiming && 0u < engine->reclaimer_count)
 	{

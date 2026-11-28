@@ -18,6 +18,12 @@ static VkBufferUsageFlags usage_flags(const renderer_buffer_desc* desc)
 	VkBufferUsageFlags flags = 0;
 	if(RENDERER_BUFFER_STAGING == desc->kind)
 		return VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+	if(RENDERER_BUFFER_TRANSIENT == desc->kind)
+		return VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT; // transient uniform ring (API v13) / anneau transitoire
+	if(0u != (desc->usage & ABYSSAL_BUFFER_USAGE_UNIFORM))
+		flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+	if(0u != (desc->usage & ABYSSAL_BUFFER_USAGE_STORAGE))
+		flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 	if(0u != (desc->usage & ABYSSAL_BUFFER_USAGE_VERTEX))
 		flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
 	if(0u != (desc->usage & ABYSSAL_BUFFER_USAGE_INDEX))
@@ -90,6 +96,12 @@ AbyssalReturnCode vulkan_buffer_bind(VkDevice device, vulkan_gpu_memory* gpu_mem
 		break;
 	case RENDERER_BUFFER_STAGING:
 		request.intent = GPU_INTENT_UPLOAD;
+		request.category = GPU_CATEGORY_STAGING;
+		break;
+	case RENDERER_BUFFER_TRANSIENT:
+		// Written by the CPU every frame, read by the GPU, counted as STAGING (A.3)
+		// Écrit par le CPU à chaque frame, lu par le GPU, compté en STAGING
+		request.intent = GPU_INTENT_DYNAMIC;
 		request.category = GPU_CATEGORY_STAGING;
 		break;
 	default:

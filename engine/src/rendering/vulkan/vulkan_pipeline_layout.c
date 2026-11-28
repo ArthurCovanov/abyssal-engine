@@ -31,6 +31,11 @@ static const VkDescriptorType k_vulkan_descriptor_types[ABYSSAL_DESCRIPTOR_TYPE_
 	VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER   /* ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER */
 };
 
+VkDescriptorType vulkan_descriptor_type(abyssal_engine_descriptor_type type)
+{
+	return ((uint32_t)type < (uint32_t)ABYSSAL_DESCRIPTOR_TYPE_COUNT) ? k_vulkan_descriptor_types[type] : VK_DESCRIPTOR_TYPE_MAX_ENUM;
+}
+
 void vulkan_pipeline_layout_limits(const VkPhysicalDeviceLimits* device_limits, pipeline_layout_limits* limits)
 {
 	memset(limits, 0, sizeof(*limits));
@@ -63,7 +68,7 @@ static int set_layout_create(VkDevice device, const abyssal_engine_descriptor_se
 	for(i = 0; i < set->binding_count; i++)
 	{
 		bindings[i].binding = set->bindings[i].binding;
-		bindings[i].descriptorType = k_vulkan_descriptor_types[set->bindings[i].type];
+		bindings[i].descriptorType = vulkan_descriptor_type(set->bindings[i].type);
 		bindings[i].descriptorCount = set->bindings[i].count;
 		bindings[i].stageFlags = vulkan_shader_stage_flags(set->bindings[i].stage_flags);
 		bindings[i].pImmutableSamplers = NULL;
@@ -75,25 +80,12 @@ static int set_layout_create(VkDevice device, const abyssal_engine_descriptor_se
 	return VK_SUCCESS == vkCreateDescriptorSetLayout(device, &create_info, NULL, out);
 }
 
-int vulkan_pipeline_layout_create(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc, vulkan_pipeline_layout* out)
+/** Create out->layout from out->set_layouts (already filled) and the push constant ranges of desc. 1 on success. */
+static int pipeline_layout_object_create(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc, vulkan_pipeline_layout* out)
 {
 	VkPushConstantRange ranges[ABYSSAL_ENGINE_MAX_PUSH_CONSTANT_RANGES];
 	VkPipelineLayoutCreateInfo create_info;
 	uint32_t i = 0;
-
-	memset(out, 0, sizeof(*out));
-	for(i = 0; i < desc->set_layout_count; i++)
-	{
-		if(!set_layout_create(device, &(desc->set_layouts[i]), &(out->set_layouts[i])))
-		{
-			fprintf(stderr, "failed to create descriptor set layout %u!\n", (unsigned)i);
-			out->set_layouts[i] = VK_NULL_HANDLE;
-			vulkan_pipeline_layout_destroy(device, out);
-			return 0;
-		}
-		out->set_layout_count = i + 1u;
-	}
-
 	memset(ranges, 0, sizeof(ranges));
 	for(i = 0; i < desc->push_constant_range_count; i++)
 	{
@@ -117,6 +109,37 @@ int vulkan_pipeline_layout_create(VkDevice device, const abyssal_engine_pipeline
 	return 1;
 }
 
+int vulkan_pipeline_layout_create(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc, vulkan_pipeline_layout* out)
+{
+	uint32_t i = 0;
+	memset(out, 0, sizeof(*out));
+	out->owns_set_layouts = 1u;
+	for(i = 0; i < desc->set_layout_count; i++)
+	{
+		if(!set_layout_create(device, &(desc->set_layouts[i]), &(out->set_layouts[i])))
+		{
+			fprintf(stderr, "failed to create descriptor set layout %u!\n", (unsigned)i);
+			out->set_layouts[i] = VK_NULL_HANDLE;
+			vulkan_pipeline_layout_destroy(device, out);
+			return 0;
+		}
+		out->set_layout_count = i + 1u;
+	}
+	return pipeline_layout_object_create(device, desc, out);
+}
+
+int vulkan_pipeline_layout_create_shared(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc,
+                                         const VkDescriptorSetLayout* shared_sets, vulkan_pipeline_layout* out)
+{
+	uint32_t i = 0;
+	memset(out, 0, sizeof(*out));
+	// Borrowed from the engine cache: one object per distinct content / empruntés au cache de l'engine
+	for(i = 0; i < desc->set_layout_count; i++)
+		out->set_layouts[i] = shared_sets[i];
+	out->set_layout_count = desc->set_layout_count;
+	return pipeline_layout_object_create(device, desc, out);
+}
+
 void vulkan_pipeline_layout_destroy(VkDevice device, vulkan_pipeline_layout* layout)
 {
 	uint32_t i = 0;
@@ -125,9 +148,10 @@ void vulkan_pipeline_layout_destroy(VkDevice device, vulkan_pipeline_layout* lay
 	layout->layout = VK_NULL_HANDLE;
 	for(i = 0; i < layout->set_layout_count; i++)
 	{
-		if(VK_NULL_HANDLE != layout->set_layouts[i])
+		if(VK_NULL_HANDLE != layout->set_layouts[i] && layout->owns_set_layouts)
 			vkDestroyDescriptorSetLayout(device, layout->set_layouts[i], NULL);
 		layout->set_layouts[i] = VK_NULL_HANDLE;
 	}
 	layout->set_layout_count = 0;
+	layout->owns_set_layouts = 0;
 }

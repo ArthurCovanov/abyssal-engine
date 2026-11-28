@@ -18,9 +18,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <string.h>
+
 #include "rendering/cmd/command_encoder.h"
+#include "rendering/description/binding_set_description.h"
 #include "rendering/description/buffer_description.h"
 #include "rendering/description/vertex_input_description.h"
+
+/** Dynamic offsets one bind can carry (Vulkan 1.1 guarantees maxDescriptorSetUniformBuffersDynamic >= 8). */
+#define COMMAND_MAX_DYNAMIC_OFFSETS 64u
 
 /** Stage bits the engine can build (graphics pipeline): VERTEX and FRAGMENT. */
 #define COMMAND_SUPPORTED_STAGES (ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX) | ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT))
@@ -35,15 +41,18 @@ static void clear_buffer_bindings(struct abyssal_engine_cmd* cmd)
 	cmd->index_offset = 0;
 	cmd->index_type = ABYSSAL_INDEX_TYPE_UINT16;
 	cmd->index_destroyed = 0;
+	memset(cmd->sets, 0, sizeof(cmd->sets));
+	cmd->sets_destroyed = 0;
 }
 
-void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine, renderer* r, const pipeline_store* pipelines,
-                          const buffer_store* buffers)
+void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine, renderer* r, const command_resources* resources)
 {
 	cmd->engine = engine;
 	cmd->renderer = r;
-	cmd->pipelines = pipelines;
-	cmd->buffers = buffers;
+	cmd->resources = *resources;
+	cmd->pipelines = resources->pipelines;
+	cmd->buffers = resources->buffers;
+	cmd->pipeline_entry = NULL;
 	clear_buffer_bindings(cmd);
 	cmd->frame = NULL;
 	cmd->pipeline = NULL;
@@ -90,7 +99,24 @@ void command_encoder_forget_pipeline(struct abyssal_engine_cmd* cmd, const rende
 		return;
 	cmd->pipeline = NULL;
 	cmd->pipeline_desc = NULL;
+	cmd->pipeline_entry = NULL;
 	cmd->pipeline_destroyed = 1;
+}
+
+void command_encoder_forget_binding_set(struct abyssal_engine_cmd* cmd, const binding_set_entry* entry)
+{
+	uint32_t s = 0;
+	if(!cmd->open || NULL == entry)
+		return;
+	for(s = 0; s < ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS; s++)
+	{
+		if(cmd->sets[s].entry == entry)
+		{
+			cmd->sets[s].entry = NULL;
+			cmd->sets[s].pipeline = NULL;
+			cmd->sets_destroyed |= 1u << s;
+		}
+	}
 }
 
 /** Status of a command that needs a bound pipeline when none is. */
@@ -104,6 +130,7 @@ abyssal_engine_status command_encoder_close(struct abyssal_engine_cmd* cmd)
 	cmd->open = 0;
 	cmd->pipeline = NULL;
 	cmd->pipeline_desc = NULL;
+	cmd->pipeline_entry = NULL;
 	clear_buffer_bindings(cmd);
 	return cmd->error;
 }
@@ -182,7 +209,8 @@ void command_encoder_bind_pipeline(struct abyssal_engine_cmd* cmd, abyssal_engin
 		return;
 	}
 	cmd->pipeline = backend;
-	cmd->pipeline_desc = &(pipeline_store_entry(cmd->pipelines, slot)->desc);
+	cmd->pipeline_entry = pipeline_store_entry(cmd->pipelines, slot);
+	cmd->pipeline_desc = &(cmd->pipeline_entry->desc);
 	cmd->pipeline_destroyed = 0;
 	renderer_cmd_bind_pipeline(cmd->renderer, backend);
 }
@@ -262,6 +290,49 @@ abyssal_engine_status command_vertex_ranges_check(const abyssal_engine_vertex_in
 	return RETURN_SUCCESS;
 }
 
+/** Pipeline layouts of two pipelines compatible for set `set` (Vulkan rule, cached set layout identities). */
+static int layouts_compatible(const pipeline_entry* a, const pipeline_entry* b, uint32_t set)
+{
+	return binding_layouts_compatible(&(a->desc.layout), (const void* const*)a->set_layouts, &(b->desc.layout),
+	                                  (const void* const*)b->set_layouts, set);
+}
+
+/** Every non-empty set of the bound pipeline layout has a compatible binding set whose resources are alive
+ *  (records the failure); 1 when the draw may proceed. */
+static int binding_sets_ok(struct abyssal_engine_cmd* cmd)
+{
+	const pipeline_entry* pipeline = cmd->pipeline_entry;
+	uint32_t s = 0;
+	if(NULL == pipeline)
+		return 1;
+	for(s = 0; s < pipeline->desc.layout.set_layout_count; s++)
+	{
+		const set_layout_entry* layout = pipeline->set_layouts[s];
+		if(NULL == layout || 0u == layout->key.descriptor_count)
+			continue; // empty set: nothing to bind / set vide : rien à lier
+		command_bound_set* bound = &(cmd->sets[s]);
+		if(NULL == bound->entry)
+		{
+			command_encoder_fail(cmd, (0u != (cmd->sets_destroyed & (1u << s))) ? RESOURCE_INVALID_HANDLE_EXCEPTION
+			                                                                     : GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+			return 0;
+		}
+		if(!layouts_compatible(bound->pipeline, pipeline, s))
+		{
+			command_encoder_fail(cmd, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+			return 0;
+		}
+		// A buffer, texture or sampler it names was destroyed since it was bound / ressource détruite depuis
+		if(!binding_set_store_refs_alive(bound->entry, *(cmd->resources.destroy_epoch), cmd->resources.buffers,
+		                                 cmd->resources.textures, cmd->resources.samplers))
+		{
+			command_encoder_fail(cmd, RESOURCE_INVALID_HANDLE_EXCEPTION);
+			return 0;
+		}
+	}
+	return 1;
+}
+
 /** Check the vertex buffers for a draw and record the failure; 1 when the draw may proceed. */
 static int vertex_ranges_ok(struct abyssal_engine_cmd* cmd, uint64_t vertex_elements, uint64_t instance_elements)
 {
@@ -287,6 +358,8 @@ void command_encoder_draw(struct abyssal_engine_cmd* cmd, uint32_t vertex_count,
 	// Every vertex the draw reads must be inside the bound vertex buffers
 	// Chaque vertex lu par le draw doit être dans les vertex buffers liés
 	if(!vertex_ranges_ok(cmd, (uint64_t)first_vertex + vertex_count, (uint64_t)first_instance + instance_count))
+		return;
+	if(!binding_sets_ok(cmd))
 		return;
 	renderer_cmd_draw(cmd->renderer, vertex_count, instance_count, first_vertex, first_instance);
 }
@@ -404,5 +477,142 @@ void command_encoder_draw_indexed(struct abyssal_engine_cmd* cmd, uint32_t index
 	// Les valeurs d'index ne sont pas lues : un élément par binding par vertex, toutes les instances sinon
 	if(!vertex_ranges_ok(cmd, 1u, (uint64_t)first_instance + instance_count))
 		return;
+	if(!binding_sets_ok(cmd))
+		return;
 	renderer_cmd_draw_indexed(cmd->renderer, index_count, instance_count, first_index, vertex_offset, first_instance);
+}
+
+/**
+ * Final dynamic offsets of a bind: one per dynamic descriptor of entry (dynamic offset order), checked
+ * against the bound range (ring: the whole ring buffer; DYNAMIC buffer: one copy) and moved to the copy
+ * of the frame slot for a DYNAMIC buffer. Records the failure; 1 when valid.
+ */
+static int resolve_dynamic_offsets(struct abyssal_engine_cmd* cmd, const binding_set_entry* entry, const uint32_t* offsets,
+                                   uint32_t* out)
+{
+	const command_resources* res = &(cmd->resources);
+	const uint64_t alignment = (0u != res->caps->binding.min_uniform_offset_alignment) ? res->caps->binding.min_uniform_offset_alignment : 1u;
+	const uint32_t slot = renderer_frame_slot(cmd->renderer);
+	uint32_t i = 0;
+	for(i = 0; i < entry->storage.dynamic_count; i++)
+	{
+		const abyssal_engine_binding_set_entry* named = &(entry->storage.entries[entry->storage.dynamic_entries[i]]);
+		uint64_t size = 0;
+		uint64_t copy_offset = 0;
+		uint32_t index = 0;
+		if(0u == named->buffer.id)
+			size = (NULL != res->ring->buffer) ? res->ring->total_bytes : 0u; // the transient ring / l'anneau
+		else if(buffer_store_find(res->buffers, named->buffer, &index))
+		{
+			const buffer_entry* buffer = buffer_store_entry(res->buffers, index);
+			size = buffer->size;
+			copy_offset = renderer_buffer_copy_offset(buffer_store_backend(res->buffers, index), slot);
+		}
+		else
+		{
+			command_encoder_fail(cmd, RESOURCE_INVALID_HANDLE_EXCEPTION);
+			return 0;
+		}
+		const abyssal_engine_status status = binding_dynamic_offset_check(alignment, size, named->offset, named->range, offsets[i]);
+		if(RETURN_SUCCESS != status || (uint64_t)offsets[i] + copy_offset > UINT32_MAX)
+		{
+			command_encoder_fail(cmd, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+			return 0;
+		}
+		out[i] = (uint32_t)(offsets[i] + copy_offset);
+	}
+	return 1;
+}
+
+void command_encoder_bind_binding_set(struct abyssal_engine_cmd* cmd, uint32_t set_index, abyssal_engine_binding_set set,
+                                      uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets)
+{
+	uint32_t final_offsets[COMMAND_MAX_DYNAMIC_OFFSETS];
+	uint32_t slot = 0;
+	uint32_t s = 0;
+	const command_resources* res = &(cmd->resources);
+	if(NULL == cmd->pipeline)
+	{
+		command_encoder_fail(cmd, unbound_status(cmd));
+		return;
+	}
+	const pipeline_entry* pipeline = cmd->pipeline_entry;
+	if(set_index >= pipeline->desc.layout.set_layout_count)
+	{
+		command_encoder_fail(cmd, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+		return;
+	}
+	if(!binding_set_store_find(res->binding_sets, set, &slot))
+	{
+		command_encoder_fail(cmd, RESOURCE_INVALID_HANDLE_EXCEPTION);
+		return;
+	}
+	binding_set_entry* entry = binding_set_store_entry(res->binding_sets, slot);
+	if(DEVICE_OBJECT_READY != entry->state)
+	{
+		command_encoder_fail(cmd, GRAPHICS_RESOURCE_UNREADY_EXCEPTION);
+		return;
+	}
+	if(!binding_set_store_refs_alive(entry, *(res->destroy_epoch), res->buffers, res->textures, res->samplers))
+	{
+		command_encoder_fail(cmd, RESOURCE_INVALID_HANDLE_EXCEPTION);
+		return;
+	}
+	// Same cached layout object = same content (the cache shares by content) / même objet = même contenu
+	if(entry->layout != pipeline->set_layouts[set_index])
+	{
+		command_encoder_fail(cmd, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+		return;
+	}
+	if(dynamic_offset_count != entry->storage.dynamic_count || (0u < dynamic_offset_count && NULL == dynamic_offsets)
+		|| dynamic_offset_count > sizeof(final_offsets) / sizeof(final_offsets[0]))
+	{
+		command_encoder_fail(cmd, GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION);
+		return;
+	}
+	if(!resolve_dynamic_offsets(cmd, entry, dynamic_offsets, final_offsets))
+		return;
+	// Vulkan disturbance rules: lower sets bound with a layout not compatible for them, higher sets bound
+	// with a layout not compatible for this set, are no longer bound
+	// Règles de perturbation Vulkan : sets inférieurs non compatibles pour eux, supérieurs non compatibles pour ce set
+	for(s = 0; s < ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS; s++)
+	{
+		command_bound_set* other = &(cmd->sets[s]);
+		if(s == set_index || NULL == other->entry)
+			continue;
+		if(!layouts_compatible(other->pipeline, pipeline, (s < set_index) ? s : set_index))
+		{
+			other->entry = NULL;
+			other->pipeline = NULL;
+		}
+	}
+	cmd->sets[set_index].entry = entry;
+	cmd->sets[set_index].pipeline = pipeline;
+	cmd->sets_destroyed &= ~(1u << set_index);
+	renderer_cmd_bind_binding_set(cmd->renderer, cmd->pipeline, set_index, binding_set_store_backend(res->binding_sets, slot),
+	                              dynamic_offset_count, final_offsets);
+}
+
+void command_encoder_transient_alloc(struct abyssal_engine_cmd* cmd, uint32_t size, void** data, uint32_t* dynamic_offset,
+                                     const void* copy)
+{
+	command_ring* ring = cmd->resources.ring;
+	uint64_t offset = 0;
+	*data = NULL;
+	*dynamic_offset = 0;
+	if(0u == size)
+	{
+		command_encoder_fail(cmd, GRAPHICS_COMMAND_EXCEPTION);
+		return;
+	}
+	// Refused WHOLE when it does not fit (the ring grows at the next frame_begin) / refusée ENTIÈRE
+	if(!transient_ring_alloc(ring->ring, size, &offset) || NULL == ring->mapped)
+	{
+		command_encoder_fail(cmd, TRANSIENT_RING_EXHAUSTED_EXCEPTION);
+		return;
+	}
+	*data = ring->mapped + offset;
+	*dynamic_offset = (uint32_t)offset; // segments <= 2^31 x frames in flight: fits 32 bits / tient sur 32 bits
+	if(NULL != copy)
+		memcpy(*data, copy, size);
 }

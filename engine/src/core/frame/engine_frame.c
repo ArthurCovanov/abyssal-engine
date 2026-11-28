@@ -15,6 +15,8 @@
 #include <string.h>
 
 #include "core/engine_buffers.h"
+#include "core/engine_textures.h"
+#include "core/engine_transient.h"
 #include "core/frame/engine_frame.h"
 
 /** Clear value of the default pass (NULL pass description): opaque black. */
@@ -133,6 +135,10 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	// la copie DYNAMIC de ce créneau rattrape la dernière écrite (aucune allocation)
 	engine_buffers_sync_dynamic(engine);
 
+	// 6. the ring segment of this slot is free; a growth asked by an earlier refusal happens here, the only
+	// documented allocation of the frame path (A.3) / segment libre ; croissance différée, seule exception
+	engine_transient_frame_begin(engine, &(frame->info));
+
 	if(NULL != info)
 		*info = frame->info;
 	return RETURN_SUCCESS;
@@ -161,6 +167,7 @@ abyssal_engine_status engine_frame_acquire(abyssal_engine* engine, abyssal_engin
 	case RENDERER_ACQUIRED:
 		// Pending uploads at the head of the frame, before any pass / envois en tête de frame
 		engine_buffers_record_uploads(engine);
+		engine_textures_record_uploads(engine);
 		frame->skip_reason = (uint32_t)ABYSSAL_FRAME_RENDERED;
 		frame->acquired.width_px = result.width_px;
 		frame->acquired.height_px = result.height_px;
@@ -322,6 +329,7 @@ abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_fr
 		stats->surface_changed = frame->surface_changed;
 		stats->quit_requested = engine->quit_requested;
 		stats->over_budget_mask = engine->memory.accounting.over_mask;
+		engine_transient_frame_stats(engine, stats);
 	}
 	// Swapchain recreations and retirements of this frame may start / end an overrun episode (no allocation)
 	// Recréations de swapchain et retraits de la frame : début / fin d'épisode (sans allocation)

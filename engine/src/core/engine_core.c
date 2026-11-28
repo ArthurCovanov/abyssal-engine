@@ -26,8 +26,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/engine_bindings.h"
 #include "core/engine_buffers.h"
 #include "core/engine_core.h"
+#include "core/engine_textures.h"
+#include "core/engine_transient.h"
 #include "core/frame/engine_frame.h"
 #include "memory/arena.h"
 
@@ -150,6 +153,8 @@ static renderer_pipeline* pipeline_backend(const abyssal_engine* engine, uint32_
 static void release_destroyed_pipeline(abyssal_engine* engine, uint32_t slot)
 {
 	renderer_release_pipeline(engine->renderer, pipeline_backend(engine, slot));
+	// Its set layouts after the pipeline layout built from them / ses layouts de sets après le pipeline layout
+	engine_bindings_release_pipeline_layouts(engine, pipeline_store_entry(&(engine->pipelines), slot));
 	pipeline_store_reclaim(&(engine->pipelines), slot);
 }
 
@@ -189,6 +194,9 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	retire_queue_init(&(engine->retire), engine);
 	retire_queue_set_handler(&(engine->retire), RETIRE_KIND_GRAPHICS_PIPELINE, retire_pipeline);
 	engine_buffers_init(engine);
+	engine_textures_init(engine);
+	engine_bindings_init(engine);
+	engine_transient_init(engine);
 
 	// Resolve the tunables once / résolution unique des réglages
 	if(0 == engine->config.sim_step_ns)
@@ -200,7 +208,16 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 
 	engine_timing_init(&(engine->timing), engine->config.sim_step_ns, engine->config.max_steps_per_frame);
 	engine->frame.phase = ENGINE_FRAME_IDLE;
-	command_encoder_init(&(engine->encoder), engine, engine->renderer, &(engine->pipelines), &(engine->buffers));
+	command_resources resources;
+	resources.pipelines = &(engine->pipelines);
+	resources.buffers = &(engine->buffers);
+	resources.textures = &(engine->textures);
+	resources.samplers = &(engine->samplers);
+	resources.binding_sets = &(engine->binding_sets);
+	resources.destroy_epoch = &(engine->destroy_epoch);
+	resources.caps = &(engine->caps);
+	resources.ring = &(engine->transient.view);
+	command_encoder_init(&(engine->encoder), engine, engine->renderer, &resources);
 	// The calling thread is the engine thread (checked in debug only) / le thread appelant est le thread engine
 	engine->check_thread = (uint8_t)(0 != engine->config.settings.debug && NULL != host->thread_id);
 	if(engine->check_thread)
@@ -235,6 +252,7 @@ static void destroy_live_pipelines(abyssal_engine* engine)
 		// The device is idle (engine_core_release) / le device est inactif
 		renderer_unregister_pipeline(engine->renderer, pipeline_backend(engine, i));
 		renderer_release_pipeline(engine->renderer, pipeline_backend(engine, i));
+		engine_bindings_release_pipeline_layouts(engine, pipeline_store_entry(&(engine->pipelines), i));
 		pipeline_store_remove(&(engine->pipelines), i);
 	}
 }
@@ -249,8 +267,12 @@ static void engine_core_release(abyssal_engine* engine)
 	frame_serial_device_idle(&(engine->serials));
 	(void)retire_queue_flush(&(engine->retire));
 	destroy_live_pipelines(engine);
-	// Buffers before the device: their memory goes back to the GPU allocator first
-	// Buffers avant le device : leur mémoire revient d'abord à l'allocateur GPU
+	// Binding sets (descriptor sets, pools, set layouts), then textures / samplers, the ring and the
+	// buffers before the device: their memory goes back to the GPU allocator first
+	// Binding sets, textures / samplers, l'anneau et les buffers avant le device
+	engine_bindings_teardown(engine);
+	engine_textures_teardown(engine);
+	engine_transient_teardown(engine);
 	engine_buffers_teardown(engine);
 	renderer_shutdown(engine->renderer);
 	pipeline_store_destroy(&(engine->pipelines));
@@ -293,6 +315,12 @@ abyssal_engine_status engine_core_create(const abyssal_engine_host* host, const 
 	{
 		renderer_shutdown(engine->renderer);
 		release_state(engine);
+		return status;
+	}
+	// The transient ring is reserved like any resource: refusable (A.3) / réservé comme toute ressource
+	if(RETURN_SUCCESS != (status = engine_transient_reserve_initial(engine)))
+	{
+		engine_core_release(engine);
 		return status;
 	}
 	// The application creates its resources once the instance is complete
@@ -366,8 +394,12 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 			engine->drawable_height = event->data.surface.height_px;
 			*surface_changed = 1;
 			status = on_surface_created(engine, engine->drawable_width, engine->drawable_height);
-			// Buffers created before the device get their GPU part now / partie GPU des buffers créés avant
+			// Resources created before the device get their GPU part now (binding sets last: they name the
+			// others and the ring) / partie GPU des ressources créées avant (binding sets en dernier)
 			engine_buffers_materialize_pending(engine);
+			engine_textures_materialize_pending(engine);
+			engine_transient_materialize(engine);
+			engine_bindings_materialize_pending(engine);
 			break;
 		case ABYSSAL_EV_SURFACE_RESIZED:
 			engine->drawable_width = event->data.surface.width_px;
@@ -439,13 +471,24 @@ abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const 
 		return GRAPHICS_SHADER_EXCEPTION;
 	if(RETURN_SUCCESS != (status = pipeline_store_add(&(engine->pipelines), desc, &slot)))
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
+	pipeline_entry* entry = pipeline_store_entry(&(engine->pipelines), slot);
+	// One shared set layout per distinct content (API v13) / un layout de set partagé par contenu distinct
+	if(RETURN_SUCCESS != (status = engine_bindings_acquire_pipeline_layouts(engine, entry)))
+	{
+		pipeline_store_rollback(&(engine->pipelines), slot);
+		return engine_fail(engine, CREATE_RETURN_INFO(status));
+	}
+	renderer_set_layout* set_layouts[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS];
+	uint32_t s = 0;
+	for(s = 0; s < ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS; s++)
+		set_layouts[s] = (NULL != entry->set_layouts[s]) ? set_layout_cache_backend(&(engine->set_layouts), entry->set_layouts[s]) : NULL;
 	const abyssal_engine_graphics_pipeline handle = pipeline_store_handle(&(engine->pipelines), slot);
-	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, pipeline_backend(engine, slot),
-	                                               &(pipeline_store_entry(&(engine->pipelines), slot)->desc), handle.id, NULL);
+	AbyssalReturnInfo info = renderer_add_pipeline(engine->renderer, pipeline_backend(engine, slot), &(entry->desc), handle.id, set_layouts);
 	if(RETURN_SUCCESS != info.code)
 	{
-		// No handle was returned: copy released, slot freed without spending a generation
-		// Aucune poignée rendue : copie libérée, emplacement libéré sans consommer de génération
+		// No handle was returned: layouts, copy released, slot freed without spending a generation
+		// Aucune poignée rendue : layouts, copie libérés, emplacement libéré sans consommer de génération
+		engine_bindings_release_pipeline_layouts(engine, entry);
 		pipeline_store_rollback(&(engine->pipelines), slot);
 		return engine_fail(engine, info);
 	}

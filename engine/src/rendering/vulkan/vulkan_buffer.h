@@ -6,11 +6,15 @@
  *          VkMemoryDedicatedRequirements), memory from the engine GPU
  *          allocator, bind, release.
  *
- * @details STATIC: VERTEX/INDEX usage + TRANSFER_DST, intent GPU_ONLY (host
+ * @details Usages VERTEX / INDEX / UNIFORM / STORAGE map to the matching Vulkan
+ *          usage bits (UNIFORM and STORAGE since API v13).
+ *          STATIC: usages + TRANSFER_DST, intent GPU_ONLY (host
  *          visible only on an integrated GPU). DYNAMIC: RENDERER_FRAMES_IN_FLIGHT
  *          copies of `stride` bytes in ONE VkBuffer (stride = size rounded up
  *          to copy_alignment), intent DYNAMIC. STAGING: TRANSFER_SRC, intent
- *          UPLOAD, category STAGING. The logical size the engine counts is
+ *          UPLOAD, category STAGING. TRANSIENT (the transient uniform ring,
+ *          API v13): UNIFORM_BUFFER only, one copy, intent DYNAMIC (host
+ *          visible, persistently mapped), category STAGING. The logical size the engine counts is
  *          VkMemoryRequirements.size of the whole VkBuffer. No wait, no
  *          allocation in release.
  *

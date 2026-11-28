@@ -37,10 +37,13 @@
 #include "memory/allocator.h"
 #include "rendering/binding/descriptor_pool_plan.h"
 #include "rendering/binding/set_layout_cache.h"
+#include "rendering/buffer/buffer_store.h"
 #include "rendering/device_object_state.h"
 #include "rendering/renderer.h"
 #include "resources/core/resource_pool.h"
 #include "resources/core/retire_queue.h"
+#include "rendering/texture/sampler_store.h"
+#include "rendering/texture/texture_store.h"
 
 struct descriptor_pool_record;
 
@@ -123,6 +126,16 @@ abyssal_engine_binding_set binding_set_store_handle(const binding_set_store* sto
 int binding_set_store_find(const binding_set_store* store, abyssal_engine_binding_set handle, uint32_t* index);
 binding_set_entry* binding_set_store_entry_of_link(retire_link* link);
 void binding_set_store_set_state(binding_set_store* store, binding_set_entry* entry, device_object_state state);
+
+/**
+ * @brief   Every buffer, texture and sampler named by entry is still live:
+ *          re-checked (O(entries), handle lookups only, no allocation) when
+ *          epoch differs from entry->validated_epoch, cached otherwise.
+ *
+ * @return  1 when every named resource is live, 0 otherwise.
+ */
+int binding_set_store_refs_alive(binding_set_entry* entry, uint64_t epoch, const buffer_store* buffers, const texture_store* textures,
+                                 const sampler_store* samplers);
 
 /** Link / unlink entry in the ring user list (idempotent). */
 void binding_set_store_link_ring(binding_set_store* store, binding_set_entry* entry);

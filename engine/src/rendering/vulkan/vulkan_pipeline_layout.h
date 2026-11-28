@@ -38,8 +38,10 @@ extern "C"
 typedef struct vulkan_pipeline_layout
 {
 	VkDescriptorSetLayout set_layouts[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS]; /**< One per described set, in set order. */
-	uint32_t set_layout_count;  /**< Number of entries of set_layouts created. */
+	uint32_t set_layout_count;  /**< Number of entries of set_layouts created or borrowed. */
 	VkPipelineLayout layout;    /**< Pipeline layout referencing set_layouts. */
+	uint8_t owns_set_layouts;   /**< 1: set_layouts were created here (destroyed with the layout); 0: borrowed
+	                                from the engine set layout cache (API v13), never destroyed here. */
 } vulkan_pipeline_layout;
 
 /**
@@ -52,6 +54,9 @@ typedef struct vulkan_pipeline_layout
  * @param[out] limits         Limits for pipeline_layout_check_limits.
  */
 void vulkan_pipeline_layout_limits(const VkPhysicalDeviceLimits* device_limits, pipeline_layout_limits* limits);
+
+/** Vulkan descriptor type of an abyssal_engine_descriptor_type (VK_DESCRIPTOR_TYPE_MAX_ENUM when out of range). */
+VkDescriptorType vulkan_descriptor_type(abyssal_engine_descriptor_type type);
 
 /**
  * @brief   Create the set layouts, then the pipeline layout of a validated
@@ -68,6 +73,21 @@ void vulkan_pipeline_layout_limits(const VkPhysicalDeviceLimits* device_limits, 
  *          destroyed, out is all VK_NULL_HANDLE / 0).
  */
 int vulkan_pipeline_layout_create(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc, vulkan_pipeline_layout* out);
+
+/**
+ * @brief   Create the pipeline layout of a validated description from set
+ *          layouts that already exist (the engine set layout cache, API v13):
+ *          shared_sets[i] is the VkDescriptorSetLayout of set i
+ *          (desc->set_layout_count entries, none VK_NULL_HANDLE). They are
+ *          borrowed: vulkan_pipeline_layout_destroy never destroys them.
+ *
+ * @par Français
+ *          Crée le pipeline layout à partir de layouts de sets partagés (empruntés).
+ *
+ * @return  1 on success; 0 when the driver fails (out zeroed).
+ */
+int vulkan_pipeline_layout_create_shared(VkDevice device, const abyssal_engine_pipeline_layout_desc* desc,
+                                         const VkDescriptorSetLayout* shared_sets, vulkan_pipeline_layout* out);
 
 /**
  * @brief   Destroy the pipeline layout then the set layouts and reset out.

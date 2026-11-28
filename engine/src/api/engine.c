@@ -23,8 +23,12 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "core/engine_bindings.h"
 #include "core/engine_buffers.h"
 #include "core/engine_core.h"
+#include "core/engine_textures.h"
+#include "core/engine_transient.h"
+#include "rendering/binding/transient_ring.h"
 #include "core/frame/engine_frame.h"
 
 #ifndef ABYSSAL_ENGINE_VERSION
@@ -79,6 +83,11 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	if(ABYSSAL_ENGINE_API_VERSION != config->api_version)
 		return INVALID_PARAMETER_EXCEPTION;
 	if(0 != host->vk_instance_extension_count && NULL == host->vk_instance_extensions)
+		return INVALID_PARAMETER_EXCEPTION;
+	// Transient ring (API v13): known policy, segments within the 32-bit dynamic offsets
+	// Anneau transitoire : politique connue, segments compatibles avec les décalages dynamiques 32 bits
+	if((uint32_t)config->transient_growth >= (uint32_t)ABYSSAL_TRANSIENT_GROWTH_COUNT || config->transient_ring_bytes > TRANSIENT_RING_MAX_SEGMENT
+	   || config->transient_ring_max_bytes > TRANSIENT_RING_MAX_SEGMENT)
 		return INVALID_PARAMETER_EXCEPTION;
 	return engine_core_create(host, config, out);
 }
@@ -529,4 +538,198 @@ void abyssal_engine_request_quit(abyssal_engine* engine)
 	if(RETURN_SUCCESS != entry_check(engine))
 		return;
 	engine->quit_requested = 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Textures, samplers, binding sets, transient ring (API v13)          */
+/* ------------------------------------------------------------------ */
+
+/** Creation entry of a resource: NULL checks done by the caller; live engine, thread, frame state. */
+static abyssal_engine_status creation_check(abyssal_engine* engine)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// Never while a frame is acquired (the command buffer being recorded) / jamais pendant une frame acquise
+	return engine_frame_allows_resources(engine) ? RETURN_SUCCESS : ENGINE_STATE_EXCEPTION;
+}
+
+abyssal_engine_status abyssal_engine_create_texture(abyssal_engine* engine, const abyssal_engine_texture_desc* desc,
+                                                    abyssal_engine_texture* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_create_texture(engine, desc, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_create_texture(engine, desc, out);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_destroy_texture(abyssal_engine* engine, abyssal_engine_texture texture)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_destroy_texture(engine, texture); // deferred: any frame state / différée : tout état
+}
+
+abyssal_engine_status abyssal_engine_update_texture(abyssal_engine* engine, abyssal_engine_texture texture,
+                                                    const abyssal_engine_texture_region* region, const void* data)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == data)
+		return NULL_POINTER_EXCEPTION;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_update_texture(engine, texture, region, data);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_update_texture(engine, texture, region, data);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_texture_status(const abyssal_engine* engine, abyssal_engine_texture texture)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_texture_status(engine, texture);
+}
+
+abyssal_engine_status abyssal_engine_create_sampler(abyssal_engine* engine, const abyssal_engine_sampler_desc* desc,
+                                                    abyssal_engine_sampler* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_create_sampler(engine, desc, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_create_sampler(engine, desc, out);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_destroy_sampler(abyssal_engine* engine, abyssal_engine_sampler sampler)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_destroy_sampler(engine, sampler);
+}
+
+abyssal_engine_status abyssal_engine_sampler_status(const abyssal_engine* engine, abyssal_engine_sampler sampler)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_sampler_status(engine, sampler);
+}
+
+abyssal_engine_status abyssal_engine_create_binding_set(abyssal_engine* engine, const abyssal_engine_binding_set_desc* desc,
+                                                        abyssal_engine_binding_set* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == desc || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_create_binding_set(engine, desc, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_create_binding_set(engine, desc, out);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_update_binding_set(abyssal_engine* engine, abyssal_engine_binding_set set,
+                                                        const abyssal_engine_binding_set_entry* entries, uint32_t entry_count)
+{
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_update_binding_set(engine, set, entries, entry_count);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_update_binding_set(engine, set, entries, entry_count);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_destroy_binding_set(abyssal_engine* engine, abyssal_engine_binding_set set)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_destroy_binding_set(engine, set);
+}
+
+abyssal_engine_status abyssal_engine_binding_set_status(const abyssal_engine* engine, abyssal_engine_binding_set set)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_core_binding_set_status(engine, set);
+}
+
+abyssal_engine_status abyssal_engine_reserve_transient(abyssal_engine* engine, uint64_t bytes_per_segment)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// IDLE only: the ring segments of frames in flight must not move / IDLE seulement
+	if(ENGINE_FRAME_IDLE != engine->frame.phase)
+		return ENGINE_STATE_EXCEPTION;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_core_reserve_transient(engine, bytes_per_segment);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_core_reserve_transient(engine, bytes_per_segment);
+	return engine_memory_finish(engine, status, mark);
+}
+
+void abyssal_engine_cmd_bind_binding_set(abyssal_engine_cmd* cmd, uint32_t set_index, abyssal_engine_binding_set set,
+                                         uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets)
+{
+	if(command_begin(cmd))
+		command_encoder_bind_binding_set(cmd, set_index, set, dynamic_offset_count, dynamic_offsets);
+}
+
+void abyssal_engine_cmd_transient_alloc(abyssal_engine_cmd* cmd, uint32_t size, void** data, uint32_t* dynamic_offset)
+{
+	if(NULL != data)
+		*data = NULL;
+	if(NULL != dynamic_offset)
+		*dynamic_offset = 0;
+	if(!command_begin(cmd))
+		return;
+	if(NULL == data || NULL == dynamic_offset)
+	{
+		command_encoder_fail(cmd, GRAPHICS_COMMAND_EXCEPTION);
+		return;
+	}
+	command_encoder_transient_alloc(cmd, size, data, dynamic_offset, NULL);
+}
+
+void abyssal_engine_cmd_transient_uniform(abyssal_engine_cmd* cmd, uint32_t size, const void* data, uint32_t* dynamic_offset)
+{
+	void* target = NULL;
+	if(NULL != dynamic_offset)
+		*dynamic_offset = 0;
+	if(!command_begin(cmd))
+		return;
+	if(NULL == data || NULL == dynamic_offset)
+	{
+		command_encoder_fail(cmd, GRAPHICS_COMMAND_EXCEPTION);
+		return;
+	}
+	command_encoder_transient_alloc(cmd, size, &target, dynamic_offset, data);
 }

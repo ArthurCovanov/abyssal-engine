@@ -24,7 +24,9 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_binding.h"
 #include "rendering/vulkan/vulkan_buffer.h"
+#include "rendering/vulkan/vulkan_texture.h"
 #include "rendering/vulkan/vulkan_shader.h"
 #include "rendering/vulkan/vulkan_version.h"
 
@@ -1151,7 +1153,15 @@ static void destroyDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
  */
 static void initDeviceCreateInfo(VulkanDatas *vulkanDatas)
 {
+	VkPhysicalDeviceFeatures supported;
 	vulkanDatas->deviceCreateInfo = createVkDeviceCreateInfo(vulkanDatas);
+	// Optional features (API v13): anisotropic filtering only when the GPU has it (never required)
+	// Fonctionnalités optionnelles : filtrage anisotrope seulement si le GPU l'a (jamais exigé)
+	memset(&(vulkanDatas->enabledFeatures), 0, sizeof(vulkanDatas->enabledFeatures));
+	memset(&supported, 0, sizeof(supported));
+	vkGetPhysicalDeviceFeatures(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &supported);
+	vulkanDatas->enabledFeatures.samplerAnisotropy = supported.samplerAnisotropy;
+	vulkanDatas->deviceCreateInfo.pEnabledFeatures = &(vulkanDatas->enabledFeatures);
 }
 
 /**
@@ -1611,9 +1621,24 @@ static AbyssalReturnCode stepFailureStatus(int code)
 static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 {
 	VkPhysicalDeviceProperties properties;
+	VkDescriptorSetLayout shared[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS];
+	const VkDescriptorSetLayout* sets = NULL;
+	uint32_t i = 0;
 	vkGetPhysicalDeviceProperties(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], &properties);
+	// Set layouts of the engine cache (one object per distinct content), created on demand
+	// Layouts de sets du cache de l'engine (un objet par contenu distinct), créés à la demande
+	if(0u < pipeline->desc->layout.set_layout_count && NULL != pipeline->set_layouts[0])
+	{
+		for(i = 0; i < pipeline->desc->layout.set_layout_count; i++)
+		{
+			shared[i] = vulkan_set_layout_handle(vulkanDatas->logicalDevice, pipeline->set_layouts[i]);
+			if(VK_NULL_HANDLE == shared[i])
+				return VULKAN_PIPELINE_LAYOUT_FAILURE;
+		}
+		sets = shared;
+	}
 	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), vulkanDatas->renderPass,
-	                                       pipeline->desc, &(pipeline->gpu));
+	                                       pipeline->desc, sets, &(pipeline->gpu));
 }
 
 /* ------------------------------------------------------------------ */
@@ -2079,6 +2104,15 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	                       vulkanDatas->engineMemory, vulkanDatas->tuning);
 	VkPhysicalDeviceProperties deviceProperties;
 	vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+	// Backend-neutral capabilities of the S6 resources, fixed with the device / capacités S6 fixées avec le device
+	vulkan_texture_device_caps(physicalDevice, &(vulkanDatas->deviceCaps.texture));
+	vulkanDatas->deviceCaps.sampler.anisotropy = (uint8_t)(VK_TRUE == vulkanDatas->enabledFeatures.samplerAnisotropy);
+	vulkanDatas->deviceCaps.sampler.max_anisotropy =
+		vulkanDatas->deviceCaps.sampler.anisotropy ? deviceProperties.limits.maxSamplerAnisotropy : 1.0f;
+	vulkanDatas->deviceCaps.binding.min_uniform_offset_alignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
+	vulkanDatas->deviceCaps.binding.min_storage_offset_alignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
+	vulkanDatas->deviceCaps.binding.max_uniform_range = deviceProperties.limits.maxUniformBufferRange;
+	vulkanDatas->deviceCaps.binding.max_storage_range = deviceProperties.limits.maxStorageBufferRange;
 	vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
 	if(deviceProperties.limits.minStorageBufferOffsetAlignment > vulkanDatas->bufferCopyAlignment)
 		vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
@@ -2177,8 +2211,10 @@ static void unlinkPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline
 AbyssalReturnInfo renderer_add_pipeline(renderer* r, renderer_pipeline* pipeline, const abyssal_engine_graphics_pipeline_desc* desc,
                                         uint64_t tag, renderer_set_layout* const* set_layouts)
 {
-	(void)set_layouts; // S6: wired with the set layout cache
+	uint32_t i = 0;
 	pipeline->desc = desc;
+	for(i = 0; i < ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS; i++)
+		pipeline->set_layouts[i] = (NULL != set_layouts && i < desc->layout.set_layout_count) ? set_layouts[i] : NULL;
 	pipeline->build_failure = 0;
 	pipeline->failure_reported = 0;
 	pipeline->tag = tag;

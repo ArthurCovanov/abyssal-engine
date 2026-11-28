@@ -109,13 +109,19 @@ static int pipeline_object_create(VkDevice device, VkRenderPass render_pass, con
 }
 
 int vulkan_graphics_pipeline_create(VkDevice device, const VkPhysicalDeviceLimits* limits, VkRenderPass render_pass,
-                                    const abyssal_engine_graphics_pipeline_desc* desc, vulkan_graphics_pipeline* out)
+                                    const abyssal_engine_graphics_pipeline_desc* desc, const VkDescriptorSetLayout* shared_sets,
+                                    vulkan_graphics_pipeline* out)
 {
 	int code = 0;
+	int created = 0;
 	memset(out, 0, sizeof(*out));
 	if(0 != (code = limits_check(limits, desc)))
 		return code;
-	if(!vulkan_pipeline_layout_create(device, &(desc->layout), &(out->layout)))
+	if(NULL != shared_sets)
+		created = vulkan_pipeline_layout_create_shared(device, &(desc->layout), shared_sets, &(out->layout));
+	else
+		created = vulkan_pipeline_layout_create(device, &(desc->layout), &(out->layout));
+	if(!created)
 		return VULKAN_PIPELINE_LAYOUT_FAILURE;
 	if(0 != (code = pipeline_object_create(device, render_pass, desc, out->layout.layout, &(out->pipeline))))
 	{

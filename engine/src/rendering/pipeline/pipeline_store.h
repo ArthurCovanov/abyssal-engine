@@ -34,12 +34,16 @@
 #include "resources/core/resource_pool.h"
 #include "resources/core/retire_queue.h"
 
+struct set_layout_entry;
+
 /** CPU part of a stored pipeline. / Partie CPU d'un pipeline stocké. */
 typedef struct pipeline_entry
 {
 	abyssal_engine_graphics_pipeline_desc desc;  /**< Copy; every pointer points into copy. */
 	void* copy;                                  /**< Allocation holding the copied arrays, words and strings. */
 	size_t copy_size;                            /**< Exact size of copy. */
+	struct set_layout_entry* set_layouts[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS]; /**< Cached set layout of each set of
+	                                                  desc.layout (one reference each, API v13; NULL beyond the count). */
 	retire_link retire;                          /**< Intrusive retire queue link: allocated with the
 	                                                  slot, so a destroy never allocates. */
 	uint32_t slot;                               /**< Own slot index (found back from retire). */

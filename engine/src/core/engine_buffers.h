@@ -34,6 +34,18 @@
 
 #include "core/engine_core.h"
 
+/**
+ * Create a renderer buffer (any kind) and its memory with the two-phase
+ * accounting of category: prepare (driver size) -> reserve -> bind -> commit.
+ * Every failure undoes what was done (nothing kept, *logical 0, failure
+ * counted). Shared by buffers, staging copies of textures and the ring.
+ */
+abyssal_engine_status engine_create_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, const renderer_buffer_desc* desc,
+                                               memory_category category, uint64_t* logical);
+
+/** Release a buffer made by engine_create_gpu_buffer and its accounting (*logical back to 0). Never allocates. */
+void engine_release_gpu_buffer(abyssal_engine* engine, renderer_buffer* backend, memory_category category, uint64_t* logical);
+
 /** Empty store + retire handlers (no allocation). Called by engine_core_init. */
 void engine_buffers_init(abyssal_engine* engine);
 

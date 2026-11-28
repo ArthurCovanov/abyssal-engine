@@ -87,12 +87,15 @@ typedef struct api_allocator
 	size_t last_alignment;
 	int keep;              /**< 1: release counts but does not free (arena-like host; freed by the test). */
 	void* kept;            /**< With keep: the block released last. */
+	size_t sizes[64];      /**< Size asked by call i (i < 64), failed calls included. */
 } api_allocator;
 
 static void* api_allocate(void* user, size_t size, size_t alignment)
 {
 	api_allocator* allocator = (api_allocator*)user;
 	allocator->calls++;
+	if(allocator->calls <= 64u)
+		allocator->sizes[allocator->calls - 1u] = size;
 	if(allocator->calls == allocator->fail_at || alignment > _Alignof(max_align_t))
 		return NULL;
 	void* pointer = malloc(size);
@@ -1406,7 +1409,8 @@ static void test_graphics_pipeline_api(int* failures)
 
 	/* c) first pipeline: one block of slots + its directory + the exact-size copy; copy independent of the host buffers */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &complex_desc, &h1) && 0 != h1.id, "create complex pipeline 1");
-	CHECK(4u == allocator.calls && complex_size == allocator.last_size, "first pipeline: block of slots + directory + copy of the exact size");
+	// + the set layout cache (API v13): its block of slots + directory, the layouts being new
+	CHECK(6u == allocator.calls && complex_size == allocator.sizes[3], "first pipeline: block of slots + directory + copy of the exact size + set layout cache block + directory");
 	memset(words, 0, sizeof(words));
 	entry[0] = 'X';
 	memset(host_pair, 0, sizeof(host_pair));

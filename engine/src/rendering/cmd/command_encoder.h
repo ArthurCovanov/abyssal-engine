@@ -15,6 +15,13 @@
  *          bound in the pass (buffer store handles resolved in O(1)) and
  *          checks every draw against the vertex input of the bound pipeline
  *          (bindings read by an attribute bound, ranges inside the buffers).
+ *          Since API v13 it also tracks the binding sets bound per set number
+ *          (with the pipeline layout they were bound with, Vulkan's
+ *          disturbance rules applied), checks dynamic offsets, checks every
+ *          draw against the non-empty sets of the bound pipeline layout
+ *          (bound, compatible, every named resource still alive) and serves
+ *          cmd_transient_alloc from the transient ring (command_ring, pure
+ *          arithmetic: no allocation, a refusal is the command error).
  *          The encoder knows no engine internals: the engine pointer is only
  *          kept to route misuse (thread, closed encoder) to the frame.
  *
@@ -33,9 +40,13 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "rendering/binding/binding_set_store.h"
+#include "rendering/binding/transient_ring.h"
 #include "rendering/buffer/buffer_store.h"
 #include "rendering/pipeline/pipeline_store.h"
 #include "rendering/renderer.h"
+#include "rendering/texture/sampler_store.h"
+#include "rendering/texture/texture_store.h"
 
 /** Command counters of one frame, shared by the passes of the frame. */
 typedef struct command_frame_counters
@@ -53,6 +64,36 @@ typedef struct command_vertex_binding
 	uint64_t offset;                           /**< Bind offset (< entry->size). */
 } command_vertex_binding;
 
+/** The transient uniform ring as the encoder sees it (owned and updated by core/engine_transient.c). */
+typedef struct command_ring
+{
+	transient_ring* ring;                      /**< Arithmetic (segment of the frame already selected by frame_begin). */
+	unsigned char* mapped;                     /**< CPU pointer of the start of the ring buffer (NULL = no buffer). */
+	const renderer_buffer* buffer;             /**< Ring buffer (NULL = none). */
+	uint64_t total_bytes;                      /**< Bytes of the whole ring buffer (every segment). */
+} command_ring;
+
+/** What the encoder resolves handles and checks against (pointers stay valid for the engine's life). */
+typedef struct command_resources
+{
+	const pipeline_store* pipelines;
+	const buffer_store* buffers;
+	const texture_store* textures;
+	const sampler_store* samplers;
+	binding_set_store* binding_sets;           /**< Not const: the liveness cache of a set is refreshed on bind / draw. */
+	const uint64_t* destroy_epoch;             /**< Moves at every buffer / texture / sampler destroy. */
+	const renderer_device_caps* caps;          /**< Dynamic offset alignment (binding.min_uniform_offset_alignment). */
+	command_ring* ring;                        /**< Transient ring. */
+} command_resources;
+
+/** A binding set bound to one set number of the pass. */
+typedef struct command_bound_set
+{
+	binding_set_entry* entry;                  /**< NULL = nothing bound (or disturbed). */
+	const pipeline_entry* pipeline;            /**< Pipeline whose layout it was bound with (stays readable until
+	                                                retired: a destroy during the pass only defers it). */
+} command_bound_set;
+
 /** The encoder of one pass (public opaque type abyssal_engine_cmd). */
 struct abyssal_engine_cmd
 {
@@ -60,6 +101,10 @@ struct abyssal_engine_cmd
 	renderer* renderer;                        /**< Translation target. */
 	const pipeline_store* pipelines;           /**< Handle resolution. */
 	const buffer_store* buffers;               /**< Buffer handle resolution. */
+	command_resources resources;               /**< Every store + caps + ring (API v13). */
+	command_bound_set sets[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS]; /**< Bound binding sets (by set number). */
+	uint32_t sets_destroyed;                   /**< Bit s: the set bound to s was destroyed during the pass. */
+	const pipeline_entry* pipeline_entry;      /**< CPU part of the bound pipeline (cached set layouts). */
 	command_vertex_binding vertex[ABYSSAL_ENGINE_MAX_VERTEX_BINDINGS]; /**< Bound vertex buffers (by binding number). */
 	uint32_t vertex_bound;                     /**< Bit b: binding b is bound. */
 	uint32_t vertex_destroyed;                 /**< Bit b: the buffer bound to b was destroyed during the pass. */
@@ -76,9 +121,8 @@ struct abyssal_engine_cmd
 	uint8_t pipeline_destroyed;                /**< The bound pipeline was destroyed during the pass. */
 };
 
-/** Wire an encoder once (closed, nothing bound). */
-void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine, renderer* r, const pipeline_store* pipelines,
-                          const buffer_store* buffers);
+/** Wire an encoder once (closed, nothing bound); resources is copied. */
+void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine, renderer* r, const command_resources* resources);
 
 /** Open it for a new pass of the frame whose counters are frame (nothing bound, no error). */
 void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame);
@@ -94,6 +138,11 @@ void command_encoder_forget_pipeline(struct abyssal_engine_cmd* cmd, const rende
  *  RESOURCE_INVALID_HANDLE_EXCEPTION (commands already recorded stay valid).
  *  No Vulkan call. */
 void command_encoder_forget_buffer(struct abyssal_engine_cmd* cmd, const buffer_entry* entry);
+
+/** The binding set `entry` was destroyed: it is unbound from every set
+ *  number of the pass and a later draw needing that set fails with
+ *  RESOURCE_INVALID_HANDLE_EXCEPTION. No Vulkan call. */
+void command_encoder_forget_binding_set(struct abyssal_engine_cmd* cmd, const binding_set_entry* entry);
 
 /** Close it; returns the first error of the pass. */
 abyssal_engine_status command_encoder_close(struct abyssal_engine_cmd* cmd);
@@ -119,6 +168,11 @@ void command_encoder_bind_index_buffer(struct abyssal_engine_cmd* cmd, abyssal_e
                                        abyssal_engine_index_type type);
 void command_encoder_draw_indexed(struct abyssal_engine_cmd* cmd, uint32_t index_count, uint32_t instance_count,
                                   uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+void command_encoder_bind_binding_set(struct abyssal_engine_cmd* cmd, uint32_t set_index, abyssal_engine_binding_set set,
+                                      uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets);
+/** *data / *dynamic_offset written (NULL / 0 on refusal); copy not NULL = also copy size bytes there. */
+void command_encoder_transient_alloc(struct abyssal_engine_cmd* cmd, uint32_t size, void** data, uint32_t* dynamic_offset,
+                                     const void* copy);
 
 /**
  * @brief   Pure check of the vertex buffers bound for a draw against a

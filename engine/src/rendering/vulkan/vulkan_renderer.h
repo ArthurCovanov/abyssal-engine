@@ -110,6 +110,8 @@ struct renderer_pipeline
 	                            skipped until it is removed. */
 	uint8_t failure_reported; /**< build_failure already returned by renderer_take_pipeline_failure. */
 	uint64_t tag;                     /**< Identifier returned by renderer_take_pipeline_failure (handle id). */
+	renderer_set_layout* set_layouts[ABYSSAL_ENGINE_MAX_DESCRIPTOR_SETS]; /**< Cached set layouts of desc->layout
+	                                     (engine cache, API v13; NULL entries = none given: owned set layouts). */
 	struct renderer_pipeline* previous; /**< Registration list links. */
 	struct renderer_pipeline* next;
 };
@@ -180,6 +182,9 @@ typedef struct
 	engine_memory* engineMemory;  /**< Engine host allocator + accounting (renderer_desc.memory). */
 	const engine_tuning* tuning;  /**< Engine tunables (renderer_desc.tuning). */
 	VkDeviceSize bufferCopyAlignment; /**< Stride alignment of DYNAMIC copies (uniform / storage offset limits). */
+	VkPhysicalDeviceFeatures enabledFeatures; /**< Features enabled at vkCreateDevice (samplerAnisotropy when supported, API v13). */
+	renderer_device_caps deviceCaps; /**< Backend-neutral capabilities of the device (filled with it, API v13). */
+	uint32_t failDescriptorPools;     /**< TEST ONLY: next descriptor pool creations fail (renderer_test_fail_descriptor_pools). */
 	uint8_t uploadRecording;      /**< renderer_upload_begin .. renderer_upload_submit. */
 	uint64_t deviceIdleWaits; /**< vkDeviceWaitIdle calls (renderer_idle_count). */
 
