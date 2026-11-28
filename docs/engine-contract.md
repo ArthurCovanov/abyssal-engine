@@ -207,7 +207,7 @@ input**, **pipeline states**, colour **attachments**) with
 `abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
 fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **10**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **12**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -223,7 +223,11 @@ engine-driven callbacks built on the same primitives (§8.12); **removed**
 (`abyssal_engine_render_extract`, `abyssal_engine_render_extract_size`),
 `abyssal_engine_state_hash`, the engine's own push constants (angle/aspect in [0, 8))
 and its built-in 3-vertex draw; the former demo simulation is application code (apps,
-demos) and a test fixture (`engine/tst/fixture/test_simulation.c`).
+demos) and a test fixture (`engine/tst/fixture/test_simulation.c`); **11** (S4, §8.14) added the buffers (create, destroy, update,
+status), vertex and index bindings, indexed and instanced draws, and the engine GPU memory allocator;
+**12** (S5, §8.15) added the memory policy (`config.memory`: FREE or CONTROLLED budgets per category and in
+total), the memory statistics, the budget setters, the last-failure detail, the reclaimers and
+`frame_stats.over_budget_mask`. Both are additive: v10 sources compile unchanged with v11, v11 sources with v12.
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -233,16 +237,17 @@ demos) and a test fixture (`engine/tst/fixture/test_simulation.c`).
 > donnant ses callbacks au moteur (`config.app`), les deux modes partageant la même
 > implémentation (§8.12).
 
-### 8.1 Config and host fields (API v10)
+### 8.1 Config and host fields (API v12)
 
 `abyssal_engine_config` (after `abyssal_engine_config_init`):
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (10). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (12). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `app` | `const abyssal_engine_app*` (§8.12): application callbacks for the engine-driven mode (`init` inside create, `update` per fixed step, `render` per rendered frame, `shutdown` inside destroy), copied by value; NULL = application-driven mode only. |
 | `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
+| `memory` | `abyssal_engine_memory_config` (§8.15): policy FREE (default) or CONTROLLED, budget per category, total budget; all zero = FREE without ceiling (API v12). |
 | `sim_step_ns` | Fixed timestep of the scheduler; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
@@ -759,8 +764,9 @@ state, simulation, extracts, input queue, settings strings, copy of
   `abyssal_engine_destroy` returns (the central state last); the engine pointer is then
   invalid like a freed pointer.
 * The engine counts its bytes per category (host, GPU, staging, audio: current, peak,
-  failures); in API v9 every request is accepted (no budget yet). A category not back
-  to 0 at destroy is reported with a `ABYSSAL_LOG_WARNING` line.
+  failures); since API v12 budgets exist (CONTROLLED policy, §8.15: a request over a
+  budget is refused). At destroy every category must hold only the central state (teardown balance per category,
+  §8.15); each category out of balance is reported with an `ABYSSAL_LOG_WARNING` line.
 
 Public API and build/install instructions: see the
 [README](../README.md#library-libabyssal_engine).
@@ -1003,7 +1009,8 @@ grown by the attempt is kept for reuse (as for pipelines), released at destroy. 
 are 64-bit (generation high, slot low). The retire link lives in the slot record.
 
 **Buffers created before the device** (application init, Android before `INIT_WINDOW`):
-kept as a CPU copy (`PENDING_DEVICE`, HOST category), updates go to that copy; the GPU
+kept as a CPU copy (`PENDING_DEVICE`, STAGING category: `buffer_store_alloc_shadow` uses `MEMORY_CATEGORY_STAGING`),
+updates go to that copy; since API v12 the GPU size x copies is reserved in GPU at creation (§8.15). The GPU
 part is created when the first surface brings the device. If that fails the buffer is
 **FAILED**: `buffer_status` returns the creation status (e.g. `GPU_OUT_OF_MEMORY_EXCEPTION`),
 binding it is the command error `GRAPHICS_BUFFER_UNREADY_EXCEPTION`, an ERROR is logged,
@@ -1048,8 +1055,8 @@ stay pending.
   the live count is above `gpu_alloc_count_soft_percent` of `maxMemoryAllocationCount`;
   reaching the limit fails cleanly (`GPU_OUT_OF_MEMORY_EXCEPTION`);
 * metrics: the allocator keeps the **physical** side (committed, used, peaks, blocks,
-  dedicated, per heap, live `VkDeviceMemory` count); the **logical** side (what S5 budgets
-  will count) is `memory_accounting` (GPU = sum of the driver sizes of live buffers,
+  dedicated, per heap, live `VkDeviceMemory` count); the **logical** side (what the S5 budgets
+  count) is `memory_accounting` (GPU = sum of the driver sizes of live buffers,
   STAGING = live staging buffers). The two are never mixed (Q9).
 * Deliberately absent: defragmentation, `VK_EXT_memory_budget` (hook returns "unknown"),
   buddy/TLSF, aliasing, non-coherent, lazily allocated or protected memory, sparse,
@@ -1076,7 +1083,7 @@ allocation counter stays flat, STATIC re-uploads sub-allocate from the kept stag
 * buffers created before the device keep a CPU copy instead of failing (DESIGN-0003 A.3
   "created without device" case), the GPU part is created with the first surface.
 
-**Not in S4** (later steps): budgets and refusal (S5: accounting stays FREE), textures,
+**Not in S4** (later steps): budgets: S5, §8.15; textures,
 samplers, uniform/storage buffers and descriptor sets (S6), render targets (S7), assets (S8),
 device-lost recovery.
 
@@ -1092,3 +1099,174 @@ instanced quad with vertex attributes, buffers created before the device, DYNAMI
 flat driver allocation counter, `VK_ERROR_OUT_OF_DEVICE_MEMORY` injected through the seam
 (clean status, nothing kept), destroy in flight without device wait, leak listed, `--debug`
 0 validation messages, negative control (buffer released in flight must be reported).
+
+### 8.15 Memory policy, budgets and refusals (S5, API v12)
+
+> **Français** : la politique mémoire est choisie à la création (`config.memory`) :
+> FREE (défaut : tout est compté, rien n'est refusé par le moteur) ou CONTROLLED
+> (budgets par catégorie et budget total : une demande qui dépasserait un budget est
+> refusée avant toute allocation, après passage des reclaimers). Les allocations
+> d'infrastructure de la liste fermée (état central, chaîne de présentation) ne sont
+> jamais refusées, leur dépassement est signalé. Les octets logiques (budgétés) et la
+> mémoire physique du GPU (diagnostic) sont présentés séparément.
+
+API **v12**, additive (v11 sources compile unchanged).
+
+**Public surface** (`engine.h`, no Vulkan type):
+
+| Item | Rule |
+|---|---|
+| `config.memory` | `abyssal_engine_memory_config { policy, budget[HOST, GPU, STAGING, AUDIO], total_budget }`, all zero = FREE without ceiling. A policy other than FREE / CONTROLLED: `INVALID_PARAMETER_EXCEPTION` at create. 0 or `ABYSSAL_MEMORY_UNLIMITED` = no ceiling. In FREE the budgets are stored and reported, never enforced. |
+| `abyssal_engine_get_memory_stats(engine, &stats)` | Any state, never allocates. Logical bytes per category, totals, over-budget state, physical device memory apart (§ Statistics). |
+| `abyssal_engine_reset_memory_peaks(engine)` | Any state. Every logical peak (category, infrastructure, total) back to its current value. |
+| `abyssal_engine_set_memory_budget(engine, category, bytes)` | Any state. Never frees (see decision 3). Category out of range: `INVALID_PARAMETER_EXCEPTION`. |
+| `abyssal_engine_set_memory_total_budget(engine, bytes)` | Any state. Same as the budget of a category, for `total_budget`. |
+| `abyssal_engine_last_memory_failure(engine, &failure)` | Any state. Detail of the last refused or failed request; `sequence` changes on every new one; `reason` NONE when there was none. |
+| `abyssal_engine_add_memory_reclaimer(engine, reclaimer, user)` | Outside a pass. The same pair twice: `INVALID_PARAMETER_EXCEPTION`. Its record is HOST memory and can be refused (no reclaim pass for it). |
+| `abyssal_engine_remove_memory_reclaimer(engine, reclaimer, user)` | Any state, a reclaimer included (the removed one is never called again). Never allocates. Pair not registered: `INVALID_PARAMETER_EXCEPTION`. |
+| `frame_stats.over_budget_mask` | CONTROLLED, set at `frame_end`: bit k = category k above its budget, `ABYSSAL_MEMORY_TOTAL_BIT` = the total. Set on every frame while the overrun lasts; 0 in FREE. |
+
+Every error of the functions above (NULL pointer, `ENGINE_STATE_EXCEPTION`,
+`ENGINE_THREAD_EXCEPTION`, `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, `MEMORY_ALLOCATION_EXCEPTION`)
+is listed in `engine.h` next to its declaration.
+
+**Refusal rule** (CONTROLLED only). A request of `r` logical bytes in category `c` is refused when
+
+* `held[c] + r > budget[c]` (a category with a ceiling), checked **first**, or
+* `sum over c of held[c] + r > total_budget` (a total with a ceiling), checked second,
+
+where `held` = current + pending (reserved, not yet committed). The boundary is exact: a
+request that reaches the budget exactly is accepted, one byte more is refused. Refusal
+changes nothing but the failure detail (`reason` BUDGET or TOTAL_BUDGET, category,
+requested, used, budget, `infra_over_budget`, sequence). Logical sizes: HOST = the size asked
+to the allocator; GPU and STAGING = the size the driver requires (padding included), known
+before the allocation; a buffer waiting for the device reserves size x copies (DYNAMIC 2,
+STATIC 1) in GPU. Physical device memory is never compared with a budget.
+
+**Refusal sequence** (`create_graphics_pipeline`, `create_buffer`, `update_buffer` of a STATIC
+buffer; `add_memory_reclaimer` stops at step 1):
+
+1. the request is refused before anything is allocated; the call rolls back what it had done
+   (nothing kept);
+2. the reclaimers run once each, in registration order, with the failure detail (a reclaimer
+   added during this pass is called in it; a removed one is skipped);
+3. destroyed resources still waiting for the GPU are released: when any is queued the engine
+   waits for the device, then releases them (creation path only, never inside an acquired
+   frame);
+4. the call is retried once. A second refusal is final: `MEMORY_BUDGET_EXCEEDED_EXCEPTION`,
+   `refusals` + 1 (the category, and `total_refusals` for the total), the detail kept for
+   `abyssal_engine_last_memory_failure`, one WARNING log line.
+
+No recursion: a creation made by a reclaimer is never rescued by the reclaimers. FREE never
+refuses and never calls the reclaimers.
+
+**Forced infrastructure** (closed list, `memory/memory_infra.h`, DESIGN-0003 A.1). These
+allocations are never refused; they are always counted (`infra_current`, `infra_peak`).
+
+| Entry | What it counts today |
+|---|---|
+| `CORE_STATE` | HOST: the central state of `abyssal_engine_create` (`state_size`), in `engine_core_create`. |
+| `FRAME_CONTEXT` | Nothing (0 bytes): command pools, command buffers, fences and semaphores are Vulkan objects. No caller. |
+| `SWAPCHAIN` | GPU, ESTIMATED: width x height x texel size x images, at swapchain creation (`accountSwapchainImages` in `vulkan_renderer.c`). |
+| `SWAPCHAIN_PASS` | Nothing (0 bytes): render pass and framebuffers. No caller. |
+
+**Overrun reporting.** When a forced allocation (or a lowered budget) makes a category or the
+total exceed its budget, the episode is reported: `over_budget_mask` of the frame stats and of
+the statistics on every frame while it lasts; `overrun_episodes` per category and
+`total_overrun_episodes`, counted once per episode, not per frame; `last_overrun_infra` names
+the infrastructure allocation that started the episode (NONE: a lowered budget); one WARNING
+log line when the episode starts (it names the cause: CORE_STATE, SWAPCHAIN, or "none (budget
+lowered)"), one INFO line when it ends, never one per frame. A refused request whose ceiling is
+exceeded by infrastructure alone has `infra_over_budget` = 1: nothing of that category (or of
+the total) can be created until the budget is raised.
+
+The forced functions are `engine_memory_alloc_infra` and `engine_memory_account_infra`
+(`memory/allocator.h`). Their callers are whitelisted by `engine/tst/check_frame_alloc.sh`,
+rule 4: a new caller fails the gate.
+
+Deviation from the A.1 table, recorded: the per-image arrays of the Vulkan renderer (image
+views, framebuffers, semaphores, fences) stay C library allocations (`malloc` / `calloc` in
+`vulkan_renderer.c`) and are not counted. Application resources get no exemption: a buffer as
+large as a render target is refusable.
+
+**Statistics.** Per category: `current` (including `pending_release` and `infra_current`),
+`peak`, `budget`, `pending_release` (destroyed resources waiting for the GPU), `infra_current`,
+`infra_peak`, `allocations`, `refusals`, `failures` (host allocator or driver), `overrun_episodes`.
+Totals: `total_current`, `total_peak`, `total_budget`, `total_refusals`,
+`total_overrun_episodes`, `over_budget_mask`, `last_overrun_infra`. Physical device memory, in
+`physical[GPU]` and `physical[STAGING]` only: `committed`, `committed_peak`, `used`, `used_peak`,
+`block_count`, `dedicated_count`; with `device_memory_allocations`,
+`device_memory_allocation_limit` and `unified_memory`. `live[kind]` counts the live buffers and
+pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired yet.
+
+**New status** (`core/gpu_resource_exceptions.h`, appended **last** after
+`GRAPHICS_VERTEX_BINDING_EXCEPTION`, existing values unchanged): `MEMORY_BUDGET_EXCEEDED_EXCEPTION`.
+
+**Decisions taken in S5**:
+1. A refusal compares logical bytes before any allocation; exactly at the budget is accepted,
+   one byte more is refused; the category is checked before the total; a refusal changes nothing
+   but the detail; the `refusals` counters move only when the refusal is final (returned to the
+   application).
+2. The refusal sequence of `create_graphics_pipeline`, `create_buffer` and `update_buffer`
+   (STATIC) is the one above: rollback, reclaimers once each, device wait and release of the
+   deferred destructions, one retry, final refusal. No recursion; FREE never refuses.
+3. `set_memory_budget` and `set_memory_total_budget` never free anything. Below the current use
+   (CONTROLLED) the episode is reported and the reclaimers are called once with `requested` 0,
+   without device wait. Allowed in any state.
+4. Forced allocations are the closed list only, never refused, always counted; an overrun is one
+   episode, reported as above. `FRAME_CONTEXT` and `SWAPCHAIN_PASS` hold 0 engine bytes today
+   (the Vulkan objects are not counted). The per-image swapchain arrays are not counted
+   (deviation from A.1, recorded above).
+5. A STATIC `update_buffer` over budget returns `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, queues
+   nothing, and the buffer keeps its previous contents (closes the S4 open question).
+6. A buffer created before the device reserves size x copies in GPU at creation (refusable), its
+   CPU copy is counted in STAGING. When the device appears the driver size replaces the estimate;
+   if that larger size is refused the buffer is FAILED: `buffer_status` returns
+   `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, the refusal is counted, and no reclaimer runs there (closes
+   the S4 open question).
+7. Physical device memory is reported apart (`stats.physical`) and never budgeted (Q9). The
+   per-heap statistics of A.2 (`heap[]`) are not exposed yet.
+8. `VK_EXT_memory_budget` is not used (the design says "not used for now"): the
+   `gpu_alloc_heap_budget` hook returns 0, meaning unknown.
+9. The only tunable is `engine_tuning.reclaimers_initial` (4, first capacity of the reclaimer
+   array, grown by doubling). No other number is structural.
+10. Teardown balance (A.4 steps 6-7): after the resources and the renderer, every category must
+    hold only the central state (HOST = `state_size`, counted as infrastructure), with nothing
+    pending and no pending release; otherwise one WARNING "out of balance at destroy" line per
+    category.
+11. The frame path never allocates for the policy: budget checks, overrun reports and statistics
+    are numbers compared and copied (gate rule 3; test 039: 1000 frames over budget, 0 libc and 0
+    hook allocations).
+12. Known limitation: a reclaimer that destroys resources during the update phase of a frame
+    relies on the same device wait as step 3; no dedicated test is claimed for that path.
+
+**Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
+`VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets
+(S8), device-lost recovery.
+
+**Tests.**
+* 039 (`engine/tst/039_test_memory_budget.c`, no GPU, fake renderer). Pure policy: exact
+  boundaries for every category and the total, pending bytes counted, 0 and UNLIMITED, FREE never
+  refuses, forced reservations of the closed list only, overrun episodes and their transitions,
+  budgets lowered and raised, peaks, counters. Engine: GPU / STAGING / HOST / total boundaries
+  through `create_buffer`, `update_buffer` (STATIC) and `create_graphics_pipeline` with complete
+  rollback and the detail; a render-target-sized request gets no exemption; the central state and
+  the swapchain are forced, counted and reported once per episode; reclaimers (rescue, nothing
+  freed, removal, nested creation, lowered budget); host allocator and GPU failure injection in
+  CONTROLLED with balance 0, the same scenario in FREE; statistics (logical versus physical,
+  `pending_release` back to 0, live counts); buffers created before the device; teardown balance;
+  zero allocation over budget in steady state. The ended-mask check was added by the S5 mutation
+  work (commit b20df8c).
+* 042 (`platform/glfw/tst/042_test_gpu_memory_budget.c`, real GPU, exit 77 without one). Engine A
+  (no ceiling): the swapchain and the central state are counted as infrastructure; a GPU budget
+  equal to the current use refuses a 64 KiB buffer with the detail (BUDGET, GPU, requested, used,
+  budget; driver allocation count and committed memory unchanged), 60 more frames still render, and a raised budget accepts the same
+  creation. Engine B (`config.memory.budget[GPU]` = 1 byte): the engine presents its frames, the GPU
+  bit of `over_budget_mask` is set on every frame, one overrun episode is counted, and an
+  application buffer is refused with `infra_over_budget` = 1. Every run: `pending_release` drained,
+  0 validation message, no out-of-balance WARNING at destroy.
+* 032 (`engine/tst/032_test_cxx_headers.cpp`): C++ consumer of the v12 API (`config.memory`,
+  the address of every memory function, a lambda reclaimer, the statistics, the NULL checks).
+* `engine/tst/check_frame_alloc.sh`: rule 3 (the hook-free bodies of the frame primitives, the
+  memory reports and statistics, the swapchain estimate) and rule 4 (whitelist of the forced
+  callers).
