@@ -35,6 +35,9 @@
 
 #define STEP_NS 16666667ull
 
+/** Smallest transient ring segment (config.transient_ring_bytes): the ring stays tiny and the numbers readable. */
+#define RING_SEGMENT_BYTES 256u
+
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /* ------------------------------------------------------------------ */
@@ -139,6 +142,9 @@ typedef struct world
 	instanced_pipeline inst_desc;
 	abyssal_engine_graphics_pipeline plain, attr, inst;
 	uint64_t now;
+	uint64_t ring_staging;      /**< Ring baseline (captured with the surface): STAGING bytes the ring holds. */
+	uint32_t ring_buffers;      /**< Ring baseline: GPU buffers the ring holds (0 before the device, 1 after). */
+	uint64_t ring_buffer_bytes; /**< Ring baseline: logical bytes of its GPU buffer. */
 } world;
 
 static void instanced_init(instanced_pipeline* p)
@@ -164,6 +170,21 @@ static void instanced_init(instanced_pipeline* p)
 	p->base.desc.vertex_input.attribute_count = 2;
 }
 
+/** Ring baseline, captured once the surface exists (before it: the estimate in STAGING, no GPU buffer).
+ *  The ring is one fake GPU buffer of RING_SEGMENT_BYTES x frames in flight (driver size, one copy). */
+static void capture_ring(world* w, int device, int* failures)
+{
+	const uint64_t ring = fake_gpu_logical_size(RING_SEGMENT_BYTES * RENDERER_FRAMES_IN_FLIGHT, 1u);
+	w->ring_staging = w->engine->memory.accounting.category[MEMORY_CATEGORY_STAGING].current;
+	w->ring_buffers = w->gpu->buffers_live;
+	w->ring_buffer_bytes = w->gpu->buffer_bytes_live;
+	CHECK(ring == w->ring_staging, "ring: STAGING holds the ring (estimate before the device, its driver size after)");
+	if(device)
+		CHECK(1u == w->ring_buffers && ring == w->ring_buffer_bytes, "ring: one GPU buffer of the ring size");
+	else
+		CHECK(0u == w->ring_buffers && 0u == w->ring_buffer_bytes, "ring: no GPU buffer before the device");
+}
+
 /** Engine on the fake GPU, counting allocator, host log. Surface created when `surface`. */
 static void world_open(world* w, int surface, int* failures)
 {
@@ -175,6 +196,7 @@ static void world_open(world* w, int surface, int* failures)
 	host.log = fake_gpu_log;
 	abyssal_engine_config_init(&config);
 	config.sim_step_ns = STEP_NS;
+	config.transient_ring_bytes = RING_SEGMENT_BYTES;
 	config.allocator.user = &(w->allocator);
 	config.allocator.allocate = test_allocate;
 	config.allocator.release = test_release;
@@ -191,6 +213,7 @@ static void world_open(world* w, int surface, int* failures)
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w->engine, &ev, 1), "SURFACE_CREATED");
 	}
+	capture_ring(w, surface, failures);
 }
 
 /** Destroy the engine: host allocator balance 0, every fake GPU buffer released. */
@@ -219,6 +242,13 @@ static uint32_t slot_of(const world* w, abyssal_engine_buffer buffer)
 	uint32_t slot = UINT32_MAX;
 	(void)buffer_store_find(&(w->engine->buffers), buffer, &slot);
 	return slot;
+}
+
+/** Fake id of the buffer prepared by the creation traced since the last fake_gpu_clear_trace (its buffer_prepare line). */
+static unsigned long prepared_id(const fake_gpu* gpu)
+{
+	const char* p = strstr(gpu->trace, "buffer_prepare ");
+	return (NULL != p) ? strtoul(p + sizeof("buffer_prepare ") - 1u, NULL, 10) : 0ul;
 }
 
 /** Live slots of the buffer pool. */
@@ -329,7 +359,7 @@ static void test_desc_validation(int* failures)
 	d.usage = ABYSSAL_BUFFER_USAGE_VERTEX;
 	d.update_rate = ABYSSAL_UPDATE_RATE_COUNT;
 	CHECK(GRAPHICS_BUFFER_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &out), "update rate out of range refused");
-	CHECK(calls == w.allocator.calls && 0u == w.gpu->buffers_live, "refused descriptions allocate nothing");
+	CHECK(calls == w.allocator.calls && w.ring_buffers == w.gpu->buffers_live, "refused descriptions allocate nothing (the ring's buffer aside)");
 	CHECK(0u == live_buffers(&w), "no slot taken");
 
 	/* Not during an acquired frame (like pipelines) */
@@ -379,13 +409,13 @@ static void test_static_upload(int* failures)
 		      "GPU category = driver size of the buffer");
 		if(uma)
 		{
-			CHECK(0u == w.engine->buffers.upload_count && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current,
+			CHECK(0u == w.engine->buffers.upload_count && w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current,
 			      "UMA: written directly, no staging");
 			CHECK(same_bytes(fake_buffer_bytes(backend_of(&w, slot), 0), data, sizeof(data)), "UMA: contents at once");
 		}
 		else
 		{
-			CHECK(1u == w.engine->buffers.upload_count && logical == account(&w, MEMORY_CATEGORY_STAGING)->current,
+			CHECK(1u == w.engine->buffers.upload_count && w.ring_staging + logical == account(&w, MEMORY_CATEGORY_STAGING)->current,
 			      "discrete: one pending upload, STAGING = staging driver size");
 			CHECK(other_bytes(fake_buffer_bytes(backend_of(&w, slot), 0), data, sizeof(data)), "discrete: not copied before a frame");
 		}
@@ -409,13 +439,13 @@ static void test_static_upload(int* failures)
 		memcpy(expected, data, sizeof(data));
 		memcpy(expected + 16, patch, sizeof(patch));
 		CHECK(same_bytes(fake_buffer_bytes(backend_of(&w, slot), 0), expected, sizeof(expected)), "contents = initial data + patch, in order");
-		CHECK(0u < account(&w, MEMORY_CATEGORY_STAGING)->current && 0u < w.engine->retire.count, "staging kept while the frame is in flight");
+		CHECK(w.ring_staging < account(&w, MEMORY_CATEGORY_STAGING)->current && 0u < w.engine->retire.count, "staging kept while the frame is in flight");
 		empty_frames(&w, 3);
-		CHECK(0u == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == w.engine->retire.count, "staging released by serial");
-		CHECK(1u == w.gpu->buffers_live && logical == w.gpu->buffer_bytes_live, "only the buffer remains on the GPU");
+		CHECK(w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == w.engine->retire.count, "staging released by serial");
+		CHECK(1u + w.ring_buffers == w.gpu->buffers_live && logical + w.ring_buffer_bytes == w.gpu->buffer_bytes_live, "only the buffer and the ring remain on the GPU");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, b), "destroy");
 		empty_frames(&w, 3);
-		CHECK(0u == gpu_resources(&w) && 0u == w.gpu->buffers_live, "GPU category 0 after the release");
+		CHECK(0u == gpu_resources(&w) && w.ring_buffers == w.gpu->buffers_live, "GPU category 0 after the release (ring buffer aside)");
 		world_close(&w, failures);
 	}
 	printf("  ok STATIC uploads at the head of the frame (discrete staging, UMA direct)\n");
@@ -429,12 +459,14 @@ static void test_dynamic_copies(int* failures)
 	float init[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
 	abyssal_engine_buffer b = { 0 };
 	abyssal_engine_buffer_desc d = buffer_desc(sizeof(init), ABYSSAL_BUFFER_USAGE_VERTEX, ABYSSAL_UPDATE_DYNAMIC, init);
+	fake_gpu_clear_trace(w.gpu);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &b), "DYNAMIC with initial data");
+	const unsigned long id = prepared_id(w.gpu);
 	const uint32_t slot = slot_of(&w, b);
 	const renderer_buffer* gpu = backend_of(&w, slot);
 	CHECK(fake_gpu_logical_size(sizeof(init), RENDERER_FRAMES_IN_FLIGHT) == gpu_resources(&w),
 	      "GPU category counts every frame copy");
-	CHECK(0u == w.engine->buffers.upload_count && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current, "no staging for DYNAMIC");
+	CHECK(0u == w.engine->buffers.upload_count && w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current, "no staging for DYNAMIC");
 	uint32_t c = 0;
 	for(c = 0; c < RENDERER_FRAMES_IN_FLIGHT; c++)
 		CHECK(same_bytes(fake_buffer_bytes(gpu, c), init, sizeof(init)), "every copy holds the initial data");
@@ -456,7 +488,7 @@ static void test_dynamic_copies(int* failures)
 		abyssal_engine_cmd_bind_vertex_buffers(cmd, 0, 1, &b, &offset);
 		/* Offset of the bound copy: copy * 256 (fake stride) */
 		char expected[64];
-		snprintf(expected, sizeof(expected), "bind_vertex first=0 1@%u\n", (unsigned)(copy * 256u));
+		snprintf(expected, sizeof(expected), "bind_vertex first=0 %lu@%u\n", id, (unsigned)(copy * 256u));
 		CHECK(NULL != strstr(w.gpu->trace, expected), "bind selects the copy of this frame slot");
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
 		CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "frame_end");
@@ -598,7 +630,7 @@ static void test_failure_injection(int* failures)
 			CHECK(gpu.current == account(&w, MEMORY_CATEGORY_GPU)->current && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending
 			      && staging.current == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == account(&w, MEMORY_CATEGORY_STAGING)->pending,
 			      "host failure: accounting unchanged");
-			CHECK(0u == w.gpu->buffers_live && 0u == w.engine->buffers.upload_count && 0u == live_buffers(&w),
+			CHECK(w.ring_buffers == w.gpu->buffers_live && 0u == w.engine->buffers.upload_count && 0u == live_buffers(&w),
 			      "host failure: no GPU buffer, no upload, no slot");
 			CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &keep), "next creation succeeds");
 			world_close(&w, failures);
@@ -623,11 +655,11 @@ static void test_failure_injection(int* failures)
 		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &b) && 0u == b.id,
 		      "GPU failure: GPU_OUT_OF_MEMORY, out zeroed");
 		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_last_error(w.engine).code, "last_error set");
-		CHECK(blocks == w.allocator.live_blocks && 0u == w.gpu->buffers_live && 0u == w.gpu->buffer_bytes_live,
+		CHECK(blocks == w.allocator.live_blocks && w.ring_buffers == w.gpu->buffers_live && w.ring_buffer_bytes == w.gpu->buffer_bytes_live,
 		      "GPU failure: nothing kept (host or GPU)");
 		CHECK(0u == gpu_resources(&w) && 0u == account(&w, MEMORY_CATEGORY_GPU)->pending
-		      && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == account(&w, MEMORY_CATEGORY_STAGING)->pending,
-		      "GPU failure: accounting back to 0");
+		      && w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == account(&w, MEMORY_CATEGORY_STAGING)->pending,
+		      "GPU failure: accounting back to the ring baseline");
 		const memory_category failed = (2 == point) ? MEMORY_CATEGORY_STAGING : MEMORY_CATEGORY_GPU;
 		CHECK(1u == account(&w, failed)->failures, "failure counted in its category");
 		CHECK(0u == live_buffers(&w) && 0u == w.engine->buffers.upload_count, "no slot, no upload");
@@ -649,13 +681,16 @@ static void test_destroy(int* failures)
 	float verts[8] = { 0 };
 	abyssal_engine_buffer b = { 0 }, pending = { 0 };
 	abyssal_engine_buffer_desc d = buffer_desc(sizeof(verts), ABYSSAL_BUFFER_USAGE_VERTEX, ABYSSAL_UPDATE_STATIC, verts);
+	fake_gpu_clear_trace(w.gpu);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &b), "buffer");
+	char release[32];
+	snprintf(release, sizeof(release), "buffer_release %lu\n", prepared_id(w.gpu));
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &pending), "buffer with a pending upload");
 	CHECK(2u == w.engine->buffers.upload_count, "two pending uploads");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, pending), "destroy before any frame");
-	CHECK(1u == w.engine->buffers.upload_count && fake_gpu_logical_size(sizeof(verts), 1u) == account(&w, MEMORY_CATEGORY_STAGING)->current,
+	CHECK(1u == w.engine->buffers.upload_count && w.ring_staging + fake_gpu_logical_size(sizeof(verts), 1u) == account(&w, MEMORY_CATEGORY_STAGING)->current,
 	      "its staged upload dropped at once (never recorded)");
-	CHECK(3u == w.gpu->buffers_live && 1u == w.engine->retire.count, "its GPU buffer deferred (a READY buffer is always retired by serial)");
+	CHECK(3u + w.ring_buffers == w.gpu->buffers_live && 1u == w.engine->retire.count, "its GPU buffer deferred (a READY buffer is always retired by serial)");
 
 	/* Draw it, destroy after the submit: deferred */
 	w.gpu->hold_fences = 1;
@@ -670,19 +705,19 @@ static void test_destroy(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "draw with the vertex buffer");
 	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "submitted");
 	const uint32_t slot = slot_of(&w, b);
-	/* Fake ids: 1 b, 2 its staging, 3 pending, 4 its staging */
+	/* Fake ids: the ring 1 (world_open), then b, its staging, pending, its staging: release checked by the id of b */
 	fake_gpu_clear_trace(w.gpu);
 	const unsigned long hook_calls = w.allocator.calls;
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, b), "destroy in flight");
 	CHECK(hook_calls == w.allocator.calls, "destroy allocates nothing");
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_buffer_status(w.engine, b), "handle stale at once");
-	CHECK(NULL == strstr(w.gpu->trace, "buffer_release 1\n") && 0u < w.engine->retire.count && NULL != backend_of(&w, slot),
+	CHECK(NULL == strstr(w.gpu->trace, release) && 0u < w.engine->retire.count && NULL != backend_of(&w, slot),
 	      "GPU buffer kept while its frame is in flight");
 	w.gpu->hold_fences = 0;
 	empty_frames(&w, 3);
-	CHECK(NULL != strstr(w.gpu->trace, "buffer_release 1\n") && 0u == w.engine->retire.count, "released once its serial completed");
-	CHECK(0u == gpu_resources(&w) && 0u == account(&w, MEMORY_CATEGORY_STAGING)->current
-	      && 0u == w.gpu->buffers_live, "GPU and STAGING back to 0");
+	CHECK(NULL != strstr(w.gpu->trace, release) && 0u == w.engine->retire.count, "released once its serial completed");
+	CHECK(0u == gpu_resources(&w) && w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current
+	      && w.ring_buffers == w.gpu->buffers_live, "GPU and STAGING back to the ring baseline");
 
 	/* Destroy inside the pass between bind and draw: the draw is refused (destroyed binding) */
 	abyssal_engine_buffer c = { 0 };
@@ -699,7 +734,7 @@ static void test_destroy(int* failures)
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_end(cmd), "draw after the destroy: invalid handle");
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == frame_end(&w, &stats) && 2u == stats.command_error_index, "error index 2");
 	empty_frames(&w, 3);
-	CHECK(0u == w.gpu->buffers_live && 0u == w.engine->retire.count, "released later");
+	CHECK(w.ring_buffers == w.gpu->buffers_live && 0u == w.engine->retire.count, "released later (ring buffer aside)");
 	world_close(&w, failures);
 	printf("  ok destroy (pending upload dropped, deferred in flight, inside a pass)\n");
 }
@@ -730,7 +765,7 @@ static void test_upload_alone(int* failures)
 	CHECK(serial == w.engine->serials.submitted, "the upload submit counts as a submit of this frame serial");
 	CHECK(same_bytes(fake_buffer_bytes(backend_of(&w, slot_of(&w, b)), 0), data, sizeof(data)), "contents copied");
 	empty_frames(&w, 4);
-	CHECK(0u == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == w.engine->retire.count, "staging retired by serial while minimized");
+	CHECK(w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current && 0u == w.engine->retire.count, "staging retired by serial while minimized");
 	CHECK(1u == w.gpu->upload_submits, "no submit without pending uploads");
 	world_close(&w, failures);
 	printf("  ok uploads submitted alone on frames without an image\n");
@@ -984,6 +1019,7 @@ static void test_zero_allocation(int* failures)
 		frame_test_host(&host, w.gpu);
 		abyssal_engine_config_init(&config);
 		config.sim_step_ns = STEP_NS;
+		config.transient_ring_bytes = RING_SEGMENT_BYTES;
 		config.app = (0 == mode) ? &app : NULL;
 		config.allocator.user = &(w.allocator);
 		config.allocator.allocate = test_allocate;
@@ -991,6 +1027,7 @@ static void test_zero_allocation(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(w.engine)), "create");
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "surface");
+		capture_ring(&w, 1, failures);
 		frame_test_pipeline_init(&(w.attr_desc), 0, 1);
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(w.attr_desc.desc), &(q.pipeline)), "pipeline");
 		const float verts[8] = { 0, 0, 1, 0, 1, 1, 0, 1 };
@@ -1059,7 +1096,7 @@ static void test_zero_allocation(int* failures)
 		CHECK(0u == g_alloc_calls, "0 libc allocation in 1000 frames with DYNAMIC updates and indexed draws");
 		CHECK(hook_before == w.allocator.calls, "0 engine allocator call in 1000 frames");
 		CHECK(before.driver_allocations == after.driver_allocations && 0u < after.driver_allocations, "GPU allocation counter flat");
-		CHECK(0u == account(&w, MEMORY_CATEGORY_STAGING)->current, "no staging in steady state");
+		CHECK(w.ring_staging == account(&w, MEMORY_CATEGORY_STAGING)->current, "no staging in steady state (the ring aside)");
 		abyssal_engine_destroy(w.engine);
 		CHECK(0 == w.allocator.live_blocks && 0u == w.gpu->buffers_live, "balance 0 (buffers destroyed as leaks)");
 		free(w.gpu);
