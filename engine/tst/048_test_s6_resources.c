@@ -513,36 +513,133 @@ static void test_texture_paths(int* failures)
 	printf("  ok texture paths (mip regeneration, refused updates, dropped uploads, liveness at bind, staging failure at arrival)\n");
 }
 
+/** What a failed create must leave untouched. */
+typedef struct kept_snapshot
+{
+	uint32_t textures_prepared, textures_live, samplers_live, set_layouts_live, descriptor_pools_live, binding_sets_live;
+	long host_blocks;
+	uint64_t gpu, staging;
+	uint32_t live[ABYSSAL_RESOURCE_KIND_COUNT];
+} kept_snapshot;
+
+static kept_snapshot kept_take(const world* w)
+{
+	kept_snapshot k;
+	abyssal_engine_memory_stats mem;
+	memset(&k, 0, sizeof(k));
+	k.textures_prepared = w->gpu->textures_prepared;
+	k.textures_live = w->gpu->textures_live;
+	k.samplers_live = w->gpu->samplers_live;
+	k.set_layouts_live = w->gpu->set_layouts_live;
+	k.descriptor_pools_live = w->gpu->descriptor_pools_live;
+	k.binding_sets_live = w->gpu->binding_sets_live;
+	k.host_blocks = w->allocator.live_blocks;
+	k.gpu = account(w, MEMORY_CATEGORY_GPU)->current;
+	k.staging = account(w, MEMORY_CATEGORY_STAGING)->current;
+	if(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem))
+		memcpy(k.live, mem.live, sizeof(k.live));
+	return k;
+}
+
+static int kept_equal(const kept_snapshot* a, const kept_snapshot* b)
+{
+	return 0 == memcmp(a, b, sizeof(*a));
+}
+
+/** Backend failures injected in the fake: exact status, handle 0, nothing kept, and the same call then succeeds. */
 static void test_failure_injection(int* failures)
 {
 	world w;
 	world_open(&w, 1, failures);
 	pregrow_pools(&w);
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inject" };
+	abyssal_engine_sampler_desc sd;
+	memset(&sd, 0, sizeof(sd));
 
-	/* fail_texture_prepares */
-	w.gpu->fail_texture_prepares = 1;
-	abyssal_engine_texture t = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
-	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t) && 0u == t.id, "fail_texture_prepares");
+	/* Textures: prepare and memory bind failures */
+	const uint32_t texture_fail_kinds = 2u;
+	for(uint32_t kind = 0; kind < texture_fail_kinds; kind++)
+	{
+		abyssal_engine_texture t = { 7 };
+		kept_snapshot before = kept_take(&w);
+		if(0u == kind)
+			w.gpu->fail_texture_prepares = 1;
+		else
+			w.gpu->fail_texture_binds = 1;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t) && 0u == t.id,
+		      (0u == kind) ? "texture prepare failure: GPU_OUT_OF_MEMORY_EXCEPTION, handle 0" : "texture bind failure: GPU_OUT_OF_MEMORY_EXCEPTION, handle 0");
+		kept_snapshot after = kept_take(&w);
+		CHECK(kept_equal(&before, &after), "texture failure: nothing kept (image, GPU bytes, host blocks, live counts)");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t) && 0u != t.id, "texture: the same create then succeeds");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t), "texture destroyed");
+		empty_frames(&w, 3);
+	}
 
-	/* fail_sampler_creates */
-	w.gpu->fail_sampler_creates = 1;
-	abyssal_engine_sampler s = { 0 };
-	abyssal_engine_sampler_desc sd = { 0 };
-	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id, "fail_sampler_creates");
+	/* Sampler */
+	{
+		abyssal_engine_sampler s = { 7 };
+		abyssal_engine_sampler warm = { 0 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &warm), "sampler pool warmed");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, warm), "sampler pool warmed (destroy)");
+		empty_frames(&w, 3);
+		kept_snapshot before = kept_take(&w);
+		w.gpu->fail_sampler_creates = 1;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id, "sampler failure: status, handle 0");
+		kept_snapshot after = kept_take(&w);
+		CHECK(kept_equal(&before, &after), "sampler failure: nothing kept");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u != s.id, "sampler: the same create then succeeds");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s), "sampler destroyed");
+		empty_frames(&w, 3);
+	}
 
-	/* fail_binding_set_allocs */
-	w.gpu->fail_binding_set_allocs = 1;
-	abyssal_engine_binding_set bs = { 0 };
-	abyssal_engine_binding_set_entry entries[2];
-	abyssal_engine_texture tex;
-	abyssal_engine_sampler samp;
-	abyssal_engine_binding_set_desc bsd;
-	bsd_init(&w, &bsd, entries, &tex, &samp);
-	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u == bs.id, "fail_binding_set_allocs");
-
+	/* Binding sets: descriptor set allocation failure, then descriptor pool creation failure when the pool is full */
+	{
+		abyssal_engine_binding_set_entry entries[2];
+		abyssal_engine_texture tex;
+		abyssal_engine_sampler samp;
+		abyssal_engine_binding_set_desc bsd;
+		abyssal_engine_binding_set bs = { 7 };
+		static abyssal_engine_binding_set filled[256];
+		const uint32_t per_pool = w.engine->tuning.descriptor_pool_sets;
+		bsd_init(&w, &bsd, entries, &tex, &samp);
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs), "binding set store and pool warmed");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "binding set store and pool warmed (destroy)");
+		empty_frames(&w, 3);
+		kept_snapshot before = kept_take(&w);
+		w.gpu->fail_binding_set_allocs = 1;
+		bs.id = 7;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u == bs.id, "descriptor set failure: status, handle 0");
+		kept_snapshot after = kept_take(&w);
+		CHECK(kept_equal(&before, &after), "descriptor set failure: nothing kept");
+		/* Fill the kept pool: the next set needs a new pool, whose creation fails. The binding set store is grown
+		 * first to per_pool + 1 slots (store chunks are kept by design, they are not what this case checks) */
+		CHECK(per_pool < 256u, "test array holds one pool of sets plus one");
+		for(uint32_t i = 0; i <= per_pool && i < 256u; i++)
+			CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &filled[i]), "grow the store");
+		for(uint32_t i = 0; i <= per_pool && i < 256u; i++)
+			(void)abyssal_engine_destroy_binding_set(w.engine, filled[i]);
+		empty_frames(&w, 3);
+		for(uint32_t i = 0; i < per_pool && i < 256u; i++)
+			CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &filled[i]), "fill the pool");
+		const uint32_t pools_created = w.gpu->descriptor_pools_created;
+		CHECK(1u == w.gpu->descriptor_pools_live, "one full pool");
+		before = kept_take(&w);
+		w.gpu->fail_descriptor_pools = 1;
+		bs.id = 7;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u == bs.id, "descriptor pool failure: status, handle 0");
+		after = kept_take(&w);
+		CHECK(kept_equal(&before, &after) && pools_created == w.gpu->descriptor_pools_created, "descriptor pool failure: nothing kept (no pool, no record)");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 2u == w.gpu->descriptor_pools_live,
+		      "the same create then succeeds in a second pool");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "set destroyed");
+		for(uint32_t i = 0; i < per_pool && i < 256u; i++)
+			(void)abyssal_engine_destroy_binding_set(w.engine, filled[i]);
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex) && RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp),
+		      "bsd_init resources destroyed");
+		empty_frames(&w, 3);
+	}
 	world_close(&w, failures);
-	printf("  ok failure injection (texture prepares, samplers, binding sets)\n");
+	printf("  ok failure injection (texture prepare / bind, sampler, descriptor set, descriptor pool: nothing kept)\n");
 }
 
 static void test_budget_refusal(int* failures)
