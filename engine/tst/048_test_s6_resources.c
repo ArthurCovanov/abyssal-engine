@@ -1625,6 +1625,22 @@ static void test_transient_ring_refused_growth(int* failures)
 	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "budget frame 3 end success");
 	CHECK(1u == stats.transient_grew, "budget frame 3 transient_grew 1");
 	CHECK(1024u == stats.transient_used, "budget frame 3 transient_used 1024");
+	/* A new episode after a successful growth warns again (one WARNING per episode, not per ring) */
+	{
+		const uint32_t size_4096[1] = { 4096 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget: memory stats before the second episode");
+		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
+		      "budget: STAGING set to current use again");
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 4 begin");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_4096, data, offsets), "budget: 4096 over 1024 refused");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "budget frame 4 end returns the command error");
+		const uint32_t warnings = w.gpu->log_warnings;
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 5 begin");
+		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.transient_status, "budget frame 5: second episode refused");
+		CHECK(warnings + 1u == w.gpu->log_warnings, "budget frame 5: the second episode logs its own WARNING");
+		(void)frame_acquire(&w);
+		(void)frame_end(&w, &stats);
+	}
 	world_close(&w, failures);
 
 	/* 3. Ring user failure: the growth must allocate a new descriptor set for the binding set naming the ring */
