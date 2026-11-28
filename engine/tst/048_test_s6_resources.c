@@ -2246,6 +2246,151 @@ static void test_transient_ring_retry_and_alignment(int* failures)
 	printf("  ok transient ring retry interval, reserve before the device, device alignment\n");
 }
 
+/* Pipeline with two descriptor sets: set 0 = set0 (caller's layout), set 1 = {b0 UNIFORM_BUFFER_DYNAMIC VERTEX}. */
+typedef struct two_set_pipeline
+{
+	frame_test_pipeline base;
+	abyssal_engine_descriptor_binding set1_binding;
+	abyssal_engine_descriptor_set_layout_desc layouts[2];
+} two_set_pipeline;
+
+static void two_set_pipeline_init(two_set_pipeline* p, const abyssal_engine_descriptor_set_layout_desc* set0)
+{
+	frame_test_pipeline_init(&(p->base), 0, 0);
+	memset(&(p->set1_binding), 0, sizeof(p->set1_binding));
+	p->set1_binding.binding = 0;
+	p->set1_binding.type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC;
+	p->set1_binding.count = 1;
+	p->set1_binding.stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+	p->layouts[0] = *set0;
+	p->layouts[1].bindings = &(p->set1_binding);
+	p->layouts[1].binding_count = 1;
+	p->base.desc.layout.set_layouts = p->layouts;
+	p->base.desc.layout.set_layout_count = 2;
+}
+
+/* One pass of the disturbance scenario; destroy_first: set A bound at set 0 then destroyed in the pass, set B bound
+ * at set 0 instead. Then set 1 is bound under a pipeline whose set 0 layout differs (Vulkan disturbs set 0), and the
+ * draw with the first pipeline must find set 0 unbound. Returns pass_end's status. */
+static abyssal_engine_status disturbance_pass(world* w, abyssal_engine_graphics_pipeline p2, abyssal_engine_graphics_pipeline p3,
+                                              abyssal_engine_binding_set set_a, abyssal_engine_binding_set set_b,
+                                              abyssal_engine_binding_set set_1, int destroy_first, int* failures)
+{
+	abyssal_engine_status status = GRAPHICS_COMMAND_EXCEPTION;
+	abyssal_engine_cmd* cmd = NULL;
+	const uint32_t zero = 0;
+	const uint32_t draws_before = w->gpu->draws;
+	frame_begin(w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(w);
+	CHECK(NULL != frame, "disturbance: frame acquired");
+	if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		abyssal_engine_cmd_bind_pipeline(cmd, p2);
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, set_a, 1, &zero);
+		if(destroy_first)
+		{
+			CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w->engine, set_a), "disturbance: set A destroyed in the pass");
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, set_b, 1, &zero);
+		}
+		abyssal_engine_cmd_bind_pipeline(cmd, p3);
+		abyssal_engine_cmd_bind_binding_set(cmd, 1, set_1, 1, &zero);
+		abyssal_engine_cmd_bind_pipeline(cmd, p2);
+		abyssal_engine_cmd_bind_binding_set(cmd, 1, set_1, 1, &zero);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		status = abyssal_engine_pass_end(cmd);
+	}
+	CHECK(status == frame_end(w, NULL), "disturbance: frame end returns the pass error");
+	CHECK(draws_before == w->gpu->draws, "disturbance: refused draw not recorded");
+	return status;
+}
+
+/* Vulkan disturbance rules in the encoder: binding set 1 under a pipeline whose set 0 layout differs unbinds set 0,
+ * and a set bound again at an index clears the "destroyed" mark of the set it replaces. Control: the same sequence
+ * without the disturbing pipeline draws. */
+static void test_encoder_set_disturbance(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	abyssal_engine_descriptor_binding image_binding;
+	memset(&image_binding, 0, sizeof(image_binding));
+	image_binding.binding = 0;
+	image_binding.type = ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER;
+	image_binding.count = 1;
+	image_binding.stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT);
+	const abyssal_engine_descriptor_set_layout_desc image_layout = { &image_binding, 1 };
+	two_set_pipeline d2;
+	two_set_pipeline d3;
+	two_set_pipeline_init(&d2, &(w.pipe_desc.set_layout)); /* set 0 = the world layout {b0 dynamic UBO, b1 image} */
+	two_set_pipeline_init(&d3, &image_layout);              /* set 0 differs, set 1 identical */
+	abyssal_engine_graphics_pipeline p2 = { 0 };
+	abyssal_engine_graphics_pipeline p3 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(d2.base.desc), &p2), "disturbance: pipeline 2 created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(d3.base.desc), &p3), "disturbance: pipeline 3 created");
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	bsd.pipeline = p2;
+	abyssal_engine_binding_set set_a = { 0 };
+	abyssal_engine_binding_set set_b = { 0 };
+	abyssal_engine_binding_set set_a2 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set_a), "disturbance: set A created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set_b), "disturbance: set B created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &set_a2), "disturbance: set A2 created");
+	abyssal_engine_binding_set_entry ring_entry;
+	memset(&ring_entry, 0, sizeof(ring_entry));
+	ring_entry.binding = 0;
+	ring_entry.range = 16;
+	abyssal_engine_binding_set_desc set1_desc;
+	memset(&set1_desc, 0, sizeof(set1_desc));
+	set1_desc.pipeline = p2;
+	set1_desc.set_index = 1;
+	set1_desc.entries = &ring_entry;
+	set1_desc.entry_count = 1;
+	abyssal_engine_binding_set set_1 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &set1_desc, &set_1), "disturbance: set 1 created");
+	empty_frames(&w, 2);
+
+	/* Control: the same sequence with pipeline 2 in place of pipeline 3 draws (nothing disturbed). */
+	{
+		abyssal_engine_cmd* cmd = NULL;
+		const uint32_t zero = 0;
+		const uint32_t draws_before = w.gpu->draws;
+		abyssal_engine_status status = GRAPHICS_COMMAND_EXCEPTION;
+		frame_begin(&w);
+		abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+		CHECK(NULL != frame, "disturbance control: frame acquired");
+		if(NULL != frame && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+		{
+			abyssal_engine_cmd_bind_pipeline(cmd, p2);
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, set_a, 1, &zero);
+			abyssal_engine_cmd_bind_binding_set(cmd, 1, set_1, 1, &zero);
+			abyssal_engine_cmd_bind_binding_set(cmd, 1, set_1, 1, &zero);
+			abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+			status = abyssal_engine_pass_end(cmd);
+		}
+		CHECK(RETURN_SUCCESS == status && RETURN_SUCCESS == frame_end(&w, NULL), "disturbance control: draw with both sets accepted");
+		CHECK(draws_before + 1u == w.gpu->draws, "disturbance control: one draw recorded");
+	}
+
+	CHECK(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION == disturbance_pass(&w, p2, p3, set_a, set_b, set_1, 0, failures),
+	      "set 1 bound under a pipeline with another set 0 layout unbinds set 0 (missing set at the draw)");
+	CHECK(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION == disturbance_pass(&w, p2, p3, set_a2, set_b, set_1, 1, failures),
+	      "a set bound again at set 0 clears the destroyed mark: the disturbed set 0 is missing, not destroyed");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set_b) && RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set_a)
+	      && RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, set_1), "disturbance: sets destroyed");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex) && RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp),
+	      "disturbance: texture and sampler destroyed");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, p2) && RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, p3),
+	      "disturbance: pipelines destroyed");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok encoder set disturbance (lower set unbound by an incompatible pipeline layout, destroyed mark cleared on rebind)\n");
+}
+
 static void test_destroy_in_flight(int* failures)
 {
 	world w;
@@ -2539,6 +2684,7 @@ int main(void)
 	test_encoder_transient_and_dynamic_buffers(failures);
 	test_transient_ring_refused_growth(failures);
 	test_transient_ring_retry_and_alignment(failures);
+	test_encoder_set_disturbance(failures);
 	test_destroy_in_flight(failures);
 	test_zero_allocation(failures);
 	test_leak_report(failures);
