@@ -479,25 +479,36 @@ static void test_descriptor_pools_extensible(int* failures)
 	world_open(&w, 1, failures);
 	pregrow_pools(&w);
 
+	/* Sets per pool and empty pools kept come from the engine tuning (defaults: 64 and 1) */
+	const uint32_t sets_per_pool = w.engine->tuning.descriptor_pool_sets;
+	const uint32_t pools_kept = w.engine->tuning.descriptor_pools_empty_kept;
+	/* One set more than a pool holds: the pools needed are ceil(set_count / sets_per_pool) = 2 */
+	enum { POOL_TEST_SET_CAPACITY = 128 };
+	const uint32_t set_count = sets_per_pool + 1u;
+	const uint32_t pools_expected = (set_count + sets_per_pool - 1u) / sets_per_pool;
+	CHECK(set_count <= POOL_TEST_SET_CAPACITY, "test array holds the sets");
+
 	/* Create several binding sets to test descriptor pool extension */
 	abyssal_engine_binding_set_entry entries[2];
 	abyssal_engine_texture tex;
 	abyssal_engine_sampler samp;
 	abyssal_engine_binding_set_desc bsd;
 	bsd_init(&w, &bsd, entries, &tex, &samp);
-	abyssal_engine_binding_set sets[16];
-	for(int i = 0; i < 16; i++)
+	abyssal_engine_binding_set sets[POOL_TEST_SET_CAPACITY];
+	for(uint32_t i = 0; i < set_count && i < POOL_TEST_SET_CAPACITY; i++)
 	{
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[i]), "create set in pool");
 	}
-	CHECK(w.gpu->descriptor_pools_created >= 1, "pools created");
+	CHECK(pools_expected == w.gpu->descriptor_pools_created, "pools created for the sets (ceil(sets / sets per pool))");
+	CHECK(set_count == w.gpu->binding_sets_live, "binding sets live before destroy");
 
-	for(int i = 0; i < 16; i++)
+	for(uint32_t i = 0; i < set_count && i < POOL_TEST_SET_CAPACITY; i++)
 	{
-		(void)abyssal_engine_destroy_binding_set(w.engine, sets[i]);
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, sets[i]), "destroy set in pool");
 	}
 	empty_frames(&w, 3);
-	CHECK(w.gpu->descriptor_pools_live <= 1, "empty pools reclaimed, keeping at most empty kept pool");
+	CHECK(0u == w.gpu->binding_sets_live, "binding sets released after retire");
+	CHECK(pools_kept == w.gpu->descriptor_pools_live, "empty pools reclaimed, keeping the empty pools kept");
 
 	world_close(&w, failures);
 	printf("  ok extensible descriptor pools\n");
@@ -775,12 +786,12 @@ static void test_leak_report(int* failures)
 
 	abyssal_engine_texture tex = { 0 };
 	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "leaky-tex" };
-	(void)abyssal_engine_create_texture(w.engine, &td, &tex);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex) && 0u != tex.id, "leaky texture created");
 
 	abyssal_engine_sampler sam = { 0 };
 	abyssal_engine_sampler_desc sd = { 0 };
 	sd.debug_name = "leaky-sampler";
-	(void)abyssal_engine_create_sampler(w.engine, &sd, &sam);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &sam) && 0u != sam.id, "leaky sampler created");
 
 	abyssal_engine_binding_set bs = { 0 };
 	abyssal_engine_binding_set_entry entries[2];
@@ -789,14 +800,24 @@ static void test_leak_report(int* failures)
 	abyssal_engine_binding_set_desc bsd;
 	bsd_init(&w, &bsd, entries, &bs_tex, &bs_samp);
 	bsd.debug_name = "leaky-bs";
-	(void)abyssal_engine_create_binding_set(w.engine, &bsd, &bs);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u != bs.id, "leaky binding set created");
+
+	/* One frame: the texture uploads, the samplers and the set reach the fake device */
+	frame_begin(&w);
+	CHECK(NULL != frame_acquire(&w), "frame acquired before the leak check");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "frame ended before the leak check");
+	CHECK(2u == w.gpu->textures_live && 2u == w.gpu->samplers_live && 1u == w.gpu->binding_sets_live, "2 textures, 2 samplers, 1 set live before destroy");
 
 	w.gpu->log_warnings = 0;
 	fake_gpu* gpu = w.gpu;
 	abyssal_engine_destroy(w.engine);
 
-	CHECK(gpu->log_warnings >= 3 && NULL != strstr(gpu->last_log, "leak"), "leak warnings logged with debug names");
-	CHECK(0 == w.allocator.live_blocks, "host allocator balance 0");
+	/* One WARNING per leak: the pipeline of world_open (never destroyed here), the 2 textures, the 2 samplers, the set */
+	CHECK(6u == gpu->log_warnings, "six leak warnings at destroy (pipeline, 2 textures, 2 samplers, 1 set)");
+	CHECK(0u == gpu->log_unbalanced && 0u == gpu->log_errors, "no out-of-balance warning and no error at destroy");
+	CHECK(0u == gpu->textures_live && 0u == gpu->samplers_live && 0u == gpu->binding_sets_live, "textures, samplers and sets released");
+	CHECK(0u == gpu->set_layouts_live && 0u == gpu->descriptor_pools_live && 0u == gpu->buffers_live, "set layouts, pools and buffers released");
+	CHECK(0 == w.allocator.live_blocks && 0u == w.allocator.live_bytes, "host allocator balance 0");
 	free(gpu);
 	printf("  ok leak report at destroy\n");
 }
