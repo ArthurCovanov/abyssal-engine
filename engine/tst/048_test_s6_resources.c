@@ -584,6 +584,105 @@ static void test_leak_report(int* failures)
 	printf("  ok leak report at destroy\n");
 }
 
+static void test_host_allocation_failure_sweep(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+
+	/* Texture: host allocation k fails, for each k, until the create succeeds */
+	unsigned char data[4 * 4 * 4];
+	memset(data, 0x3C, sizeof(data));
+	int texture_ok = 0;
+	unsigned long k = 1;
+	for(; k <= 64 && !texture_ok; k++)
+	{
+		abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, data, "sweep-tex" };
+		abyssal_engine_texture t = { 99 };
+		const long blocks = w.allocator.live_blocks;
+		const uint32_t prepared = w.gpu->textures_prepared;
+		w.allocator.calls = 0;
+		w.allocator.fail_at = k;
+		const abyssal_engine_status status = abyssal_engine_create_texture(w.engine, &td, &t);
+		w.allocator.fail_at = 0;
+		if(RETURN_SUCCESS == status)
+		{
+			texture_ok = 1;
+			CHECK(0u != t.id, "sweep texture: success returns a handle");
+			(void)abyssal_engine_destroy_texture(w.engine, t);
+			empty_frames(&w, 3);
+		}
+		else
+		{
+			CHECK(MEMORY_ALLOCATION_EXCEPTION == status, "sweep texture: failure is MEMORY_ALLOCATION_EXCEPTION");
+			CHECK(0u == t.id, "sweep texture: failed create leaves handle 0");
+			CHECK(blocks == w.allocator.live_blocks, "sweep texture: every host block given back");
+			CHECK(prepared == w.gpu->textures_prepared, "sweep texture: no texture prepared on failure");
+		}
+	}
+	CHECK(texture_ok, "sweep texture: ended by success");
+
+	/* Binding set: warm up once (set layout cache, descriptor pool), then sweep */
+	abyssal_engine_texture tex = { 0 };
+	abyssal_engine_sampler samp = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "sweep-bs-tex" };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "sweep-bs-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "sweep binding set: texture created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &samp), "sweep binding set: sampler created");
+
+	abyssal_engine_binding_set_entry entries[2];
+	memset(entries, 0, sizeof(entries));
+	entries[0].binding = 0;
+	entries[0].range = 16;
+	entries[1].binding = 1;
+	entries[1].texture = tex;
+	entries[1].sampler = samp;
+	abyssal_engine_binding_set_desc bsd;
+	memset(&bsd, 0, sizeof(bsd));
+	bsd.pipeline = w.pipeline;
+	bsd.set_index = 0;
+	bsd.entries = entries;
+	bsd.entry_count = 2;
+	bsd.debug_name = "sweep-bs";
+
+	abyssal_engine_binding_set warm = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &warm), "sweep binding set: warm-up create");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, warm), "sweep binding set: warm-up destroy");
+	empty_frames(&w, 3);
+
+	int set_ok = 0;
+	for(k = 1; k <= 64 && !set_ok; k++)
+	{
+		abyssal_engine_binding_set bs = { 99 };
+		const long blocks = w.allocator.live_blocks;
+		w.allocator.calls = 0;
+		w.allocator.fail_at = k;
+		const abyssal_engine_status status = abyssal_engine_create_binding_set(w.engine, &bsd, &bs);
+		w.allocator.fail_at = 0;
+		if(RETURN_SUCCESS == status)
+		{
+			set_ok = 1;
+			CHECK(0u != bs.id, "sweep binding set: success returns a handle");
+			(void)abyssal_engine_destroy_binding_set(w.engine, bs);
+			empty_frames(&w, 3);
+		}
+		else
+		{
+			CHECK(MEMORY_ALLOCATION_EXCEPTION == status, "sweep binding set: failure is MEMORY_ALLOCATION_EXCEPTION");
+			CHECK(0u == bs.id, "sweep binding set: failed create leaves handle 0");
+			CHECK(blocks == w.allocator.live_blocks, "sweep binding set: every host block given back");
+		}
+	}
+	CHECK(set_ok, "sweep binding set: ended by success");
+
+	(void)abyssal_engine_destroy_texture(w.engine, tex);
+	(void)abyssal_engine_destroy_sampler(w.engine, samp);
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok host allocation failure sweep (texture, binding set)\n");
+}
+
 int main(void)
 {
 	int failure_count = 0;
@@ -591,6 +690,7 @@ int main(void)
 	printf("Abyssal Engine S6 resources tests (fake renderer)\n");
 	test_texture_lifecycle(failures);
 	test_failure_injection(failures);
+	test_host_allocation_failure_sweep(failures);
 	test_budget_refusal(failures);
 	test_set_layout_cache(failures);
 	test_descriptor_pools_extensible(failures);
