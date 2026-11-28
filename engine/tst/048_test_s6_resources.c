@@ -1790,17 +1790,88 @@ static void test_destroy_in_flight(int* failures)
 
 	abyssal_engine_texture tex = { 0 };
 	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
-	(void)abyssal_engine_create_texture(w.engine, &td, &tex);
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "create texture for in-flight destroy");
 
 	frame_begin(&w);
 	(void)frame_acquire(&w);
 	/* Destroy texture while frame is in flight */
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy texture in flight");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(w.engine, tex), "texture handle invalid at once after destroy");
 	CHECK(1u == w.gpu->textures_live, "fake object still live until serial retires");
-	(void)frame_end(&w, NULL);
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "frame end with the texture destroyed in flight");
 
 	empty_frames(&w, 3);
 	CHECK(0u == w.gpu->textures_live, "fake object released after serial retires");
+
+	/* Binding set (ring entry, texture, sampler) used by one frame, then destroyed outside a frame */
+	const uint32_t binding_sets_before = w.gpu->binding_sets_live;
+	const uint32_t samplers_before = w.gpu->samplers_live;
+
+	abyssal_engine_texture bs_tex = { 0 };
+	abyssal_engine_texture_desc bs_td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inflight-bs-tex" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &bs_td, &bs_tex) && 0u != bs_tex.id, "create texture for the binding set");
+	abyssal_engine_sampler samp = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "inflight-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &samp) && 0u != samp.id, "create sampler for the binding set");
+
+	abyssal_engine_binding_set_entry entries[2];
+	memset(entries, 0, sizeof(entries));
+	entries[0].binding = 0;
+	entries[0].range = 16;
+	entries[1].binding = 1;
+	entries[1].texture = bs_tex;
+	entries[1].sampler = samp;
+
+	abyssal_engine_binding_set_desc bsd;
+	memset(&bsd, 0, sizeof(bsd));
+	bsd.pipeline = w.pipeline;
+	bsd.set_index = 0;
+	bsd.entries = entries;
+	bsd.entry_count = 2;
+	bsd.debug_name = "inflight-bs";
+
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u != bs.id, "create binding set in flight test");
+
+	/* One frame using the binding set: pass, pipeline, ring allocation, binding set, pass end, frame end */
+	frame_begin(&w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+	CHECK(NULL != frame, "binding set frame acquired");
+	if(NULL != frame)
+	{
+		abyssal_engine_cmd* cmd = NULL;
+		const abyssal_engine_status begin = abyssal_engine_pass_begin(frame, NULL, &cmd);
+		CHECK(RETURN_SUCCESS == begin, "binding set frame pass_begin");
+		if(RETURN_SUCCESS == begin)
+		{
+			void* ptr = NULL;
+			uint32_t offset = 0;
+			abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+			abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+			CHECK(NULL != ptr, "binding set frame transient alloc 16 got data");
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &offset);
+			CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "binding set frame pass_end");
+		}
+	}
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "binding set frame_end");
+	CHECK(binding_sets_before + 1u == w.gpu->binding_sets_live, "binding set live on the fake GPU after its frame");
+	CHECK(samplers_before + 1u == w.gpu->samplers_live, "sampler live on the fake GPU after its frame");
+
+	/* Destroy outside a frame: handles invalid at once, fake objects kept until the GPU retires the frames */
+	CHECK(RETURN_SUCCESS == abyssal_engine_binding_set_status(w.engine, bs), "binding set usable before destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy binding set outside a frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp), "destroy sampler outside a frame");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_binding_set_status(w.engine, bs), "binding set handle invalid at once after destroy");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_sampler_status(w.engine, samp), "sampler handle invalid at once after destroy");
+	CHECK(binding_sets_before + 1u == w.gpu->binding_sets_live, "binding set still live on the fake GPU right after destroy");
+	CHECK(samplers_before + 1u == w.gpu->samplers_live, "sampler still live on the fake GPU right after destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, bs_tex), "destroy binding set texture outside a frame");
+
+	empty_frames(&w, 3);
+	CHECK(binding_sets_before == w.gpu->binding_sets_live, "binding sets back to the pre-creation value after 3 empty frames");
+	CHECK(samplers_before == w.gpu->samplers_live, "samplers back to the pre-creation value after 3 empty frames");
+	CHECK(0u == w.gpu->textures_live, "all textures released after 3 empty frames");
 
 	world_close(&w, failures);
 	printf("  ok destroy in flight and deferred release\n");
