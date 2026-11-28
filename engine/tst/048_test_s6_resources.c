@@ -734,6 +734,127 @@ static void test_transient_ring(int* failures)
 	printf("  ok transient ring reserve at IDLE and inside a frame\n");
 }
 
+static void tweak_alignment_64(abyssal_engine_config* config, fake_gpu* gpu)
+{
+	(void)config;
+	gpu->uniform_alignment = 64;
+}
+
+static uint64_t staging_refusals(world* w, int* failures)
+{
+	abyssal_engine_memory_stats mem;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats (refusals)");
+	return mem.category[ABYSSAL_MEMORY_STAGING].refusals;
+}
+
+static void test_transient_ring_retry_and_alignment(int* failures)
+{
+	/* Case 1: a growth refused by the STAGING budget is retried every retry_frames frames; one WARNING per episode */
+	{
+		world w;
+		abyssal_engine_frame_info info;
+		abyssal_engine_memory_stats mem;
+		const uint32_t sizes_1024[1] = { 1024 };
+		void* data[1] = { NULL };
+		uint32_t offsets[1] = { 0 };
+
+		world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "retry case: memory stats before the budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
+		      "retry case: STAGING budget set to its current use");
+		const uint64_t refusals0 = staging_refusals(&w, failures);
+
+		/* Frame 1: 1024 over the 512 segment is refused and marks a pending growth (no attempt yet) */
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "retry case: frame 1 begin");
+		CHECK(RETURN_SUCCESS == info.transient_status, "retry case: frame 1 no growth attempted yet");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, sizes_1024, data, offsets), "retry case: frame 1 1024 over 512 refused");
+		CHECK(NULL == data[0], "retry case: frame 1 refused alloc data NULL");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "retry case: frame 1 end returns the command error");
+		CHECK(0u == w.gpu->log_warnings, "retry case: no WARNING before the first growth attempt");
+
+		/* Frame 2: the first growth attempt is refused by the budget: one WARNING, one refusal */
+		const uint32_t warnings0 = w.gpu->log_warnings;
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "retry case: frame 2 begin");
+		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.transient_status, "retry case: frame 2 growth refused by the budget");
+		CHECK(1u == w.gpu->log_warnings - warnings0, "retry case: frame 2 logs exactly one WARNING");
+		CHECK(refusals0 + 1u == staging_refusals(&w, failures), "retry case: frame 2 is one growth attempt (one refusal)");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, sizes_1024, data, offsets), "retry case: frame 2 1024 still refused");
+		CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "retry case: frame 2 end returns the command error");
+
+		/* Retry interval: the next attempt is due retry_frames frames after frame 2, so it is made by the last of the
+		 * retry_frames frames that follow (frame 2 + retry_frames). No other frame attempts a growth. */
+		const uint32_t retry_frames = w.engine->tuning.transient_growth_retry_frames;
+		for(uint32_t k = 1; k <= retry_frames; k++)
+		{
+			CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "retry case: retry frame begin");
+			CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.transient_status, "retry case: retry frame growth still refused");
+			CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, sizes_1024, data, offsets), "retry case: retry frame 1024 still refused");
+			CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "retry case: retry frame end returns the command error");
+			/* One WARNING per episode: the retries of the same episode log nothing */
+			CHECK(warnings0 + 1u == w.gpu->log_warnings, "retry case: no new WARNING during the episode");
+			/* Refusals rise only on the attempt: 1 more (frame 2 + retry_frames) */
+			CHECK(refusals0 + 1u + (k == retry_frames ? 1u : 0u) == staging_refusals(&w, failures), "retry case: refusals rise only on the retry attempt");
+		}
+		CHECK(refusals0 + 2u == staging_refusals(&w, failures), "retry case: exactly two growth attempts in total (frame 2 and the retry)");
+		world_close(&w, failures);
+	}
+
+	/* Case 2: reserve before the device (no surface): counted now, applied with the device */
+	{
+		world w;
+		abyssal_engine_frame_info info;
+		abyssal_engine_frame_stats stats;
+		abyssal_engine_memory_stats mem;
+		const uint32_t sizes_4096[1] = { 4096 };
+		void* data[1] = { NULL };
+		uint32_t offsets[1] = { 0 };
+
+		world_open_custom(&w, 0 /* no surface: no device yet */, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+		CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(w.engine, 4096), "reserve before the device: success");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reserve before the device: memory stats");
+		CHECK(1u == mem.transient_grow_count, "reserve before the device: transient_grow_count 1");
+		/* transient_segment_bytes is not checked here: engine.h documents it only for a ring (0 without ring) and the
+		 * engine reports it only once the ring buffer exists (device), so the 4096 is checked after the first frame. */
+
+		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "reserve before the device: SURFACE_CREATED");
+
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "reserve before the device: frame begin");
+		CHECK(RETURN_SUCCESS == info.transient_status, "reserve before the device: transient_status success");
+		CHECK(RETURN_SUCCESS == transient_pass(&w, 1, sizes_4096, data, offsets), "reserve before the device: 4096 alloc succeeds");
+		CHECK(NULL != data[0], "reserve before the device: 4096 alloc got data");
+		CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "reserve before the device: frame end");
+		CHECK(0u == stats.transient_grew, "reserve before the device: stats.transient_grew 0 (no growth)");
+		CHECK(4096u == stats.transient_used, "reserve before the device: stats.transient_used 4096");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reserve before the device: memory stats after frame");
+		CHECK(1u == mem.transient_grow_count, "reserve before the device: still one growth (the reserve)");
+		CHECK(4096u == mem.transient_segment_bytes, "reserve before the device: transient_segment_bytes 4096 with the device ring");
+		world_close(&w, failures);
+	}
+
+	/* Case 3: the device uniform alignment (64) sets the ring offsets */
+	{
+		world w;
+		abyssal_engine_frame_info info;
+		abyssal_engine_frame_stats stats;
+		const uint32_t sizes_16x2[2] = { 16, 16 };
+		void* data[2] = { NULL, NULL };
+		uint32_t offsets[2] = { 0, 0 };
+
+		world_open_tweaked(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, tweak_alignment_64, failures);
+		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "alignment: frame begin");
+		CHECK(RETURN_SUCCESS == transient_pass(&w, 2, sizes_16x2, data, offsets), "alignment: two 16 allocs in one pass succeed");
+		CHECK(NULL != data[0] && NULL != data[1], "alignment: two 16 allocs got data");
+		CHECK(64u == offsets[1] - offsets[0], "alignment: offsets differ by exactly 64");
+		CHECK(0u == offsets[0] % 64u && 0u == offsets[1] % 64u, "alignment: both offsets multiples of 64");
+		CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "alignment: frame end");
+		CHECK(80u == stats.transient_used, "alignment: stats.transient_used 80");
+		world_close(&w, failures);
+	}
+
+	printf("  ok transient ring retry interval, reserve before the device, device alignment\n");
+}
+
 static void test_destroy_in_flight(int* failures)
 {
 	world w;
@@ -945,6 +1066,7 @@ int main(void)
 	test_descriptor_pools_extensible(failures);
 	test_binding_set_bind_validation(failures);
 	test_transient_ring(failures);
+	test_transient_ring_retry_and_alignment(failures);
 	test_destroy_in_flight(failures);
 	test_zero_allocation(failures);
 	test_leak_report(failures);
