@@ -539,16 +539,10 @@ static void test_binding_slots(int* failures)
 	binding_set_store_rollback(&store, index_tmp);
 	CHECK(0 == resource_pool_is_live(&store.pool, index_tmp), "rollback frees the slot");
 	CHECK(1u == store.pending_device, "rollback of a pending set: pending -1");
-#ifdef S6_STORES_KNOWN_BUG_CHECK
-	/* KNOWN BUG (src binding_set_store.c, binding_set_store_rollback): the storage is zeroed before
-	 * release_entry, so its block is never freed; only the name is (1 block). Expected: name + storage = 2 blocks. */
+	/* add moved the storage into the slot: the rollback releases the name AND the storage (bug found by this
+	 * test and fixed in binding_set_store_rollback) */
 	(void)saved_storage;
-	CHECK(live_blocks_before - 2u == allocator.live_blocks, "BUG: rollback releases the storage block as well as the name");
-#else
-	/* Known leak, see S6_STORES_KNOWN_BUG_CHECK: the test releases the dropped storage so the balance checks stay meaningful */
-	engine_memory_free(&memory, MEMORY_CATEGORY_HOST, saved_storage.block, saved_storage.size, ENGINE_MEMORY_DEFAULT_ALIGNMENT);
-	CHECK(live_blocks_before - 2u == allocator.live_blocks, "rollback releases the name (store) and the storage (test)");
-#endif
+	CHECK(live_blocks_before - 2u == allocator.live_blocks, "rollback releases the storage block as well as the name");
 	CHECK(0 == set_layout_cache_release(&cache, layout_tmp) && 2u == layout_tmp->refs, "owner releases the rolled back layout");
 
 	/* Remove of a published set, then the owner releases its layout */

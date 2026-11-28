@@ -503,9 +503,7 @@ abyssal_engine_status engine_core_create_binding_set(abyssal_engine* engine, con
 	// 4. descriptor set now, or with the device / descriptor set maintenant, ou avec le device
 	if(renderer_has_device(engine->renderer) && RETURN_SUCCESS != (status = materialize_set(engine, slot)))
 	{
-		binding_set_entry* entry = binding_set_store_entry(&(engine->binding_sets), slot);
-		binding_set_store_free_storage(&(engine->binding_sets), &(entry->storage));
-		binding_set_store_rollback(&(engine->binding_sets), slot);
+		binding_set_store_rollback(&(engine->binding_sets), slot); // entries released with the slot / entrées libérées avec l'emplacement
 		release_layout(engine, layout);
 		return status;
 	}

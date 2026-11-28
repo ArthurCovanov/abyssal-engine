@@ -220,9 +220,7 @@ void binding_set_store_reclaim(binding_set_store* store, uint32_t index)
 
 void binding_set_store_rollback(binding_set_store* store, uint32_t index)
 {
-	binding_set_entry* entry = binding_set_store_entry(store, index);
-	// The caller keeps the storage it gave on a rollback / l'appelant garde sa copie lors d'un rollback
-	memset(&(entry->storage), 0, sizeof(entry->storage));
+	// add moved the storage into the entry: it goes with the slot / add a déplacé les entrées dans l'emplacement
 	release_entry(store, index);
 	resource_pool_rollback(&(store->pool), index);
 }
