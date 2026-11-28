@@ -48,6 +48,9 @@
 
 #define STEP_NS 16666667ull
 
+/** Smallest transient ring segment (config.transient_ring_bytes): the ring stays tiny and the numbers readable. */
+#define RING_SEGMENT_BYTES 256u
+
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
 
 /* ------------------------------------------------------------------ */
@@ -354,6 +357,9 @@ typedef struct world
 	counting_allocator allocator;
 	frame_test_pipeline plain_desc;
 	uint64_t now;
+	uint64_t ring_staging;      /**< Ring baseline (captured with the surface, see capture_ring): STAGING bytes the ring holds. */
+	uint32_t ring_buffers;      /**< Ring baseline: GPU buffers the ring holds (0 before the device, 1 after). */
+	uint64_t ring_buffer_bytes; /**< Ring baseline: logical bytes of its GPU buffer. */
 } world;
 
 static abyssal_engine_memory_config policy_config(abyssal_engine_memory_policy policy)
@@ -362,6 +368,23 @@ static abyssal_engine_memory_config policy_config(abyssal_engine_memory_policy p
 	memset(&m, 0, sizeof(m));
 	m.policy = policy;
 	return m;
+}
+
+/** Ring baseline, captured once the surface exists (before it: the estimate in STAGING, no GPU buffer; see 038).
+ *  The ring is one fake GPU buffer of RING_SEGMENT_BYTES x frames in flight (driver size, one copy). */
+static void capture_ring(world* w, int device, int* failures)
+{
+	const uint64_t ring = fake_gpu_logical_size(RING_SEGMENT_BYTES * RENDERER_FRAMES_IN_FLIGHT, 1u);
+	if(NULL == w->engine)
+		return;
+	w->ring_staging = w->engine->memory.accounting.category[MEMORY_CATEGORY_STAGING].current;
+	w->ring_buffers = w->gpu->buffers_live;
+	w->ring_buffer_bytes = w->gpu->buffer_bytes_live;
+	CHECK(ring == w->ring_staging, "ring: STAGING holds the ring (estimate before the device, its driver size after)");
+	if(device)
+		CHECK(1u == w->ring_buffers && ring == w->ring_buffer_bytes, "ring: one GPU buffer of the ring size");
+	else
+		CHECK(0u == w->ring_buffers && 0u == w->ring_buffer_bytes, "ring: no GPU buffer before the device");
 }
 
 /** Engine on the fake GPU with memory policy m; surface 64x64 when `surface`. */
@@ -379,6 +402,7 @@ static void world_open_with(world* w, const abyssal_engine_memory_config* m, int
 	config.allocator.allocate = test_allocate;
 	config.allocator.release = test_release;
 	config.memory = *m;
+	config.transient_ring_bytes = RING_SEGMENT_BYTES;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(w->engine)) && NULL != w->engine, "create on the fake GPU");
 	frame_test_pipeline_init(&(w->plain_desc), 0, 0);
 	w->now = 1000;
@@ -387,6 +411,7 @@ static void world_open_with(world* w, const abyssal_engine_memory_config* m, int
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w->engine, &ev, 1), "SURFACE_CREATED");
 	}
+	capture_ring(w, surface, failures);
 }
 
 static void world_open(world* w, abyssal_engine_memory_policy policy, int surface, int* failures)
@@ -597,9 +622,9 @@ static void test_staging_boundary(int* failures)
 	empty_frames(&w, 3, NULL); /* initial staging uploaded and retired */
 	const uint64_t staging = fake_gpu_logical_size(sizeof(patch), 1u);
 	const uint64_t used = used_of(&w, MEMORY_CATEGORY_STAGING);
-	CHECK(0u == used, "no staging held once the upload retired");
-	/* STATIC update over the STAGING budget: refused cleanly, nothing queued, contents unchanged */
-	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, staging - 1u), "STAGING budget - 1");
+	CHECK(w.ring_staging == used, "no staging held beyond the ring once the upload retired");
+	/* STATIC update over the STAGING budget (the ring + one upload, one byte less): refused cleanly, nothing queued, contents unchanged */
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, w.ring_staging + staging - 1u), "STAGING budget - 1");
 	const snapshot before = snap(&w);
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_update_buffer(w.engine, b, 0, patch, sizeof(patch)),
 	      "STATIC update over the STAGING budget refused");
@@ -611,9 +636,9 @@ static void test_staging_boundary(int* failures)
 	CHECK(0 == memcmp(fake_buffer_bytes(buffer_store_backend(&(w.engine->buffers), slot), 0), data, sizeof(data)),
 	      "the buffer kept its previous contents");
 	/* Exactly the budget: accepted, uploaded */
-	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, staging), "STAGING budget exact");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, w.ring_staging + staging), "STAGING budget exact");
 	CHECK(RETURN_SUCCESS == abyssal_engine_update_buffer(w.engine, b, 0, patch, sizeof(patch)), "update at the exact budget accepted");
-	CHECK(staging == used_of(&w, MEMORY_CATEGORY_STAGING), "staging held until its frame retires");
+	CHECK(w.ring_staging + staging == used_of(&w, MEMORY_CATEGORY_STAGING), "staging held until its frame retires");
 	w.gpu->hold_fences = 1;
 	empty_frames(&w, 1, NULL);
 	CHECK(staging == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].pending_release
@@ -622,14 +647,14 @@ static void test_staging_boundary(int* failures)
 	empty_frames(&w, 3, NULL);
 	CHECK(0 == memcmp(fake_buffer_bytes(buffer_store_backend(&(w.engine->buffers), slot), 0), patch, sizeof(patch)),
 	      "the update reached the buffer");
-	CHECK(0u == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].pending_release,
+	CHECK(w.ring_staging == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].pending_release,
 	      "staging released after its frame");
 	/* A reclaimer rescues a STATIC update over the STAGING budget: one retry, the update is queued */
 	uint32_t lifts = 0;
-	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, staging - 1u), "STAGING budget - 1 again");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, w.ring_staging + staging - 1u), "STAGING budget - 1 again");
 	CHECK(RETURN_SUCCESS == abyssal_engine_add_memory_reclaimer(w.engine, lift_ceiling, &lifts), "lifting reclaimer");
 	CHECK(RETURN_SUCCESS == abyssal_engine_update_buffer(w.engine, b, 0, data, sizeof(data)), "update rescued by the reclaimer");
-	CHECK(1u == lifts && staging == used_of(&w, MEMORY_CATEGORY_STAGING), "reclaimer called once, staging taken by the retry");
+	CHECK(1u == lifts && w.ring_staging + staging == used_of(&w, MEMORY_CATEGORY_STAGING), "reclaimer called once, staging taken by the retry");
 	empty_frames(&w, 3, NULL);
 	CHECK(0 == memcmp(fake_buffer_bytes(buffer_store_backend(&(w.engine->buffers), slot), 0), data, sizeof(data)), "rescued update reached the buffer");
 	world_close(&w, failures);
@@ -736,13 +761,18 @@ static void test_forced_infrastructure(int* failures)
 	      && s.category[ABYSSAL_MEMORY_GPU].infra_current == s.category[ABYSSAL_MEMORY_GPU].current, "SWAPCHAIN estimate counted in GPU");
 	CHECK(1u == s.category[ABYSSAL_MEMORY_GPU].overrun_episodes && ABYSSAL_MEMORY_INFRA_SWAPCHAIN == s.last_overrun_infra,
 	      "GPU episode caused by SWAPCHAIN");
-	CHECK(2u == w.gpu->log_warnings && NULL != strstr(w.gpu->last_log, "SWAPCHAIN"), "one WARNING naming SWAPCHAIN");
+	/* The ring's record is HOST memory: the exceeded HOST budget refuses it (it is not forced), so the ring is reported
+	 * (one ERROR at its creation, one WARNING for the episode) and stays absent; the swapchain adds its own WARNING */
+	CHECK(NULL == w.engine->transient.buffer, "ring not created under the exceeded HOST budget");
+	CHECK(1u == w.gpu->log_errors, "ring creation refused: one ERROR");
+	CHECK(3u == w.gpu->log_warnings && NULL != strstr(w.gpu->last_log, "SWAPCHAIN"), "CORE_STATE, ring and SWAPCHAIN: 3 WARNINGs, the last naming SWAPCHAIN");
 	/* The engine presents; the mask is set on every frame of the episode */
 	abyssal_engine_frame_stats fs;
 	empty_frames(&w, 100, &fs);
 	CHECK(1u == fs.rendered && ((1u << ABYSSAL_MEMORY_HOST) | (1u << ABYSSAL_MEMORY_GPU)) == fs.over_budget_mask,
 	      "frames render; over_budget_mask = HOST | GPU");
-	CHECK(2u == w.gpu->log_warnings, "no WARNING per frame");
+	CHECK(3u == w.gpu->log_warnings, "no WARNING per frame");
+	CHECK(1u == w.gpu->log_errors, "no ERROR per frame: the ring is not retried into a new error every frame");
 	/* Application requests get NO exemption, a render-target-sized buffer included */
 	abyssal_engine_buffer b = { 0 };
 	abyssal_engine_buffer_desc small = buffer_desc(16, ABYSSAL_UPDATE_STATIC, NULL);
@@ -1084,18 +1114,24 @@ static unsigned tight_scenario(world* w)
 static void test_same_scenario_free(int* failures)
 {
 	abyssal_engine_memory_config m = policy_config(ABYSSAL_MEMORY_POLICY_CONTROLLED);
-	m.budget[ABYSSAL_MEMORY_HOST] = 1u;
-	m.budget[ABYSSAL_MEMORY_GPU] = 1u;
-	m.budget[ABYSSAL_MEMORY_STAGING] = 1u;
-	m.total_budget = 1u;
 	world w;
+	/* The ring is reserved by create (never refused without a budget): the budgets are lowered once the engine exists.
+	 * STAGING keeps exactly the ring, so no upload fits; HOST refuses every creation first. */
 	world_open_with(&w, &m, 1, failures);
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_HOST, 1u), "HOST 1 byte");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 1u), "GPU 1 byte");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, w.ring_staging), "STAGING = the ring");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_total_budget(w.engine, 1u), "total 1 byte");
 	CHECK(8u == tight_scenario(&w), "CONTROLLED with 1-byte budgets: every call fails (7 refusals + update of a refused buffer)");
 	const abyssal_engine_memory_stats t = stats_of(&w);
 	CHECK(7u == t.category[ABYSSAL_MEMORY_HOST].refusals && 0u == t.total_refusals,
 	      "7 refusals, all by the HOST budget (a category refuses before the total)");
 	world_close(&w, failures);
 	m.policy = ABYSSAL_MEMORY_POLICY_FREE;
+	m.budget[ABYSSAL_MEMORY_HOST] = 1u;
+	m.budget[ABYSSAL_MEMORY_GPU] = 1u;
+	m.budget[ABYSSAL_MEMORY_STAGING] = 1u;
+	m.total_budget = 1u;
 	world_open_with(&w, &m, 1, failures);
 	CHECK(0u == tight_scenario(&w), "FREE with the same budgets: nothing fails");
 	const abyssal_engine_memory_stats s = stats_of(&w);
@@ -1135,7 +1171,7 @@ static void test_stats(int* failures)
 	const uint64_t swapchain = fake_gpu_swapchain_bytes(64, 64);
 	CHECK(ABYSSAL_MEMORY_POLICY_CONTROLLED == s.policy, "policy");
 	CHECK(gpu_logical + swapchain == s.category[ABYSSAL_MEMORY_GPU].current, "logical GPU = buffers + swapchain estimate");
-	CHECK(fake_gpu_logical_size(sizeof(data), 1u) == s.category[ABYSSAL_MEMORY_STAGING].current, "STAGING = the initial upload");
+	CHECK(w.ring_staging + fake_gpu_logical_size(sizeof(data), 1u) == s.category[ABYSSAL_MEMORY_STAGING].current, "STAGING = the ring + the initial upload");
 	CHECK(w.gpu->buffer_bytes_live == s.physical[ABYSSAL_MEMORY_GPU].committed && w.gpu->buffer_bytes_live == s.physical[ABYSSAL_MEMORY_GPU].used
 	      && w.gpu->buffers_live == s.physical[ABYSSAL_MEMORY_GPU].dedicated_count, "physical reported apart (fake: one allocation per buffer)");
 	CHECK(s.physical[ABYSSAL_MEMORY_GPU].committed != s.category[ABYSSAL_MEMORY_GPU].current, "physical is not the logical sum");
@@ -1157,7 +1193,7 @@ static void test_stats(int* failures)
 	empty_frames(&w, 3, NULL);
 	s = stats_of(&w);
 	CHECK(0u == s.category[ABYSSAL_MEMORY_GPU].pending_release && swapchain == s.category[ABYSSAL_MEMORY_GPU].current
-	      && 0u == s.physical[ABYSSAL_MEMORY_GPU].committed, "pending_release back to 0 once the retire queue drained");
+	      && w.ring_buffer_bytes == s.physical[ABYSSAL_MEMORY_GPU].committed, "pending_release back to 0 once the retire queue drained (the ring's buffer aside)");
 	CHECK(gpu_logical + swapchain == s.category[ABYSSAL_MEMORY_GPU].peak && 0u < s.physical[ABYSSAL_MEMORY_GPU].committed_peak, "peaks kept");
 	CHECK(RETURN_SUCCESS == abyssal_engine_reset_memory_peaks(w.engine), "reset peaks");
 	s = stats_of(&w);
@@ -1178,12 +1214,12 @@ static void test_without_device(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, estimate - 1u), "GPU estimate - 1");
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &r) && 0u == r.id,
 	      "without device: refused at creation on size x copies");
-	CHECK(0u == w.engine->buffers.pool.live_count && 0u == used_of(&w, MEMORY_CATEGORY_GPU) && 0u == used_of(&w, MEMORY_CATEGORY_STAGING),
+	CHECK(0u == w.engine->buffers.pool.live_count && 0u == used_of(&w, MEMORY_CATEGORY_GPU) && w.ring_staging == used_of(&w, MEMORY_CATEGORY_STAGING),
 	      "nothing kept (no slot, no estimate, no CPU copy)");
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, estimate), "GPU estimate exact");
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &a), "accepted at the exact estimate");
-	CHECK(estimate == used_of(&w, MEMORY_CATEGORY_GPU) && sizeof(data) == used_of(&w, MEMORY_CATEGORY_STAGING),
-	      "estimate in GPU, CPU copy in STAGING");
+	CHECK(estimate == used_of(&w, MEMORY_CATEGORY_GPU) && w.ring_staging + sizeof(data) == used_of(&w, MEMORY_CATEGORY_STAGING),
+	      "estimate in GPU, CPU copy in STAGING (on top of the ring)");
 	/* The device appears: the driver size (padded) does not fit -> FAILED, refusal counted, estimate released */
 	w.gpu->log_errors = 0;
 	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
@@ -1192,7 +1228,7 @@ static void test_without_device(int* failures)
 	abyssal_engine_memory_stats s = stats_of(&w);
 	CHECK(2u == s.category[ABYSSAL_MEMORY_GPU].refusals && fake_gpu_logical_size(sizeof(data), RENDERER_FRAMES_IN_FLIGHT) == failure_of(&w).requested
 	      && ABYSSAL_MEMORY_FAILURE_BUDGET == failure_of(&w).reason, "second refusal counted, with the driver size");
-	CHECK(s.category[ABYSSAL_MEMORY_GPU].infra_current == s.category[ABYSSAL_MEMORY_GPU].current && 0u == used_of(&w, MEMORY_CATEGORY_STAGING),
+	CHECK(s.category[ABYSSAL_MEMORY_GPU].infra_current == s.category[ABYSSAL_MEMORY_GPU].current && w.ring_staging == used_of(&w, MEMORY_CATEGORY_STAGING),
 	      "estimate and CPU copy released (only the swapchain left)");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, a), "destroy the FAILED buffer");
 	/* Destroyed while pending: the estimate goes back */
@@ -1204,10 +1240,10 @@ static void test_without_device(int* failures)
 	world_open(&w, ABYSSAL_MEMORY_POLICY_CONTROLLED, 0, failures);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &a), "pending buffer");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, a), "destroyed before the device");
-	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && 0u == used_of(&w, MEMORY_CATEGORY_STAGING), "estimate and copy released at once");
+	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && w.ring_staging == used_of(&w, MEMORY_CATEGORY_STAGING), "estimate and copy released at once");
 	w.allocator.fail_at = w.allocator.calls + 1u; /* the CPU copy (pool already grown) */
 	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_create_buffer(w.engine, &d, &a) && 0u == a.id, "CPU copy refused by the host allocator");
-	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && 0u == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == w.engine->buffers.pool.live_count,
+	CHECK(0u == used_of(&w, MEMORY_CATEGORY_GPU) && w.ring_staging == used_of(&w, MEMORY_CATEGORY_STAGING) && 0u == w.engine->buffers.pool.live_count,
 	      "estimate released when the CPU copy fails");
 	w.allocator.fail_at = 0;
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &a), "pending buffer leaked on purpose");
@@ -1272,6 +1308,43 @@ static void test_steady_state_zero_allocation(int* failures)
 	printf("  ok zero allocation in steady state with budgets enforced and exceeded\n");
 }
 
+/** The ring is reserved by create in STAGING: a STAGING budget below the reservation refuses the creation
+ *  (MEMORY_BUDGET_EXCEEDED, host allocator balanced); the same budget + one ring size is accepted. */
+static void test_ring_reservation_budget(int* failures)
+{
+	const uint64_t ring = fake_gpu_logical_size(RING_SEGMENT_BYTES * RENDERER_FRAMES_IN_FLIGHT, 1u);
+	abyssal_engine_memory_config m = policy_config(ABYSSAL_MEMORY_POLICY_CONTROLLED);
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	abyssal_engine* engine = NULL;
+	counting_allocator allocator;
+	fake_gpu* gpu = frame_test_gpu_new();
+	memset(&allocator, 0, sizeof(allocator));
+	m.budget[ABYSSAL_MEMORY_STAGING] = ring - 1u;
+	frame_test_host(&host, gpu);
+	host.log = fake_gpu_log;
+	abyssal_engine_config_init(&config);
+	config.sim_step_ns = STEP_NS;
+	config.memory = m;
+	config.transient_ring_bytes = RING_SEGMENT_BYTES;
+	config.allocator.user = &allocator;
+	config.allocator.allocate = test_allocate;
+	config.allocator.release = test_release;
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create(&host, &config, &engine) && NULL == engine,
+	      "STAGING budget below the ring reservation: create refused with MEMORY_BUDGET_EXCEEDED");
+	CHECK(0 == allocator.live_blocks && 0u == allocator.live_bytes, "refused create: host allocator balanced (0 blocks)");
+	CHECK(0u == gpu->buffers_live, "refused create: no GPU buffer");
+	free(gpu);
+
+	/* The same budget + one ring size: accepted, the ring is the only STAGING held */
+	world w;
+	m.budget[ABYSSAL_MEMORY_STAGING] = (ring - 1u) + ring;
+	world_open_with(&w, &m, 1, failures);
+	CHECK(ring == stats_of(&w).category[ABYSSAL_MEMORY_STAGING].current, "budget + one ring: accepted, STAGING = the ring");
+	world_close(&w, failures);
+	printf("  ok ring reservation against the STAGING budget (budget - 1 refused with balance 0, budget + ring accepted)\n");
+}
+
 static void test_config_errors(int* failures)
 {
 	abyssal_engine_host host;
@@ -1308,6 +1381,7 @@ int main(void)
 	test_stats(&failures);
 	test_without_device(&failures);
 	test_steady_state_zero_allocation(&failures);
+	test_ring_reservation_budget(&failures);
 	if(0 != failures)
 	{
 		printf("%d memory budget test failure(s)\n", failures);
