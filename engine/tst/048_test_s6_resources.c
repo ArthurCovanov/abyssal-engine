@@ -731,6 +731,163 @@ static uint64_t transient_grows(world* w, int* failures)
 	return mem.transient_grow_count;
 }
 
+/* Descriptor writes of a binding set (backend of its slot); NULL when the handle does not resolve. */
+static const renderer_descriptor_write* binding_set_writes_of(const world* w, abyssal_engine_binding_set bs, uint32_t* count)
+{
+	uint32_t slot = 0;
+	*count = 0;
+	if(1 != binding_set_store_find(&(w->engine->binding_sets), bs, &slot))
+		return NULL;
+	return fake_binding_set_writes(binding_set_store_backend(&(w->engine->binding_sets), slot), count);
+}
+
+/* The write of binding number binding, NULL when the set has none. */
+static const renderer_descriptor_write* write_for_binding(const renderer_descriptor_write* writes, uint32_t count, uint32_t binding)
+{
+	for(uint32_t i = 0; i < count; i++)
+	{
+		if(binding == writes[i].binding)
+			return &(writes[i]);
+	}
+	return NULL;
+}
+
+/* What the engine writes into descriptor sets: ring entries, texture/sampler, static uniform buffer, rewrite on growth. */
+static void test_descriptor_write_contents(int* failures)
+{
+	world w;
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+	abyssal_engine_frame_info info;
+	void* data[1] = { NULL };
+	uint32_t offsets[1] = { 0 };
+	const uint32_t size_1024[1] = { 1024 };
+	const uint32_t size_4096[1] = { 4096 };
+
+	/* 1. bsd_init set: binding 0 = ring range 16, binding 1 = texture + sampler */
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex1;
+	abyssal_engine_sampler samp1;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex1, &samp1);
+	abyssal_engine_binding_set ring_set = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &ring_set), "write contents: ring set created");
+
+	uint32_t count = 0;
+	const renderer_descriptor_write* writes = binding_set_writes_of(&w, ring_set, &count);
+	CHECK(NULL != writes && 2u == count, "ring set: exactly 2 descriptor writes");
+	const renderer_descriptor_write* ring_w = write_for_binding(writes, count, 0);
+	CHECK(NULL != ring_w && ring_w->buffer == w.engine->transient.view.buffer, "ring write: binding 0 names the ring view buffer");
+	CHECK(NULL != ring_w && 0u == ring_w->offset && 16u == ring_w->range, "ring write: offset 0, range 16");
+	CHECK(NULL != ring_w && ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC == ring_w->type, "ring write: type UNIFORM_BUFFER_DYNAMIC");
+
+	const renderer_descriptor_write* image_w = write_for_binding(writes, count, 1);
+	uint32_t tslot = 0;
+	uint32_t sslot = 0;
+	CHECK(1 == texture_store_find(&(w.engine->textures), tex1, &tslot), "write contents: texture 1 resolves");
+	CHECK(1 == sampler_store_find(&(w.engine->samplers), samp1, &sslot), "write contents: sampler 1 resolves");
+	CHECK(NULL != image_w && image_w->texture == texture_store_backend(&(w.engine->textures), tslot), "texture write: binding 1 names the texture backend");
+	CHECK(NULL != image_w && image_w->sampler == sampler_store_backend(&(w.engine->samplers), sslot), "sampler write: binding 1 names the sampler backend");
+
+	/* 2. Explicit layout {binding 0: UNIFORM_BUFFER, VERTEX} over a STATIC uniform buffer, offset 256, range 128 */
+	abyssal_engine_buffer_desc bd;
+	memset(&bd, 0, sizeof(bd));
+	bd.size = 1024;
+	bd.usage = ABYSSAL_BUFFER_USAGE_UNIFORM;
+	bd.update_rate = ABYSSAL_UPDATE_STATIC;
+	abyssal_engine_buffer ubuf = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &bd, &ubuf) && 0u != ubuf.id, "write contents: static uniform buffer created");
+
+	abyssal_engine_descriptor_binding layout_binding;
+	memset(&layout_binding, 0, sizeof(layout_binding));
+	layout_binding.binding = 0;
+	layout_binding.type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER;
+	layout_binding.count = 1;
+	layout_binding.stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+	abyssal_engine_descriptor_set_layout_desc layout;
+	layout.bindings = &layout_binding;
+	layout.binding_count = 1;
+
+	abyssal_engine_binding_set_entry uentry;
+	memset(&uentry, 0, sizeof(uentry));
+	uentry.binding = 0;
+	uentry.buffer = ubuf;
+	uentry.offset = 256;
+	uentry.range = 128;
+	abyssal_engine_binding_set_desc ubsd;
+	memset(&ubsd, 0, sizeof(ubsd));
+	ubsd.layout = &layout;
+	ubsd.entries = &uentry;
+	ubsd.entry_count = 1;
+	abyssal_engine_binding_set uniform_set = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &ubsd, &uniform_set), "write contents: static uniform set created");
+
+	uint32_t ucount = 0;
+	const renderer_descriptor_write* uw = binding_set_writes_of(&w, uniform_set, &ucount);
+	uint32_t bslot = 0;
+	CHECK(1 == buffer_store_find(&(w.engine->buffers), ubuf, &bslot), "write contents: static uniform buffer resolves");
+	CHECK(NULL != uw && 1u == ucount, "static uniform set: exactly 1 descriptor write");
+	CHECK(NULL != uw && uw[0].buffer == buffer_store_backend(&(w.engine->buffers), bslot), "static uniform write names the buffer backend");
+	CHECK(NULL != uw && 256u == uw[0].offset && 128u == uw[0].range, "static uniform write: offset 256, range 128");
+	CHECK(NULL != uw && ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER == uw[0].type, "static uniform write: type UNIFORM_BUFFER");
+
+	/* 3. Ring growth rewrites the ring user only (2 writes), not the static uniform set */
+	const renderer_buffer* old_ring = w.engine->transient.view.buffer;
+	uint32_t writes_before = w.gpu->descriptor_writes;
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "growth: overflow frame begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "growth: overflow frame transient_status success");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "growth: 1024 over 512 refused");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "growth: overflow frame end returns the refusal");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "growth: next frame begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "growth: next frame transient_status success after growth");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 0, NULL, data, offsets), "growth: empty pass after growth success");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "growth: frame end success");
+	CHECK(writes_before + 2u == w.gpu->descriptor_writes, "growth rewrites only the ring user: +2 descriptor writes");
+
+	writes = binding_set_writes_of(&w, ring_set, &count);
+	ring_w = write_for_binding(writes, count, 0);
+	CHECK(NULL != writes && 2u == count, "ring set after growth: still 2 descriptor writes");
+	CHECK(NULL != ring_w && ring_w->buffer == w.engine->transient.view.buffer, "ring write after growth: binding 0 names the NEW ring view buffer");
+	CHECK(NULL != ring_w && ring_w->buffer != old_ring, "ring write after growth: not the old ring buffer");
+	image_w = write_for_binding(writes, count, 1);
+	CHECK(NULL != image_w && image_w->texture == texture_store_backend(&(w.engine->textures), tslot), "texture write after growth: unchanged");
+
+	uw = binding_set_writes_of(&w, uniform_set, &ucount);
+	CHECK(NULL != uw && 1u == ucount && uw[0].buffer == buffer_store_backend(&(w.engine->buffers), bslot), "static uniform write after growth: buffer unchanged");
+
+	/* 4. A destroyed ring user is not rewritten on the next growth */
+	abyssal_engine_binding_set_entry entries3[2];
+	abyssal_engine_texture tex3;
+	abyssal_engine_sampler samp3;
+	abyssal_engine_binding_set_desc bsd3;
+	bsd_init(&w, &bsd3, entries3, &tex3, &samp3);
+	abyssal_engine_binding_set dead_set = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd3, &dead_set), "write contents: second ring set created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, dead_set), "write contents: second ring set destroyed");
+	empty_frames(&w, 3);
+
+	writes_before = w.gpu->descriptor_writes;
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "destroyed ring user: overflow frame begin");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_4096, data, offsets), "destroyed ring user: 4096 over the ring refused");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, NULL), "destroyed ring user: overflow frame end returns the refusal");
+	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "destroyed ring user: next frame begin");
+	CHECK(RETURN_SUCCESS == info.transient_status, "destroyed ring user: transient_status success after growth");
+	CHECK(RETURN_SUCCESS == transient_pass(&w, 0, NULL, data, offsets), "destroyed ring user: empty pass success");
+	CHECK(RETURN_SUCCESS == frame_end(&w, NULL), "destroyed ring user: frame end success");
+	CHECK(writes_before + 2u == w.gpu->descriptor_writes, "destroyed ring user not rewritten: growth adds only the live ring set's 2 writes");
+
+	/* Destroy everything */
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, ring_set), "write contents: destroy ring set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, uniform_set), "write contents: destroy static uniform set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex1), "write contents: destroy texture 1");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp1), "write contents: destroy sampler 1");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex3), "write contents: destroy texture 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp3), "write contents: destroy sampler 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_buffer(w.engine, ubuf), "write contents: destroy static uniform buffer");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok descriptor write contents (ring, static uniform offset, texture, sampler, rewrite on growth)\n");
+}
+
 static void test_transient_ring(int* failures)
 {
 	world w;
@@ -1141,6 +1298,7 @@ int main(void)
 	test_set_layout_cache(failures);
 	test_descriptor_pools_extensible(failures);
 	test_binding_set_bind_validation(failures);
+	test_descriptor_write_contents(failures);
 	test_update_binding_set(failures);
 	test_transient_ring(failures);
 	test_transient_ring_refused_growth(failures);
