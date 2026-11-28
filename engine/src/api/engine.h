@@ -1141,10 +1141,14 @@ typedef struct abyssal_engine_config
 	   create in the STAGING category like any resource (refusable: create returns
 	   MEMORY_BUDGET_EXCEEDED_EXCEPTION, no exemption), created on the device with the first surface. */
 	uint64_t transient_ring_bytes;      /**< Initial bytes per segment; 0 = the engine default (1 MiB, a tunable
-	                                         starting value). Rounded up to 256. */
-	uint64_t transient_ring_max_bytes;  /**< Growth ceiling per segment; 0 = only the budgets limit it. At most
-	                                         2^31 bytes per segment (dynamic offsets are 32-bit). */
-	abyssal_engine_transient_growth transient_growth; /**< AUTO (default) or NONE. */
+	                                         starting value). Rounded up to 256. Above 2^31 bytes: create returns
+	                                         INVALID_PARAMETER_EXCEPTION. */
+	uint64_t transient_ring_max_bytes;  /**< Growth ceiling per segment, rounded up to 256; 0 = 2^31 bytes (the
+	                                         largest: dynamic offsets are 32-bit). An initial size above the ceiling
+	                                         is clamped to it. The budgets limit the growth too. Above 2^31 bytes:
+	                                         create returns INVALID_PARAMETER_EXCEPTION. */
+	abyssal_engine_transient_growth transient_growth; /**< AUTO (default) or NONE; any other value: create returns
+	                                                       INVALID_PARAMETER_EXCEPTION. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings NULL,
@@ -1191,7 +1195,8 @@ typedef struct abyssal_engine_frame_info
 	abyssal_engine_status transient_status; /**< Growth of the transient ring needed by a refusal of an earlier
 	                                             frame and not done yet: MEMORY_BUDGET_EXCEEDED_EXCEPTION,
 	                                             GPU_OUT_OF_MEMORY_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION or
-	                                             TRANSIENT_RING_EXHAUSTED_EXCEPTION (ceiling, or growth NONE);
+	                                             TRANSIENT_RING_EXHAUSTED_EXCEPTION (ceiling reached; with growth NONE,
+	                                             on the frame that follows a refusal only);
 	                                             RETURN_SUCCESS otherwise (never a frame error) (API v13). */
 } abyssal_engine_frame_info;
 
@@ -1778,7 +1783,9 @@ typedef struct abyssal_engine_binding_set_desc
  * unusable (binding it fails with RESOURCE_INVALID_HANDLE_EXCEPTION) until it
  * is updated (updatable sets) or destroyed. Errors: NULL_POINTER_EXCEPTION,
  * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
- * GRAPHICS_BINDING_SET_EXCEPTION, GRAPHICS_PIPELINE_HANDLE_EXCEPTION (layout
+ * GRAPHICS_BINDING_SET_EXCEPTION,
+ * GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION (a stage of the layout the engine
+ * cannot build yet), GRAPHICS_PIPELINE_HANDLE_EXCEPTION (layout
  * taken from an invalid pipeline), RESOURCE_INVALID_HANDLE_EXCEPTION,
  * GRAPHICS_RESOURCE_UNREADY_EXCEPTION, GRAPHICS_BUFFER_UNREADY_EXCEPTION,
  * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
@@ -2177,7 +2184,8 @@ void abyssal_engine_cmd_draw_indexed(abyssal_engine_cmd* cmd, uint32_t index_cou
  *  dynamic descriptor of the set (UNIFORM_BUFFER_DYNAMIC), in binding number
  *  order then array element order; dynamic_offset_count = their number (0 and
  *  NULL allowed when the set has none). Rules: a pipeline is bound
- *  (GRAPHICS_COMMAND_EXCEPTION); set_index < the set_layout_count of its
+ *  (GRAPHICS_COMMAND_EXCEPTION, or GRAPHICS_PIPELINE_HANDLE_EXCEPTION if
+ *  it was destroyed); set_index < the set_layout_count of its
  *  layout and the set's layout = that set layout (same content,
  *  GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION); the handle is valid and every
  *  resource it names is alive (RESOURCE_INVALID_HANDLE_EXCEPTION) and it was
@@ -2207,7 +2215,7 @@ void abyssal_engine_cmd_bind_binding_set(abyssal_engine_cmd* cmd, uint32_t set_i
  *  frame asked (abyssal_engine_frame_info.transient_status reports a growth
  *  refused by the budget, the driver or config.transient_ring_max_bytes;
  *  retried every growth_retry_frames frames or after a budget change).
- *  data and dynamic_offset not NULL (GRAPHICS_COMMAND_EXCEPTION); no ring
+ *  data and dynamic_offset not NULL, size > 0 (GRAPHICS_COMMAND_EXCEPTION); no ring
  *  (no device, ring creation refused): TRANSIENT_RING_EXHAUSTED_EXCEPTION. */
 void abyssal_engine_cmd_transient_alloc(abyssal_engine_cmd* cmd, uint32_t size, void** data, uint32_t* dynamic_offset);
 
