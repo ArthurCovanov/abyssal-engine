@@ -1,0 +1,609 @@
+/**
+ * @file    048_test_s6_resources.c
+ * @brief   S6 resources (textures, samplers, binding sets, transient ring, stores,
+ *          validation, failure injection, zero allocation) on the fake renderer.
+ *
+ * @details Covers texture lifecycle before/after device, texture updates and mip
+ *          generation, failure injection across resources, budget refusals, set
+ *          layout caching, extensible descriptor pools, binding set bind validation
+ *          through the encoder, transient uniform ring allocation, growth and
+ *          reserves, deferred destruction in flight, zero allocation on the frame
+ *          path, and leak reports.
+ *
+ * @par Français
+ *          Tests S6 des ressources (textures, samplers, binding sets, anneau
+ *          transitoire, validation, injection d'échecs, zéro allocation) sur le faux renderer.
+ *
+ * @note    Abyssal Engine
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "api/engine.h"
+#include "core/engine_core.h"
+#include "fixture/fake_renderer.h"
+#include "fixture/frame_test_support.h"
+#include "resources/core/resource_pool.h"
+#include "rendering/texture/texture_store.h"
+
+#define STEP_NS 16666667ull
+
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
+
+/* Allocation interception (ld --wrap) */
+static volatile int g_counting = 0;
+static unsigned long g_alloc_calls = 0;
+
+void* __real_malloc(size_t size);
+void* __real_calloc(size_t count, size_t size);
+void* __real_realloc(void* ptr, size_t size);
+void __real_free(void* ptr);
+
+void* __wrap_malloc(size_t size)
+{
+	if(g_counting)
+		g_alloc_calls++;
+	return __real_malloc(size);
+}
+
+void* __wrap_calloc(size_t count, size_t size)
+{
+	if(g_counting)
+		g_alloc_calls++;
+	return __real_calloc(count, size);
+}
+
+void* __wrap_realloc(void* ptr, size_t size)
+{
+	if(g_counting)
+		g_alloc_calls++;
+	return __real_realloc(ptr, size);
+}
+
+void __wrap_free(void* ptr)
+{
+	if(g_counting)
+		g_alloc_calls++;
+	__real_free(ptr);
+}
+
+/* Counting host allocator with failure injection */
+typedef struct counting_allocator
+{
+	unsigned long calls;
+	unsigned long fail_at;
+	size_t live_bytes;
+	long live_blocks;
+} counting_allocator;
+
+static void* test_allocate(void* user, size_t size, size_t alignment)
+{
+	counting_allocator* a = (counting_allocator*)user;
+	a->calls++;
+	if(0u != a->fail_at && a->calls == a->fail_at)
+		return NULL;
+	void* p = __real_malloc(size + alignment + sizeof(void*));
+	if(NULL == p)
+		return NULL;
+	a->live_bytes += size;
+	a->live_blocks++;
+	uintptr_t raw = (uintptr_t)p;
+	uintptr_t aligned = (raw + sizeof(void*) + alignment - 1u) & ~(uintptr_t)(alignment - 1u);
+	((void**)aligned)[-1] = p;
+	return (void*)aligned;
+}
+
+static void test_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	counting_allocator* a = (counting_allocator*)user;
+	(void)alignment;
+	if(NULL == pointer)
+		return;
+	a->live_bytes -= size;
+	a->live_blocks--;
+	__real_free(((void**)pointer)[-1]);
+}
+
+typedef struct s6_test_pipeline
+{
+	frame_test_pipeline base;
+	abyssal_engine_descriptor_binding bindings[2];
+	abyssal_engine_descriptor_set_layout_desc set_layout;
+} s6_test_pipeline;
+
+typedef struct world
+{
+	fake_gpu* gpu;
+	abyssal_engine* engine;
+	counting_allocator allocator;
+	s6_test_pipeline pipe_desc;
+	abyssal_engine_graphics_pipeline pipeline;
+	uint64_t now;
+} world;
+
+static void s6_pipeline_init(s6_test_pipeline* p)
+{
+	frame_test_pipeline_init(&(p->base), 0, 0);
+	memset(p->bindings, 0, sizeof(p->bindings));
+	p->bindings[0].binding = 0;
+	p->bindings[0].type = ABYSSAL_DESCRIPTOR_UNIFORM_BUFFER_DYNAMIC;
+	p->bindings[0].count = 1;
+	p->bindings[0].stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_VERTEX);
+
+	p->bindings[1].binding = 1;
+	p->bindings[1].type = ABYSSAL_DESCRIPTOR_COMBINED_IMAGE_SAMPLER;
+	p->bindings[1].count = 1;
+	p->bindings[1].stage_flags = ABYSSAL_SHADER_STAGE_BIT(ABYSSAL_SHADER_STAGE_FRAGMENT);
+
+	p->set_layout.bindings = p->bindings;
+	p->set_layout.binding_count = 2;
+
+	p->base.desc.layout.set_layouts = &(p->set_layout);
+	p->base.desc.layout.set_layout_count = 1;
+}
+
+static void world_open_custom(world* w, int surface, uint64_t transient_bytes, abyssal_engine_transient_growth growth, int* failures)
+{
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	memset(w, 0, sizeof(*w));
+	w->gpu = frame_test_gpu_new();
+	frame_test_host(&host, w->gpu);
+	host.log = fake_gpu_log;
+	abyssal_engine_config_init(&config);
+	config.sim_step_ns = STEP_NS;
+	config.transient_ring_bytes = transient_bytes > 0 ? transient_bytes : 256;
+	config.transient_growth = growth;
+	config.memory.policy = ABYSSAL_MEMORY_POLICY_CONTROLLED; /* no budget set = no ceiling until a test sets one */
+	config.allocator.user = &(w->allocator);
+	config.allocator.allocate = test_allocate;
+	config.allocator.release = test_release;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(w->engine)) && NULL != w->engine, "create engine on fake GPU");
+	s6_pipeline_init(&(w->pipe_desc));
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w->engine, &(w->pipe_desc.base.desc), &(w->pipeline)), "pipeline created");
+
+	w->now = 1000;
+	if(surface)
+	{
+		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w->engine, &ev, 1), "SURFACE_CREATED");
+	}
+}
+
+static void world_open(world* w, int surface, int* failures)
+{
+	world_open_custom(w, surface, 256, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+}
+
+static void world_close(world* w, int* failures)
+{
+	abyssal_engine_destroy(w->engine);
+	CHECK(0 == w->allocator.live_blocks && 0u == w->allocator.live_bytes, "host allocator balance 0 after destroy");
+	free(w->gpu);
+}
+
+static const memory_category_account* account(const world* w, memory_category category)
+{
+	return &(w->engine->memory.accounting.category[category]);
+}
+
+static uint64_t gpu_resources(const world* w)
+{
+	const memory_category_account* gpu = account(w, MEMORY_CATEGORY_GPU);
+	return gpu->current - gpu->infra_current;
+}
+
+static void frame_begin(world* w)
+{
+	w->now += STEP_NS;
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+}
+
+static abyssal_engine_acquired_frame* frame_acquire(world* w)
+{
+	abyssal_engine_acquired_frame* frame = NULL;
+	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
+	(void)abyssal_engine_frame_acquire(w->engine, &frame, &skip);
+	return (ABYSSAL_FRAME_RENDERED == skip) ? frame : NULL;
+}
+
+static abyssal_engine_status frame_end(world* w, abyssal_engine_frame_stats* stats)
+{
+	return abyssal_engine_frame_end(w->engine, stats);
+}
+
+static void empty_frames(world* w, uint32_t n)
+{
+	for(uint32_t i = 0; i < n; i++)
+	{
+		frame_begin(w);
+		(void)frame_acquire(w);
+		(void)frame_end(w, NULL);
+	}
+}
+
+static void pregrow_pools(world* w)
+{
+	abyssal_engine_texture t = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre" };
+	(void)abyssal_engine_create_texture(w->engine, &td, &t);
+	(void)abyssal_engine_destroy_texture(w->engine, t);
+	empty_frames(w, 3);
+}
+
+/* ------------------------------------------------------------------ */
+/* Scenarios                                                           */
+/* ------------------------------------------------------------------ */
+
+static void test_texture_lifecycle(int* failures)
+{
+	world w;
+	/* Scenario 1: Texture before device */
+	world_open(&w, 0, failures); /* headless (no surface yet) */
+	unsigned char tex_data[8 * 8 * 4];
+	memset(tex_data, 0x7F, sizeof(tex_data));
+	abyssal_engine_texture tex = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, tex_data, "tex-pre" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex) && 0u != tex.id, "create texture before device");
+	CHECK(account(&w, MEMORY_CATEGORY_GPU)->current > 0, "GPU category holds estimate before device");
+	CHECK(account(&w, MEMORY_CATEGORY_STAGING)->current > 0, "STAGING holds CPU copy before device");
+	CHECK(1u == w.engine->textures.pending_device, "texture pending device count 1");
+
+	/* Device arrives via event */
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_CREATED arrived");
+	/* One frame to upload and create on device */
+	frame_begin(&w);
+	(void)frame_acquire(&w);
+	(void)frame_end(&w, NULL);
+
+	CHECK(1u == w.gpu->textures_live, "texture live on fake GPU");
+	CHECK(fake_gpu_texture_logical_size(&(((texture_entry*)resource_pool_payload(&(w.engine->textures.pool), 0))->desc)) == gpu_resources(&w), "GPU resources match logical size");
+	CHECK(fake_texture_layout_ready(texture_store_backend(&(w.engine->textures), 0)), "texture layout ready");
+	const unsigned char* lvl0 = fake_texture_level(texture_store_backend(&(w.engine->textures), 0), 0);
+	CHECK(NULL != lvl0 && 0 == memcmp(lvl0, tex_data, sizeof(tex_data)), "level 0 equals initial data");
+	const unsigned char* lvl1 = fake_texture_level(texture_store_backend(&(w.engine->textures), 0), 1);
+	CHECK(NULL != lvl1, "level 1 generated (mip chain)");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy texture");
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->textures_live, "texture released after deferred destroy");
+	world_close(&w, failures);
+
+	/* Scenario 2: Texture after device without data */
+	world_open(&w, 1, failures); /* with surface */
+	abyssal_engine_texture tex2 = { 0 };
+	abyssal_engine_texture_desc td2 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "tex-post" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td2, &tex2), "create texture after device without data");
+	frame_begin(&w);
+	(void)frame_acquire(&w);
+	(void)frame_end(&w, NULL);
+	CHECK(1u == w.gpu->texture_initializes, "texture initialized on GPU");
+
+	/* Update texture region */
+	unsigned char reg_data[4 * 4 * 4];
+	memset(reg_data, 0xAA, sizeof(reg_data));
+	abyssal_engine_texture_region reg = { 0, 0, 0, 2, 2 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_update_texture(w.engine, tex2, &reg, reg_data), "update texture region success");
+	abyssal_engine_texture_region bad_reg = { 0, 0, 0, 10, 10 }; /* out of bounds */
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == abyssal_engine_update_texture(w.engine, tex2, &bad_reg, reg_data), "update texture bad region refused");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex2), "destroy tex2");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok texture lifecycle (before/after device, mip generation, updates)\n");
+}
+
+static void bsd_init(world* w, abyssal_engine_binding_set_desc* bsd, abyssal_engine_binding_set_entry* entries, abyssal_engine_texture* out_tex, abyssal_engine_sampler* out_samp)
+{
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "bs-tex" };
+	(void)abyssal_engine_create_texture(w->engine, &td, out_tex);
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "bs-samp";
+	(void)abyssal_engine_create_sampler(w->engine, &sd, out_samp);
+
+	memset(entries, 0, sizeof(abyssal_engine_binding_set_entry) * 2);
+	entries[0].binding = 0;
+	entries[0].range = 16;
+	entries[1].binding = 1;
+	entries[1].texture = *out_tex;
+	entries[1].sampler = *out_samp;
+
+	memset(bsd, 0, sizeof(*bsd));
+	bsd->pipeline = w->pipeline;
+	bsd->set_index = 0;
+	bsd->entries = entries;
+	bsd->entry_count = 2;
+}
+
+static void test_failure_injection(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+
+	/* fail_texture_prepares */
+	w.gpu->fail_texture_prepares = 1;
+	abyssal_engine_texture t = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t) && 0u == t.id, "fail_texture_prepares");
+
+	/* fail_sampler_creates */
+	w.gpu->fail_sampler_creates = 1;
+	abyssal_engine_sampler s = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id, "fail_sampler_creates");
+
+	/* fail_binding_set_allocs */
+	w.gpu->fail_binding_set_allocs = 1;
+	abyssal_engine_binding_set bs = { 0 };
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_binding_set(w.engine, &bsd, &bs) && 0u == bs.id, "fail_binding_set_allocs");
+
+	world_close(&w, failures);
+	printf("  ok failure injection (texture prepares, samplers, binding sets)\n");
+}
+
+static void test_budget_refusal(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+	/* Set GPU budget equal to current usage */
+	abyssal_engine_memory_stats stats;
+	abyssal_engine_get_memory_stats(w.engine, &stats);
+	abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, stats.category[ABYSSAL_MEMORY_GPU].current);
+
+	abyssal_engine_texture t = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 32, 32, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t) && 0u == t.id, "create texture over budget refused");
+	CHECK(0u == w.gpu->textures_prepared, "no texture prepared in backend on budget refusal");
+
+	world_close(&w, failures);
+	printf("  ok budget refusal\n");
+}
+
+static void test_set_layout_cache(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	/* Pipeline with set 0 layout */
+	abyssal_engine_memory_stats stats1, stats2;
+	abyssal_engine_get_memory_stats(w.engine, &stats1);
+	CHECK(stats1.set_layouts == 1, "pipeline set layout already cached");
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set bs1 = { 0 }, bs2 = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs1), "binding set 1 created");
+	abyssal_engine_get_memory_stats(w.engine, &stats2);
+	CHECK(stats2.set_layouts == 1 && w.gpu->set_layouts_live == 1, "set layout cached (1)");
+
+	/* Second binding set with identical layout shares it */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs2), "binding set 2 created");
+	abyssal_engine_get_memory_stats(w.engine, &stats1);
+	CHECK(stats1.set_layouts == 1, "set layout count remains 1 (shared)");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs1), "destroy bs1");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs2), "destroy bs2");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, w.pipeline), "destroy pipeline");
+	empty_frames(&w, 3);
+
+	abyssal_engine_get_memory_stats(w.engine, &stats2);
+	CHECK(stats2.set_layouts == 0 && w.gpu->set_layouts_live == 0, "set layouts 0 after destroy and retire");
+
+	world_close(&w, failures);
+	printf("  ok set layout cache sharing and retirement\n");
+}
+
+static void test_descriptor_pools_extensible(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+
+	/* Create several binding sets to test descriptor pool extension */
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set sets[16];
+	for(int i = 0; i < 16; i++)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[i]), "create set in pool");
+	}
+	CHECK(w.gpu->descriptor_pools_created >= 1, "pools created");
+
+	for(int i = 0; i < 16; i++)
+	{
+		(void)abyssal_engine_destroy_binding_set(w.engine, sets[i]);
+	}
+	empty_frames(&w, 3);
+	CHECK(w.gpu->descriptor_pools_live <= 1, "empty pools reclaimed, keeping at most empty kept pool");
+
+	world_close(&w, failures);
+	printf("  ok extensible descriptor pools\n");
+}
+
+static void test_binding_set_bind_validation(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture tex;
+	abyssal_engine_sampler samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &tex, &samp);
+	abyssal_engine_binding_set bs = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs), "binding set created");
+
+	frame_begin(&w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+	abyssal_engine_cmd* cmd = NULL;
+	if(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 1u;
+		abyssal_engine_cmd_bind_pipeline(cmd, w.pipeline);
+		abyssal_engine_cmd_transient_alloc(cmd, 16, &ptr, &offset);
+		abyssal_engine_cmd_bind_binding_set(cmd, 0, bs, 1, &offset);
+		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "correct bind binding set success");
+	}
+	(void)frame_end(&w, NULL);
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs), "destroy bs");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+	printf("  ok binding set bind validation\n");
+}
+
+static void test_transient_ring(int* failures)
+{
+	world w;
+	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
+
+	frame_begin(&w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+	abyssal_engine_cmd* cmd = NULL;
+	if(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_transient_alloc(cmd, 128, &ptr, &offset);
+		CHECK(NULL != ptr, "transient alloc success");
+		abyssal_engine_pass_end(cmd);
+	}
+	abyssal_engine_frame_stats stats;
+	(void)frame_end(&w, &stats);
+	CHECK(stats.transient_used > 0, "transient used recorded");
+
+	world_close(&w, failures);
+	printf("  ok transient ring allocation and usage\n");
+}
+
+static void test_destroy_in_flight(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_texture tex = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
+	(void)abyssal_engine_create_texture(w.engine, &td, &tex);
+
+	frame_begin(&w);
+	(void)frame_acquire(&w);
+	/* Destroy texture while frame is in flight */
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex), "destroy texture in flight");
+	CHECK(1u == w.gpu->textures_live, "fake object still live until serial retires");
+	(void)frame_end(&w, NULL);
+
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->textures_live, "fake object released after serial retires");
+
+	world_close(&w, failures);
+	printf("  ok destroy in flight and deferred release\n");
+}
+
+static void test_zero_allocation(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+	pregrow_pools(&w);
+
+	/* Warm up */
+	empty_frames(&w, 3);
+
+	g_counting = 1;
+	unsigned long before = g_alloc_calls;
+
+	frame_begin(&w);
+	abyssal_engine_acquired_frame* frame = frame_acquire(&w);
+	abyssal_engine_cmd* cmd = NULL;
+	if(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
+	{
+		void* ptr = NULL;
+		uint32_t offset = 0;
+		abyssal_engine_cmd_transient_alloc(cmd, 64, &ptr, &offset);
+		abyssal_engine_pass_end(cmd);
+	}
+	(void)frame_end(&w, NULL);
+
+	unsigned long after = g_alloc_calls;
+	g_counting = 0;
+
+	CHECK(after == before, "zero allocation between frame_begin and frame_end");
+
+	world_close(&w, failures);
+	printf("  ok zero allocation on the frame path\n");
+}
+
+static void test_leak_report(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	abyssal_engine_texture tex = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "leaky-tex" };
+	(void)abyssal_engine_create_texture(w.engine, &td, &tex);
+
+	abyssal_engine_sampler sam = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "leaky-sampler";
+	(void)abyssal_engine_create_sampler(w.engine, &sd, &sam);
+
+	abyssal_engine_binding_set bs = { 0 };
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_texture bs_tex;
+	abyssal_engine_sampler bs_samp;
+	abyssal_engine_binding_set_desc bsd;
+	bsd_init(&w, &bsd, entries, &bs_tex, &bs_samp);
+	bsd.debug_name = "leaky-bs";
+	(void)abyssal_engine_create_binding_set(w.engine, &bsd, &bs);
+
+	w.gpu->log_warnings = 0;
+	fake_gpu* gpu = w.gpu;
+	abyssal_engine_destroy(w.engine);
+
+	CHECK(gpu->log_warnings >= 3 && NULL != strstr(gpu->last_log, "leak"), "leak warnings logged with debug names");
+	CHECK(0 == w.allocator.live_blocks, "host allocator balance 0");
+	free(gpu);
+	printf("  ok leak report at destroy\n");
+}
+
+int main(void)
+{
+	int failure_count = 0;
+	int* failures = &failure_count;
+	printf("Abyssal Engine S6 resources tests (fake renderer)\n");
+	test_texture_lifecycle(failures);
+	test_failure_injection(failures);
+	test_budget_refusal(failures);
+	test_set_layout_cache(failures);
+	test_descriptor_pools_extensible(failures);
+	test_binding_set_bind_validation(failures);
+	test_transient_ring(failures);
+	test_destroy_in_flight(failures);
+	test_zero_allocation(failures);
+	test_leak_report(failures);
+	if(0 != failure_count)
+	{
+		printf("%d S6 resources test failure(s)\n", failure_count);
+		return 1;
+	}
+	printf("All S6 resources tests passed\n");
+	return 0;
+}

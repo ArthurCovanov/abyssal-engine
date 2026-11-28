@@ -325,6 +325,17 @@ $(MEMORY_BUDGET_TEST): $(UNIT_ODIR)/039_test_memory_budget.o $(FIXTURE_OBJS) $(F
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
 
+# S6 resources on the fake renderer (048: textures, samplers, binding sets, transient ring, validation, zero allocation)
+S6_RESOURCES_TEST = $(TST_TDIR)/s6_resources_tests
+
+$(UNIT_ODIR)/048_test_s6_resources.o: $(TST_SDIR)/048_test_s6_resources.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(S6_RESOURCES_TEST): $(UNIT_ODIR)/048_test_s6_resources.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
+
 # Deferred destruction on the fake renderer (036: serials, retire per frame, idle waits, teardown)
 DEFERRED_DESTRUCTION_TEST = $(TST_TDIR)/deferred_destruction_tests
 
@@ -411,7 +422,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -455,6 +466,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(DESCRIPTOR_POOL_PLAN_TEST)
 	# S6 CPU stores: layout cache, binding sets, textures, samplers, uploads (047)
 	$(S6_STORES_TEST)
+	# S6 resources on the fake renderer: textures, samplers, binding sets, transient ring, validation (048)
+	$(S6_RESOURCES_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)
