@@ -608,6 +608,102 @@ static void test_binding_set_bind_validation(int* failures)
 	printf("  ok binding set bind validation\n");
 }
 
+static void test_update_binding_set(int* failures)
+{
+	world w;
+	world_open(&w, 1, failures);
+
+	/* Textures A and B, one sampler, binding 0 = ring, binding 1 = texture A + sampler */
+	abyssal_engine_texture tex_a = { 0 }, tex_b = { 0 }, tex_c = { 0 };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "upd-a" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex_a), "update: texture A created");
+	td.debug_name = "upd-b";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex_b), "update: texture B created");
+	abyssal_engine_sampler samp = { 0 };
+	abyssal_engine_sampler_desc sd = { 0 };
+	sd.debug_name = "upd-samp";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &samp), "update: sampler created");
+
+	abyssal_engine_binding_set_entry entries[2];
+	memset(entries, 0, sizeof(entries));
+	entries[0].binding = 0;
+	entries[0].range = 16;
+	entries[1].binding = 1;
+	entries[1].texture = tex_a;
+	entries[1].sampler = samp;
+
+	abyssal_engine_binding_set_desc bsd;
+	memset(&bsd, 0, sizeof(bsd));
+	bsd.pipeline = w.pipeline;
+	bsd.set_index = 0;
+	bsd.entries = entries;
+	bsd.entry_count = 2;
+	bsd.updatable = 1;
+	abyssal_engine_binding_set bs_up = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs_up), "update: updatable set created");
+
+	bsd.updatable = 0;
+	abyssal_engine_binding_set bs_fixed = { 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs_fixed), "update: immutable set created");
+	empty_frames(&w, 3);
+
+	/* Immutable set: refused, nothing written */
+	uint32_t writes_before = w.gpu->descriptor_writes;
+	CHECK(GRAPHICS_BINDING_SET_EXCEPTION == abyssal_engine_update_binding_set(w.engine, bs_fixed, entries, 2), "update immutable set refused");
+	CHECK(writes_before == w.gpu->descriptor_writes, "refused immutable update writes nothing");
+
+	/* Updatable set, frame-free: point binding 1 at texture B; the old set is kept in flight */
+	uint32_t live_before = w.gpu->binding_sets_live;
+	entries[1].texture = tex_b;
+	writes_before = w.gpu->descriptor_writes;
+	CHECK(RETURN_SUCCESS == abyssal_engine_update_binding_set(w.engine, bs_up, entries, 2), "update binding set success");
+	CHECK(live_before + 1 == w.gpu->binding_sets_live, "update keeps old set in flight (+1 live)");
+	CHECK(writes_before + 2 == w.gpu->descriptor_writes, "update writes 2 descriptors");
+
+	/* The new descriptor set names texture B at binding 1 */
+	uint32_t slot = 0;
+	CHECK(1 == binding_set_store_find(&(w.engine->binding_sets), bs_up, &slot), "updated set resolves to its slot");
+	uint32_t count = 0;
+	const renderer_descriptor_write* written = fake_binding_set_writes(binding_set_store_backend(&(w.engine->binding_sets), slot), &count);
+	CHECK(2u == count, "written set holds 2 descriptors");
+	uint32_t tslot = 0;
+	CHECK(1 == texture_store_find(&(w.engine->textures), tex_b, &tslot), "texture B resolves to its slot");
+	const renderer_texture* backend_b = texture_store_backend(&(w.engine->textures), tslot);
+	int binding1_is_b = 0;
+	for(uint32_t i = 0; i < count; i++)
+	{
+		if(1u == written[i].binding && written[i].texture == backend_b)
+			binding1_is_b = 1;
+	}
+	CHECK(1 == binding1_is_b, "binding 1 write names texture B backend");
+
+	/* Old set retired after the frames in flight */
+	empty_frames(&w, 3);
+	CHECK(live_before == w.gpu->binding_sets_live, "old set retired after 3 frames (live back to before)");
+
+	/* Destroyed texture named by an update: refused, nothing changes */
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex_c), "update: texture C created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex_c), "update: texture C destroyed");
+	live_before = w.gpu->binding_sets_live;
+	writes_before = w.gpu->descriptor_writes;
+	entries[1].texture = tex_c;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_update_binding_set(w.engine, bs_up, entries, 2), "update naming destroyed texture refused");
+	CHECK(live_before == w.gpu->binding_sets_live, "refused update keeps binding_sets_live");
+	CHECK(writes_before == w.gpu->descriptor_writes, "refused update writes nothing");
+	CHECK(RETURN_SUCCESS == abyssal_engine_binding_set_status(w.engine, bs_up), "set still usable after refused update");
+
+	/* Destroy everything */
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs_up), "destroy updatable set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs_fixed), "destroy immutable set");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex_b), "destroy texture B");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, tex_a), "destroy texture A");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, samp), "destroy sampler");
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->binding_sets_live, "no binding set live after destroy");
+	world_close(&w, failures);
+	printf("  ok update binding set (updatable, in flight, refused cases)\n");
+}
+
 /* Begin a frame and report its info (transient_status). */
 static abyssal_engine_status transient_begin(world* w, abyssal_engine_frame_info* info)
 {
@@ -944,6 +1040,7 @@ int main(void)
 	test_set_layout_cache(failures);
 	test_descriptor_pools_extensible(failures);
 	test_binding_set_bind_validation(failures);
+	test_update_binding_set(failures);
 	test_transient_ring(failures);
 	test_destroy_in_flight(failures);
 	test_zero_allocation(failures);
