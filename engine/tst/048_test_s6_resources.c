@@ -510,6 +510,25 @@ static void test_texture_paths(int* failures)
 	CHECK(0u == w.gpu->texture_uploads, "nothing recorded");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, pending), "destroy the failed texture");
 	world_close(&w, failures);
+
+	/* 6. A texture without data created before the device gets its layout initialization with the device */
+	world_open(&w, 0, failures);
+	abyssal_engine_texture blank = { 0 };
+	abyssal_engine_texture_desc bd = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "blank" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &bd, &blank), "texture without data before the device");
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "device arrives");
+	empty_frames(&w, 1);
+	CHECK(1u == w.gpu->texture_initializes && 0u == w.gpu->texture_uploads, "layout initialized once, nothing uploaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, blank), "destroy the blank texture");
+	world_close(&w, failures);
+
+	/* 7. Destroy of the engine with an upload never recorded: released by the teardown (balance checked by world_close) */
+	world_open(&w, 1, failures);
+	abyssal_engine_texture queued = { 0 };
+	abyssal_engine_texture_desc qd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "queued" };
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &qd, &queued), "texture with an upload queued, never recorded");
+	world_close(&w, failures);
 	printf("  ok texture paths (mip regeneration, refused updates, dropped uploads, liveness at bind, staging failure at arrival)\n");
 }
 
@@ -700,6 +719,22 @@ static void test_failure_injection(int* failures)
 		CHECK(kept_equal(&before, &after), "texture failure: nothing kept (image, GPU bytes, host blocks, live counts)");
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t) && 0u != t.id, "texture: the same create then succeeds");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t), "texture destroyed");
+		empty_frames(&w, 3);
+	}
+	/* A failed memory bind gives its GPU reservation back: a budget of exactly one texture still admits it after */
+	{
+		abyssal_engine_texture t = { 0 };
+		const uint64_t gpu_before = account(&w, MEMORY_CATEGORY_GPU)->current;
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t), "texture measured");
+		const uint64_t one = account(&w, MEMORY_CATEGORY_GPU)->current - gpu_before;
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t), "measured texture destroyed");
+		empty_frames(&w, 3);
+		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, gpu_before + one), "GPU budget: room for one texture");
+		w.gpu->fail_texture_binds = 1;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t), "bind failure under the budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t), "the reservation was cancelled: one texture still fits");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, t), "texture destroyed");
+		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, ABYSSAL_MEMORY_UNLIMITED), "GPU budget lifted");
 		empty_frames(&w, 3);
 	}
 
