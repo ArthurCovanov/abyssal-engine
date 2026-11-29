@@ -297,7 +297,7 @@ typedef struct gpu_allocator
 	gpu_heap_stats heap[GPU_MEMORY_MAX_HEAPS];
 	uint32_t device_allocations;                   /**< Live VkDeviceMemory (blocks + dedicated). */
 	uint64_t driver_allocations;                   /**< backend.allocate successes since init (steady-state checks). */
-	uint8_t unified;                               /**< A.2: integrated, or every device-local heap has a host-visible type. */
+	uint8_t unified;                               /**< The GPU memory is the system RAM: integrated GPU, or every heap is device-local. */
 	gpu_alloc_failure last_failure;
 } gpu_allocator;
 

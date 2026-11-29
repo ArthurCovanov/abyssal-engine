@@ -512,6 +512,13 @@ static void test_type_choice(int* failures)
 	p = props_uma();
 	f = fixture_new(&p, NULL);
 	CHECK(1u == f->gpu.unified, "UMA: unified");
+	fixture_free(f);
+	p.integrated = 0;
+	f = fixture_new(&p, NULL);
+	CHECK(1u == f->gpu.unified, "single device-local heap, not flagged integrated: unified (no separate system heap)");
+	p.integrated = 1;
+	fixture_free(f);
+	f = fixture_new(&p, NULL);
 	CHECK(1u == chosen(f, GPU_INTENT_GPU_ONLY, ~0u, 1024u, &ok) && ok, "UMA GPU_ONLY: device local AND host visible (no staging)");
 	CHECK(1u == chosen(f, GPU_INTENT_UPLOAD, ~0u, 1024u, &ok) && ok, "UMA UPLOAD: host coherent uncached");
 	CHECK(1u == chosen(f, GPU_INTENT_DYNAMIC, ~0u, 1024u, &ok) && ok, "UMA DYNAMIC: device local host visible");
@@ -519,7 +526,7 @@ static void test_type_choice(int* failures)
 
 	p = props_rebar();
 	f = fixture_new(&p, NULL);
-	CHECK(1u == f->gpu.unified, "ReBAR: unified by the A.2 definition (every device-local heap is host visible)");
+	CHECK(0u == f->gpu.unified, "ReBAR: not unified (the VRAM is host visible but a separate system heap exists)");
 	CHECK(0u == chosen(f, GPU_INTENT_GPU_ONLY, ~0u, 1024u, &ok) && ok, "ReBAR GPU_ONLY: plain device local (not integrated)");
 	CHECK(2u == chosen(f, GPU_INTENT_UPLOAD, ~0u, 1024u, &ok) && ok, "ReBAR UPLOAD: system memory");
 	CHECK(1u == chosen(f, GPU_INTENT_DYNAMIC, ~0u, 1024u, &ok) && ok, "ReBAR DYNAMIC: VRAM through the resizable BAR");

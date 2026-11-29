@@ -79,26 +79,19 @@ void gpu_alloc_init(gpu_allocator* allocator, engine_memory* memory, const engin
 	if(allocator->properties.heap_count > GPU_MEMORY_MAX_HEAPS)
 		allocator->properties.heap_count = GPU_MEMORY_MAX_HEAPS;
 
-	// A.2: integrated, or every device-local heap also has a host-visible type
-	// A.2 : intégré, ou chaque heap device-local a aussi un type host-visible
-	int device_local_heaps = 0;
-	int all_visible = 1;
+	// Unified = the GPU memory IS the system RAM: an integrated GPU, or a device whose every heap is
+	// device-local (no separate system heap). A discrete GPU keeps its own VRAM heap and has a system
+	// heap next to it, even when a resizable BAR makes all of its VRAM host visible: not unified.
+	// Unifié = la mémoire du GPU EST la RAM système : GPU intégré, ou appareil dont tous les heaps sont
+	// device-local. Un GPU discret garde sa VRAM et un heap système à côté, même avec un BAR
+	// redimensionnable couvrant toute la VRAM : pas unifié.
+	int all_device_local = (0u < allocator->properties.heap_count);
 	for(heap = 0; heap < allocator->properties.heap_count; heap++)
 	{
 		if(0u == (allocator->properties.heap_flags[heap] & GPU_HEAP_DEVICE_LOCAL))
-			continue;
-		device_local_heaps++;
-		int visible = 0;
-		for(type = 0; type < allocator->properties.type_count; type++)
-		{
-			if(allocator->properties.type_heap[type] == heap
-				&& 0u != (allocator->properties.type_flags[type] & GPU_MEMORY_HOST_VISIBLE))
-				visible = 1;
-		}
-		if(!visible)
-			all_visible = 0;
+			all_device_local = 0;
 	}
-	allocator->unified = (uint8_t)(allocator->properties.integrated || (0 < device_local_heaps && all_visible));
+	allocator->unified = (uint8_t)(allocator->properties.integrated || all_device_local);
 }
 
 uint32_t gpu_alloc_pool_index(uint32_t type_index, gpu_memory_category category, gpu_memory_kind kind)

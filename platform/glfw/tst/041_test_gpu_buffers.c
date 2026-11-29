@@ -360,7 +360,7 @@ static void report_memory(const abyssal_engine* engine, const gpu_test* t, int* 
 	CHECK(0u != (p->type_flags[static_type] & GPU_MEMORY_DEVICE_LOCAL), "STATIC: DEVICE_LOCAL");
 	if(!p->integrated)
 	{
-		// The STATIC rule depends on integrated, not on unified (a ReBAR discrete GPU is "unified" in the A.2 sense)
+		// The STATIC rule depends on integrated, not on unified (a ReBAR discrete GPU keeps its VRAM out of the BAR)
 		CHECK(0u == (p->type_flags[static_type] & GPU_MEMORY_HOST_VISIBLE), "discrete: STATIC not host visible (BAR window kept)");
 		CHECK(NULL == renderer_buffer_mapped(gpu_buffer(engine, t->vertices), 0u), "discrete: STATIC not mapped, its initial data went through staging");
 	}

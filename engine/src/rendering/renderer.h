@@ -189,7 +189,7 @@ typedef struct renderer_gpu_memory_counters
 	uint64_t used_peak[2];        /**< Highest used per category. */
 	uint32_t blocks[2];           /**< Sub-allocated blocks per category. */
 	uint32_t dedicated[2];        /**< Dedicated allocations per category. */
-	uint8_t unified;              /**< Integrated GPU or every device-local heap host visible. */
+	uint8_t unified;              /**< Integrated GPU, or every heap device-local (GPU memory = system RAM). */
 } renderer_gpu_memory_counters;
 
 /** Bytes of the renderer state, for the engine central state layout. */
