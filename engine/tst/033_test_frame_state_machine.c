@@ -937,11 +937,53 @@ static void test_fault_injection(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* Asset layer (S8): in-memory file source of one engine raw texture   */
+/* ------------------------------------------------------------------ */
+
+/** "test.atex": 4x4 RGBA8_UNORM engine raw texture (malloc'd copy, given back through test_file_release). */
+static abyssal_engine_status test_file_read(void* user, const char* path, void** data, size_t* size)
+{
+	(void)user;
+	if(0 != strcmp(path, "test.atex"))
+		return FILE_NOT_FOUND_EXCEPTION;
+	size_t file_size = sizeof(abyssal_engine_texture_file_header) + 64;
+	void* buf = malloc(file_size);
+	if(NULL == buf)
+		return MEMORY_ALLOCATION_EXCEPTION;
+	abyssal_engine_texture_file_header* hdr = (abyssal_engine_texture_file_header*)buf;
+	hdr->magic = ABYSSAL_ASSET_TEXTURE_MAGIC;
+	hdr->version = ABYSSAL_ASSET_FILE_VERSION;
+	hdr->format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	hdr->width = 4;
+	hdr->height = 4;
+	hdr->mip_levels = 1;
+	hdr->reserved[0] = 0;
+	hdr->reserved[1] = 0;
+	unsigned char* texels = (unsigned char*)(hdr + 1);
+	for(int i = 0; i < 64; i++)
+		texels[i] = (unsigned char)(i * 3);
+	*data = buf;
+	*size = file_size;
+	return RETURN_SUCCESS;
+}
+
+static void test_file_release(void* user, void* data, size_t size)
+{
+	(void)user;
+	(void)size;
+	free(data);
+}
+
+/* ------------------------------------------------------------------ */
 /* 9. Steps, quit request, zero allocation in both modes                */
 /* ------------------------------------------------------------------ */
 
 typedef struct draw_app
 {
+	abyssal_engine* engine;
+	abyssal_engine_asset asset;
+	uint64_t first_tex_id;
+	int* failures;
 	abyssal_engine_graphics_pipeline pipeline;
 	uint64_t updates, last_index, inputs;
 	uint64_t renders;
@@ -966,8 +1008,29 @@ static void draw_update(void* user, abyssal_engine* engine, const abyssal_engine
 
 static void draw_frame(draw_app* app, abyssal_engine_acquired_frame* frame)
 {
+	int* failures = app->failures;
 	abyssal_engine_cmd* cmd = NULL;
 	const float push[2] = { 0.5f, 1.25f };
+	if(app->engine != NULL && app->asset.id != 0 && app->failures != NULL)
+	{
+		abyssal_engine_texture tex = { 0 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(app->engine, app->asset, &tex) && tex.id != 0, "asset_texture inside frame");
+		if(0 == app->first_tex_id)
+			app->first_tex_id = tex.id;
+		else
+			CHECK(app->first_tex_id == tex.id, "asset_texture returns same texture id each time");
+
+		abyssal_engine_asset_stats astats;
+		memset(&astats, 0, sizeof(astats));
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_asset_stats(app->engine, &astats), "get_asset_stats inside frame");
+
+		CHECK(RETURN_SUCCESS == abyssal_engine_retain_asset(app->engine, app->asset), "retain asset inside frame");
+		CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(app->engine, app->asset), "release asset inside frame");
+
+		abyssal_engine_asset dummy = { 0 };
+		CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_load_asset(app->engine, ABYSSAL_ASSET_TEXTURE, "test.atex", &dummy), "load_asset inside acquired frame refused");
+		CHECK(0 == dummy.id, "refused load_asset returns null handle");
+	}
 	if(0u != app->target.id)
 	{
 		/* S7 frame path: an offscreen pass on the render target, sampled by the swapchain pass below */
@@ -1191,12 +1254,21 @@ static void test_zero_allocation(int* failures)
 		config.allocator.user = &allocator;
 		config.allocator.allocate = fault_allocate;
 		config.allocator.release = fault_release;
+		config.assets.source.user = NULL;
+		config.assets.source.read = test_file_read;
+		config.assets.source.release = test_file_release;
 		CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create");
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(engine, &ev, 1), "surface");
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.base.desc), &(ctx.pipeline)), "pipeline");
 		s6_resources_create(engine, &ctx, &res, failures);
 		s7_resources_create(engine, &ctx, &res, failures);
+
+		abyssal_engine_asset asset = { 0 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(engine, ABYSSAL_ASSET_TEXTURE, "test.atex", &asset), "load texture asset before counting");
+		ctx.engine = engine;
+		ctx.asset = asset;
+		ctx.failures = failures;
 		if(0 == mode)
 			CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL), "warm-up frame");
 		else
@@ -1267,8 +1339,10 @@ static void test_zero_allocation(int* failures)
 		CHECK(2000u == gpu->draws - draws_before, "two draws recorded per frame (offscreen + swapchain)");
 		CHECK(1000u == gpu->target_passes - target_passes_before && 1u == gpu->pass_combinations, "one offscreen pass per frame, one cached combination");
 		/* The only libc calls are the fake renderer's free() of each retired upload staging buffer (test double
-		 * storage; the Vulkan backend destroys the buffer and gives its range back to the GPU allocator) */
-		CHECK(updates == g_free_calls && g_free_calls == g_alloc_calls, "0 libc allocation in 1000 rendered frames (only the fake's staging frees)");
+		 * storage; the Vulkan backend destroys the buffer and gives its range back to the GPU allocator): one per
+		 * texture update, plus the initial upload of the asset texture (S8) retired during the counted frames */
+		CHECK(updates + 1u == g_free_calls && g_free_calls == g_alloc_calls,
+		      "0 libc allocation in 1000 rendered frames (only the fake's staging frees: 10 updates + the asset upload)");
 		CHECK(hook_before + hook_outside == allocator.calls, "0 engine allocator call in 1000 rendered frames");
 		CHECK(2000u == gpu->binding_set_binds - binds_before, "two binding set binds per frame (S6 set + the set sampling the target)");
 		CHECK(0u == bad_offsets, "every bind carries the frame's ring offset (aligned to 256)");
@@ -1278,6 +1352,8 @@ static void test_zero_allocation(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, ctx.target), "destroy S7 render target");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(engine, res.sampler), "destroy S6 sampler");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, res.texture), "destroy S6 texture");
+		CHECK(0u != ctx.first_tex_id, "the asset accessors ran inside the rendered frames");
+		CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(engine, ctx.asset), "release asset before destroy");
 		abyssal_engine_destroy(engine);
 		CHECK(0 == allocator.live_blocks, "balance 0");
 		free(gpu);
