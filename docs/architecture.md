@@ -121,7 +121,7 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | memory | `memory/arena.{h,c}` | Linear arena (`engine_arena_init/push/copy/string/used`, `size_t` overflow detected while measuring). Never calls `malloc`. |
 | resources | `resources/core/resource_pool.{h,c}` | Generic pool of fixed-size slots grown by blocks that never move (directory doubled by copy, no reallocate); 64-bit ids = generation (high 32, from 1) + index (low 32), id 0 never valid; FIFO reuse; a slot whose generation would wrap is retired; allocation only in `resource_pool_acquire`. `resource_pool_defer` / `_reclaim`: the handle dies at destroy, the slot is reused only after the deferred release. |
 | resources | `resources/core/retire_queue.{h,c}` | Deferred destruction queue (S3): intrusive `retire_link` stored in each resource's slot record (push never allocates, never fails), FIFO = serial order, release by completed serial with a per-call bound, one handler per resource kind (graphics pipelines, buffers, uploads), flush at teardown. No Vulkan, no allocation. |
-| core | `core/engine_textures.{h,c}` | Textures and samplers through the central lifecycle (S6): validate → slot → image prepared (driver size) → reserve GPU → memory + view → commit, symmetric rollback; created before the device: CPU copy (STAGING) + GPU estimate, materialized with the surface; uploads (staging per upload) recorded at the head of the frame after the buffer uploads; retire handlers TEXTURE / TEXTURE_UPLOAD / SAMPLER; every destroy moves `destroy_epoch`. |
+| core | `core/engine_textures.{h,c}` | Textures and samplers through the central lifecycle (S6): validate → slot → image prepared (driver size) → reserve GPU → memory + view → commit, symmetric rollback; created before the device: CPU copy (STAGING) + GPU estimate, materialized with the surface; uploads (staging per upload) recorded at the head of the frame after the buffer uploads; retire handlers TEXTURE / TEXTURE_UPLOAD / SAMPLER; every destroy moves `destroy_epoch`. S7: swapchain-sized render targets (`size_mode` SWAPCHAIN) are rebuilt by `engine_textures_follow_swapchain` when the swapchain extent changes (device idle, old image released at once, binding sets rewritten in place). |
 | core | `core/engine_bindings.{h,c}` | Binding sets (S6): set layout cache references (pipelines hold one per set), extensible descriptor pool list (`engine_descriptor_pools`), descriptor writes, updatable sets (old descriptor set retired), ring users rewritten on growth; retire handlers BINDING_SET / BINDING_SET_RETIREE. |
 | core | `core/engine_transient.{h,c}` | Transient uniform ring (S6, A.3): one TRANSIENT buffer of one segment per frame in flight, reserved at create, created with the device, segment reset at `frame_begin` (step 6), growth there after a refusal (the only frame-path allocation), retire handler TRANSIENT_RING. |
 | rendering | `rendering/texture/{texture_store,sampler_store}.{h,c}` | Texture / sampler tables (S6): pool slots (resolved description, state, logical bytes, retire link) + backend parts; texture upload records (COPY with a staging backend part, or INITIALIZE) in a FIFO. CPU side only. |
@@ -142,7 +142,9 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | rendering | `rendering/pipeline/pipeline_store.{h,c}` | Run-time pipelines in a resource pool: each slot = `pipeline_entry` (description copy at its exact size, one allocation) + the backend part (`renderer_pipeline_size()` bytes); handles = pool ids. Every pipeline lives in the store (API v10). No Vulkan. |
 | rendering | `rendering/vulkan/vulkan_version.{h,c}` | Pure Vulkan 1.1 negotiation: instance `apiVersion` = min(loader, 1.1), effective device version = min(instance, device), refusals below 1.1, required device extension check (test 031). |
 | rendering | `rendering/vulkan/vulkan_graphics_pipeline.{h,c}` | The single Vulkan build path of a pipeline: GPU-limit checks, set layouts + pipeline layout, shader modules (destroyed after the build), translated vertex input and states, `VkPipeline`; destroy = pipeline then layout. |
-| rendering | `rendering/vulkan/vulkan_renderer.{h,c}` | Vulkan backend: instance, debug report, device, surface, swapchain, render pass and pipeline **from the copied shader descriptions**, command recording, synchronisation. |
+| rendering | `rendering/vulkan/vulkan_renderer.{h,c}` | Vulkan backend: instance, debug report, device, surface, swapchain, pipeline **from the copied shader descriptions**, command recording, synchronisation. The swapchain render pass is in `vulkan_rendering.c` (S7). |
+| rendering | `rendering/vulkan/vulkan_rendering.{h,c}` | The only module that knows the classic `VkRenderPass` (S7, DESIGN-0003 3.7): the swapchain pass (infrastructure SWAPCHAIN_PASS), a cache of render passes (key: formats, load/store ops, layouts) and framebuffers (key: render pass, views, extent) for application passes, the compatible render passes of pipelines (formats only), and the barriers of render targets (layout tracked per target image). Cache storage: HOST category, refusable; created on the first use of a target combination in `pass_begin`. A switch to dynamic rendering would replace this file only. |
+| rendering | `rendering/description/pass_description.{h,c}` | Pure validation of application pass descriptions (targets, sizes, load/store, colour and depth formats) and the 64-bit pass / pipeline attachment signature compared at `cmd_bind_pipeline` (S7). No Vulkan, no allocation. |
 | rendering | `rendering/vulkan/vulkan_shader.{h,c}` | Vulkan translation of the descriptions: one `VkShaderModule` + `VkPipelineShaderStageCreateInfo` per description (stage bit, entry point), destroyed after pipeline creation; stage masks to `VkShaderStageFlags`. |
 | rendering | `rendering/vulkan/vulkan_pipeline_layout.{h,c}` | Vulkan translation of the layout: one `VkDescriptorSetLayout` per set + the `VkPipelineLayout` (fixed arrays, no allocation), GPU limits from `VkPhysicalDeviceLimits`. Device level. |
 | rendering | `rendering/vulkan/vulkan_vertex_input.{h,c}` | Vulkan translation of the vertex input: `VkVertexInputBindingDescription` / `VkVertexInputAttributeDescription` fixed arrays + `VkPipelineVertexInputStateCreateInfo`, engine vertex format to `VkFormat`, GPU limits from `VkPhysicalDeviceLimits`. Pure (no Vulkan call), tested without a GPU (test 024). |
@@ -190,19 +192,43 @@ frame_acquire(&frame, &skip)                             UPDATING -> ACQUIRED
      error -> SKIP_ERROR (status kept); else RENDERED (image acquired, command buffer of the
      frame slot begun)
 [RENDERED only: passes]  (engine-driven: app->render(frame, alpha))
-  pass_begin(frame, desc, &cmd)  renderer_pass_begin (clear colour; viewport + scissor = image)
+  pass_begin(frame, desc, &cmd)  renderer_pass_begin: desc NULL = swapchain cleared to opaque black; else colour targets
+                                 (texture {0} = swapchain, or RENDER_TARGET textures) + depth target (RENDER_TARGET);
+                                 pass_description checks, GPU maxColorAttachments (GRAPHICS_PASS_EXCEPTION);
+                                 render pass + framebuffer from the cache (created on first use); barriers: each
+                                 target to its attachment layout from its last use; viewport + scissor = target size
   cmd_bind_pipeline / cmd_push_constants / cmd_set_viewport / cmd_set_scissor / cmd_draw
                                  command_encoder: O(1) checks, renderer_cmd_* at once;
                                  first error kept, later commands of the pass ignored
-  pass_end(cmd)                  renderer_pass_end; returns the first command error
+  pass_end(cmd)                  renderer_pass_end: every SAMPLED colour target -> SHADER_READ_ONLY_OPTIMAL;
+                                 returns the first error (command error, or GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION)
 frame_end(stats)                                         any open state -> IDLE
-     open pass closed (misuse reported); acquired without pass -> default clear pass;
+     open pass closed (misuse reported); no pass of the frame wrote the swapchain image -> black default pass;
      renderer_frame_end: end command buffer, submit (serial of the slot recorded), vkQueuePresentKHR; SUBOPTIMAL /
      OUT_OF_DATE after present -> swapchain rebuilt (stats.surface_changed = 1);
      host.present(user) if rendered and set; deferred pipeline build failure reported
      once (stats.pipeline_failure, failed_pipeline); stats filled (skip_reason, passes,
      commands, command_error, steps, ...); returns the first error of the frame
 ```
+
+Application passes (S7, API v14): a pass is targets + commands. `abyssal_engine_pass_desc`
+holds `colors` (at most one swapchain image, texture {0}; otherwise RENDER_TARGET textures of a
+colour format; at most ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS = 8, and the GPU `maxColorAttachments`
+is checked at `pass_begin` and at pipeline build) and an optional `depth` target (RENDER_TARGET
+texture of a depth format). All targets have the same size. Load CLEAR / KEEP / DONT_CARE; store
+KEEP / DONT_CARE. A swapchain target loaded with KEEP keeps its contents only when an earlier pass of
+the same frame wrote it (otherwise undefined).
+
+- Synchronisation: the backend tracks the layout of each target image at record time. No render
+  graph: the order of passes is the application's. A binding set naming a target of the open pass
+  cannot be bound in it (GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION).
+- Compatibility: a 64-bit signature (colour count, depth format, sample count, colour formats) is
+  computed from the pipeline attachments at creation and from the pass targets at `pass_begin`
+  (`rendering/description/pass_description.c`). `cmd_bind_pipeline` compares the two integers and
+  keeps GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION as the first error of the pass. ABYSSAL_FORMAT_SWAPCHAIN
+  in a pipeline matches only the swapchain image, never a render target of the same Vulkan format.
+- Destruction: a render target goes through the retire queue like any texture (handle stale at once,
+  image and cached framebuffers released when the serial completes, no device wait).
 
 `engine_update_timing` (integer nanoseconds):
 
@@ -262,7 +288,7 @@ in pixels. The engine owns the Vulkan objects. Object groups (`rendering/rendere
   checked against the GPU limits first; set layouts, then `VkPipelineLayout`). Kept until
   `renderer_shutdown` (destroyed after the pipeline: pipeline layout, then set layouts); then the
   copied app vertex input is checked against the GPU vertex input limits.
-- RENDER PASS + PIPELINE — built with the first swapchain from the SPIR-V words copied at
+- RENDER PASS + PIPELINE — the swapchain render pass (S7: `vulkan_rendering.c`, the only file with classic render pass code) and the pipeline are built with the first swapchain; the pipeline from the SPIR-V words copied at
   create; not destroyed with the swapchain; rebuilt only when the swapchain format changes;
   destroyed with the device. A module the driver rejects maps to `GRAPHICS_SHADER_EXCEPTION`.
 - SURFACE — `VkSurfaceKHR` from `host.vk_create_surface` on every `renderer_create_resources`;
@@ -328,6 +354,7 @@ one `abyssal_engine_frame` per iteration) and is the only thread calling the eng
 | `abyssal_engine_create(host, config, out)` | ONE host allocation (the central state, measured by the same carving code with base = NULL); no Vulkan; no file IO | carves the central state; **copies** the settings strings into it; validates `api_version`, `max_pending_events` and the allocator; `renderer_setup` only zeroes the state |
 | `abyssal_engine_frame` normal path | none | recording and submit reuse the command pool and sync objects |
 | `abyssal_engine_create_graphics_pipeline` | a block of pool slots when none is free (and the doubled directory), one exact-size copy | validated first; on failure nothing is kept (`MEMORY_ALLOCATION_EXCEPTION`) |
+| `abyssal_engine_pass_begin`, first use of a target combination (S7) | pass cache entries (render pass + framebuffer), HOST category | documented creation-path exception; a refusal (`MEMORY_BUDGET_EXCEEDED_EXCEPTION` / `MEMORY_ALLOCATION_EXCEPTION`) records nothing; reused afterwards without allocation |
 | `abyssal_engine_destroy_graphics_pipeline` / `abyssal_engine_destroy` | releases only | destroy releases the pipelines still alive (leak warnings), the pool, then the central state |
 | surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_frame_end`'s record/submit/present path has none. Kept as-is in v0. |
 
@@ -370,6 +397,15 @@ GPU parts are created in that order (binding sets last: they name the others and
 teardown in reverse (binding sets, then textures / samplers, ring, buffers) before the device.
 `frame_begin` adds step 6 (ring segment reset, deferred growth); texture uploads follow the
 buffer uploads at the head of the frame.
+
+Render targets and passes (S7, API v14): a render target is a texture and is budgeted as a normal
+GPU reservation, with no exemption for application targets (DESIGN-0003 A.1). A swapchain-sized
+target (`size_mode` SWAPCHAIN) that is refused or fails is left without image (state FAILED, with
+the status); it is retried at the next extent change. The pass cache (render passes and framebuffers
+in `vulkan_rendering.c`) is HOST memory, refusable, and is created on the first use of a target
+combination in `pass_begin` (documented creation-path exception, like a swapchain recreation); later
+uses allocate nothing. Framebuffers are released with the views they use and everything is destroyed
+with the device.
 
 Memory policy (S5, API v12, details in `docs/engine-contract.md` §8.15): `config.memory` selects
 FREE (default: everything counted, nothing refused by the engine) or CONTROLLED (budgets per
@@ -512,6 +548,18 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   frame-path allocation); platform `abyssal_platform_glfw_gpu_texture_tests` /
   `..._gpu_texture_negative_control` = `tst/050_test_gpu_textures.c` (textured quad with read-back,
   demo shaders `textured.vert` / `textured.frag`, ring growth, budgets, destroy in flight); §8.16.
+- Render targets and passes (S7, API v14): engine `tst/049_test_pass_description.c` (pure pass
+  descriptions, target rules, signatures), `tst/051_test_s7_passes.c` (engine on the fake renderer:
+  offscreen pass sampled by a swapchain pass, compatibility, sampled-target guard, MRT + depth,
+  swapchain-sized targets, failure injection with rollback, budget refusals, destroy in flight),
+  033 (zero allocation in both modes, now with an offscreen pass sampled by the swapchain pass),
+  016 (frame path with render targets alive); `check_frame_alloc.sh` rule 6 (`vulkan_rendering.c`
+  libc-free, pass cache growth `grow` the only hook caller); platform
+  `platform/glfw/tst/052_test_gpu_passes.c` (real GPU: render to texture read back, LOAD_KEEP, depth
+  test, two colour targets, pipeline / pass mismatch, 200-frame steady state with driver allocations,
+  host calls and render pass / framebuffer creations flat, swapchain-sized colour and depth targets
+  following a window resize, budget refusal, destroy in flight, 0 validation messages, and a negative
+  control with `retire_immediately`).
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
@@ -552,10 +600,14 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   API v10 the application draws them (bind, push constants, viewport, scissor, draw through the
   command encoder; the engine pushes and draws nothing). Still limited (not a material system):
   vertex and index buffers since API v11 (S4, `docs/engine-contract.md` §8.14) but no uniform /
-  storage buffer, no texture, no descriptor set allocated or bound (S6), passes on the swapchain image
-  only, one colour attachment (no depth attachment, 1 sample). Canonical text:
+  storage buffer, no texture, no descriptor set allocated or bound (S6), passes (S7: swapchain image or render targets, §3 and below). Canonical text:
   the "INTERFACE CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`;
   frame API: `docs/engine-contract.md` §8.12.
+- Render targets (S7, API v14): the depth formats D32_FLOAT, D24_UNORM_S8_UINT and D16_UNORM are
+  render-target only (no sampling of depth targets); no stencil state; one sample (no MSAA); no
+  render graph (the application orders the passes); no `abyssal_engine_resize_texture`: swapchain-sized
+  targets follow the swapchain automatically, fixed-size targets are destroyed and recreated by the
+  application. Render targets have one mip and no initial data.
 - `stats.has_surface` is the renderer's swapchain-ready flag, not "a surface exists": after
   `SURFACE_CREATED(0,0)` it is 0 although the surface exists.
 - `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains ONLY on the rare paths (S3): swapchain
@@ -570,8 +622,8 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 
 - Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/exceptions/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
-- Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
+- Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_rendering,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
-- Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`,
+- Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`, `tst/049_test_pass_description.c`, `tst/051_test_s7_passes.c`,
   Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
-- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/030_test_gpu_pipelines.c` (run-time pipelines on a real GPU + validation negative control; exit 77 = skipped without window system / Vulkan GPU), `tst/smoke_pc.sh`.
+- Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/030_test_gpu_pipelines.c` (run-time pipelines on a real GPU + validation negative control; exit 77 = skipped without window system / Vulkan GPU), `tst/052_test_gpu_passes.c` (S7 render targets and passes on a real GPU), `tst/smoke_pc.sh`.

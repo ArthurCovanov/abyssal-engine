@@ -128,7 +128,7 @@ engine/src/
 │   ├── binding/      set_layout_cache (set layouts shared by content), binding_set_store, descriptor_pool_plan
 │   │                 (pool capacity arithmetic), transient_ring (ring arithmetic)
 │   ├── gpu_memory/   gpu_alloc (engine GPU memory allocator, pure, behind the gpu_memory_backend seam)
-│   ├── vulkan/       vulkan_renderer (render pass, frame, pipeline slots), vulkan_graphics_pipeline
+│   ├── vulkan/       vulkan_renderer (frame, pipeline slots), vulkan_rendering (the only classic VkRenderPass code: swapchain pass, pass and framebuffer cache, barriers), vulkan_graphics_pipeline
 │   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
 │   │                 (pure translation of the vertex input state), vulkan_pipeline_state (pure
@@ -275,6 +275,7 @@ Standing rules for our own C/C++ (engine, platform, launcher, apps, libs) — pr
 2. **No mutable global / file-scope state**, and no non-const `static` locals used as hidden mutable state. Allowed: `static const` tables, X-macro tables, `#define`, `static` functions. Callbacks that need data take a `void*` user pointer.
 3. **Status vocabulary** is `AbyssalReturnCode` / `abyssal_engine_status` from `core/return_codes.h` and the `*_exceptions.h` X-macro tables (`RETURN_SUCCESS` and the exception enumerators). Do not invent parallel error enums on the frame path.
 4. **Accepted exceptions** (platform/framework forced state, wrap-malloc test gate, Catch2/GObject generated statics, process-wide C locale/fds) are listed and confined in [audit-globals-and-jumps.md](audit-globals-and-jumps.md) (X1–X5). New exceptions need an in-place comment and an audit row.
+5. **Classic render pass code only in `rendering/vulkan/vulkan_rendering.c`** (S7): the `VkRenderPass`, framebuffer and render target barrier code of the Vulkan backend lives there alone; a dynamic rendering switch replaces that file only.
 
 ### Grep gate (`goto`)
 
@@ -320,7 +321,7 @@ The one documented exception of the frame path (DESIGN-0003 A.3, S6): the growth
 transient uniform ring at `frame_begin` after a frame refused a request
 (`core/engine_transient.c`, only `create_buffer` reaches the allocator; whitelisted by
 `check_frame_alloc.sh`). Ring allocations themselves, binding set binds and texture upload
-recording never allocate.
+recording never allocate. The documented first-use allocation of `pass_begin` (S7): the render pass and framebuffer cache entries of a new target combination (`rendering/vulkan/vulkan_rendering.c`, hook `grow`, whitelisted by `check_frame_alloc.sh` rule 6); a known combination allocates nothing.
 
 Memory policy (S5): every resource request is refusable by the budgets. Only the closed
 infrastructure list of `memory/memory_infra.h` (CORE_STATE, FRAME_CONTEXT, SWAPCHAIN,
