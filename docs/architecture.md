@@ -1,6 +1,7 @@
 # Architecture — Abyssal Engine
 
-> **Engine API v10 (DESIGN-0003 step S2).** The engine is a library without game: no
+> **Engine API v15 (DESIGN-0003 steps S1 to S8).** The frame primitives are from step S2 (API v10).
+> The engine is a library without game: no
 > simulation, no built-in drawing. The application drives each frame with the primitives
 > `frame_begin` → its fixed steps → `frame_acquire` → passes (`pass_begin`, `cmd_*`,
 > `pass_end`) → `frame_end`, or gives callbacks (`config.app`) that `abyssal_engine_frame`
@@ -38,7 +39,7 @@ are separate repositories (§10).
  | PLATFORM  platform/glfw   (libabyssal_platform_glfw)             |
  |   GLFW window · GLFW callbacks -> abyssal_engine_event ring      |
  |   monotonic now_ns · INI + CLI · run loop · Vulkan surface bridge|
- |   file / shader loading helpers (engine does no file IO)         |
+ |   file / shader loading helpers, file source for assets (S8)     |
  +------+------------------------------------------------^---------+
         | abyssal_engine_frame(now_ns, events[], n)       |
         | (one call per displayed frame)                  | engine_host callbacks
@@ -56,6 +57,11 @@ are separate repositories (§10).
  |               memory_accounting.c per-category byte accounting   |
  |               arena.c             carves the central state       |
  |  resources/core/resource_pool.c   generic slot pool, 64-bit ids  |
+ |  resources/manager, registry      resource manager, path registry|
+ |                                   (asset layer, S8: sync loads)  |
+ |  core/engine_assets.c             asset layer: path -> asset     |
+ |  resources/assets/*               PNG/Ogg codec (PC build only), |
+ |                                   raw ATEX/AMSH formats          |
  |  rendering/   renderer.h          internal renderer boundary     |
  |               cmd/command_encoder.c  validate + translate cmds   |
  |               vulkan/vulkan_renderer.c   the only backend        |
@@ -71,8 +77,8 @@ are separate repositories (§10).
 | Layer | Owns |
 |---|---|
 | **App** (demo or game) | Shader **code**: tracked GLSL under `src/shaders/` (or `demo/shaders/` for the platform demo), build-time compile to `res/shaders/*.spv` (generated, gitignored), choice of vertex/fragment paths passed to the platform. |
-| **Platform** (`platform/glfw`) | Window, Vulkan surface bridge (`vk_create_surface`), event loop, monotonic clock, INI + CLI (`docs/engine-contract.md`), and **file/shader loading helpers** (`abyssal_platform_glfw_read_file` / `load_shaders`). No gameplay, no pipeline construction. |
-| **Engine** (`engine/`) | The fixed-timestep scheduler, the surface lifecycle and the presentation (`vkQueuePresentKHR` inside the frame), plus the **graphics pipelines** built from the app's SPIR-V: `VkShaderModule`, the pipeline layout described by the app (set layouts + push constant ranges), the vertex input and the fixed-function states described by the app, render pass, pipeline object; rebuilt when surface/swapchain recreation requires it. **The engine no longer simulates nor draws by itself** — simulation and render extracts are application code. No file IO, no GLSL compiler, no direct OS access. |
+| **Platform** (`platform/glfw`) | Window, Vulkan surface bridge (`vk_create_surface`), event loop, monotonic clock, INI + CLI (`docs/engine-contract.md`), and **file/shader loading helpers** (`abyssal_platform_glfw_read_file` / `load_shaders`), and the asset file source (`abyssal_platform_glfw_file_source`, S8). No gameplay, no pipeline construction. |
+| **Engine** (`engine/`) | The fixed-timestep scheduler, the surface lifecycle and the presentation (`vkQueuePresentKHR` inside the frame), plus the **graphics pipelines** built from the app's SPIR-V: `VkShaderModule`, the pipeline layout described by the app (set layouts + push constant ranges), the vertex input and the fixed-function states described by the app, render pass, pipeline object; rebuilt when surface/swapchain recreation requires it. **The engine no longer simulates nor draws by itself** — simulation and render extracts are application code. No file IO of its own (assets are read through the host file source of `config.assets`, S8), no GLSL compiler, no direct OS access. |
 
 The platform fills `abyssal_engine_host` once (`abyssal_platform_glfw_fill_host`);
 the engine copies it at `abyssal_engine_create`:
@@ -88,7 +94,9 @@ abyssal_engine_host (api/engine.h)
                            (GLFW: glfwCreateWindowSurface). NULL/0 everywhere = headless.
 ```
 
-There is no `host.read_file`: the engine never opens files. The host loads SPIR-V
+There is no `host.read_file`: the engine never opens files itself. Asset files go through the
+file source of `config.assets` (read + release, called synchronously by `abyssal_engine_load_asset`,
+§5.1). The host loads SPIR-V
 (PC: `abyssal_platform_glfw_load_shaders`; Android uses `AAssetManager`) and
 passes one `abyssal_engine_shader_desc` per shader (stage, SPIR-V, entry point) in the
 `abyssal_engine_graphics_pipeline_desc` (layout, vertex input, states, attachments) the
@@ -106,9 +114,9 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 
 | Module (directory) | Main files | Responsibility |
 |---|---|---|
-| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
+| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. Assets (API v15, §5.1): `_load_asset`, `_retain_asset`, `_release_asset`, `_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes`, `_get_asset_stats`, `_unload_unused_assets`, `_set_asset_cache_limit`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; central state carving (`engine_memory_carve`: one allocation from the host allocator); pipeline store of the pipelines; event processing (`engine_process_events`); `engine_core_destroy`; `engine_fail`, `engine_log`. The frame itself is `core/frame/engine_frame.c`. |
-| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64), `retire_per_frame` (64, deferred destructions released per `frame_begin`) and the GPU allocator start values (S4: block target 256 MiB on heaps ≥ 1 GiB else heap/8, first block target/8, dedicated threshold target/2, BAR heap ≥ 256 MiB used ≤ 80 %, allocation-count soft limit 90 %, 1 empty block kept per pool, 16 range nodes per new block). |
+| core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64), `retire_per_frame` (64, deferred destructions released per `frame_begin`), `asset_cache_max_bytes` (64 MiB, the asset cache limit, S8) and the GPU allocator start values (S4: block target 256 MiB on heaps ≥ 1 GiB else heap/8, first block target/8, dedicated threshold target/2, BAR heap ≥ 256 MiB used ≤ 80 %, allocation-count soft limit 90 %, 1 empty block kept per pool, 16 range nodes per new block). |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
 | core | `core/return_codes.{h,c}`, `core/exceptions/*_exceptions.h` | Status vocabulary (`AbyssalReturnCode`, X-macro tables), shared with the platform. `GRAPHICS_SHADER_EXCEPTION` is the last row of `ENGINE_EXCEPTIONS`; `core/exceptions/graphics_description_exceptions.h` (aggregated last, after `RESOURCES_EXCEPTIONS`) holds `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_EXCEPTION`, `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_EXCEPTION`, `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_EXCEPTION`, `GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `GRAPHICS_PIPELINE_CAPACITY_EXCEPTION` (no longer returned since API v9, row kept so later values do not move), `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, `GRAPHICS_VULKAN_VERSION_EXCEPTION` (API v9). |
 | events | `events/event_queue.{h,c}` | Fixed-capacity pending input queue (`engine_event_queue_*`), `engine_event_is_input`. Storage is inside the engine block. |
@@ -150,9 +158,14 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | rendering | `rendering/vulkan/vulkan_vertex_input.{h,c}` | Vulkan translation of the vertex input: `VkVertexInputBindingDescription` / `VkVertexInputAttributeDescription` fixed arrays + `VkPipelineVertexInputStateCreateInfo`, engine vertex format to `VkFormat`, GPU limits from `VkPhysicalDeviceLimits`. Pure (no Vulkan call), tested without a GPU (test 024). |
 | rendering | `rendering/vulkan/vulkan_pipeline_state.{h,c}` | Vulkan translation of the pipeline states: input assembly, rasterization, multisample, depth/stencil and colour blend states (fixed arrays, empty blend array = default state per colour attachment). Pure (no Vulkan call), tested without a GPU (test 026). |
 | rendering | `rendering/gpu/gpu_selection.{h,c}` | Pure GPU id/name parsing and selection (`gpuSelection*`). |
-| not in the frame | `audio/audio_engine.{h,c}`, `resources/*`, `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame` in v0 (no audio, no resource manager path, no engine thread). Shader loading is **not** an engine resource path. |
+| core | `core/engine_assets.{h,c}` | Asset layer (S8, API v15, §5.1): one resource manager per engine instance, created at `abyssal_engine_create` only when `config.assets.source.read` is set. Loads by path (synchronous), creates textures / buffers through the public creation calls, asset-owned flag, reference counts, cache bounded by `cache_max_bytes`, `engine_assets_reclaim` (step 1 of the refusal sequence). |
+| resources | `resources/manager/{resource_manager,resource_manager_internal}.{h,c}`, `resources/registry/asset_registry.{h,c}`, `resources/fs/file_system.h` | The resource manager (slot table, path index, loaders, cache, deps) and the path registry, used by the asset layer only. Slots grow on demand by chunks of 32 (`RES_CHUNK_SLOTS`), the path index starts at 64 and doubles (`RES_INDEX_INITIAL`); `max_resources` / `max_assets` are maximums (0 = hard maximum). |
+| resources | `resources/assets/asset_formats.{h,c}` | Raw engine texture (`ATEX`) and mesh (`AMSH`) files, 32-byte little-endian headers, version 1: byte-by-byte reads, exact size checks, index range check. Pure, on every platform. |
+| resources | `resources/assets/asset_codecs.c` (PC library) / `asset_codecs_none.c` (other builds) | The codec of the build (chosen by the build file, not by `#ifdef`): PNG via libpng and Ogg Vorbis via vorbisfile in `asset_codecs.c`; `asset_codecs_none.c` refuses PNG and Ogg with `ASSET_UNSUPPORTED_EXCEPTION`. No new dependency. |
+| not in the frame | `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame`: no audio backend, no engine thread. Audio assets are decoded by the asset layer but nothing plays them. |
+| not in the frame | `resources/*` (manager, registry, loaders) | Not called by `abyssal_engine_frame`: only `abyssal_engine_load_asset` (and the asset calls) reach them (S8). Shader files are still read by the platform; the SHADER asset type (S8) validates SPIR-V the same way. |
 | platform api | `platform/glfw/src/api/platform_glfw.{h,c}` | Public PC runtime API: config, `init`/`shutdown`, `fill_host`, `poll_events`, `push_event`, `now_ns`, `get_drawable_size`, `run` (the loop), `load_settings`/`free_settings`, `read_file`/`free_file`, `load_shaders`/`free_shaders`, `print_gpus`, `main(app)`. |
-| platform resources | `src/resources/file_loader.c` | Whole-file read (aligned for SPIR-V) and load of N SPIR-V files (`abyssal_platform_glfw_shader_file`: stage, path, entry point) into `abyssal_engine_shader_desc` arrays. |
+| platform resources | `src/resources/file_loader.c` | Whole-file read (aligned for SPIR-V) and load of N SPIR-V files (`abyssal_platform_glfw_shader_file`: stage, path, entry point) into `abyssal_engine_shader_desc` arrays. `abyssal_platform_glfw_file_source` (S8): the `read` / `release` pair of `config.assets.source`, paths relative to the current directory; `run_app` installs it (`glfw_main.c`). |
 | platform window | `src/window/glfw_window.{h,c}`, `glfw_surface.{h,c}` | Window creation and destruction; WSI bridge (`glfw_surface_instance_extensions`, `glfw_surface_create`). |
 | platform input | `src/input/glfw_input.{h,c}` | GLFW callbacks and gamepad diffing into a fixed event ring; GLFW key -> HID table; sticky QUIT (`quit_pending`). |
 | platform config | `src/config/config.{h,c}`, `cli.{h,c}` | Defaults < INI < CLI -> `abyssal_engine_settings`; usage text; `CLI_EXIT_USAGE` = 2. |
@@ -351,10 +364,11 @@ one `abyssal_engine_frame` per iteration) and is the only thread calling the eng
 
 | Phase | Allocation | Notes |
 |---|---|---|
-| `abyssal_engine_create(host, config, out)` | ONE host allocation (the central state, measured by the same carving code with base = NULL); no Vulkan; no file IO | carves the central state; **copies** the settings strings into it; validates `api_version`, `max_pending_events` and the allocator; `renderer_setup` only zeroes the state |
+| `abyssal_engine_create(host, config, out)` | ONE host allocation (the central state, measured by the same carving code with base = NULL), plus the asset layer's resource manager when `config.assets.source.read` is set (§5.1); no Vulkan; no file IO | carves the central state; **copies** the settings strings into it; validates `api_version`, `max_pending_events` and the allocator; `renderer_setup` only zeroes the state |
 | `abyssal_engine_frame` normal path | none | recording and submit reuse the command pool and sync objects |
 | `abyssal_engine_create_graphics_pipeline` | a block of pool slots when none is free (and the doubled directory), one exact-size copy | validated first; on failure nothing is kept (`MEMORY_ALLOCATION_EXCEPTION`) |
 | `abyssal_engine_pass_begin`, first use of a target combination (S7) | pass cache entries (render pass + framebuffer), HOST category | documented creation-path exception; a refusal (`MEMORY_BUDGET_EXCEEDED_EXCEPTION` / `MEMORY_ALLOCATION_EXCEPTION`) records nothing; reused afterwards without allocation |
+| `abyssal_engine_load_asset` (S8) | the manager's blocks and path index, the CPU payloads (decoded pixels, mesh bytes, PCM in AUDIO, SPIR-V and raw bytes; HOST, AUDIO for PCM), and the textures / buffers it creates (GPU, STAGING) | creation path only, refused by the budget like any creation (cache eviction, then reclaimers, §5.1); a cache hit reuses the loaded entry (no read, no decode); the typed accessors and `abyssal_engine_get_asset_stats` allocate nothing |
 | `abyssal_engine_destroy_graphics_pipeline` / `abyssal_engine_destroy` | releases only | destroy releases the pipelines still alive (leak warnings), the pool, then the central state |
 | surface events; OUT_OF_DATE / SUBOPTIMAL recreation | yes, in `vulkan_renderer.c` | `malloc`/`calloc`/`realloc` sites on init/create/resize/destroy/recreate paths; `renderer_frame_end`'s record/submit/present path has none. Kept as-is in v0. |
 
@@ -417,7 +431,7 @@ state, SWAPCHAIN = estimated swapchain images; FRAME_CONTEXT and SWAPCHAIN_PASS 
 today), reached only through `engine_memory_alloc_infra` / `engine_memory_account_infra`
 from the callers whitelisted by `tst/check_frame_alloc.sh`. `core/engine_memory_control.{h,c}`
 holds what needs the engine: the refusal sequence of the public creation calls (rollback →
-reclaimers → release of the deferred destructions after a device wait → one retry → final
+cached assets evicted (S8, §5.1) → application reclaimers → release of the deferred destructions after a device wait → one retry → final
 `MEMORY_BUDGET_EXCEEDED_EXCEPTION` with its detail), the overrun logs (once per episode), the
 public statistics (logical per category with `pending_release` from the retire queue, physical
 device memory apart) and the teardown balance check per category. Budget checks, reports and
@@ -441,6 +455,95 @@ app draws is one of these run-time pipelines. The renderer keeps every registere
 swapchain format or the device changes (the handle stays valid), destroyed
 pipeline-then-layout before the render pass and the device (`docs/engine-contract.md`
 §8.9).
+
+### 5.1 Asset layer (S8, API v15)
+
+Position. The asset layer (`core/engine_assets.{h,c}`) sits above the resource lifecycle: it is a
+client of the existing resource manager (`resources/manager`, `resources/registry`, the loaders). It
+does not own GPU objects: textures and buffers are created through the same internal calls as the
+public `create_texture` / `create_buffer` (SAMPLED texture with initial data, STATIC vertex / index
+buffers), so validation, budgets, the refusal sequence, deferred destruction and statistics are the
+ones of §4 to §5. One resource manager per engine instance, created at `abyssal_engine_create` only
+when `config.assets.source.read` is set (read and release go together; otherwise
+`INVALID_PARAMETER_EXCEPTION`). Without a source, `abyssal_engine_load_asset` returns
+`ENGINE_STATE_EXCEPTION` and the statistics are zero.
+
+Data flow of a load (`abyssal_engine_load_asset(engine, type, path, &asset)`, engine thread, state
+IDLE or UPDATING, never ACQUIRED or RECORDING):
+
+```
+path check   non empty, <= ABYSSAL_ASSET_PATH_MAX (255) bytes, no "..", relative to the source root
+registry     path declared once with its type (PROD mode): one path keeps one type
+manager      RES_SYNC request, dedup by path: an existing entry gives a new reference
+read         config.assets.source.read(path) -> bytes (synchronous, on the engine thread)
+decode       TEXTURE: engine raw "ATEX" (asset_formats) or PNG (asset_codecs)
+             MESH:    engine raw "AMSH" (asset_formats)
+             SHADER:  SPIR-V, checked by the existing loader, host copy (4-aligned)
+             AUDIO:   Ogg Vorbis (asset_codecs) -> 16-bit PCM, counted in AUDIO
+             DATA:    the raw bytes
+finalize     TEXTURE: create_texture (SAMPLED, initial data; RGBA8_SRGB + mip chain from PNG)
+             MESH:    create_buffer STATIC vertex (+ index); asset-owned flag set
+release      the read buffer goes back through config.assets.source.release
+handle       asset id, reference count 1; a failed load is not kept (the next load reads again)
+```
+
+- Typed accessors (`asset_texture`, `asset_mesh`, `asset_audio`, `asset_bytes`) and
+  `get_asset_stats` allocate nothing. An asset-owned texture or buffer cannot be destroyed with the
+  public `destroy_texture` / `destroy_buffer` (`ENGINE_STATE_EXCEPTION`): the asset layer owns it.
+- Path rules, types and the status list are in `engine/src/api/engine.h` (section "Assets (API v15)").
+  Raw file headers: "ATEX" and "AMSH", 32 bytes, little-endian, version 1; parsed byte by byte with
+  exact size and index range checks, on every platform.
+
+Cache and ownership:
+
+- After the last release an asset is cached: its resources stay alive and a new load reuses them
+  without a read. The cache is bounded by `cache_max_bytes` (default 64 MiB from
+  `engine_tuning.asset_cache_max_bytes`; `ABYSSAL_MEMORY_UNLIMITED` = no limit; 0 = evict at once),
+  counted as CPU and GPU bytes together. Oldest released entries are evicted first; the bound is
+  enforced on every release and on every change of the limit (`set_asset_cache_limit`).
+- Referenced assets and application resources (render targets included) are never evicted.
+  `unload_unused_assets` evicts every cached asset.
+- At `abyssal_engine_destroy`, assets still referenced are listed (one WARNING per asset, with its
+  path and reference count), then destroyed with the cached ones.
+
+Budget eviction in the refusal sequence (CONTROLLED policy, §5):
+
+1. rollback of the refused creation;
+2. cached assets are evicted, oldest first, until the refused category (or the total) has the
+   missing bytes (`engine_assets_reclaim`, called first by `call_reclaimers`);
+3. the application reclaimers run;
+4. deferred destructions are released after a device wait, one retry, then
+   `MEMORY_BUDGET_EXCEEDED_EXCEPTION`.
+
+The same eviction runs when `set_memory_budget` lowers a budget below the current use. The FREE
+policy never evicts for a budget. A load refused by the budget therefore fails with
+`MEMORY_BUDGET_EXCEEDED_EXCEPTION` only after the cache has been emptied as far as needed.
+
+Codec selection (chosen by the build file, not by `#ifdef`):
+
+- `engine/CMakeLists.txt` lists `src/resources/assets/asset_codecs.c` with the PC library loaders:
+  PNG through libpng (RGBA8_SRGB, full mip chain) and Ogg Vorbis through vorbisfile (16-bit PCM).
+  `asset_codecs_none.c` is listed with the frame-test sources instead: PNG and Ogg return
+  `ASSET_UNSUPPORTED_EXCEPTION`. `engine/bld/Makefile_engine` follows the same split
+  (`asset_codecs.o` in the loader objects; `ASSET_CODECS_NONE_OBJ` apart).
+- Android (nested repository, not in this tree): per the S8 facts it builds with `asset_codecs_none.c`
+  (no PNG / Ogg there). No new dependency is added for S8.
+
+Platform file sources (`config.assets.source`, the host side of "the engine does no file IO"):
+
+- GLFW: `abyssal_platform_glfw_file_source` (`platform/glfw/src/resources/file_loader.c`). Paths are
+  relative to the current directory; `abyssal_platform_glfw_run_app` installs it automatically
+  (`glfw_main.c`). Apps that call `abyssal_engine_create` themselves set `config.assets.source`.
+- Android: `android_assets_file_source` reads from the APK `assets/` through `AAssetManager`, installed
+  by the bridge (nested repository, not verified in this tree).
+- The callbacks run on the engine thread, synchronously, inside `load_asset`. They are never called on
+  the frame path. No async loader thread exists in S8: loads are synchronous; no hot reload.
+
+Memory: every bookkeeping structure and CPU payload goes through the engine host allocator (16-byte
+header with size, category and magic "ABLK"; categories HOST and AUDIO for PCM), counted like §5.
+Nothing is preallocated: the resource manager's slot table grows by chunks of 32 slots (slots never
+move), its path index starts at 64 and doubles; the asset registry grows on demand. `max_resources`
+and `max_assets` are maxima (0 = hard maximum), not preallocated sizes.
 
 ## 6. Headless and determinism
 
@@ -560,6 +663,14 @@ Platform (`make -C platform/glfw unit_tests`, or `ctest`):
   host calls and render pass / framebuffer creations flat, swapchain-sized colour and depth targets
   following a window resize, budget refusal, destroy in flight, 0 validation messages, and a negative
   control with `retire_immediately`).
+- Assets (S8, API v15): engine `tst/053_test_asset_formats.c` (pure parsers of the ATEX / AMSH
+  headers), `tst/054_test_assets.c` (engine on the fake renderer with the real PNG and Ogg codecs:
+  raw and PNG textures, dedup by path, ownership, contract errors, meshes, shader / data / audio,
+  references and cache, budget eviction before the reclaimers, failure injection sweeps with
+  rollback); 017 / 018 / 019 updated for on-demand growth; 016 and 033 zero-allocation gates cover the
+  accessors (`check_frame_alloc.sh` scans them); platform `platform/glfw/tst/055_test_gpu_assets.c`
+  (real GPU: shaders, mesh and textures loaded by path, drawn, read back, budget eviction on the
+  device, destroy in flight, leak listing, negative control; 0 validation messages).
 
 PC smoke (needs a display and a GPU):
 - Build the demo first: `make -C platform/glfw demo` (compiles demo GLSL →
@@ -599,8 +710,7 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   from which the engine builds every pipeline (`abyssal_engine_create_graphics_pipeline`); since
   API v10 the application draws them (bind, push constants, viewport, scissor, draw through the
   command encoder; the engine pushes and draws nothing). Still limited (not a material system):
-  vertex and index buffers since API v11 (S4, `docs/engine-contract.md` §8.14) but no uniform /
-  storage buffer, no texture, no descriptor set allocated or bound (S6), passes (S7: swapchain image or render targets, §3 and below). Canonical text:
+  vertex and index buffers since API v11 (S4, `docs/engine-contract.md` §8.14), uniform and storage buffers, textures, samplers and binding sets since API v13 (S6, §8.16), passes since S7 (swapchain image or render targets, §3 and below). Canonical text:
   the "INTERFACE CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`;
   frame API: `docs/engine-contract.md` §8.12.
 - Render targets (S7, API v14): the depth formats D32_FLOAT, D24_UNORM_S8_UINT and D16_UNORM are
@@ -612,9 +722,14 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   `SURFACE_CREATED(0,0)` it is 0 although the surface exists.
 - `vkQueueWaitIdle` is not used. `vkDeviceWaitIdle` remains ONLY on the rare paths (S3): swapchain
   recreation (resize, OUT_OF_DATE / SUBOPTIMAL), surface loss (`SURFACE_DESTROYED`,
-  `VK_ERROR_SURFACE_LOST_KHR`), device recreation and engine destruction. Destroying a pipeline
+  `VK_ERROR_SURFACE_LOST_KHR`), device recreation, engine destruction, and the refusal sequence of a creation (S5, only when deferred destructions are pending). Destroying a pipeline
   no longer waits: it goes through the retire queue (`docs/engine-contract.md` §8.13); every
   device wait is counted (`renderer_idle_count`) and releases the queue without bound.
+- Assets (S8, API v15, §5.1): loads are synchronous only (no async or streaming, no hot reload). No
+  mesh format beyond the raw AMSH (no glTF / OBJ: a parser would be needed, none is added). PNG and
+  Ogg only in the PC build (`asset_codecs_none.c` elsewhere). Audio assets are decoded but nothing
+  plays them (no audio backend in the frame API). Textures from PNG are always RGBA8_SRGB with a full
+  mip chain. The cache limit counts CPU and GPU bytes together.
 - Only input events reach the application's fixed steps (the engine only computes them via its scheduler). Surface and quit events stay at frame level.
 - The engine installs **no data** (no `share/abyssal_engine`); install removes a stale tree if present.
 
@@ -623,7 +738,63 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 - Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/exceptions/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
 - Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_rendering,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
-- Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`, `resources/*`.
+- Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`; `resources/*` only through the asset calls (S8, §5.1).
+- Assets (S8): `engine/src/core/engine_assets.{h,c}`, `resources/assets/asset_formats.{h,c}`, `asset_codecs.{h,c}`, `asset_codecs_none.c`, `resources/manager/*`, `resources/registry/asset_registry.{h,c}`; platform `platform/glfw/src/resources/file_loader.c` (file source); tests `tst/053_test_asset_formats.c`, `tst/054_test_assets.c`, `platform/glfw/tst/055_test_gpu_assets.c`.
 - Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`, `tst/049_test_pass_description.c`, `tst/051_test_s7_passes.c`,
   Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
 - Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/030_test_gpu_pipelines.c` (run-time pipelines on a real GPU + validation negative control; exit 77 = skipped without window system / Vulkan GPU), `tst/052_test_gpu_passes.c` (S7 render targets and passes on a real GPU), `tst/smoke_pc.sh`.
+
+## Mission-0003 summary
+
+Mission 0003 (DESIGN-0003, phases 6 to 8) takes the engine from the API v9 pipeline design to
+frame primitives, a robust GPU lifecycle, a memory policy, GPU resources, render targets and passes,
+and an asset layer. Every step is additive: sources written for one API version compile unchanged
+with the next (`docs/engine-contract.md` §8).
+
+Steps (what each one delivered; section references are to this file):
+
+- S1 (API v9): memory foundation. Host allocator hook with the default allocator and per-category
+  accounting (FREE policy), a generic resource pool with 64-bit ids, run-time pipelines moved into a
+  pool, central state carved through the allocator (§2, §5).
+- S2 (API v10): frame primitives (`frame_begin`, `frame_acquire`, `pass_begin` / `pass_end`,
+  `frame_end`), the command encoder, `abyssal_engine_frame` with `config.app` callbacks,
+  `handle_events`, `run_app`. The simulation left the engine: it is application code and a test
+  fixture (§3, §6).
+- S3 (API v10, no bump): GPU frame serials, the retire queue (pipeline destruction without a device
+  wait), command buffers per frame in flight, the thread contract checked in debug, skip reasons (§4,
+  §8.13 of the contract).
+- S4 (API v11): the engine GPU memory allocator (pure logic, then the Vulkan backend), STATIC and
+  DYNAMIC buffers, uploads at the head of the frame, vertex and index binding, indexed draws, GPU and
+  STAGING accounting (§2, §5).
+- S5 (API v12): controlled memory mode: budgets per category and in total, `set_memory_budget`,
+  explicit refusals with detail, application reclaimers, public statistics (§5).
+- S6 (API v13): textures, samplers, binding sets (set layout cache, extensible descriptor pools), the
+  transient uniform ring (§2, §5).
+- S7 (API v14): render targets and application passes (colour, depth, several colour targets),
+  render pass and framebuffer cache, barriers, pipeline / pass compatibility signature,
+  swapchain-sized targets that follow the swapchain (§3, §5, §10).
+- S8 (API v15): asset layer: `abyssal_engine_load_asset` by path (texture, mesh, shader, audio, data),
+  reference counts and cache bounded by `cache_max_bytes`, budget eviction before the application
+  reclaimers, codecs chosen by build, the GLFW and Android file sources, raw ATEX / AMSH formats
+  (§5.1).
+
+API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8).
+The final engine API version is `ABYSSAL_ENGINE_API_VERSION` 15 (`engine/src/api/engine.h`).
+
+Open limits (the S8 limits, then the limits already documented above; §10 has the full list):
+
+- Frame path allocations: the normal frame path allocates nothing (tests 016 and 033). The
+  allocations that remain are the first use of a target combination in `pass_begin` (render pass and
+  framebuffer cache, S7, §5), the growth of the transient uniform ring after a refusal at
+  `frame_begin` (S6, §2), and the swapchain recreation paths (§5). The render pass and framebuffer
+  creation at first use is therefore not the only frame-path allocation.
+- Assets (S8): synchronous loads only (no streaming, no async loader, no hot reload); no mesh format
+  beyond the raw AMSH (no glTF / OBJ); PNG and Ogg only in the PC build; audio assets are decoded but
+  not played (no audio backend in the frame API); PNG textures are always RGBA8_SRGB with a full mip
+  chain; the cache limit counts CPU and GPU bytes together.
+- Passes and targets (S7): no render graph (the application orders the passes); one sample (no MSAA);
+  depth targets cannot be sampled; no stencil state; no `abyssal_engine_resize_texture` (fixed-size
+  targets are recreated by the application).
+- Engine and platform (§10): no swapchain pre-rotation; `audio_engine` and `threads_manager` are not
+  wired into the frame; device waits remain on the rare paths listed in §10; only input events reach
+  the fixed steps; the engine installs no data; the launcher and Android are separate repositories.
