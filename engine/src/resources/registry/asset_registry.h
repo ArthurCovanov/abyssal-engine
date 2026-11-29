@@ -87,7 +87,7 @@ typedef struct asset_info
  */
 typedef struct asset_registry_config
 {
-	uint32_t capacity;            /**< Max assets (0 = 1024). / Nombre max d'assets. */
+	uint32_t capacity;            /**< Max assets (0 = grow on demand up to 1 << 20). / Nombre max d'assets (0 = croissance à la demande). */
 	asset_registry_mode mode;     /**< DEV or PROD. */
 	resource_allocator allocator; /**< alloc NULL = malloc/free. */
 	resource_log_fn log;          /**< NULL = silent. / NULL = muet. */
@@ -133,7 +133,7 @@ asset_id asset_id_from_path(const char* normalized_path);
  */
 resource_type asset_type_from_name(const char* name);
 
-/** Fill config with defaults (capacity 1024, DEV, malloc, silent). / Valeurs par défaut. */
+/** Fill config with defaults (capacity 0 = grow on demand, DEV, malloc, silent). / Valeurs par défaut (capacité 0 = à la demande). */
 void asset_registry_config_init(asset_registry_config* config);
 
 /**

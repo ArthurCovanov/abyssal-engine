@@ -2,15 +2,22 @@
  * @file    asset_registry.c
  * @brief   INTERNAL: asset inventory (declare, lookup, manifest, DEV scan).
  *
- * @details One allocation holds the registry, the asset table and the two
- *          open-addressing indexes (path hash and id, linear probing, values
- *          are table index + 1, 0 = empty). The table is append-only, so no
- *          deletion logic is needed. No IO except through file_system.
+ * @details The registry struct and the two open-addressing indexes (path hash
+ *          and id, linear probing, values are entry index + 1, 0 = empty) are
+ *          allocated at create. Asset entries live in fixed chunks reached
+ *          through a chunk directory, both allocated on demand; entries never
+ *          move, so asset_info pointers stay valid until destroy. An index is
+ *          rebuilt at double size before it becomes half full. The entry list
+ *          is append-only, so no deletion logic is needed. No IO except
+ *          through file_system.
  *
  * @par Français
- *          Inventaire des assets. Une seule allocation contient le registre,
- *          la table et les deux index à adressage ouvert. Table en ajout
- *          seul (pas de suppression). Aucune E/S hors file_system.
+ *          Inventaire des assets. Le registre et les deux index à adressage
+ *          ouvert sont alloués à la création. Les entrées sont rangées par
+ *          blocs alloués à la demande, référencés par un répertoire de blocs ;
+ *          elles ne bougent jamais. Un index est reconstruit au double de
+ *          taille avant d'être à moitié plein. Liste en ajout seul (pas de
+ *          suppression). Aucune E/S hors file_system.
  *
  * @note    Abyssal Engine
  */
@@ -22,14 +29,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** Default capacity. / Capacité par défaut. */
-#define ASSET_REGISTRY_DEFAULT_CAPACITY 1024u
-/** Hard capacity limit (keeps size computations far from overflow). / Limite dure de capacité. */
+/** Hard capacity limit, also the capacity used for config.capacity == 0 (keeps size computations far from overflow). / Limite dure de capacité. */
 #define ASSET_REGISTRY_MAX_CAPACITY (1u << 20)
+/** Initial size of each hash index (slots). / Taille initiale de chaque index (cases). */
+#define ASSET_REGISTRY_INDEX_INITIAL 64u
+/** Asset entries per chunk. / Entrées par bloc. */
+#define ASSET_REGISTRY_CHUNK_ENTRIES 32u
 /** Longest accepted manifest line. / Ligne de manifeste la plus longue acceptée. */
 #define ASSET_MANIFEST_LINE_MAX (RES_PATH_MAX + 512u)
-/** Alignment of the sub-blocks carved in the single allocation. / Alignement des sous-blocs. */
-#define ASSET_REGISTRY_ALIGN 16u
 
 struct asset_registry
 {
@@ -37,10 +44,11 @@ struct asset_registry
 	resource_log_fn log;
 	void* log_user;
 	asset_registry_mode mode;
-	uint32_t capacity;
+	uint32_t capacity;     /**< Maximum number of assets. / Nombre maximum d'assets. */
 	uint32_t count;
 	uint32_t index_mask;   /**< index size - 1 (power of two). */
-	asset_info* assets;    /**< capacity entries. */
+	asset_info** chunks;   /**< Chunk directory, chunk_slots entries (NULL = not allocated yet). */
+	uint32_t chunk_slots;  /**< Entries of chunks. */
 	uint32_t* path_index;  /**< index_mask + 1 slots. */
 	uint32_t* id_index;    /**< index_mask + 1 slots. */
 };
@@ -133,9 +141,126 @@ static uint32_t registry_hash_id(asset_id id)
 	return hash ^ (hash >> 16);
 }
 
-static size_t registry_align(size_t value)
+/** Entry at index; its chunk must be allocated (see registry_reserve_entry). */
+static asset_info* registry_entry(const asset_registry* registry, uint32_t index)
 {
-	return (value + (ASSET_REGISTRY_ALIGN - 1u)) & ~(size_t)(ASSET_REGISTRY_ALIGN - 1u);
+	return &registry->chunks[index / ASSET_REGISTRY_CHUNK_ENTRIES][index % ASSET_REGISTRY_CHUNK_ENTRIES];
+}
+
+/** Zeroed block of count elements. / Bloc de count éléments à zéro. */
+static void* registry_alloc_zeroed(const resource_allocator* allocator, size_t count, size_t size)
+{
+	size_t bytes = count * size;
+	void* block = allocator->alloc(allocator->user, bytes);
+	if(NULL != block)
+	{
+		memset(block, 0, bytes);
+	}
+	return block;
+}
+
+/**
+ * Rebuild both indexes with new_size slots from the entries. On failure the
+ * registry keeps its old indexes. / Reconstruit les index ; en cas d'échec, les anciens restent.
+ */
+static AbyssalReturnCode registry_rehash(asset_registry* registry, uint32_t new_size)
+{
+	uint32_t mask = new_size - 1u;
+	uint32_t* path_index;
+	uint32_t* id_index;
+	uint32_t i;
+	path_index = (uint32_t*)registry_alloc_zeroed(&registry->allocator, new_size, sizeof(uint32_t));
+	if(NULL == path_index)
+	{
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	id_index = (uint32_t*)registry_alloc_zeroed(&registry->allocator, new_size, sizeof(uint32_t));
+	if(NULL == id_index)
+	{
+		registry->allocator.release(registry->allocator.user, path_index);
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	for(i = 0; i < registry->count; i++)
+	{
+		const asset_info* info = registry_entry(registry, i);
+		uint32_t slot = registry_hash_string(info->path) & mask;
+		while(0u != path_index[slot])
+		{
+			slot = (slot + 1u) & mask;
+		}
+		path_index[slot] = i + 1u;
+		slot = registry_hash_id(info->id) & mask;
+		while(0u != id_index[slot])
+		{
+			slot = (slot + 1u) & mask;
+		}
+		id_index[slot] = i + 1u;
+	}
+	registry->allocator.release(registry->allocator.user, registry->path_index);
+	registry->allocator.release(registry->allocator.user, registry->id_index);
+	registry->path_index = path_index;
+	registry->id_index = id_index;
+	registry->index_mask = mask;
+	return RETURN_SUCCESS;
+}
+
+/** Replace the chunk directory by one of new_slots entries (old chunk pointers copied). */
+static AbyssalReturnCode registry_grow_directory(asset_registry* registry, uint32_t new_slots)
+{
+	asset_info** directory = (asset_info**)registry_alloc_zeroed(&registry->allocator, new_slots, sizeof(asset_info*));
+	if(NULL == directory)
+	{
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	if(0u != registry->chunk_slots)
+	{
+		memcpy(directory, registry->chunks, sizeof(asset_info*) * registry->chunk_slots);
+		registry->allocator.release(registry->allocator.user, registry->chunks);
+	}
+	registry->chunks = directory;
+	registry->chunk_slots = new_slots;
+	return RETURN_SUCCESS;
+}
+
+/**
+ * Make room for one more entry (index count): double the indexes when half
+ * full, grow the directory, allocate the chunk. Nothing is counted here, so a
+ * failure leaves the registry usable with the same entries.
+ * / Prépare une entrée supplémentaire ; un échec laisse le registre utilisable.
+ */
+static AbyssalReturnCode registry_reserve_entry(asset_registry* registry)
+{
+	uint32_t index = registry->count;
+	uint32_t chunk = index / ASSET_REGISTRY_CHUNK_ENTRIES;
+	asset_info* entries;
+	AbyssalReturnCode code;
+	if(index + 1u > (registry->index_mask + 1u) / 2u)
+	{
+		code = registry_rehash(registry, (registry->index_mask + 1u) * 2u);
+		if(RETURN_SUCCESS != code)
+		{
+			return code;
+		}
+	}
+	if(chunk >= registry->chunk_slots)
+	{
+		code = registry_grow_directory(registry, (0u == registry->chunk_slots) ? 1u : registry->chunk_slots * 2u);
+		if(RETURN_SUCCESS != code)
+		{
+			return code;
+		}
+	}
+	if(NULL == registry->chunks[chunk])
+	{
+		entries = (asset_info*)registry->allocator.alloc(registry->allocator.user,
+			sizeof(asset_info) * ASSET_REGISTRY_CHUNK_ENTRIES);
+		if(NULL == entries)
+		{
+			return MEMORY_ALLOCATION_EXCEPTION;
+		}
+		registry->chunks[chunk] = entries;
+	}
+	return RETURN_SUCCESS;
 }
 
 /** Parse a decimal or 0x-hex unsigned 32-bit number filling [begin, end). */
@@ -302,7 +427,7 @@ void asset_registry_config_init(asset_registry_config* config)
 		return;
 	}
 	memset(config, 0, sizeof(*config));
-	config->capacity = ASSET_REGISTRY_DEFAULT_CAPACITY;
+	config->capacity = 0u;
 	config->mode = ASSET_MODE_DEV;
 }
 
@@ -311,15 +436,12 @@ AbyssalReturnCode asset_registry_create(const asset_registry_config* config, ass
 	asset_registry* registry;
 	resource_allocator allocator;
 	uint32_t capacity;
-	uint32_t index_size = 1;
-	size_t head_size, table_size, index_bytes;
-	unsigned char* block;
 	if(NULL == config || NULL == out)
 	{
 		return NULL_POINTER_EXCEPTION;
 	}
 	*out = NULL;
-	capacity = (0u == config->capacity) ? ASSET_REGISTRY_DEFAULT_CAPACITY : config->capacity;
+	capacity = (0u == config->capacity) ? ASSET_REGISTRY_MAX_CAPACITY : config->capacity;
 	if(capacity > ASSET_REGISTRY_MAX_CAPACITY || (ASSET_MODE_DEV != config->mode && ASSET_MODE_PROD != config->mode))
 	{
 		return INVALID_PARAMETER_EXCEPTION;
@@ -331,29 +453,31 @@ AbyssalReturnCode asset_registry_create(const asset_registry_config* config, ass
 		allocator.release = registry_default_release;
 		allocator.user = NULL;
 	}
-	while(index_size < capacity * 2u)
-	{
-		index_size <<= 1;
-	}
-	head_size = registry_align(sizeof(asset_registry));
-	table_size = registry_align(sizeof(asset_info) * capacity);
-	index_bytes = registry_align(sizeof(uint32_t) * index_size);
-	block = (unsigned char*)allocator.alloc(allocator.user, head_size + table_size + 2u * index_bytes);
-	if(NULL == block)
+	registry = (asset_registry*)allocator.alloc(allocator.user, sizeof(asset_registry));
+	if(NULL == registry)
 	{
 		return MEMORY_ALLOCATION_EXCEPTION;
 	}
-	memset(block, 0, head_size + table_size + 2u * index_bytes);
-	registry = (asset_registry*)block;
+	memset(registry, 0, sizeof(*registry));
 	registry->allocator = allocator;
 	registry->log = config->log;
 	registry->log_user = config->log_user;
 	registry->mode = config->mode;
 	registry->capacity = capacity;
-	registry->index_mask = index_size - 1u;
-	registry->assets = (asset_info*)(block + head_size);
-	registry->path_index = (uint32_t*)(block + head_size + table_size);
-	registry->id_index = (uint32_t*)(block + head_size + table_size + index_bytes);
+	registry->index_mask = ASSET_REGISTRY_INDEX_INITIAL - 1u;
+	registry->path_index = (uint32_t*)registry_alloc_zeroed(&allocator, ASSET_REGISTRY_INDEX_INITIAL, sizeof(uint32_t));
+	if(NULL == registry->path_index)
+	{
+		allocator.release(allocator.user, registry);
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	registry->id_index = (uint32_t*)registry_alloc_zeroed(&allocator, ASSET_REGISTRY_INDEX_INITIAL, sizeof(uint32_t));
+	if(NULL == registry->id_index)
+	{
+		allocator.release(allocator.user, registry->path_index);
+		allocator.release(allocator.user, registry);
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
 	*out = registry;
 	return RETURN_SUCCESS;
 }
@@ -361,11 +485,25 @@ AbyssalReturnCode asset_registry_create(const asset_registry_config* config, ass
 void asset_registry_destroy(asset_registry* registry)
 {
 	resource_allocator allocator;
+	uint32_t i;
 	if(NULL == registry)
 	{
 		return;
 	}
 	allocator = registry->allocator;
+	for(i = 0; i < registry->chunk_slots; i++)
+	{
+		if(NULL != registry->chunks[i])
+		{
+			allocator.release(allocator.user, registry->chunks[i]);
+		}
+	}
+	if(0u != registry->chunk_slots)
+	{
+		allocator.release(allocator.user, registry->chunks);
+	}
+	allocator.release(allocator.user, registry->path_index);
+	allocator.release(allocator.user, registry->id_index);
 	allocator.release(allocator.user, registry);
 }
 
@@ -379,7 +517,7 @@ static const asset_info* registry_find_normalized(const asset_registry* registry
 	uint32_t slot = registry_hash_string(path) & registry->index_mask;
 	while(0u != registry->path_index[slot])
 	{
-		const asset_info* info = &registry->assets[registry->path_index[slot] - 1u];
+		const asset_info* info = registry_entry(registry, registry->path_index[slot] - 1u);
 		if(0 == strcmp(info->path, path))
 		{
 			return info;
@@ -399,7 +537,7 @@ const asset_info* asset_registry_find_id(const asset_registry* registry, asset_i
 	slot = registry_hash_id(id) & registry->index_mask;
 	while(0u != registry->id_index[slot])
 	{
-		const asset_info* info = &registry->assets[registry->id_index[slot] - 1u];
+		const asset_info* info = registry_entry(registry, registry->id_index[slot] - 1u);
 		if(info->id == id)
 		{
 			return info;
@@ -419,39 +557,30 @@ const asset_info* asset_registry_find_path(const asset_registry* registry, const
 	return registry_find_normalized(registry, normalized);
 }
 
-AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, resource_type type,
-	const char* path, const asset_id* deps, uint32_t dep_count)
+/**
+ * Insert a normalised path with its id: same declaration is a no-op, a conflict
+ * is refused, growth goes through registry_reserve_entry (on
+ * MEMORY_ALLOCATION_EXCEPTION the registry is unchanged). added, if not NULL,
+ * receives the new entry.
+ * / Insère un chemin normalisé avec son id ; un échec mémoire ne change rien.
+ */
+static AbyssalReturnCode registry_insert(asset_registry* registry, asset_id id, resource_type type,
+	const char* normalized, const asset_id* deps, uint32_t dep_count, asset_info** added)
 {
-	char normalized[RES_PATH_MAX];
 	const asset_info* existing;
 	asset_info* info;
 	uint32_t index, slot;
 	AbyssalReturnCode code;
-	if(NULL == registry || NULL == path || (dep_count > 0u && NULL == deps))
-	{
-		return NULL_POINTER_EXCEPTION;
-	}
-	if(RES_NONE == type || dep_count > RES_MAX_DEPS)
-	{
-		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': invalid type or too many dependencies", path);
-		return INVALID_PARAMETER_EXCEPTION;
-	}
-	code = asset_path_normalize(path, normalized, sizeof(normalized));
-	if(RETURN_SUCCESS != code)
-	{
-		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': invalid logical path", path);
-		return code;
-	}
-	if(0u == id)
-	{
-		id = asset_id_from_path(normalized);
-	}
 	existing = registry_find_normalized(registry, normalized);
 	if(NULL != existing)
 	{
 		if(existing->id == id && existing->type == type && existing->dep_count == dep_count
 			&& (0u == dep_count || 0 == memcmp(existing->deps, deps, sizeof(asset_id) * dep_count)))
 		{
+			if(NULL != added)
+			{
+				*added = NULL;
+			}
 			return RETURN_SUCCESS;
 		}
 		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': already declared with id 0x%08x type %u and %u other dependencies",
@@ -471,8 +600,14 @@ AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, 
 			(unsigned)registry->capacity);
 		return RESOURCE_TABLE_FULL_EXCEPTION;
 	}
+	code = registry_reserve_entry(registry);
+	if(RETURN_SUCCESS != code)
+	{
+		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': out of memory", normalized);
+		return code;
+	}
 	index = registry->count++;
-	info = &registry->assets[index];
+	info = registry_entry(registry, index);
 	memset(info, 0, sizeof(*info));
 	info->id = id;
 	info->type = type;
@@ -494,7 +629,38 @@ AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, 
 		slot = (slot + 1u) & registry->index_mask;
 	}
 	registry->id_index[slot] = index + 1u;
+	if(NULL != added)
+	{
+		*added = info;
+	}
 	return RETURN_SUCCESS;
+}
+
+AbyssalReturnCode asset_registry_declare(asset_registry* registry, asset_id id, resource_type type,
+	const char* path, const asset_id* deps, uint32_t dep_count)
+{
+	char normalized[RES_PATH_MAX];
+	AbyssalReturnCode code;
+	if(NULL == registry || NULL == path || (dep_count > 0u && NULL == deps))
+	{
+		return NULL_POINTER_EXCEPTION;
+	}
+	if(RES_NONE == type || dep_count > RES_MAX_DEPS)
+	{
+		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': invalid type or too many dependencies", path);
+		return INVALID_PARAMETER_EXCEPTION;
+	}
+	code = asset_path_normalize(path, normalized, sizeof(normalized));
+	if(RETURN_SUCCESS != code)
+	{
+		registry_log(registry, RES_LOG_ERROR, "asset declare '%s': invalid logical path", path);
+		return code;
+	}
+	if(0u == id)
+	{
+		id = asset_id_from_path(normalized);
+	}
+	return registry_insert(registry, id, type, normalized, deps, dep_count, NULL);
 }
 
 AbyssalReturnCode asset_registry_resolve(asset_registry* registry, resource_type type, const char* path,
@@ -502,6 +668,7 @@ AbyssalReturnCode asset_registry_resolve(asset_registry* registry, resource_type
 {
 	char normalized[RES_PATH_MAX];
 	const asset_info* info;
+	asset_info* added;
 	AbyssalReturnCode code;
 	if(NULL == registry || NULL == path || NULL == out)
 	{
@@ -527,15 +694,14 @@ AbyssalReturnCode asset_registry_resolve(asset_registry* registry, resource_type
 	{
 		return RESOURCE_UNDECLARED_EXCEPTION;
 	}
-	code = asset_registry_declare(registry, 0, type, normalized, NULL, 0);
+	code = registry_insert(registry, asset_id_from_path(normalized), type, normalized, NULL, 0, &added);
 	if(RETURN_SUCCESS != code)
 	{
 		return code;
 	}
-	info = registry_find_normalized(registry, normalized);
-	registry->assets[info - registry->assets].flags |= ASSET_FLAG_AUTO_DECLARED;
+	added->flags |= ASSET_FLAG_AUTO_DECLARED;
 	registry_log(registry, RES_LOG_WARNING, "asset '%s' was not declared: auto-declared (DEV mode)", normalized);
-	*out = info;
+	*out = added;
 	return RETURN_SUCCESS;
 }
 

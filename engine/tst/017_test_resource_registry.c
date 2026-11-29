@@ -385,6 +385,128 @@ static void test_create_errors(int* failures)
 		&& NULL == asset_registry_find_path(NULL, "a"), "NULL registry queries");
 }
 
+/** Growth on demand: entries never move, a failed growth changes nothing, the maximum is exact. */
+static void test_growth(int* failures)
+{
+	registry_fixture fixture;
+	const asset_info* first;
+	const asset_info* info;
+	char path[64];
+	uint32_t i, n, j, failed_declares = 0, mismatches = 0, declared, injected = 0;
+	AbyssalReturnCode code;
+	int failed;
+
+	/* a. capacity 0: no 1024-entry table at create, 1000 declarations, pointers stay valid */
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 0), "growth registry create (capacity 0)");
+	CHECK(fixture.alloc.allocs <= 3u, "create allocates at most 3 blocks (no preallocated table)");
+	CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_DATA, "g/0.bin", NULL, 0), "growth declare g/0.bin");
+	first = asset_registry_find_path(fixture.registry, "g/0.bin");
+	CHECK(NULL != first, "growth first entry found");
+	for(i = 1; i < 1000u; i++)
+	{
+		snprintf(path, sizeof(path), "g/%u.bin", (unsigned)i);
+		if(RETURN_SUCCESS != asset_registry_declare(fixture.registry, 0, RES_DATA, path, NULL, 0))
+		{
+			failed_declares++;
+		}
+	}
+	CHECK(0u == failed_declares, "1000 declarations succeed on a growing registry");
+	CHECK(1000u == asset_registry_count(fixture.registry), "growth count 1000");
+	CHECK(first == asset_registry_find_path(fixture.registry, "g/0.bin") && 0 == strcmp(first->path, "g/0.bin"),
+		"entry 0 kept its address and path after 999 more declarations");
+	for(i = 0; i < 1000u; i++)
+	{
+		const asset_info* by_id;
+		snprintf(path, sizeof(path), "g/%u.bin", (unsigned)i);
+		info = asset_registry_find_path(fixture.registry, path);
+		by_id = asset_registry_find_id(fixture.registry, asset_id_from_path(path));
+		if(NULL == info || 0 != strcmp(info->path, path) || NULL == by_id || 0 != strcmp(by_id->path, path))
+		{
+			mismatches++;
+		}
+	}
+	CHECK(0u == mismatches, "every grown asset found by path and by id with the right path");
+	fixture_close(&fixture, failures);
+
+	/* b. failure injection while growing, n allocations succeed first */
+	for(n = 0; n <= 40u; n++)
+	{
+		if(!fixture_open(&fixture, ASSET_MODE_PROD, 0))
+		{
+			CHECK(0, "growth injection registry create");
+			continue;
+		}
+		declared = 0;
+		failed = 0;
+		for(j = 0; j < 70u; j++)
+		{
+			snprintf(path, sizeof(path), "h/%u.bin", (unsigned)j);
+			if(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_DATA, path, NULL, 0))
+			{
+				declared++;
+			}
+		}
+		CHECK(70u == declared, "70 assets declared before injection");
+		fixture.alloc.fail_after = (long)n;
+		for(j = 0; j < 200u && !failed; j++)
+		{
+			uint32_t before = asset_registry_count(fixture.registry);
+			snprintf(path, sizeof(path), "h/%u.bin", (unsigned)declared);
+			code = asset_registry_declare(fixture.registry, 0, RES_DATA, path, NULL, 0);
+			if(RETURN_SUCCESS == code)
+			{
+				declared++;
+			}
+			else
+			{
+				failed = 1;
+				injected++;
+				CHECK(MEMORY_ALLOCATION_EXCEPTION == code, "injected growth failure is MEMORY_ALLOCATION_EXCEPTION");
+				CHECK(before == asset_registry_count(fixture.registry) && declared == before,
+					"failed declare leaves the count unchanged");
+				CHECK(NULL == asset_registry_find_path(fixture.registry, path), "failed declare adds no asset");
+			}
+		}
+		CHECK(declared == asset_registry_count(fixture.registry), "count matches the successful declarations");
+		mismatches = 0;
+		for(j = 0; j < declared; j++)
+		{
+			snprintf(path, sizeof(path), "h/%u.bin", (unsigned)j);
+			info = asset_registry_find_path(fixture.registry, path);
+			if(NULL == info || 0 != strcmp(info->path, path))
+			{
+				mismatches++;
+			}
+		}
+		CHECK(0u == mismatches, "previously declared assets still found after the failure");
+		fixture.alloc.fail_after = -1;
+		snprintf(path, sizeof(path), "h/%u.bin", (unsigned)declared);
+		CHECK(RETURN_SUCCESS == asset_registry_declare(fixture.registry, 0, RES_DATA, path, NULL, 0),
+			"registry usable after the failure: one more declare succeeds");
+		CHECK(declared + 1u == asset_registry_count(fixture.registry), "count grows by one after recovery");
+		fixture_close(&fixture, failures);
+		CHECK(fixture.alloc.allocs == fixture.alloc.frees, "growth injection: every allocation freed");
+	}
+	CHECK(injected > 0u, "failure injection hit at least one growth allocation");
+
+	/* c. maximum: capacity 40 is not a multiple of the chunk size */
+	CHECK(fixture_open(&fixture, ASSET_MODE_PROD, 40), "maximum registry create (capacity 40)");
+	for(i = 0; i < 40u; i++)
+	{
+		snprintf(path, sizeof(path), "m/%u.bin", (unsigned)i);
+		if(RETURN_SUCCESS != asset_registry_declare(fixture.registry, 0, RES_DATA, path, NULL, 0))
+		{
+			failed_declares++;
+		}
+	}
+	CHECK(0u == failed_declares && 40u == asset_registry_count(fixture.registry), "40 declarations succeed at capacity 40");
+	CHECK(RESOURCE_TABLE_FULL_EXCEPTION == asset_registry_declare(fixture.registry, 0, RES_DATA, "m/40.bin", NULL, 0),
+		"41st declaration refused with RESOURCE_TABLE_FULL_EXCEPTION");
+	CHECK(40u == asset_registry_count(fixture.registry) && NULL == asset_registry_find_path(fixture.registry, "m/40.bin"),
+		"refused declaration leaves count 40");
+	fixture_close(&fixture, failures);
+}
+
 int main(void)
 {
 	int failures = 0;
@@ -411,6 +533,8 @@ int main(void)
 	printf("  ok DEV scan skips undeclarable files, stops when full\n");
 	test_create_errors(&failures);
 	printf("  ok create errors\n");
+	test_growth(&failures);
+	printf("  ok growth on demand, failure injection, maximum\n");
 	if(0 != failures)
 	{
 		printf("%d resource registry test check(s) FAILED\n", failures);
