@@ -764,11 +764,13 @@ static void test_host_alloc_pass_cache(int* failures)
 	abyssal_engine_acquired_frame* frame = begin_frame(&w);
 	CHECK(NULL != frame, "frame acquired");
 	const uint32_t combinations_before = w.gpu->pass_combinations;
+	const size_t trace_mark = w.gpu->trace_length;
 	w.allocator.fail_at = w.allocator.calls + 1;
 	const abyssal_engine_status status = abyssal_engine_pass_begin(frame, &pass, &cmd);
 	w.allocator.fail_at = 0;
 	CHECK(MEMORY_ALLOCATION_EXCEPTION == status && NULL == cmd, "new combination: host refusal gives MEMORY_ALLOCATION_EXCEPTION, cmd NULL");
 	CHECK(combinations_before == w.gpu->pass_combinations, "new combination: no combination cached");
+	CHECK(trace_mark == w.gpu->trace_length, "new combination refused: nothing recorded");
 	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns MEMORY_ALLOCATION_EXCEPTION");
 
 	/* Next frame: the same pass succeeds and caches its combination once */
