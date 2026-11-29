@@ -531,7 +531,7 @@ int main(int argc, char** argv)
 	blend.dst_color_factor = ABYSSAL_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 	blend.src_alpha_factor = ABYSSAL_BLEND_FACTOR_ONE;
 	blend.color_write_mask = ABYSSAL_COLOR_WRITE_ALL;
-	const abyssal_engine_color_format formats[1] = { ABYSSAL_COLOR_FORMAT_SWAPCHAIN };
+	const abyssal_engine_format formats[1] = { ABYSSAL_FORMAT_SWAPCHAIN };
 	abyssal_engine_graphics_pipeline_desc attr_desc = frame;
 	attr_desc.layout.push_constant_ranges = &k_push;
 	attr_desc.layout.push_constant_range_count = 1;

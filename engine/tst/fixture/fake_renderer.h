@@ -108,6 +108,19 @@ typedef struct fake_gpu
 	uint32_t last_dynamic_offset_count;  /**< Last bound dynamic offset count. */
 	uint32_t last_dynamic_offsets[16];   /**< Last bound dynamic offsets. */
 
+	/* S7: render targets and application passes (API v14) */
+	uint32_t max_color_attachments;      /**< maxColorAttachments override (0 = 8). */
+	abyssal_engine_format no_attachment_format; /**< Format losing its COLOR/DEPTH_ATTACHMENT feature. */
+	uint32_t fail_pass_begins;           /**< Next N renderer_pass_begin_targets fail (GPU_OUT_OF_MEMORY_EXCEPTION:
+	                                          framebuffer / render pass creation refused). */
+	uint32_t target_passes;              /**< Successful renderer_pass_begin_targets. */
+	uint32_t pass_combinations;          /**< Distinct target combinations seen (stands for the render pass cache). */
+	uint32_t last_target_count;          /**< Colour targets of the last application pass. */
+	uint32_t last_target_width;          /**< Size of the last application pass. */
+	uint32_t last_target_height;
+	uint8_t last_has_depth;              /**< The last application pass had a depth target. */
+	uint8_t last_used_swapchain;         /**< The last application pass wrote the swapchain image. */
+
 	/* Log lines received by fake_gpu_log (host.log) */
 	uint32_t log_warnings;
 	uint32_t log_errors;
@@ -154,6 +167,11 @@ const unsigned char* fake_texture_level(const struct renderer_texture* t, uint32
 
 /** 1 when texture layout is shader-read ready, 0 otherwise. */
 int fake_texture_layout_ready(const struct renderer_texture* t);
+
+/** Colour render target content: a pass with load CLEAR fills the bytes of RGBA8 / BGRA8 / R8 formats with
+ *  the clear value (rounded to 0..255), others with 0xCD; the depth target with 0xDE. 1 = attachment
+ *  layout (pass open), 2 = shader read after a pass, 0 otherwise. */
+int fake_texture_pass_state(const struct renderer_texture* t);
 
 struct renderer_binding_set;
 struct renderer_descriptor_write;

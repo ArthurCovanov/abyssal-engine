@@ -527,41 +527,68 @@ static void test_passes(int* failures)
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(0u == frame_test_count(w.gpu, "draw"), "encoder closed by frame_end");
 
-	/* Pass descriptions */
+	/* Pass descriptions refused by pass_begin (API v14 rules; nothing recorded, frame_end returns it) */
 	abyssal_engine_color_target good;
 	memset(&good, 0, sizeof(good));
 	good.load = ABYSSAL_LOAD_CLEAR;
 	good.store = ABYSSAL_STORE_KEEP;
-	abyssal_engine_color_target bad[5];
-	for(int i = 0; i < 5; i++)
+	abyssal_engine_color_target bad[3];
+	for(int i = 0; i < 3; i++)
 		bad[i] = good;
-	bad[0].texture.id = 5;
-	bad[1].load = ABYSSAL_LOAD_KEEP;
-	bad[2].load = ABYSSAL_LOAD_DONT_CARE;
-	bad[3].store = ABYSSAL_STORE_DONT_CARE;
+	bad[0].texture.id = 5;                         /* no such texture */
+	bad[1].store = ABYSSAL_STORE_DONT_CARE;        /* the presented image must be stored */
+	bad[2].load = (abyssal_engine_load_op)7;       /* unknown operation */
+	abyssal_engine_color_target two[2] = { good, good }; /* the swapchain image named twice */
+	abyssal_engine_depth_target depth;
+	memset(&depth, 0, sizeof(depth));            /* depth { 0 }: the swapchain is never a depth target */
+	const abyssal_engine_status expected[7] = { RESOURCE_INVALID_HANDLE_EXCEPTION, GRAPHICS_PASS_EXCEPTION, GRAPHICS_PASS_EXCEPTION,
+	                                            GRAPHICS_PASS_EXCEPTION, GRAPHICS_PASS_EXCEPTION, GRAPHICS_PASS_EXCEPTION,
+	                                            GRAPHICS_PASS_EXCEPTION };
 	abyssal_engine_pass_desc pass;
-	int depth = 0;
 	for(int i = 0; i < 7; i++)
 	{
 		memset(&pass, 0, sizeof(pass));
 		pass.colors = &good;
 		pass.color_count = 1;
-		if(i < 4)
+		if(i < 3)
 			pass.colors = &(bad[i]);
-		else if(4 == i)
+		else if(3 == i)
 			pass.colors = NULL;
-		else if(5 == i)
+		else if(4 == i)
+		{
+			pass.colors = two;
 			pass.color_count = 2;
-		else
+		}
+		else if(5 == i)
 			pass.depth = &depth;
+		else
+			pass.color_count = 0; /* no target at all */
 		fake_gpu_clear_trace(w.gpu);
 		frame = world_acquire(&w, failures);
 		cmd = (abyssal_engine_cmd*)1;
 		size_t mark = w.gpu->trace_length;
-		CHECK(GRAPHICS_PASS_EXCEPTION == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL == cmd, "unsupported pass description refused");
+		CHECK(expected[i] == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL == cmd, "invalid pass description refused with its status");
 		CHECK(mark == w.gpu->trace_length, "refused pass records nothing");
-		CHECK(GRAPHICS_PASS_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns the pass refusal");
+		CHECK(expected[i] == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns the pass refusal");
 		CHECK(1u == stats.passes, "only the default pass was recorded");
+	}
+
+	/* KEEP / DONT_CARE on the swapchain image are accepted since API v14 (application pass on the swapchain) */
+	for(int i = 0; i < 2; i++)
+	{
+		abyssal_engine_color_target target = good;
+		target.load = (0 == i) ? ABYSSAL_LOAD_KEEP : ABYSSAL_LOAD_DONT_CARE;
+		memset(&pass, 0, sizeof(pass));
+		pass.colors = &target;
+		pass.color_count = 1;
+		fake_gpu_clear_trace(w.gpu);
+		frame = world_acquire(&w, failures);
+		CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "swapchain pass with KEEP / DONT_CARE accepted");
+		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.passes && 1u == stats.rendered,
+		      "one application pass on the swapchain image, no default pass added");
+		CHECK(1u == frame_test_count(w.gpu, "pass_targets 1 ") && 0u == frame_test_count(w.gpu, "pass_begin "),
+		      "recorded as an application pass on the swapchain image");
 	}
 	world_close(&w);
 	printf("  ok default pass, pass left open, pass descriptions\n");

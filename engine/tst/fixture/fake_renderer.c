@@ -61,6 +61,10 @@ struct renderer
 	uint32_t fail_descriptor_pools;                  /**< renderer_test_fail_descriptor_pools. */
 	uint8_t upload_recording;                        /**< renderer_upload_begin .. renderer_upload_submit. */
 	uint64_t swapchain_bytes;                        /**< GPU infrastructure bytes counted for the swapchain. */
+	renderer_texture* open_targets[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 1u]; /**< Render targets of the open pass. */
+	uint32_t open_target_count;
+	uint64_t combinations[64];                       /**< Target combinations seen (fake render pass cache). */
+	uint32_t combination_count;
 };
 
 /* ------------------------------------------------------------------ */
@@ -527,10 +531,166 @@ void renderer_pass_begin(renderer* r, const float clear[4])
 	renderer_cmd_set_scissor(r, 0, 0, r->width, r->height);
 }
 
+/** Fake texture (defined before the passes that write render targets). */
+struct renderer_texture
+{
+	renderer_texture_desc desc;
+	uint32_t levels;
+	uint64_t logical_bytes;
+	unsigned char* storage;
+	uint32_t level_offsets[32];
+	uint32_t level_sizes[32];
+	uint32_t layout_state;  /**< 0 = undefined, 1 = shader read. */
+	uint32_t pass_state;    /**< fake_texture_pass_state. */
+	uint8_t prepared;
+	uint8_t bound;
+};
+
 void renderer_pass_end(renderer* r)
 {
+	uint32_t i = 0;
+	// Render targets leave the attachment layout: shader read when sampled / lecture shader si échantillonnées
+	for(i = 0; i < r->open_target_count; i++)
+	{
+		renderer_texture* texture = r->open_targets[i];
+		texture->pass_state = 2u;
+		if(0u != (texture->desc.usage & ABYSSAL_TEXTURE_USAGE_SAMPLED))
+			texture->layout_state = 1u;
+	}
+	r->open_target_count = 0;
 	r->pass_open = 0;
 	trace_text(r->gpu, "pass_end\n");
+}
+
+/** One byte of a clear value (0..1 -> 0..255). */
+static unsigned char clear_byte(float value)
+{
+	const float clamped = (value < 0.0f) ? 0.0f : ((value > 1.0f) ? 1.0f : value);
+	return (unsigned char)(clamped * 255.0f + 0.5f);
+}
+
+/** Fill a colour target with its clear value (RGBA8 / BGRA8 / R8 formats; 0xCD otherwise). */
+static void clear_color_target(renderer_texture* texture, const float clear[4])
+{
+	const abyssal_engine_format format = texture->desc.format;
+	const uint32_t texel = texture_format_texel_size(format);
+	const uint64_t bytes = texture->level_sizes[0];
+	unsigned char value[4];
+	uint64_t offset = 0;
+	value[0] = clear_byte(clear[0]);
+	value[1] = clear_byte(clear[1]);
+	value[2] = clear_byte(clear[2]);
+	value[3] = clear_byte(clear[3]);
+	if(ABYSSAL_FORMAT_BGRA8_UNORM == format || ABYSSAL_FORMAT_BGRA8_SRGB == format)
+	{
+		value[0] = clear_byte(clear[2]);
+		value[2] = clear_byte(clear[0]);
+	}
+	const int known = 4u == texel || 1u == texel;
+	if(NULL == texture->storage)
+		return;
+	if(ABYSSAL_FORMAT_RGBA16_FLOAT == format || ABYSSAL_FORMAT_RGBA32_FLOAT == format || ABYSSAL_FORMAT_R32_FLOAT == format)
+	{
+		memset(texture->storage, 0xCD, (size_t)bytes);
+		return;
+	}
+	for(offset = 0; known && offset + texel <= bytes; offset += texel)
+		memcpy(texture->storage + offset, value, texel);
+	if(!known)
+		memset(texture->storage, 0xCD, (size_t)bytes);
+}
+
+/** One open target: attachment layout, cleared on load CLEAR. */
+static void open_target(renderer* r, const renderer_pass_target* target, int depth)
+{
+	renderer_texture* texture = target->texture;
+	if(NULL == texture)
+		return;
+	if(ABYSSAL_LOAD_CLEAR == target->load && NULL != texture->storage)
+	{
+		if(depth)
+			memset(texture->storage, 0xDE, (size_t)texture->level_sizes[0]);
+		else
+			clear_color_target(texture, target->clear);
+	}
+	texture->pass_state = 1u;
+	texture->layout_state = 0u;
+	r->open_targets[r->open_target_count++] = texture;
+}
+
+AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_targets* targets)
+{
+	uint32_t i = 0;
+	uint64_t combination = 0;
+	uint8_t swapchain = 0;
+	if(NULL != r->gpu && 0u < r->gpu->fail_pass_begins)
+	{
+		r->gpu->fail_pass_begins--;
+		trace_text(r->gpu, "pass_targets_fail\n");
+		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
+	}
+	r->open_target_count = 0;
+	for(i = 0; i < targets->color_count; i++)
+	{
+		const renderer_texture* texture = targets->colors[i].texture;
+		combination = combination * 31u + ((NULL == texture) ? 1u : (uint64_t)texture->desc.format + 2u);
+		combination = combination * 7u + (uint64_t)targets->colors[i].load * 3u + (uint64_t)targets->colors[i].store;
+		if(NULL == texture)
+			swapchain = 1;
+		open_target(r, &(targets->colors[i]), 0);
+	}
+	if(targets->has_depth)
+	{
+		combination = combination * 131u + (uint64_t)targets->depth.texture->desc.format + 1000u;
+		open_target(r, &(targets->depth), 1);
+	}
+	// The fake render pass cache: a new combination is a new render pass / nouvelle combinaison = nouvelle render pass
+	for(i = 0; i < r->combination_count && r->combinations[i] != combination; i++)
+		;
+	if(i == r->combination_count && r->combination_count < 64u)
+		r->combinations[r->combination_count++] = combination;
+	r->pass_open = 1;
+	if(NULL != r->gpu)
+	{
+		r->gpu->target_passes++;
+		r->gpu->pass_combinations = r->combination_count;
+		r->gpu->last_target_count = targets->color_count;
+		r->gpu->last_target_width = targets->width;
+		r->gpu->last_target_height = targets->height;
+		r->gpu->last_has_depth = targets->has_depth;
+		r->gpu->last_used_swapchain = swapchain;
+	}
+	trace_text(r->gpu, "pass_targets ");
+	trace_u32(r->gpu, targets->color_count);
+	trace_text(r->gpu, targets->has_depth ? " depth " : " ");
+	trace_u32(r->gpu, targets->width);
+	trace_text(r->gpu, "x");
+	trace_u32(r->gpu, targets->height);
+	trace_text(r->gpu, swapchain ? " swapchain" : "");
+	trace_end(r->gpu);
+	renderer_cmd_set_viewport(r, 0.0f, 0.0f, (float)targets->width, (float)targets->height);
+	renderer_cmd_set_scissor(r, 0, 0, targets->width, targets->height);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
+int renderer_swapchain_extent(const renderer* r, uint32_t* width, uint32_t* height)
+{
+	const int exists = r->swapchain && 0u != r->width && 0u != r->height;
+	*width = exists ? r->width : 0u;
+	*height = exists ? r->height : 0u;
+	return exists;
+}
+
+void renderer_get_pass_cache_counters(const renderer* r, renderer_pass_cache_counters* counters)
+{
+	memset(counters, 0, sizeof(*counters));
+	counters->render_passes = r->combination_count;
+	counters->render_passes_created = r->combination_count;
+}
+
+int fake_texture_pass_state(const struct renderer_texture* t)
+{
+	return (NULL != t) ? (int)t->pass_state : 0;
 }
 
 void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline)
@@ -922,19 +1082,6 @@ void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t insta
 /* S6: textures, samplers, set layouts, descriptor pools, binding sets */
 /* ------------------------------------------------------------------ */
 
-struct renderer_texture
-{
-	renderer_texture_desc desc;
-	uint32_t levels;
-	uint64_t logical_bytes;
-	unsigned char* storage;
-	uint32_t level_offsets[32];
-	uint32_t level_sizes[32];
-	uint32_t layout_state;  /**< 0 = undefined, 1 = shader read. */
-	uint8_t prepared;
-	uint8_t bound;
-};
-
 struct renderer_sampler
 {
 	abyssal_engine_sampler_desc desc;
@@ -978,9 +1125,15 @@ int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps)
 		caps->texture.max_dimension_2d = max_dim;
 		for(uint32_t f = 0; f < ABYSSAL_FORMAT_COUNT; f++)
 		{
-			if(f == ABYSSAL_FORMAT_SWAPCHAIN || texture_format_is_depth((abyssal_engine_format)f))
+			if(f == ABYSSAL_FORMAT_SWAPCHAIN || f == ABYSSAL_FORMAT_NONE)
 			{
 				caps->texture.format_features[f] = 0;
+			}
+			else if(texture_format_is_depth((abyssal_engine_format)f))
+			{
+				// Depth formats: depth attachment only (API v14) / attachment de profondeur seulement
+				const int lost = NULL != gpu && 0 != gpu->no_attachment_format && (abyssal_engine_format)f == gpu->no_attachment_format;
+				caps->texture.format_features[f] = lost ? 0u : TEXTURE_FEATURE_DEPTH_ATTACHMENT;
 			}
 			else if(NULL != gpu && gpu->unsupported_format != 0 && (abyssal_engine_format)f == gpu->unsupported_format)
 			{
@@ -990,7 +1143,10 @@ int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps)
 			{
 				uint32_t feats = TEXTURE_FEATURE_SAMPLED | TEXTURE_FEATURE_FILTER_LINEAR |
 				                 TEXTURE_FEATURE_BLIT_SRC | TEXTURE_FEATURE_BLIT_DST |
-				                 TEXTURE_FEATURE_TRANSFER_DST;
+				                 TEXTURE_FEATURE_TRANSFER_DST | TEXTURE_FEATURE_TRANSFER_SRC |
+				                 TEXTURE_FEATURE_COLOR_ATTACHMENT;
+				if(NULL != gpu && 0 != gpu->no_attachment_format && (abyssal_engine_format)f == gpu->no_attachment_format)
+					feats &= ~TEXTURE_FEATURE_COLOR_ATTACHMENT;
 				if(NULL != gpu && gpu->no_blit_format != 0 && (abyssal_engine_format)f == gpu->no_blit_format)
 				{
 					feats &= ~(TEXTURE_FEATURE_BLIT_SRC | TEXTURE_FEATURE_BLIT_DST | TEXTURE_FEATURE_FILTER_LINEAR);
@@ -1004,6 +1160,7 @@ int renderer_get_device_caps(const renderer* r, renderer_device_caps* caps)
 		caps->binding.min_storage_offset_alignment = 64u;
 		caps->binding.max_uniform_range = 65536u;
 		caps->binding.max_storage_range = 1u << 27;
+		caps->max_color_attachments = (NULL != gpu && 0u != gpu->max_color_attachments) ? gpu->max_color_attachments : 8u;
 	}
 	return 1;
 }
@@ -1024,6 +1181,7 @@ static abyssal_engine_texture_desc public_texture_desc(const renderer_texture_de
 	out.mip_levels = desc->mip_levels;
 	out.usage = desc->usage;
 	out.generate_mips = desc->generate_mips;
+	out.size_mode = ABYSSAL_TEXTURE_SIZE_FIXED; // resolved size / taille résolue
 	return out;
 }
 

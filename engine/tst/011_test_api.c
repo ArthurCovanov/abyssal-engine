@@ -1216,7 +1216,7 @@ static void test_pipeline_state(int* failures)
 	expect_state_rejected("rasterizer discard (needs a pipeline without fragment stage)", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
 	state_fixture_init(&f);
 	f.state.depth.test_enable = 1;
-	expect_state_rejected("depth test without depth attachment", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
+	expect_state_rejected("depth test without depth attachment", &(f.state), GRAPHICS_PIPELINE_STATE_EXCEPTION, failures);
 	state_fixture_init(&f);
 	f.state.multisample.sample_count = 4;
 	expect_state_rejected("4 samples", &(f.state), GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION, failures);
@@ -1255,14 +1255,14 @@ static void test_pipeline_attachments(int* failures)
 {
 	abyssal_engine_shader_desc pair[2];
 	abyssal_engine_graphics_pipeline_desc desc;
-	abyssal_engine_color_format formats[2] = { ABYSSAL_COLOR_FORMAT_SWAPCHAIN, ABYSSAL_COLOR_FORMAT_SWAPCHAIN };
+	abyssal_engine_format formats[2] = { ABYSSAL_FORMAT_SWAPCHAIN, ABYSSAL_FORMAT_SWAPCHAIN };
 	valid_pair(pair);
 
 	/* a) zeroed description: no attachment array, default = one swapchain colour attachment */
 	desc_with_shaders(&desc, pair, 2);
 	CHECK(NULL == desc.attachments.color_formats && 0 == desc.attachments.color_attachment_count,
 	      "zeroed description: one swapchain colour attachment (all zero)");
-	CHECK(0 == (int)ABYSSAL_COLOR_FORMAT_SWAPCHAIN, "SWAPCHAIN is the zero format");
+	CHECK(0 == (int)ABYSSAL_FORMAT_SWAPCHAIN, "SWAPCHAIN is the zero format");
 
 	/* b) explicit single swapchain attachment accepted, format array copied (white box: pipeline store) */
 	desc.attachments.color_formats = formats;
@@ -1276,27 +1276,34 @@ static void test_pipeline_attachments(int* failures)
 			abyssal_engine_graphics_pipeline handle = { 0 };
 			CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &desc, &handle) && 0 != handle.id,
 			      "create with an explicit swapchain attachment");
-			formats[0] = ABYSSAL_COLOR_FORMAT_COUNT; /* the host overwrites its array */
+			formats[0] = ABYSSAL_FORMAT_COUNT; /* the host overwrites its array */
 			const pipeline_entry* entry = live_entry(engine, handle);
 			if(NULL != entry)
 			{
 				const abyssal_engine_pipeline_attachments_desc* copy = &(entry->desc.attachments);
 				CHECK(1 == copy->color_attachment_count && inside_block(copy->color_formats, sizeof(formats[0]), entry->copy, entry->copy_size)
-				      && ABYSSAL_COLOR_FORMAT_SWAPCHAIN == copy->color_formats[0], "attachment formats copied into the pipeline copy");
+				      && ABYSSAL_FORMAT_SWAPCHAIN == copy->color_formats[0], "attachment formats copied into the pipeline copy");
 			}
 			CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, handle), "destroy the attachment pipeline");
 			abyssal_engine_destroy(engine);
 		}
 	}
-	formats[0] = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	formats[0] = ABYSSAL_FORMAT_SWAPCHAIN;
 
 	/* c) attachment rules */
-	desc.attachments.color_attachment_count = 2;
-	expect_pipeline_rejected("two colour attachments (max 1)", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
+	desc.attachments.color_attachment_count = ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 1u;
+	expect_pipeline_rejected("nine colour attachments (max 8)", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
 	desc.attachments.color_attachment_count = 1;
-	formats[0] = ABYSSAL_COLOR_FORMAT_COUNT;
+	desc.attachments.depth_format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	expect_pipeline_rejected("colour format as depth format", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
+	desc.attachments.depth_format = ABYSSAL_FORMAT_NONE;
+	formats[0] = ABYSSAL_FORMAT_D32_FLOAT;
+	expect_pipeline_rejected("depth format as colour format", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
+	formats[0] = ABYSSAL_FORMAT_SWAPCHAIN;
+	desc.attachments.color_attachment_count = 1;
+	formats[0] = ABYSSAL_FORMAT_COUNT;
 	expect_pipeline_rejected("unknown colour format", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
-	formats[0] = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	formats[0] = ABYSSAL_FORMAT_SWAPCHAIN;
 	desc.attachments.color_formats = NULL;
 	expect_pipeline_rejected("formats NULL with count 1", &desc, GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION, failures);
 
@@ -1348,7 +1355,7 @@ static void test_graphics_pipeline_api(int* failures)
 	state.color_blend_attachments = &blend;
 	state.color_blend_attachment_count = 1;
 
-	abyssal_engine_color_format fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
 	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
 
 	uint32_t words[15];
@@ -1420,7 +1427,7 @@ static void test_graphics_pipeline_api(int* failures)
 	memset(&vb, 0xFF, sizeof(vb));
 	memset(&attr, 0xFF, sizeof(attr));
 	memset(&blend, 0xFF, sizeof(blend));
-	fmt = ABYSSAL_COLOR_FORMAT_COUNT;
+	fmt = ABYSSAL_FORMAT_COUNT;
 
 	uint32_t index = 0xFFFFu;
 	CHECK(1 == pipeline_store_find(&(engine->pipelines), h1, &index) && 0u == index, "handle 1 resolves to slot 0");
@@ -1460,7 +1467,7 @@ static void test_graphics_pipeline_api(int* failures)
 
 	      && inside_block(slot->desc.attachments.color_formats, sizeof(fmt), copy, copy_size)
 	      && 1 == slot->desc.attachments.color_attachment_count
-	      && slot->desc.attachments.color_formats[0] == ABYSSAL_COLOR_FORMAT_SWAPCHAIN,
+	      && slot->desc.attachments.color_formats[0] == ABYSSAL_FORMAT_SWAPCHAIN,
 	      "complex pipeline copied into its own exact-size allocation, independent of the host buffers");
 
 	/* d) 64-bit handles: generation << 32 | slot; destroy, stale handles, FIFO reuse (host arrays restored) */
@@ -1471,7 +1478,7 @@ static void test_graphics_pipeline_api(int* failures)
 	attr = (abyssal_engine_vertex_attribute_desc){ 0, 0, ABYSSAL_VERTEX_FORMAT_FLOAT32X4, 0 };
 	blend = (abyssal_engine_color_blend_attachment_state){ 0, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD,
 	                                                       ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_FACTOR_ZERO, ABYSSAL_BLEND_OP_ADD, ABYSSAL_COLOR_WRITE_ALL };
-	fmt = ABYSSAL_COLOR_FORMAT_SWAPCHAIN;
+	fmt = ABYSSAL_FORMAT_SWAPCHAIN;
 	memcpy(words, k_spv, sizeof(words));
 	strcpy(entry, "main");
 	host_pair[0] = shader_desc(ABYSSAL_SHADER_STAGE_VERTEX, words, sizeof(words), entry);
