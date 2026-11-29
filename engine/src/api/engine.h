@@ -199,10 +199,13 @@ typedef struct abyssal_engine_cmd abyssal_engine_cmd;
  */
 
 /** settings.debug value that also enables the synchronization validation of
- *  VK_LAYER_KHRONOS_validation (VK_EXT_validation_features, hazards between
- *  commands and submissions reported as SYNC-HAZARD-* messages). Much slower:
- *  tests and investigations only. A layer without the extension gives a
- *  warning and core validation only. */
+ *  VK_LAYER_KHRONOS_validation (VK_EXT_validation_features: hazards between
+ *  commands and submissions, reported as "... hazard detected" messages), with
+ *  its shader-access heuristic when the layer has VK_EXT_layer_settings (else
+ *  buffers and images read by shaders through binding sets are not checked).
+ *  Known layer limit: vertex data read through an index buffer is never
+ *  checked. Much slower: tests and investigations only. A layer without
+ *  VK_EXT_validation_features gives a warning and core validation only. */
 #define ABYSSAL_ENGINE_DEBUG_SYNC 2
 
 typedef struct abyssal_engine_settings

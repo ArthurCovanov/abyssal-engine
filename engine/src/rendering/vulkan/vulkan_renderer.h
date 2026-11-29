@@ -137,6 +137,8 @@ typedef struct
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
 	bool syncValidation; /**< settings.debug = ABYSSAL_ENGINE_DEBUG_SYNC and the layer has VK_EXT_validation_features / validation de synchronisation active. */
 	VkValidationFeaturesEXT validationFeatures; /**< Chained to instanceCreateInfo when syncValidation / chaîné au create info d'instance. */
+	bool syncShaderAccesses; /**< + the layer's shader-access heuristic (VK_EXT_layer_settings) / + heuristique des accès shader. */
+	VkLayerSettingsCreateInfoEXT layerSettings; /**< Chained to validationFeatures when syncShaderAccesses / chaîné à validationFeatures. */
 	renderer_pipeline* pipelines;     /**< First registered pipeline (intrusive list) / premier pipeline enregistré. */
 	uint8_t pipelineFailurePending;   /**< A pipeline has a build_failure not reported yet / échec non signalé. */
 

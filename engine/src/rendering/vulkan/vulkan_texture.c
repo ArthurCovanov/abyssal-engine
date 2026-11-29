@@ -323,15 +323,26 @@ void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, re
                                  const abyssal_engine_texture_region* region, int regenerate_mips)
 {
 	const VkCommandBuffer cmd = r->vk.frameCommandBuffer;
-	const int defined = VK_IMAGE_LAYOUT_UNDEFINED != texture->layout;
+	VkPipelineStageFlags src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+	VkAccessFlags src_access = 0;
 	VkBufferImageCopy copy;
 	uint32_t level = 0;
-	// Every level to TRANSFER_DST, after the shader reads of earlier frames (contents kept when defined)
-	// Tous les niveaux en TRANSFER_DST, après les lectures shader des frames précédentes
+	// Source scope from the layout the texture was left in (never a render target: the engine refuses
+	// their updates and their image has no TRANSFER_DST usage) + the earlier uploads (same frame or
+	// earlier submissions): stages of every earlier use, accesses = its WRITES only (a read needs an
+	// execution dependency only). Contents kept when defined.
+	// Portée source d'après le layout courant + les envois antérieurs : étages de tous les usages,
+	// accès = ses écritures seulement
+	if(VK_IMAGE_LAYOUT_UNDEFINED != texture->layout)
+	{
+		layout_scope(texture->layout, &src_stage, &src_access);
+		src_stage |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+		src_access = (src_access & (VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT))
+		             | VK_ACCESS_TRANSFER_WRITE_BIT;
+	}
+	// Every level to TRANSFER_DST / tous les niveaux en TRANSFER_DST
 	image_barrier(cmd, texture->image, 0, texture->mip_levels, texture->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-	              defined ? VK_ACCESS_SHADER_READ_BIT : 0u, VK_ACCESS_TRANSFER_WRITE_BIT,
-	              defined ? (TEXTURE_SHADER_STAGES | VK_PIPELINE_STAGE_TRANSFER_BIT) : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-	              VK_PIPELINE_STAGE_TRANSFER_BIT);
+	              src_access, VK_ACCESS_TRANSFER_WRITE_BIT, src_stage, VK_PIPELINE_STAGE_TRANSFER_BIT);
 	memset(&copy, 0, sizeof(copy));
 	copy.bufferOffset = 0;
 	copy.bufferRowLength = 0;   // tightly packed rows / lignes contiguës

@@ -415,14 +415,21 @@ static VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoE
 
 /** The one feature settings.debug = ABYSSAL_ENGINE_DEBUG_SYNC enables / la fonctionnalité activée. */
 static const VkValidationFeatureEnableEXT k_syncValidation[1] = { VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT };
+/** Layer setting of the same mode: without it the synchronization validation ignores the buffers and images
+ *  shaders access through descriptors (layer default); the heuristic reads them from the SPIR-V.
+ *  Réglage de la couche : sans lui, les accès des shaders via les descripteurs sont ignorés. */
+static const VkBool32 k_layerTrue = VK_TRUE;
+static const VkLayerSettingEXT k_syncSettings[1] = {
+	{ "VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &k_layerTrue }
+};
 
 /**
- * @brief	1 when the Khronos validation layer provides VK_EXT_validation_features.
+ * @brief	1 when the Khronos validation layer provides the instance extension name.
  *
  * @par Français
- *		1 quand la couche de validation Khronos fournit VK_EXT_validation_features.
+ *		1 quand la couche de validation Khronos fournit l'extension d'instance name.
  */
-static int validationLayerHasFeatures(void)
+static int validationLayerHasExtension(const char* name)
 {
 	uint32_t count = 0;
 	uint32_t i = 0;
@@ -435,7 +442,7 @@ static int validationLayerHasFeatures(void)
 	if(VK_SUCCESS == vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &count, properties))
 	{
 		for(i = 0; i < count; i++)
-			found |= (0 == strcmp(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME, properties[i].extensionName));
+			found |= (0 == strcmp(name, properties[i].extensionName));
 	}
 	free(properties);
 	return found;
@@ -444,16 +451,19 @@ static int validationLayerHasFeatures(void)
 /**
  * @brief	Request the synchronization validation of the layer (settings.debug =
  *		ABYSSAL_ENGINE_DEBUG_SYNC): VK_EXT_validation_features + a
- *		VkValidationFeaturesEXT chained to the instance create info. A layer
- *		without the extension is a warning (core validation only).
+ *		VkValidationFeaturesEXT chained to the instance create info, and,
+ *		when the layer has VK_EXT_layer_settings, its shader-access
+ *		heuristic (descriptor accesses). A layer without
+ *		VK_EXT_validation_features is a warning (core validation only).
  *
  * @par Français
- *		Demande la validation de synchronisation de la couche ; sans
- *		l'extension, avertissement (validation de base seulement).
+ *		Demande la validation de synchronisation de la couche (+ l'heuristique
+ *		des accès shader si VK_EXT_layer_settings) ; sans l'extension,
+ *		avertissement (validation de base seulement).
  */
 static void requestSyncValidation(VulkanDatas *vulkanDatas)
 {
-	if(!validationLayerHasFeatures())
+	if(!validationLayerHasExtension(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME))
 	{
 		fprintf(stderr, "Warning: debug=2 but the validation layer has no VK_EXT_validation_features: no synchronization validation.\n");
 		return;
@@ -464,6 +474,18 @@ static void requestSyncValidation(VulkanDatas *vulkanDatas)
 	vulkanDatas->validationFeatures.enabledValidationFeatureCount = 1;
 	vulkanDatas->validationFeatures.pEnabledValidationFeatures = k_syncValidation;
 	vulkanDatas->syncValidation = true;
+	if(!validationLayerHasExtension(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
+	{
+		fprintf(stderr, "Warning: debug=2 but the validation layer has no VK_EXT_layer_settings: shader descriptor accesses not validated.\n");
+		return;
+	}
+	pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+	memset(&(vulkanDatas->layerSettings), 0, sizeof(vulkanDatas->layerSettings));
+	vulkanDatas->layerSettings.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT;
+	vulkanDatas->layerSettings.settingCount = 1;
+	vulkanDatas->layerSettings.pSettings = k_syncSettings;
+	vulkanDatas->validationFeatures.pNext = &(vulkanDatas->layerSettings);
+	vulkanDatas->syncShaderAccesses = true;
 }
 
 /**
@@ -495,6 +517,7 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
 	}
 	vulkanDatas->enableValidationLayers = false;
 	vulkanDatas->syncValidation = false;
+	vulkanDatas->syncShaderAccesses = false;
 	if(debug)
 	{
 		pushInStringArray(&(vulkanDatas->validationLayers), "VK_LAYER_KHRONOS_validation");
@@ -2932,19 +2955,30 @@ void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count)
 	r->vk.gpuMemory.fail_next = count;
 }
 
+/** Every stage where draws use a buffer: vertex input (VERTEX / INDEX) and the shader stages the engine
+ *  supports (UNIFORM / STORAGE through binding sets). / Étages où les dessins utilisent un buffer. */
+#define BUFFER_DRAW_STAGES (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+/** Every access of draws to a buffer at those stages. / Tous les accès des dessins à un buffer. */
+#define BUFFER_DRAW_ACCESSES (VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT \
+                              | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+
 void renderer_cmd_upload(renderer* r, const renderer_buffer* staging, const renderer_buffer* target, uint64_t offset,
                          uint64_t size, int first)
 {
 	VkMemoryBarrier barrier = { 0 };
 	VkBufferCopy region = { 0 };
 	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	// First copy: after every earlier use by draws and copies (earlier submissions included: frames in
+	// flight on the same queue). Write-after-read needs an execution dependency only, so the source
+	// STAGES list every reader (vertex input AND the shader stages reading UNIFORM / STORAGE buffers);
+	// the source ACCESSES list only writes (copies, shader storage writes): read bits there would make
+	// nothing available. Next copies: after the previous copies of the batch (overlapping ranges).
+	// Première copie : après tous les usages antérieurs (étages de tous les lecteurs, accès = écritures
+	// seulement) ; suivantes : après les copies précédentes du lot
+	barrier.srcAccessMask = first ? (VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT) : VK_ACCESS_TRANSFER_WRITE_BIT;
 	barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	// First copy: after every earlier vertex input read and copy (frames in flight, submission order);
-	// next ones: after the previous copies of the batch (overlapping ranges stay ordered)
-	// Première copie : après les lectures et copies antérieures ; suivantes : après les copies du lot
 	vkCmdPipelineBarrier(r->vk.frameCommandBuffer,
-	                     first ? (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT) : VK_PIPELINE_STAGE_TRANSFER_BIT,
+	                     first ? (BUFFER_DRAW_STAGES | VK_PIPELINE_STAGE_TRANSFER_BIT) : VK_PIPELINE_STAGE_TRANSFER_BIT,
 	                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
 	region.srcOffset = 0;
 	region.dstOffset = offset;
@@ -2956,9 +2990,11 @@ void renderer_cmd_upload_finish(renderer* r)
 {
 	VkMemoryBarrier barrier = { 0 };
 	barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	// The copies visible to every use by the draws of the frame (vertex input AND shader reads of
+	// UNIFORM / STORAGE buffers) / copies visibles pour tous les usages des dessins de la frame
 	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
-	vkCmdPipelineBarrier(r->vk.frameCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+	barrier.dstAccessMask = BUFFER_DRAW_ACCESSES;
+	vkCmdPipelineBarrier(r->vk.frameCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, BUFFER_DRAW_STAGES,
 	                     0, 1, &barrier, 0, NULL, 0, NULL);
 }
 
