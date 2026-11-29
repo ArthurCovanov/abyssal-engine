@@ -132,8 +132,8 @@ typedef enum { ABYSSAL_RES_UNLOADED, ABYSSAL_RES_LOADING, ABYSSAL_RES_LOADED, AB
         abyssal_resource_state;               /* the 4 states of the spec; the only thing consumers see */
 ```
 
-Internal registry entry (never exposed; slots live in one array allocated once at create, capacity
-from config, so entry addresses never move and no realloc happens under the lock):
+Internal registry entry (never exposed; slots live in chunks of 32 entries grown on demand (§15), so entry
+addresses never move and no realloc happens under the lock):
 
 ```c
 typedef struct rm_entry
@@ -161,14 +161,15 @@ typedef struct rm_entry
 } rm_entry;
 ```
 
-Hash index: open-addressing table (power of two, sized at create) for path -> slot and id -> slot.
+Hash index: open-addressing table (power of two, starts at 64 entries, rebuilt at double size before it is
+half full) for path -> slot and id -> slot.
 `asset_registry` owns the declared-asset table (`{id, type, path, deps[], flags}`) separate from the
 runtime slots: an asset can be declared without being loaded (UNLOADED has no slot; the first request
 creates a slot).
 
 `abyssal_resource_manager_config`: `fs`, `loaders` registered after create, `gpu`/`audio` backends
 (may be NULL: headless), `allocator` (NULL = malloc/free), `log` sink (reuses the engine log signature),
-`max_resources` (default 1024), `worker_count` (0 = synchronous, see §5), `cache_ttl_ns`,
+`max_resources` (maximum slot count, slots created on demand; 0 = hard maximum 2^20), `worker_count` (0 = synchronous, see §5), `cache_ttl_ns`,
 `cache_max_cpu_bytes`/`cache_max_gpu_bytes` (0 = unlimited), `mode` (DEV|PROD), `allow_undeclared`
 (default 1 in DEV, 0 in PROD), `manifest_path`, `root_dir`, `fallback_on_failure`.
 
@@ -334,7 +335,7 @@ thread is cheap and never calls Vulkan/OpenAL); freeing happens in `update`/`unl
 ### 5.4 Cache and eviction (`update(now_ns)`, main thread)
 
 - Expiry: LRU entries with `now_ns - last_release_ns >= cache_ttl_ns` are unloaded oldest-first.
-- Pressure: if `cpu_bytes_total > cpu_budget` or `gpu_bytes_total > gpu_budget`, unload LRU entries
+- Pressure: if `cpu_bytes_total > cache_max_cpu_bytes` or `gpu_bytes_total > cache_max_gpu_bytes`, unload LRU entries
   (oldest first, ignoring TTL) until under budget or LRU empty.
 - `abyssal_resource_unload_unused` forces the same pass on demand (level change).
 - Per-call work bound (`max_unloads_per_update`, `max_finalize_per_update`) keeps the frame cost predictable.
@@ -346,7 +347,7 @@ thread is cheap and never calls Vulkan/OpenAL); freeing happens in `update`/`unl
 
 `{index, generation}` with generation starting at 1; `{0,0}` invalid. Generation is checked on every
 API call, so a handle kept after the slot was recycled is rejected (the spec's "libérées" detection).
-Slots are in a fixed array, so the registry can be reorganised (rehash, defrag) without invalidating
+Slots live in chunks that never move (§15), so the registry can be reorganised (rehash, defrag) without invalidating
 consumers; nothing outside the manager gets a pointer to an entry.
 
 ### 5.6 Asynchronous pipeline (spec §7 steps 1-7)
@@ -807,3 +808,67 @@ creation and the OpenAL buffer (`finalize`, renderer upload API, D7); model load
 by the user); font glyph cache / atlas (GPU phase); hot reload (`resource_reload`); Android
 `file_system` over AAssetManager and the Android CMake file list; a public (prefixed) facade if the
 module becomes app-visible.
+
+## 15. S8 changes (asset layer, API v15)
+
+S8 makes the asset layer the first client of this manager inside the engine. Facts of record:
+`engine/src/core/engine_assets.{h,c}`, `engine/src/resources/assets/` (`asset_formats`, `asset_codecs`,
+`asset_codecs_none`), API v15 in `engine/src/api/engine.h` (section "Assets (API v15)").
+
+### 15.1 Architecture
+
+- One `resource_manager` per engine instance, created at `abyssal_engine_create` only when
+  `config.assets.source.read` is set (`read` and `release` go together, else INVALID_PARAMETER_EXCEPTION).
+  Without a source, `load_asset` returns ENGINE_STATE_EXCEPTION and the asset stats are all zero.
+- Loads are **synchronous** (RES_SYNC). No async loader thread in S8 (decision Q10).
+- The path is the key (dedup); the asset is declared in the registry on first use. Path rules: non
+  empty, at most 255 bytes, no `..`, relative to the source root.
+- Resources are created through the same internal calls as the public API (SAMPLED texture with its
+  initial data, STATIC vertex/index buffer), so validation, budgets, refusal sequence, deferred
+  destruction and statistics are unchanged. Asset-owned textures and buffers refuse the public destroy
+  (ENGINE_STATE_EXCEPTION).
+- Host allocator bridge: all bookkeeping and CPU payloads go through the engine host allocator, with a
+  16-byte header (size, category, magic `ABLK`); categories HOST and AUDIO (PCM).
+- Thread contract: the engine thread only, like every `abyssal_engine_*` call. The file source
+  callbacks run on that thread, synchronously, inside `load_asset`.
+- Platforms: the GLFW platform gives `abyssal_platform_glfw_file_source` (paths relative to the
+  current directory, or the game directory under `run_app`, which installs it). Android gives
+  `android_assets_file_source` (APK assets, installed by the bridge).
+
+### 15.2 Growth and maximums (replaces the fixed sizes of §3 and §5.5)
+
+- The slot table grows on demand by chunks of 32 slots (`RES_CHUNK_SLOTS`). Slots never move, so
+  entry pointers and handles stay valid. Nothing is allocated at create for a capacity.
+- The path index starts at 64 entries (`RES_INDEX_INITIAL`) and is rebuilt at double size before it is
+  half full.
+- `max_resources` (resource manager config) and `max_assets` (the registry entries) are **maximums**,
+  not sizes: 0 means the hard maximum (`RES_MAX_CAPACITY` 2^20 for the slots, the registry maximum for
+  the entries). The asset registry grows on demand the same way (chunks, indexes rebuilt at double size).
+- The default of `max_resources` (1024 in the earlier sketch of §3) no longer exists.
+
+### 15.3 Configuration fields
+
+- `resource_manager_config` fields are `cache_max_cpu_bytes` and `cache_max_gpu_bytes`
+  (0 = unlimited). The earlier names `cpu_budget_bytes` / `gpu_budget_bytes` are gone.
+- The cache limit of the asset layer (`config.assets.cache_max_bytes`, 0 = the engine default
+  `asset_cache_max_bytes` from `engine_tuning`, 64 MiB; `ABYSSAL_MEMORY_UNLIMITED` = no limit) is
+  counted in CPU + GPU bytes together. It is changed at run time with `abyssal_engine_set_asset_cache_limit`.
+
+### 15.4 Cache functions added for the asset layer
+
+Declared in `resources/manager/resource_manager.h` (comments there are the contract):
+
+- `resource_cache_oldest(manager)`: the oldest cached entry (unreferenced, LOADED, non-permanent: the
+  next one the cache evicts), or the invalid handle. No allocation.
+- `resource_unload(manager, handle)`: unloads one cached entry now, as the cache eviction does
+  (payload destroyed, dependency references dropped, slot freed, handle stale). Refused with
+  INVALID_PARAMETER_EXCEPTION when the entry is not in the cache (referenced, permanent, loading, failed).
+- `resource_cache_bytes(manager, &cpu, &gpu)`: bytes of the cached entries, read from the running totals.
+- `resource_memory_of(manager, handle, &cpu, &gpu)`: bytes the loader reported for a LOADED entry
+  (0 / 0 otherwise or for an invalid handle).
+
+The asset layer uses `resource_cache_oldest` and `resource_unload` for the budget-aware eviction:
+in the CONTROLLED policy, the refusal sequence evicts cached assets oldest first before it calls the
+application reclaimers (`engine_memory_control`). Referenced assets and application resources
+(render targets included) are never evicted. The FREE policy never evicts for budgets.
+

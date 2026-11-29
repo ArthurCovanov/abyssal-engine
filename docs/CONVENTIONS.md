@@ -59,7 +59,7 @@ Every C module uses the same short names:
 | Dir        | Content |
 |------------|---------|
 | `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
-| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–018; platform/glfw 010, 020), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
+| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–054; platform/glfw 010–055), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
 | `bld/`     | Makefile fragments `Makefile_<section>` (apps may have `Makefile_shaders`; the engine no longer has one) |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`). App/demo `res/shaders/*.spv` are **generated**, not tracked |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |
@@ -108,7 +108,7 @@ Source trees (headers beside sources):
 ```
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
-├── core/             engine_core, timing, threads_manager, return_codes, engine_buffers (S4)
+├── core/             engine_core, timing, threads_manager, return_codes, engine_buffers (S4), engine_assets (S8, asset layer)
 │   ├── exceptions/   *_exceptions.h X-macro status tables (engine_exceptions.h,
 │   │                 graphics_description_exceptions.h, frame_exceptions.h,
 │   │                 gpu_resource_exceptions.h: aggregated last, in that order)
@@ -146,6 +146,7 @@ engine/src/
     │   ├── png/           loader_image (libpng)
     │   ├── ogg/           loader_audio (vorbisfile)
     │   └── builtin/       resource_builtin_loaders (registers the six built-in loaders)
+    ├── assets/            asset_formats (raw texture/mesh file parsers, content sniffing), asset_codecs (PC: PNG, Ogg) or asset_codecs_none (other builds), chosen by the build file
     └── placeholder/       resource_placeholders (per-type placeholder table)
 platform/glfw/
 ├── src/
@@ -276,6 +277,10 @@ Standing rules for our own C/C++ (engine, platform, launcher, apps, libs) — pr
 3. **Status vocabulary** is `AbyssalReturnCode` / `abyssal_engine_status` from `core/return_codes.h` and the `*_exceptions.h` X-macro tables (`RETURN_SUCCESS` and the exception enumerators). Do not invent parallel error enums on the frame path.
 4. **Accepted exceptions** (platform/framework forced state, wrap-malloc test gate, Catch2/GObject generated statics, process-wide C locale/fds) are listed and confined in [audit-globals-and-jumps.md](audit-globals-and-jumps.md) (X1–X5). New exceptions need an in-place comment and an audit row.
 5. **Classic render pass code only in `rendering/vulkan/vulkan_rendering.c`** (S7): the `VkRenderPass`, framebuffer and render target barrier code of the Vulkan backend lives there alone; a dynamic rendering switch replaces that file only.
+6. **Engine raw file formats are little-endian and parsed byte by byte** (S8, `resources/assets/asset_formats.c`: the `ATEX` texture and `AMSH` mesh headers, 32 bytes, version 1). Every field is read from unsigned bytes with shifts, never by casting the buffer to a struct; the file size is checked exactly against the header and the declared sizes before any payload is read, and index values are range-checked against the vertex count. The same parser runs on every platform.
+7. **Codecs are selected by the build file, never by `#ifdef`**: `CMakeLists.txt` and `bld/Makefile_engine` compile either `resources/assets/asset_codecs.c` (PC: libpng, vorbisfile) or `asset_codecs_none.c` (Android and the fake-renderer frame tests: PNG and Ogg refused with `ASSET_UNSUPPORTED_EXCEPTION`). The source files contain no codec `#ifdef`; a new codec is a new file in both build systems.
+8. **Tables grow on demand: no preallocated capacity.** Slot tables, registries and hash indexes start small and grow (chunks whose entries never move, indexes rebuilt at double size before half full). Configured sizes such as `max_resources`, `max_assets` or a registry `capacity` are **maximums**; 0 means the hard maximum of the module, not a default size.
+9. **Tunables are starting values, never structural limits.** Every default lives in `core/engine_tuning.{h,c}` (see `architecture.md` §2). S8 added `asset_cache_max_bytes` (start 64 MiB): the cache limit used when `config.assets.cache_max_bytes` is 0, and changed at run time by `abyssal_engine_set_asset_cache_limit`. A new tunable follows the same rule: a default that can be measured and changed without changing a structure.
 
 ### Grep gate (`goto`)
 
@@ -322,6 +327,8 @@ transient uniform ring at `frame_begin` after a frame refused a request
 (`core/engine_transient.c`, only `create_buffer` reaches the allocator; whitelisted by
 `check_frame_alloc.sh`). Ring allocations themselves, binding set binds and texture upload
 recording never allocate. The documented first-use allocation of `pass_begin` (S7): the render pass and framebuffer cache entries of a new target combination (`rendering/vulkan/vulkan_rendering.c`, hook `grow`, whitelisted by `check_frame_alloc.sh` rule 6); a known combination allocates nothing.
+
+The asset layer (S8, `core/engine_assets.c`, one per engine instance) follows the same rule. Its bookkeeping and CPU payloads go through the engine host allocator via a 16-byte header bridge (size, category, magic), in the HOST and AUDIO categories. Its textures and buffers carry an asset-owned flag: the public `destroy_texture` / `destroy_buffer` refuse them (`ENGINE_STATE_EXCEPTION`); the asset is released by its `release_asset` references and the cache. The accessors (`asset_texture`, `asset_mesh`, `asset_audio`, `asset_bytes`, `get_asset_stats`) allocate nothing, and `load_asset` is refused inside an acquired frame.
 
 Memory policy (S5): every resource request is refusable by the budgets. Only the closed
 infrastructure list of `memory/memory_infra.h` (CORE_STATE, FRAME_CONTEXT, SWAPCHAIN,
