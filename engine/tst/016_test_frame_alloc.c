@@ -10,7 +10,10 @@
  *          frames, with input events in every frame, must perform 0 malloc,
  *          calloc, realloc and free, in BOTH frame modes: engine-driven
  *          (abyssal_engine_frame + config.app->update) and application-driven
- *          (frame_begin / steps / frame_acquire / frame_end). The rendered
+ *          (frame_begin / steps / frame_acquire / frame_end). In both modes the
+ *          frames also call the asset accessors (bytes, stats, retain/release,
+ *          texture on a DATA asset) on two DATA assets loaded before counting.
+ *          The rendered
  *          path (passes, commands) is gated without a GPU by test 033 on the
  *          fake renderer, and on a real GPU by the GLFW test 030. A sanity check proves that an
  *          allocation made while counting is indeed counted.
@@ -18,7 +21,8 @@
  * @par Français
  *          Vérifie que la frame headless n'alloue pas : malloc/calloc/realloc
  *          sont interceptés (--wrap) ; 1000 frames avec événements d'entrée
- *          doivent produire 0 allocation, dans les deux modes de frame. Un contrôle de cohérence vérifie que
+ *          doivent produire 0 allocation, dans les deux modes de frame, en appelant aussi les accesseurs d'assets (deux assets DATA chargés avant le
+ *          comptage). Un contrôle de cohérence vérifie que
  *          le compteur voit bien une allocation faite pendant le comptage.
  *
  * @note    Abyssal Engine
@@ -99,11 +103,46 @@ static void test_counter_sanity(int* failures)
 }
 
 /** Headless engine: 1000 frames with input events in every frame => 0 allocations. */
+/* In-memory file source of the asset layer: the bytes of the two DATA assets. */
+static const unsigned char fa_file_a[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+static const unsigned char fa_file_b[32] = {
+	16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+	32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47
+};
+
+static abyssal_engine_status fa_read(void* user, const char* path, void** data, size_t* size)
+{
+	const unsigned char* src = NULL;
+	size_t n = 0;
+	void* copy = NULL;
+	(void)user;
+	if(0 == strcmp(path, "fa/a.bin")) { src = fa_file_a; n = sizeof(fa_file_a); }
+	else if(0 == strcmp(path, "fa/b.bin")) { src = fa_file_b; n = sizeof(fa_file_b); }
+	else return FILE_NOT_FOUND_EXCEPTION;
+	copy = malloc(n);
+	if(NULL == copy)
+		return MEMORY_ALLOCATION_EXCEPTION;
+	memcpy(copy, src, n);
+	*data = copy;
+	*size = n;
+	return RETURN_SUCCESS;
+}
+
+static void fa_release(void* user, void* data, size_t size)
+{
+	(void)user;
+	(void)size;
+	free(data);
+}
+
 /** Application of the engine-driven run: counts its updates (no allocation). */
 typedef struct fa_app
 {
 	uint32_t updates;
 	uint32_t inputs;
+	uint32_t asset_frames;                 /**< Calls of fa_asset_frame. */
+	uint32_t asset_errors;                 /**< Unexpected statuses or sizes seen by fa_asset_frame. */
+	abyssal_engine_asset assets[2];        /**< DATA assets loaded before counting: fa/a.bin, fa/b.bin. */
 } fa_app;
 
 static void fa_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
@@ -112,6 +151,36 @@ static void fa_update(void* user, abyssal_engine* engine, const abyssal_engine_s
 	(void)engine;
 	app->updates++;
 	app->inputs += step->input_count;
+}
+
+/** Asset accessors of one frame: must not allocate. Errors are counted, not printed. */
+static void fa_asset_frame(fa_app* app, abyssal_engine* engine)
+{
+	const void* data = NULL;
+	uint64_t size = 0;
+	abyssal_engine_asset_stats stats;
+	abyssal_engine_texture texture;
+
+	app->asset_frames++;
+	if(RETURN_SUCCESS != abyssal_engine_asset_bytes(engine, app->assets[0], &data, &size) || (uint64_t)sizeof(fa_file_a) != size)
+		app->asset_errors++;
+	if(RETURN_SUCCESS != abyssal_engine_asset_bytes(engine, app->assets[1], &data, &size) || (uint64_t)sizeof(fa_file_b) != size)
+		app->asset_errors++;
+	if(RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &stats))
+		app->asset_errors++;
+	if(RETURN_SUCCESS != abyssal_engine_retain_asset(engine, app->assets[0]))
+		app->asset_errors++;
+	if(RETURN_SUCCESS != abyssal_engine_release_asset(engine, app->assets[0]))
+		app->asset_errors++;
+	if(RESOURCE_TYPE_EXCEPTION != abyssal_engine_asset_texture(engine, app->assets[1], &texture))
+		app->asset_errors++;
+}
+
+/** mode 0: the update callback also runs the asset accessors. */
+static void fa_update_engine(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
+{
+	fa_update(user, engine, step);
+	fa_asset_frame((fa_app*)user, engine);
 }
 
 /**
@@ -138,9 +207,11 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 	memset(&app, 0, sizeof(app));
 	memset(&callbacks, 0, sizeof(callbacks));
 	callbacks.user = &app;
-	callbacks.update = fa_update;
+	callbacks.update = fa_update_engine;
 	abyssal_engine_config_init(&config);
 	config.sim_step_ns = FA_STEP_NS;
+	config.assets.source.read = fa_read;
+	config.assets.source.release = fa_release;
 	config.app = (0 == mode) ? &callbacks : NULL;
 	// Default host allocator: create allocates through malloc, outside counting
 	// Allocateur hôte par défaut : create alloue via malloc, hors comptage
@@ -161,6 +232,21 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 		td.size_mode = (0u == t) ? ABYSSAL_TEXTURE_SIZE_FIXED : ABYSSAL_TEXTURE_SIZE_SWAPCHAIN;
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(targets[t])) && 0u != targets[t].id,
 		      "render target created before the counted frames");
+	}
+
+	// DATA assets loaded before counting: the file source allocates here, outside counting
+	// Assets DATA chargés avant le comptage : la source de fichiers alloue ici, hors comptage
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(engine, ABYSSAL_ASSET_DATA, "fa/a.bin", &app.assets[0]) && 0u != app.assets[0].id,
+	      "load DATA asset fa/a.bin (outside counting)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(engine, ABYSSAL_ASSET_DATA, "fa/b.bin", &app.assets[1]) && 0u != app.assets[1].id,
+	      "load DATA asset fa/b.bin (outside counting)");
+	{
+		const void* data = NULL;
+		uint64_t size = 0;
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(engine, app.assets[0], &data, &size) && (uint64_t)sizeof(fa_file_a) == size
+		      && 0 == memcmp(data, fa_file_a, sizeof(fa_file_a)), "DATA asset fa/a.bin bytes are the file");
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(engine, app.assets[1], &data, &size) && (uint64_t)sizeof(fa_file_b) == size
+		      && 0 == memcmp(data, fa_file_b, sizeof(fa_file_b)), "DATA asset fa/b.bin bytes are the file");
 	}
 
 	malloc_before = g_malloc_calls;
@@ -204,6 +290,7 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 					fa_update(&app, engine, &step);
 				}
 				(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
+				fa_asset_frame(&app, engine);
 				status = abyssal_engine_frame_end(engine, &stats);
 			}
 		}
@@ -218,6 +305,8 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 	for(uint32_t t = 0; t < 2u; t++)
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, targets[t]), "render target destroyed after the counted frames");
 
+	CHECK(0u == app.asset_errors, "asset accessors succeed in every counted frame (texture on DATA: RESOURCE_TYPE_EXCEPTION)");
+	CHECK(0u < app.asset_frames, "asset accessors run in the counted frames");
 	CHECK(RETURN_SUCCESS == failed_status, "all 1000 frames succeed");
 	CHECK(total_steps > 0 && stepping_frames > 0, "frames actually run simulation steps");
 	CHECK(total_steps == app_steps && 0u < app.inputs, "one application update per step, inputs delivered");
@@ -229,6 +318,9 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 	CHECK(g_calloc_calls - calloc_before == 0, "0 calloc in 1000 headless frames");
 	CHECK(g_realloc_calls - realloc_before == 0, "0 realloc in 1000 headless frames");
 	CHECK(g_free_calls - free_before == 0, "0 free in 1000 headless frames");
+
+	for(uint32_t k = 0; k < 2u; k++)
+		CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(engine, app.assets[k]), "asset released after the counted frames");
 
 	abyssal_engine_destroy(engine);
 }
