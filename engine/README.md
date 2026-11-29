@@ -172,9 +172,9 @@ render pass and framebuffer in HOST memory (refusable like any creation; a faile
 GRAPHICS_RENDER_EXCEPTION). Later frames reuse them without allocation, and the framebuffers that use
 a released view are destroyed with it.
 
-Breaking change of API v14: `abyssal_engine_color_format` is renamed `abyssal_engine_format` and
-`ABYSSAL_COLOR_FORMAT_SWAPCHAIN` is renamed `ABYSSAL_FORMAT_SWAPCHAIN`. Sources that name the old
-ones must be updated; `pipeline_attachments_desc.color_formats` changes type accordingly.
+Rename in API v14 (source compatible): the attachment format type is `abyssal_engine_format`
+(also the texture format) and its zero value `ABYSSAL_FORMAT_SWAPCHAIN`; `abyssal_engine_color_format`
+and `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` remain as deprecated aliases (`ABYSSAL_COLOR_FORMAT_COUNT` is gone).
 
 ## Usage (PC host)
 

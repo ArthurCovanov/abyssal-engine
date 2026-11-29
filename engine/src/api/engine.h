@@ -139,12 +139,12 @@ extern "C"
  *  depth target (abyssal_engine_depth_target) and every load / store
  *  operation, render targets sampled by later passes (layout transitions and
  *  barriers by the engine), pipeline attachments in abyssal_engine_format
- *  (abyssal_engine_color_format removed) with depth_format, depth test,
- *  ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS = 8 (GPU limit checked); new statuses
- *  GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION, GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION
- *  (pipeline_attachments_desc.color_formats changes type: sources naming
- *  abyssal_engine_color_format / ABYSSAL_COLOR_FORMAT_SWAPCHAIN use
- *  abyssal_engine_format / ABYSSAL_FORMAT_SWAPCHAIN). */
+ *  with depth_format, depth test, ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS = 8
+ *  (GPU limit checked); new statuses GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION,
+ *  GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION (additive: v13 sources compile
+ *  unchanged, abyssal_engine_color_format / ABYSSAL_COLOR_FORMAT_SWAPCHAIN
+ *  stay as deprecated aliases of abyssal_engine_format /
+ *  ABYSSAL_FORMAT_SWAPCHAIN; ABYSSAL_COLOR_FORMAT_COUNT is gone). */
 #define ABYSSAL_ENGINE_API_VERSION 14
 
 /* ------------------------------------------------------------------ */
@@ -719,6 +719,11 @@ typedef enum abyssal_engine_format
  *  abyssal_engine_texture_desc formats: value 0 in a DEPTH field means "no
  *  depth attachment" (the swapchain is never a depth format). */
 #define ABYSSAL_FORMAT_NONE ABYSSAL_FORMAT_SWAPCHAIN
+
+/** Deprecated (API v8-v13 names of the attachment format, kept so older
+ *  sources compile): use abyssal_engine_format / ABYSSAL_FORMAT_SWAPCHAIN. */
+typedef abyssal_engine_format abyssal_engine_color_format;
+#define ABYSSAL_COLOR_FORMAT_SWAPCHAIN ABYSSAL_FORMAT_SWAPCHAIN
 
 /**
  * Attachments a pipeline renders to (render pass compatibility, API v14):
