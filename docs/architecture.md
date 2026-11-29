@@ -288,6 +288,8 @@ Catch-up clamp, 1.005 s hitch (accumulator 0 before):
 remainder 4 999 980 (all 60 steps leave the accumulator), `alpha = 0.2999988 ≈ 0.300`.
 The dropped time is discarded: no catch-up spiral.
 
+Frames in flight and swapchain images: two frame slots each own a command buffer, an acquire semaphore and a fence; a swapchain usually has 3 images, each with a render-finished semaphore. Before reusing an acquired image, the renderer waits only for the submit that last rendered to it: each successful submit gets a serial (`rendering/sync/submit_serials.h`, unit test `tst/057_test_submit_serials.c`), the image stores it, and the wait uses the fence of the slot that made the submit, only while that serial is incomplete. A new swapchain starts with serial 0 on every image; a device wait completes all serials. The former per-image fence handle (`imagesInFlight`) was re-submitted by the previous frame, so frame N+1 waited for frame N and frames did not overlap; test 058 measured 0 of 40 overlapping submits on Intel before the fix, 40 of 40 after.
+
 ## 4. Surface lifecycle
 
 The platform owns the window and sends surface events carrying the drawable size
@@ -692,6 +694,14 @@ PC smoke (needs a display and a GPU):
 
 The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 `Run summary: frames=… rendered=… surface_frames=… … status=… quit=…`.
+
+### GPU tests on several GPUs
+
+- The platform GPU tests (030, 040, 041, 042, 050, 052, 055, 056, 058) select the GPU through `platform/glfw/tst/gpu_test_select.h`: environment variable `ABYSSAL_TEST_GPU_ID=VVVV:DDDD` (or `VVVV:DDDD/N`, hex vendorID:deviceID, optional gpu_instance N), else the first line of `abyssal_test_gpu.txt` in the working directory, else the engine default (first suitable device).
+- The engine prints `Using GPU: <name> (<vendor>:<device> instance <N>)` on stdout, which the tests write to their `--log` file; that line tells which device really ran, since the engine falls back to the first suitable device when the requested one is absent.
+- `platform/glfw/tst/run_gpu_set.sh <label> [VVVV:DDDD]`, run from `platform/glfw` after `./build_win.sh gpu_tests`, runs every GPU test in its modes (normal, `--negative-control`; 056 also `--negative-control --no-sync`; 058 normal), writes logs to `tst/out/gpuset_<label>/`, prints a table `TEST | MODE | RESULT | RC | SECONDS | VALMSG | DEVICE`, exits 1 on any failure and warns on a device mismatch.
+- On this PC, Intel(R) Graphics (`8086:7d67`, integrated) and NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU (`10de:2db8`, discrete) each pass the whole set: 17 of 17.
+- Test 058 calibrates a GPU-bound load (full-window instanced quads doubled until a frame takes more than 25 ms), then asserts that at least half of the submits are issued while the previous frame is still running on the GPU, that no swapchain image wait blocks, and 0 validation messages (synchronization validation when available).
 
 ## 10. Not in this tree, known limits
 
