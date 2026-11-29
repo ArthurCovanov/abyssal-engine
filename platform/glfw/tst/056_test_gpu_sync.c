@@ -82,6 +82,7 @@
 #include "rendering/vulkan/vulkan_buffer.h"
 #include "rendering/texture/texture_store.h"
 #include "rendering/buffer/buffer_store.h"
+#include "gpu_test_select.h"
 
 /** Exit code of a skipped test (CTest SKIP_RETURN_CODE). */
 #define TEST_SKIPPED 77
@@ -906,6 +907,7 @@ int main(int argc, char** argv)
 	abyssal_engine_config_init(&config);
 	memset(&(config.settings), 0, sizeof(config.settings));
 	config.settings.debug = validation ? ((features && !no_sync) ? ABYSSAL_ENGINE_DEBUG_SYNC : 1) : 0;
+	(void)gpu_test_select(&(config.settings));
 	test_allocator_user alloc;
 	memset(&alloc, 0, sizeof(alloc));
 	config.allocator.user = &alloc;
