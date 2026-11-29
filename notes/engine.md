@@ -8,17 +8,20 @@
 
 # Vault Obsidian — `abyssal-engine/engine`
 
-Bienvenue dans le vault Obsidian de **libabyssal_engine**, la bibliothèque moteur passive du projet Abyssal (**API v11**, `ABYSSAL_ENGINE_API_VERSION == 11`, définie dans `engine/src/api/engine.h`).
+Bienvenue dans le vault Obsidian de **libabyssal_engine**, la bibliothèque moteur passive du projet Abyssal (**API v15**, `ABYSSAL_ENGINE_API_VERSION == 15`, définie dans `engine/src/api/engine.h`).
 
 `abyssal-engine/engine` contient le **cœur du moteur de jeu** écrit en C (Vulkan). C'est une bibliothèque **passive** : elle ne possède aucune fenêtre, aucune boucle principale, aucun thread, aucune horloge et ne fait aucun accès fichier. Un hôte (plateforme PC `platform/glfw` ou Android) l'appelle une fois par frame avec un temps monotone et un lot d'événements normalisés.
 
-Le moteur ne simule plus et ne dessine plus par lui-même (depuis l'API v10) : l'application possède sa simulation, ses shaders SPIR-V et décrit ses pipelines graphiques ; le moteur construit et possède les objets Vulkan (pipelines, buffers, mémoire GPU) à partir de ces descriptions. Deux modes d'exécution partagent une seule implémentation : l'**application conduite** (primitives de frame) et l'**engine conduite** (`abyssal_engine_frame` avec les callbacks `config.app`).
+Le moteur ne simule plus et ne dessine plus par lui-même (depuis l'API v10) : l'application possède sa simulation, ses shaders SPIR-V et décrit ses pipelines graphiques ; le moteur construit et possède les objets Vulkan (pipelines, buffers, mémoire GPU, textures, sampler, binding sets) à partir de ces descriptions. Deux modes d'exécution partagent une seule implémentation : l'**application conduite** (primitives de frame) et l'**engine conduite** (`abyssal_engine_frame` avec les callbacks `config.app`).
+
+Les étapes S1 à S8 de Mission-0003 sont intégrées (API v9 → v15) : allocateur hôte + comptabilité, pool de handles 64 bits + magasin de pipelines, Vulkan 1.1, primitives de frame + encodeur de commandes, deux modes, numéros de série GPU + file de retrait, allocateur GPU propre + buffers STATIC/DYNAMIC + staging, budgets et refus (S5), textures, sampler, binding sets et anneau uniforme transitoire (S6), cibles de rendu et passes applicatives (S7), couche assets (S8).
 
 ## Notes du vault
 
 - « README du dossier » (voir la section de cette note consolidée) — index de ce vault et contenu du dossier `engine/`
 - « Architecture » (voir la section de cette note consolidée) — couches, frontière hôte/moteur, responsabilités des modules
-- « Fonctionnement » (voir la section de cette note consolidée) — comment le moteur tourne réellement (frame, primitives, encodeur de commandes, mémoire, allocateur GPU, buffers)
+- « Fonctionnement » (voir la section de cette note consolidée) — comment le moteur tourne réellement (frame, primitives, encodeur de commandes, mémoire, allocateur GPU, buffers, textures, assets, budgets)
+- « Statut » (voir la section de cette note consolidée) — API v15, S1-S8, limites ouvertes
 - « Points d'entrée host » — `abyssal_platform_glfw_run_app` (PC) et le symbole `abyssal_android_app` (Android)
 - « Contrat de thread » — le thread engine, vérification en mode debug
 - « Règle de langage » — engine en C, tests Catch2 et test 032, applications en C++ pour les nouveaux travaux
@@ -29,7 +32,7 @@ Le moteur ne simule plus et ne dessine plus par lui-même (depuis l'API v10) : l
 - [Workspace principal (vault racine)](../../notes/README.md)
 - [Documentation technique du moteur](../docs/architecture.md)
 - [Contrat externe (INI / CLI / bibliothèque)](../docs/engine-contract.md)
-- [Contrat API publique (engine.h, API v11)](../engine/src/api/engine.h)
+- [Contrat API publique (engine.h, API v15)](../engine/src/api/engine.h)
 - [Règles de codage et conventions](../docs/CONVENTIONS.md)
 
 ## Graph de dépendances internes
@@ -56,7 +59,8 @@ ENGINE engine/ (libabyssal_engine)
   pas de GLFW, pas de NDK, pas d'horloge, pas de file IO
   pas de simulation, pas de dessin intégré (API v10+)
   allocateur hôte + comptabilité, magasin de pipelines, allocateur GPU,
-  buffers, encodeur de commandes, file de retrait
+  buffers, textures, sampler, binding sets, anneau transitoire,
+  encodeur de commandes, file de retrait, couche assets
         | appels host (vk_create_surface, present, log, thread_id)
 Vulkan (instance, device, surface, swapchain, pipeline, mémoire)
 ```
@@ -67,7 +71,7 @@ Vulkan (instance, device, surface, swapchain, pipeline, mémoire)
 |---|---|
 | **App** (jeu / démo) | Shader **code** (GLSL suivi, compilé en SPIR-V à la build), sa simulation, ses appels de dessin, ses push constants, le choix de ses pipelines. |
 | **Platform** (`platform/glfw`, `platform/android`) | Fenêtre, surface Vulkan (`vk_create_surface`), boucle d'événements, horloge monotone, INI + CLI (`docs/engine-contract.md`), helpers de lecture de fichiers/shaders. Pas de gameplay, pas de construction de pipeline. |
-| **Engine** (`engine/`) | L'ordonnanceur à pas fixe, le cycle de vie de la surface et la présentation (`vkQueuePresentKHR` dans la frame), les pipelines graphiques construits à partir des descriptions de l'app, le magasin de pipelines, l'allocateur GPU + les buffers + le staging, l'encodeur de commandes. **L'engine ne simule plus et ne dessine plus par lui-même.** Pas de file IO, pas de compilateur GLSL, pas d'accès direct à l'OS. |
+| **Engine** (`engine/`) | L'ordonnanceur à pas fixe, le cycle de vie de la surface et la présentation (`vkQueuePresentKHR` dans la frame), les pipelines graphiques construits à partir des descriptions de l'app, le magasin de pipelines, l'allocateur GPU + les buffers + le staging, les textures, le sampler, les binding sets, l'anneau uniforme transitoire, l'encodeur de commandes, la file de retrait, la couche assets. **L'engine ne simule plus et ne dessine plus par lui-même.** Pas de file IO, pas de compilateur GLSL, pas d'accès direct à l'OS. |
 
 La plateforme remplit `abyssal_engine_host` une fois (`abyssal_platform_glfw_fill_host` côté PC ; `android_main` côté Android) ; l'engine le copie à `abyssal_engine_create` et n'appelle que ces callbacks, toujours depuis le même thread (voir « Contrat de thread »).
 
@@ -75,18 +79,21 @@ Il n'y a pas de `host.read_file` : l'engine ne fait aucun file IO. L'hôte charg
 
 Règle de dépendance : `engine/` n'inclut ni ne lie GLFW ni l'NDK (garanti par le test `check_glfw_free`). `platform/*` dépend de `engine`, jamais l'inverse.
 
-### Responsabilités par module (API v11)
+### Responsabilités par module (API v15, S1–S8)
 
 | Répertoire | Fichiers principaux | Responsabilité |
 |---|---|---|
-| `src/api/` | `engine.{h,c}` | Contrat public installé (le seul en-tête engine). Vérifications d'arguments, de thread et d'état, puis délégation. |
-| `src/core/` | `engine_core.{h,c}`, `timing.{h,c}`, `return_codes.{h,c}`, `*_exceptions.h`, `engine_buffers.{h,c}` (S4) | État central, carrage de l'allocation unique, frame, statut, exceptions, buffers via le cycle de vie central (S4). |
-| `src/core/frame/` | `engine_frame.{h,c}`, `frame_serial.{h,c}` (S3) | Machine à états de la frame (v10 primitives), numéros de série GPU (S3). |
+| `src/api/` | `engine.{h,c}` | Contrat public installé (le seul en-tête engine). Vérifications d'arguments, de thread et d'état, puis délégation. `abyssal_engine_frame_extent` y est déclaré. |
+| `src/core/` | `engine_core.{h,c}`, `timing.{h,c}`, `return_codes.{h,c}`, `*_exceptions.h`, `engine_buffers.{h,c}` (S4), `engine_memory_control.{h,c}` (S5) | État central, carrage de l'allocation unique, frame, statut, exceptions, buffers via le cycle de vie central (S4), politique mémoire, budgets et refus (S5). |
+| `src/core/frame/` | `engine_frame.{h,c}`, `frame_serial.{h,c}` (S3) | Machine à états de la frame (v10 primitives), numéros de série GPU (S3), file de retrait et retrait par serial. |
 | `src/events/` | `event_queue.{h,c}` | File pending d'entrées (capacité fixe). |
 | `src/memory/` | `allocator.{h,c}`, `memory_accounting.{h,c}`, `arena.{h,c}` | Point d'unique allocation de l'hôte, comptage par catégorie (HOST, GPU, STAGING, AUDIO), arène linéaire qui carve l'état central. |
+| `src/core/engine_assets.{h,c}` (S8) | `engine_assets.{h,c}`, `resources/registry/asset_registry.{h,c}`, `resources/assets/asset_formats.{h,c}`, `resources/assets/asset_codecs.{h,c}` | Couche assets (S8) : chargement par path (TEXTURE, MESH, SHADER, AUDIO, DATA), formats ATEX / AMSH, références, cache borné par `cache_max_bytes`, éviction, ownership des textures/buffers d'un asset. |
 | `src/resources/core/` | `resource_pool.{h,c}`, `retire_queue.{h,c}` (S3) | Pool de slots à ids 64 bits (pipelines et buffers) ; file de retrait différée (S3). |
-| `src/rendering/` | `renderer.h`, `description/`, `pipeline/pipeline_store.{h,c}` (S2), `cmd/command_encoder.{h,c}` (S2), `buffer/buffer_store.{h,c}` (S4), `gpu_memory/gpu_alloc.{h,c}` (S4) | Frontière renderer interne, validations pures des descriptions, magasin de pipelines, encodeur de commandes, table de buffers, allocateur GPU propre. |
-| `rendering/vulkan/` | `vulkan_renderer.c`, `vulkan_gpu_memory.{h,c}`, `vulkan_buffer.{h,c}`, `vulkan_*.c` | Seul backend Vulkan : instance, device, surface, swapchain, rendu, backend de l'allocateur GPU, `VkBuffer` par type de buffer. |
+| `src/rendering/` | `renderer.h`, `description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `pipeline/pipeline_store.{h,c}` (S2), `cmd/command_encoder.{h,c}` (S2), `buffer/buffer_store.{h,c}` (S4), `gpu_memory/gpu_alloc.{h,c}` (S4) | Frontière renderer interne, validations pures des descriptions, magasin de pipelines, encodeur de commandes, table de buffers, allocateur GPU propre. `pass_description` = cibles de rendu et passes applicatives (S7). |
+| `rendering/binding/` | `set_layout_cache`, `binding_set_store`, `descriptor_pool_plan`, `transient_ring` (S6) | Binding sets (cache de layouts de jeu, pools de descripteurs extensibles) et anneau uniforme transitoire (un segment par frame en vol). |
+| `rendering/texture/` | `texture_store.{h,c}`, `sampler_store.{h,c}` (S6) | Textures et sampler en run-time. |
+| `rendering/vulkan/` | `vulkan_renderer.c`, `vulkan_gpu_memory.{h,c}`, `vulkan_buffer.{h,c}`, `vulkan_rendering.{h,c}`, `vulkan_*.c` | Seul backend Vulkan : instance, device, surface, swapchain, rendu, backend de l'allocateur GPU, `VkBuffer` par type de buffer, cache de render passes / framebuffers (S7). |
 | hors frame path | `audio/`, `core/threads_manager.{h,c}`, `resources/` | Compilés dans la bibliothèque, non appelés par `abyssal_engine_frame` (v0). |
 
 ---
@@ -95,7 +102,7 @@ Règle de dépendance : `engine/` n'inclut ni ne lie GLFW ni l'NDK (garanti par 
 
 # Fonctionnement — `abyssal-engine/engine`
 
-Ce document décrit le **fonctionnement réel** de `libabyssal_engine` tel qu'implémenté dans ce dossier (API v11, S1–S4 de Mission-0003 intégrés).
+Ce document décrit le **fonctionnement réel** de `libabyssal_engine` tel qu'implémenté dans ce dossier (API v15, S1–S8 de Mission-0003 intégrés).
 
 ### Principe
 
@@ -163,13 +170,13 @@ Chaque octet hôte que l'engine possède passe par `config.allocator` (copié à
 - `release(user, pointer, size, alignment)` reçoit la taille et l'alignement donnés à `allocate` (pas d'en-tête par allocation nécessaire) ; jamais appelé avec NULL.
 - Appelé uniquement depuis les fonctions de l'engine, sur le thread engine, sur les chemins création / destruction : **jamais** sur le chemin nominal de la frame. Toute allocation est libérée quand `abyssal_engine_destroy` retourne (l'état central en dernier).
 
-La comptabilité compte les octets par catégorie (**HOST, GPU, STAGING, AUDIO** : courant, pic, échecs) dans `memory/memory_accounting.{h,c}` ; la politique est **FREE** (toute requête acceptée, pas de budget encore : les budgets viennent en S5). Une catégorie non retournée à 0 à la destruction est signalée par une ligne `ABYSSAL_LOG_WARNING`.
+La comptabilité compte les octets par catégorie (**HOST, GPU, STAGING, AUDIO** : courant, pic, échecs) dans `memory/memory_accounting.{h,c}` ; la politique est **FREE** par défaut (toute requête acceptée, pas de budget) ou **CONTROLLED** (S5) avec plafonds par catégorie et total.
 
 ### S2 — Pool de handles + magasin de pipelines, Vulkan 1.1, primitives de frame, encodeur de commandes, deux modes
 
 - **Handles 64 bits** : index de slot (32 bits bas) + génération (32 bits hauts, depuis 1) ; les ids 0, détruits ou inconnus sont refusés (`RESOURCE_INVALID_HANDLE_EXCEPTION` / `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`). La génération qui déborde retire le slot (jamais réutilisé). Pas de limite de count autre que la mémoire.
 - **Magasin de pipelines** (`pipeline_store`) : chaque pipeline créé par l'app occupe un slot du pool (croît par blocs via l'allocateur hôte, jamais déplacé) + sa copie exacte ; les handles restent valides quand le device ou le format du swapchain change (rebuild depuis la copie).
-- **Encodeur de commandes** (`rendering/cmd/command_encoder.c`) : pas de liste de commandes. Chaque commande `cmd_*` est vérifiée en O(1) contre le pipeline lié (handle valide, construit, ranges de push constants, viewport, scissor, plages de dessin) et traduite immédiatement via `renderer_cmd_*` (pas d'allocation). La **première** commande invalide d'une passe est conservée avec son index (`stats.command_error`, `stats.command_error_index`) ; les commandes suivantes de cette passe n'ont aucun effet, `pass_end` et `frame_end` la retournent, la frame est néanmoins soumise et présentée. Règles : pipeline lié (sinon `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, ou `GRAPHICS_PIPELINE_UNBUILT_EXCEPTION` si le build a échoué) ; push constants : offset et taille multiples de 4, dans les 128 octets, le masque de stade nomme exactement les stades des ranges couvrant ces octets ; viewport fini, taille positive ; scissor offsets ≥ 0 sans débordement ; liaisons vertex/index et plages de dessin comme en S4 (`GRAPHICS_VERTEX_BINDING_EXCEPTION` depuis l'API v11) ; toute autre violation -> `GRAPHICS_COMMAND_EXCEPTION`. Les descriptions de passe (S2) n'acceptent que l'image du swapchain (`texture {0}`), une cible couleur, `ABYSSAL_LOAD_CLEAR` / `ABYSSAL_STORE_KEEP`, pas de profondeur (sinon `GRAPHICS_PASS_EXCEPTION`).
+- **Encodeur de commandes** (`rendering/cmd/command_encoder.c`) : pas de liste de commandes. Chaque commande `cmd_*` est vérifiée en O(1) contre le pipeline lié (handle valide, construit, ranges de push constants, viewport, scissor, plages de dessin) et traduite immédiatement via `renderer_cmd_*` (pas d'allocation). La **première** commande invalide d'une passe est conservée avec son index (`stats.command_error`, `stats.command_error_index`) ; les commandes suivantes de cette passe n'ont aucun effet, `pass_end` et `frame_end` la retournent, la frame est néanmoins soumise et présentée. Règles : pipeline lié (sinon `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`, ou `GRAPHICS_PIPELINE_UNBUILT_EXCEPTION` si le build a échoué) ; push constants : offset et taille multiples de 4, dans les 128 octets, le masque de stade nomme exactement les stades des ranges couvrant ces octets ; viewport fini, taille positive ; scissor offsets ≥ 0 sans débordement ; liaisons vertex/index et plages de dessin comme en S4 (`GRAPHICS_VERTEX_BINDING_EXCEPTION` depuis l'API v11) ; toute autre violation → `GRAPHICS_COMMAND_EXCEPTION`. Les descriptions de passe (cibles + opérations de load / store) sont documentées en §8.17 de `docs/engine-contract.md` (API v14) : NULL = image du swapchain effacée en noir opaque, jusqu'à `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (8) cibles couleur plus une cible profondeur optionnelle, load `CLEAR` / `KEEP` / `DONT_CARE`, store `KEEP` / `DONT_CARE` ; toute cible invalide → `GRAPHICS_PASS_EXCEPTION`. Voir aussi `abyssal_engine_frame_extent` pour la taille de l'image acquise.
 
 ### S3 — Numéros de série GPU, file de retrait, slots de frame, attentes device résiduelles
 
@@ -204,6 +211,89 @@ Validation des dessins (`cmd_draw` et `cmd_draw_indexed`, remplace la règle S2 
 Nouveaux statuts (propre table X-macro `core/gpu_resource_exceptions.h`, agrégée après `FRAME_EXCEPTIONS`, valeurs existantes inchangées ; partagée avec Android via `abyssal_engine_status_string`) : `GPU_OUT_OF_MEMORY_EXCEPTION`, `GRAPHICS_BUFFER_EXCEPTION`, `GRAPHICS_BUFFER_UNREADY_EXCEPTION`, `GRAPHICS_VERTEX_BINDING_EXCEPTION`.
 
 **État stable** : après la montée en chauffe, les frames avec mises à jour DYNAMIC, liaisons et dessins indexés ne font aucune allocation hôte ni aucun `vkAllocateMemory` (tests 038 les deux modes, 041 sur un GPU : le compteur d'allocation du driver reste plat, les ré-envois STATIC sous-allouent depuis le bloc de staging conservé).
+
+### S5 — Budgets et refus sur la comptabilité (API v12)
+
+La politique mémoire passe de FREE à **CONTROLLED** via `config.memory` (`abyssal_engine_memory_config` : policy FREE ou CONTROLLED, budget par catégorie, budget total ; tout zéro = FREE sans plafond).
+
+- `abyssal_engine_set_memory_budget(engine, category, bytes)` : tout état. Ne libère jamais (décision 3). Catégorie hors plage : `INVALID_PARAMETER_EXCEPTION`.
+- `abyssal_engine_set_memory_total_budget(engine, bytes)` : tout état. Idem pour `total_budget`.
+- `abyssal_engine_last_memory_failure(engine, &failure)` : tout état. Détail de la dernière requête refusée ou échouée ; `sequence` change à chaque nouvelle ; `reason` NONE quand il n'y en a pas.
+- `abyssal_engine_add_memory_reclaimer(engine, reclaimer, user)` : hors d'une passe. La même paire deux fois : `INVALID_PARAMETER_EXCEPTION`. Son enregistrement est en mémoire HOST et peut être refusé (pas de passe de reclaim pour lui).
+- `abyssal_engine_remove_memory_reclaimer(engine, reclaimer, user)` : tout état, une réclamante incluse (la supprimée n'est plus appelée). N'alloue jamais. Paire non enregistrée : `INVALID_PARAMETER_EXCEPTION`.
+- `frame_stats.over_budget_mask` : CONTROLLED, fixé à `frame_end` : bit k = catégorie k au-dessus de son budget, `ABYSSAL_MEMORY_TOTAL_BIT` = le total. Mis sur chaque frame tant que le dépassement dure ; 0 en FREE.
+
+**Règle de refus** (CONTROLLED seulement). Une requête de `r` octets logiques dans la catégorie `c` est refusée quand `held[c] + r > budget[c]` (une catégorie avec un plafond), vérifié **d'abord**, ou `sum over c of held[c] + r > total_budget` (un total avec un plafond), vérifié **ensuite**, où `held` = courant + en attente (réservé, pas encore engagé). La frontière est exacte : une requête qui atteint exactement le budget est acceptée, un octet de plus est refusé. Le refus ne change rien d'autre que le détail de l'échec (`reason` BUDGET ou TOTAL_BUDGET, catégorie, demandé, utilisé, budget, `infra_over_budget`, `sequence`). Tailles logiques : HOST = la taille demandée à l'allocateur ; GPU et STAGING = la taille requise par le driver (remplissage inclus), connue avant l'allocation ; un buffer en attente du device réserve `size × copies` (DYNAMIC 2, STATIC 1) en GPU. La mémoire physique du device n'est jamais comparée avec un budget.
+
+**Séquence de refus** (`create_graphics_pipeline`, `create_buffer`, `update_buffer` d'un buffer STATIC ; `add_memory_reclaimer` s'arrête à l'étape 1) :
+1. la requête est refusée avant toute allocation ; l'appel annule ce qu'il avait fait (rien gardé) ;
+2. les réclamantes s'exécutent une fois chacune, dans l'ordre d'enregistrement, avec le détail de l'échec (une réclamante ajoutée durant cette passe est appelée dedans ; une retirée est sautée) ;
+3. les ressources détruites encore en attente du GPU sont libérées : quand une est en file, l'engine attend le device, puis les libère (chemin de création seulement, jamais à l'intérieur d'une frame acquise) ;
+4. l'appel est retenté une fois. Un second refus est définitif : `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, `refusals + 1` (la catégorie, et `total_refusals` pour le total), le détail conservé pour `abyssal_engine_last_memory_failure`, une ligne de log WARNING.
+
+Pas de récursion : une création faite par une réclamante n'est jamais secourue par les réclamantes. FREE ne refuse jamais et n'appelle jamais les réclamantes.
+
+### S6 — Textures, sampler, binding sets et anneau uniforme transitoire (API v13)
+
+**Textures** (`core/engine_textures.{h,c}`, `rendering/texture/texture_store.{h,c}`) : 2D, formats couleur échantillonnables, données initiales optionnelles, chaîne de mips optionnelle générée par le GPU, usage `SAMPLED` ou `RENDER_TARGET`, un niveau de mip, pas de données initiales pour les cibles de rendu, pas de `update_texture` sur celles-ci. Cycle de vie central : valider → slot + copie du nom (HOST) → partie device → commit ; toute échec défait les étapes précédentes. Image créée sans mémoire (taille du driver), cette taille **réservée en GPU avant que la mémoire existe**, mémoire de l'allocateur GPU (type OPTIMAL), une vue par niveau, puis les données initiales dans un buffer de staging (STAGING) ou une initialisation de layout en file d'attente. Avant l'existence du device, une texture garde sa copie CPU et réserve la taille non compressée de chaque niveau en GPU (refusable) ; à la première surface, l'image est créée, l'estimate est remplacé par la taille du driver et les copies sont mises en file. Une création refusée ou échouée laisse l'objet FAILED : `texture_status` retourne le statut de création, lier est l'erreur de commande `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION` ou le statut cible, une erreur est loguée, la destruction est la seule opération.
+
+**Sampler** (`core/engine_textures.{h,c}`, `rendering/texture/sampler_store.{h,c}`) : filtres, mode de mipmap, modes d'adressage, `max_anisotropy` (0/1 = désactivé, clampé à la limite du device, refusé quand le device n'en a pas), range et biais LOD dans [-2, 2]. Pas de mémoire GPU (slot HOST seulement).
+
+**Binding sets** (`core/engine_bindings.{h,c}`, `rendering/binding/{set_layout_cache,binding_set_store,descriptor_pool_plan}.{h,c}`) : un layout par entrée, explicite via `desc.layout`, ou `layout NULL` + (`pipeline`, `set_index`) = celui d'un pipeline vivant. Une entrée par descripteur du layout ; chacune nomme une ressource du bon type et usage (UNIFORM_BUFFER / UNIFORM_BUFFER_DYNAMIC : `ABYSSAL_BUFFER_USAGE_UNIFORM`, STORAGE_BUFFER : `_STORAGE`, texture : `ABYSSAL_TEXTURE_USAGE_SAMPLED`) ; offsets alignés sur le minimum du device et plages dans les limites du device (les minimums garantis de Vulkan avant l'existence du device). Un buffer DYNAMIC ne peut suivre qu'un descripteur `_DYNAMIC`. `buffer {0}` + UNIFORM_BUFFER_DYNAMIC = **l'anneau transitoire**. Layouts de jeu partagés par contenu (cache), référence-comptés, créés à la demande sur le device, détruits avec leur dernière référence. Pools de descripteurs : liste extensible, un set est alloué depuis le premier pool avec de la place, sinon un nouveau pool est créé (chemin de création). Les sets libérés retournent à leur pool (`FREE_DESCRIPTOR_SET`) ; les pools vidés au-delà de `descriptor_pools_empty_kept` sont détruits.
+
+**Anneau uniforme transitoire** (`core/engine_transient.c`, DESIGN-0003 A.3) : un buffer de `RENDERER_FRAMES_IN_FLIGHT` segments (renderer kind TRANSIENT : usage uniforme seulement, visible de l'hôte, persistantement mappé, une copie, catégorie STAGING). Taille initiale du segment `config.transient_ring_bytes` (`0` = tunable `transient_ring_segment_bytes`, 1 MiB), réservée à la création (refusable : `MEMORY_BUDGET_EXCEEDED_EXCEPTION`, sans exemption) et remplacée par la taille du driver quand le device existe. `frame_begin` réinitialise le segment du slot dont la clôture a été attendue. Une demande qui ne tient pas est refusée en entier (jamais tronquée) : `*data` NULL, erreur de commande `TRANSIENT_RING_EXHAUSTED_EXCEPTION`. Une demande refusée marque une croissance : au `frame_begin` suivant (étape 6) le segment devient `max(2 × segment, plus petite puissance de 2 ≥ ce que la frame a demandé)`, plafonné à `config.transient_ring_max_bytes` (≤ 2 GiB). La croissance crée un nouveau buffer, réécrit les descriptor sets de tous les binding sets nommant l'anneau et retire l'ancien buffer et les anciens sets par serial de frame (sans attente). C'est la **seule allocation du chemin de frame** (whitelistée par `tst/check_frame_alloc.sh`). Une croissance refusée (budget, driver, plafond) garde l'ancien anneau, est rapportée dans `frame_info.transient_status` et un WARNING, et est retentée après `transient_growth_retry_frames` frames (60) ou immédiatement après un changement de budget ; `config.transient_growth = ABYSSAL_TRANSIENT_GROWTH_NONE` la désactive. `frame_stats.transient_used / transient_refused / transient_grew` et `memory_stats.transient_segment_bytes / transient_segments / transient_grow_count` la rapportent. `memory_stats.transient_high_water` est le plus grand nombre d'octets d'anneau utilisé par une frame depuis la création (alignement inclus, la frame en cours compte) : une application qui ne doit jamais croître pendant le jeu taille `config.transient_ring_bytes` (ou appelle `abyssal_engine_reserve_transient` au chargement) avec cette valeur.
+
+`cmd_transient_alloc(cmd, size, &data, &offset)` / `cmd_transient_uniform(cmd, size, data, &offset)` : `size` octets du segment courant de l'anneau, alignés ; `data` valide jusqu'à `frame_end` ; `offset` = le décalage dynamique pour une entrée de l'anneau. **Aucune allocation, aucune attente.** `data` et `dynamic_offset` non NULL, `size > 0` (GRAPHICS_COMMAND_EXCEPTION) ; pas d'anneau (pas de device, création de l'anneau refusée) : `TRANSIENT_RING_EXHAUSTED_EXCEPTION`.
+
+**Dessin** ajoute : chaque set du layout du pipeline lié doit être lié avec un set compatible avant `cmd_draw` / `cmd_draw_indexed` (`GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`), et les ressources d'un set lié doivent encore être vivantes (`RESOURCE_INVALID_HANDLE_EXCEPTION`, vérifié via `engine->destroy_epoch` : la destruction d'une texture, d'un sampler ou d'un buffer déplace l'époque, un set est revérifié une fois par époque). Les liaisons des sets ne survivent pas à la passe ; la règle de la première erreur de §S2 est inchangée.
+
+Nouveaux statuts (à la fin de `core/exceptions/gpu_resource_exceptions.h`, valeurs antérieures inchangées) : `GRAPHICS_TEXTURE_EXCEPTION`, `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`, `GRAPHICS_SAMPLER_EXCEPTION`, `GRAPHICS_BINDING_SET_EXCEPTION`, `GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_RESOURCE_UNREADY_EXCEPTION`, `TRANSIENT_RING_EXHAUSTED_EXCEPTION`.
+
+### S7 — Cibles de rendu et passes applicatives (API v14)
+
+**Passes et cibles** (`abyssal_engine_pass_desc { colors, color_count, depth }`, `rendering/description/pass_description.{h,c}`, `rendering/vulkan/vulkan_rendering.{h,c}`) :
+- Description NULL = l'image du swapchain effacée en noir opaque (comme avant).
+- Une cible couleur `{ 0 }` est l'image du swapchain de la frame (au plus une, stockée avec STORE_KEEP) ; toute autre cible couleur est une texture RENDER_TARGET d'un format couleur. La cible de profondeur est une texture RENDER_TARGET d'un format de profondeur.
+- Load CLEAR / KEEP / DONT_CARE ; store KEEP / DONT_CARE. Toutes les cibles d'une passe ont la même taille.
+- Au plus `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (8, structurel) cibles couleur. Le GPU `maxColorAttachments` est vérifié à `pass_begin` (`GRAPHICS_PASS_EXCEPTION`) et à la construction du pipeline (`GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`).
+- `frame_end` ajoute la passe noire par défaut quand aucune passe de la frame n'a écrit l'image du swapchain.
+
+**Textures de cible de rendu** (`abyssal_engine_create_texture`) :
+- Usage `ABYSSAL_TEXTURE_USAGE_RENDER_TARGET`, plus `SAMPLED` pour les cibles couleur. Un niveau de mip, pas de données initiales, `abyssal_engine_update_texture` refusé (`GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`).
+- Formats de profondeur `D32_FLOAT`, `D24_UNORM_S8_UINT`, `D16_UNORM` : cible de rendu seulement, ils ne peuvent pas être échantillonnés en v14. Le stencil est effacé avec la profondeur ; pas d'état de stencil.
+- Le format est vérifié sur le device (fonctionnalité d'attache couleur ou profondeur).
+
+**Modes de taille** : `ABYSSAL_TEXTURE_SIZE_SWAPCHAIN` (width = height = 0) suit l'étendue du swapchain : quand le swapchain est recréé avec une autre étendue, le moteur le reconstruit (device à l'arrêt, ancienne image libérée d'un coup, les binding sets le nommant sont réécrits en place). Taille fixe : l'application détruit et recrée. La mémoire d'une cible de la taille du swapchain est une réservation NORMAL (budgétée, jamais forcée). Si elle est refusée ou échoue, la cible reste sans image (état FAILED avec le statut, un WARNING) ; le moteur réessaie au prochain changement d'étendue.
+
+**Synchronisation** (pas de graphe de rendu) : le backend suit le layout courant de chaque image de cible au moment de l'enregistrement. `pass_begin` déplace chaque cible vers son layout d'attache avec une barrière depuis sa dernière utilisation (lecture shader ou écriture d'attache). `pass_end` déplace chaque cible couleur SAMPLED vers SHADER_READ_ONLY_OPTIMAL pour les passes suivantes. Un binding set nommant une cible de la passe ouverte ne peut pas être lié dans cette passe (`GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION`).
+
+**Compatibilité pipeline / passe** : une signature 64 bits est calculée depuis les attachements du pipeline à la création et depuis les cibles de la passe à `pass_begin` (`rendering/description/pass_description.c`, pure). `cmd_bind_pipeline` compare les deux entiers et refuse une incohérence avec `GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION`.
+
+**Backend** (`rendering/vulkan/vulkan_rendering.c`) : le seul fichier qui connaît le `VkRenderPass` classique (DESIGN-0003 3.7). Il possède le passe swapchain (infrastructure `SWAPCHAIN_PASS`), un cache de render passes, un cache de framebuffers, les passes compatibles utilisées par les pipelines, et les barrières. La création au premier usage d'une combinaison de cibles alloue en HOST (refusable comme toute création ; échec = `GRAPHICS_RENDER_EXCEPTION`) ; les frames suivantes les réutilisent sans allocation.
+
+**Destruction** : `abyssal_engine_destroy_texture` passe par la file de retrait S3 comme toute texture (§8.13) : le handle est obsolète tout de suite, l'image et les framebuffers en cache sont libérés quand le serial est terminé, sans attente du device. Tout est détruit avec le device.
+
+Nouveaux statuts (à la fin de `core/exceptions/gpu_resource_exceptions.h`) : `GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION`.
+
+**Formats et alias (source compatible)** : `abyssal_engine_format` type les formats de texture et d'attachement de pipeline (`depth_format` ajouté à la description des attachements). `abyssal_engine_color_format` et `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` restent comme alias dépréciés de `abyssal_engine_format` et `ABYSSAL_FORMAT_SWAPCHAIN`.
+
+### S8 — Couche assets : fichiers, références et cache (API v15)
+
+La couche assets transforme les fichiers de la source de fichiers de l'hôte en ressources du moteur. Elle se situe au-dessus du cycle de vie des ressources : un chargement lit le fichier, le décode sur le CPU et crée ses ressources avec les mêmes appels internes que l'API publique (`create_texture` avec données initiales, `create_buffer`), donc validation, budgets, refus, destruction différée et statistiques s'appliquent inchangés.
+
+- Source : `config.assets.source` avec `read` et `release` définis ensemble (sinon `INVALID_PARAMETER_EXCEPTION`). La couche assets est créée par `abyssal_engine_create` seulement quand `read` est défini. Sans source, `abyssal_engine_load_asset` retourne `ENGINE_STATE_EXCEPTION` et les statistiques sont toutes nulles.
+- Types (`abyssal_engine_asset_type`) : TEXTURE (le fichier brut ATEX dans n'importe quel format couleur échantillonnable, ou PNG sur le build PC, qui donne RGBA8_SRGB avec une chaîne de mips complète), MESH (le fichier brut AMSH : buffer de sommets et buffer d'index optionnel), SHADER (SPIR-V vérifié par le chargeur existant, gardé en mémoire hôte, aligné sur 4 octets), AUDIO (Ogg décodé en PCM 16 bits, build PC seulement), DATA (les octets bruts). PNG et Ogg sont `ASSET_UNSUPPORTED_EXCEPTION` sur les builds sans leur codec, et tout contenu non reconnu pour son type l'est aussi.
+- Formats bruts : `abyssal_engine_texture_file_header` (magie "ATEX") et `abyssal_engine_mesh_file_header` (magie "AMSH"), 32 octets, little-endian, version 1. Ils sont parsés octet par octet, avec des vérifications exactes de taille et de plage d'index, sur chaque plateforme.
+- Clé et références : la clé est le chemin (non vide, au plus 255 octets, pas de "..", relatif à la racine de la source). `load_asset` et `retain_asset` ajoutent une référence, `release_asset` en retire une. Le même chemin retourne le même asset sans une seconde lecture. Après sa dernière libération l'asset est mis en cache : ses ressources restent vivantes et un chargement ultérieur de ce chemin les réutilise.
+- Cache : `config.assets.cache_max_bytes` (défaut 64 MiB ; `ABYSSAL_MEMORY_UNLIMITED` = pas de limite ; `0` = éviction immédiate) borne les octets CPU et GPU des assets mis en cache ensemble ; les assets les plus anciens libérés sont évictés en premier. `abyssal_engine_set_asset_cache_limit` change la limite à l'exécution, `abyssal_engine_unload_unused_assets` évicte tous les assets mis en cache.
+- Budgets : sous la politique CONTROLLED, l'étape 1 de la séquence de refus évicte les assets mis en cache (les plus anciens d'abord) jusqu'à ce que la catégorie refusée ou le total ait les octets manquants, puis les réclamantes de l'application s'exécutent ; la même éviction a lieu quand `abyssal_engine_set_memory_budget` abaisse un budget en dessous de son utilisation. Les assets référencés et les ressources de l'application (cibles de rendu incluses) ne sont jamais évictés. La politique FREE n'évicte jamais pour les budgets.
+- Ownership : les textures et buffers d'un asset lui appartiennent ; `abyssal_engine_destroy_texture` / `_destroy_buffer` sur elles est `ENGINE_STATE_EXCEPTION`.
+- Mémoire : la comptabilité et les payloads CPU passent par l'allocateur hôte (en-tête 16 octets : taille, catégorie, magie "ABLK"), dans la catégorie HOST, et AUDIO pour le PCM. Rien n'est préalloué : la table de slots du resource manager croît par blocs de 32 slots et le registre des assets croît à la demande.
+- Chemin de frame : les accesseurs et `get_asset_stats` n'allouent rien. `load_asset` est refusé à l'intérieur d'une frame acquise (`ENGINE_STATE_EXCEPTION`) : charger entre les frames ou avant la première. Avant l'existence du device, les textures et les buffers gardent leur copie CPU jusqu'à la première surface, comme pour `create_*`.
+- Thread : le thread engine seulement, comme tout appel `abyssal_engine_*`. Les callbacks de la source de fichiers s'exécutent sur ce thread, de façon synchrone, à l'intérieur de `load_asset`.
+- Fuites : les assets encore référencés à `abyssal_engine_destroy` sont listés, un WARNING chacun ("asset layer: resource '<path>' still referenced at shutdown (<n> reference(s))"), puis détruits avec les assets mis en cache.
+- Plateformes : PC `abyssal_platform_glfw_file_source` (chemins relatifs au répertoire courant, le répertoire du jeu sous `run_app` ; voir `platform/glfw/README.md`). Android `android_assets_file_source` (assets de l'APK, installés par le pont Android ; l'hôte Android est un dépôt séparé).
+- Limites connues (S8) : les chargements sont synchrones (pas de chargement asynchrone ou streamé, pas de hot reload) ; aucun format de mesh à part le brut AMSH (pas de glTF / OBJ) ; PNG et Ogg seulement sur le build PC ; les assets audio sont décodés mais rien ne les joue (pas de backend audio dans l'API de frame encore) ; pas de hot reload ; la limite du cache compte les octets CPU et GPU ensemble.
 
 ### Déterminisme
 
@@ -262,6 +352,21 @@ Intention du moteur : une bibliothèque **passive** en C (Vulkan) qu'un hôte pi
 
 ## Statut
 
-API v11 (S1–S4 de Mission-0003 intégrés, v10 compile inchangé) : allocateur hôte + comptabilité par catégorie ; pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes + deux modes (application conduite / engine conduite) ; numéros de série GPU + file de retrait + slots de frame + attentes device résiduelles ; allocateur GPU propre + buffers STATIC/DYNAMIC + staging + liaisons vertex / index et dessins indexés.
+API **v15** (toutes les étapes S1 à S8 de Mission-0003 intégrées, `ABYSSAL_ENGINE_API_VERSION == 15`) :
 
-Les étapes S5 (budgets et refus), S6 (textures, sampleurs, tampons uniformes / de stockage, jeux de descripteurs), S7 (cibles de rendu) et S8 (assets) ne font pas partie de S4.
+- **S1** (API v9) : allocateur hôte + comptabilité par catégorie (HOST, GPU, STAGING, AUDIO), politique FREE.
+- **S2** (API v10) : pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes ; deux modes (application conduite / engine conduite).
+- **S3** (API v10) : numéros de série GPU + slots de frame (2 en vol) + file de retrait intrusive (`retire_per_frame`) + attentes device résiduelles uniquement.
+- **S4** (API v11) : allocateur GPU propre + buffers STATIC/DYNAMIC + staging + liaisons vertex/index et dessins indexés.
+- **S5** (API v12) : politique CONTROLLED, budgets par catégorie et total, refus explicites avec détail, réclamantes de l'application, statistiques publiques.
+- **S6** (API v13) : textures, sampler, binding sets (cache de layouts de jeu, pools de descripteurs extensibles), anneau uniforme transitoire (un segment par frame en vol, croissance à la demande, plafond 2 GiB).
+- **S7** (API v14) : cibles de rendu et passes applicatives (couleur, profondeur, jusqu'à 8 cibles couleur), cache de render passes / framebuffers, barrières, signature de compatibilité pipeline / passe.
+- **S8** (API v15) : couche assets (chargement par path, formats ATEX / AMSH, références, cache borné, éviction, ownership des textures/buffers d'un asset).
+
+Versions d'API atteintes : 9 (S1), 10 (S2, conservé par S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8). La version finale de l'API engine est `ABYSSAL_ENGINE_API_VERSION == 15` (`engine/src/api/engine.h`).
+
+**Limites ouvertes** (d'après le résumé Mission-0003 de `docs/architecture.md`, §10) :
+- Allocations du chemin de frame : le chemin nominal n'alloue rien (tests 016 et 033). Les allocations qui restent sont la première utilisation d'une combinaison de cibles dans `pass_begin` (render pass et framebuffer cache, S7), la croissance de l'anneau uniforme transitoire après une demande refusée à `frame_begin` (S6), et les chemins de recréation de swapchain (§5). La création de render pass et framebuffer au premier usage n'est donc pas la seule allocation du chemin de frame.
+- Assets (S8) : chargements synchrones seulement (pas de streaming, pas de chargeur asynchrone, pas de hot reload) ; aucun format de mesh au-delà du brut AMSH (pas de glTF / OBJ) ; PNG et Ogg seulement sur le build PC ; les assets audio sont décodés mais pas joués (pas de backend audio dans l'API de frame) ; les textures PNG sont toujours RGBA8_SRGB avec une chaîne de mips complète ; la limite du cache compte les octets CPU et GPU ensemble.
+- Passes et cibles (S7) : pas de graphe de rendu (l'application ordonne les passes) ; un seul échantillon (pas de MSAA) ; les cibles de profondeur ne peuvent pas être échantillonnées ; pas d'état de stencil ; pas de `abyssal_engine_resize_texture` (les cibles de taille fixe sont recréées par l'application).
+- Engine et platform (§10) : pas de pré-rotation de swapchain ; `audio_engine` et `threads_manager` ne sont pas branchés sur le chemin de frame ; des attentes device restent sur les chemins rares listés dans §10 ; seuls les événements d'entrée atteignent les pas fixes ; l'engine n'installe aucune donnée ; le launcher et Android sont des dépôts séparés.
