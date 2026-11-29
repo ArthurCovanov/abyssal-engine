@@ -4,7 +4,7 @@ Vulkan/OpenAL game engine written in C. The engine is built as a passive
 library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 `platform/glfw` (`libabyssal_platform_glfw` + demo `bin/main.exe`): window,
 surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
-window toolkit dependency and does **no file IO**. The application owns the
+window toolkit dependency and does **no file IO** of its own (asset files come through the host file source, API v15). The application owns the
 shader code (one shader description per SPIR-V module: stage, code, entry point)
 and describes its graphics pipelines (`abyssal_engine_graphics_pipeline_desc`:
 shaders, pipeline layout = push constant ranges + descriptor set layouts, vertex
@@ -97,6 +97,8 @@ contract) is in [docs/engine-contract.md](docs/engine-contract.md) §8.12; the p
 interface in `engine.h` and §8.3; the shader description rules in §8.2, the pipeline layout
 rules in §8.6, the vertex input rules in §8.7, the pipeline state rules in §8.8, the pipeline
 description and create/destroy API in §8.9.
+
+Assets (engine API v15): `abyssal_engine_load_asset` loads a file of the host file source (`config.assets.source`; on the PC `abyssal_platform_glfw_file_source`) by path as a texture, mesh, shader, audio or data asset, and `abyssal_engine_asset_texture` / `_mesh` / `_audio` / `_bytes` give access to it. The same path is the same asset (reference counted); after its last release it stays cached for reuse, up to `config.assets.cache_max_bytes`. Details: [engine/README.md, Assets (API v15)](engine/README.md#assets-api-v15).
 
 Linking: `pkg-config --cflags --libs abyssal_engine`. Link with `g++` (or
 `-lstdc++`): `Libs.private` needs the C++ runtime for the static library. At run

@@ -13,7 +13,7 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 
 ## Documentation technique
 
-- [docs/architecture.md](docs/architecture.md) — architecture du moteur tel qu'implémenté (couches, frontière hôte/moteur, frame walkthrough, modèle mémoire) ; le numéro d'API est dans [engine.h](engine/src/api/engine.h) : **v11** (`ABYSSAL_ENGINE_API_VERSION == 11`)
+- [docs/architecture.md](docs/architecture.md) — architecture du moteur tel qu'implémenté (couches, frontière hôte/moteur, frame walkthrough, modèle mémoire) ; le numéro d'API est dans [engine.h](engine/src/api/engine.h) : **v15** (`ABYSSAL_ENGINE_API_VERSION == 15`)
 - [docs/engine-contract.md](docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12), avec les contrats S1–S4 (§8.10 Vulkan 1.1, §8.11 allocateur hôte, §8.12 frame API, §8.13 cycle de vie et retrait différé, §8.14 buffers et allocateur GPU)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — règles de codage et conventions
 - [docs/design/resource-manager.md](docs/design/resource-manager.md) — notes de conception (phase B, resource manager)
@@ -23,7 +23,7 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce coffre) :
 
 - [../Mission-0003.txt](../Mission-0003.txt) — mission texte (étapes S1–S8, décisions A.1–A.6)
-- [../DESIGN-0003-phases6-8.md](../DESIGN-0003-phases6-8.md) — phases 6 à 8 de la conception (S5–S8 à venir)
+- [../DESIGN-0003-phases6-8.md](../DESIGN-0003-phases6-8.md) — phases 6 à 8 de la conception (S5–S7 à venir, S8 fait)
 - [../REVIEW-0003-phases3-5-doc.md](../REVIEW-0003-phases3-5-doc.md) — revue documentaire des phases 3 à 5
 - [../REVIEW-0003-phases3-5-devl.md](../REVIEW-0003-phases3-5-devl.md) — revue de développement des phases 3 à 5
 - [../AUDIT-0003-phase0.md](../AUDIT-0003-phase0.md) — audit phase 0
@@ -39,7 +39,7 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S5 | Budgets et refus sur la comptabilité | en attente |
 | S6 | Textures, sampleurs, tampons uniformes / de stockage, jeux de descripteurs | en attente |
 | S7 | Cibles de rendu | en attente |
-| S8 | Assets | en attente |
+| S8 | Assets | fait |
 
 ## État d'avancement Mission-0003
 
@@ -52,7 +52,7 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S5 | Budgets et refus | non commencé |
 | S6 | Textures, sampleurs, UBO/SSBO, descripteurs | non commencé |
 | S7 | Cibles de rendu | non commencé |
-| S8 | Assets | non commencé |
+| S8 | Assets | terminé |
 
 ## Graphe de dépendances internes
 
