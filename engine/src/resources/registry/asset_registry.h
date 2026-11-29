@@ -3,9 +3,11 @@
  * @brief   INTERNAL: inventory of the assets the resource manager may load.
  *
  * @details Maps asset id <-> normalised logical path <-> type, plus the
- *          dependency ids declared by a manifest. Append-only table
- *          allocated once at create (no per-asset allocation), with two
- *          open-addressing indexes (path hash, id). Policies: DEV mode
+ *          dependency ids declared by a manifest. Append-only table grown
+ *          on demand by chunks of entries that never move (asset_info
+ *          pointers stay valid until destroy), with two open-addressing
+ *          indexes (path hash, id) rebuilt at double size before they are
+ *          half full; capacity is a maximum, nothing is preallocated. Policies: DEV mode
  *          auto-declares an unknown path requested with an explicit type
  *          (one WARNING), PROD mode refuses it (RESOURCE_UNDECLARED_EXCEPTION).
  *          Manifest format (line based UTF-8 text):
@@ -137,10 +139,12 @@ resource_type asset_type_from_name(const char* name);
 void asset_registry_config_init(asset_registry_config* config);
 
 /**
- * @brief   Create a registry (one allocation of the table and indexes).
+ * @brief   Create a registry: the registry and two small indexes; entries
+ *          are allocated by chunks on demand.
  *
  * @par Français
- *          Crée un registre (une allocation pour la table et les index).
+ *          Crée un registre : le registre et deux petits index ; les entrées
+ *          sont allouées par blocs à la demande.
  *
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, INVALID_PARAMETER_EXCEPTION,
  *          MEMORY_ALLOCATION_EXCEPTION.

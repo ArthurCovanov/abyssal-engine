@@ -136,11 +136,11 @@ int resource_handle_is_set(resource_handle h);
 void resource_manager_config_init(resource_manager_config* config);
 
 /**
- * @brief   Create a manager: allocates the slot table, path index and the
- *          asset registry once.
+ * @brief   Create a manager: the manager, a small path index and the asset
+ *          registry; slots are created on demand by chunks.
  *
  * @par Français
- *          Crée un gestionnaire : table de slots, index et registre alloués une fois.
+ *          Crée un gestionnaire : petit index et registre ; slots créés par blocs à la demande.
  *
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION (config/out/fs callbacks),
  *          INVALID_PARAMETER_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION.
