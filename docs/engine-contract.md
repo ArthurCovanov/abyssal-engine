@@ -62,7 +62,7 @@ INI syntax (inih): `[section]`, `key=value`, `;` or `#` comments.
 | Section      | Key                              | Type / format                    | Default | Meaning |
 |--------------|----------------------------------|----------------------------------|---------|---------|
 | `[app]`      | `version`                        | string                           | `""`    | Display version (read only for tools). |
-| `[app]`      | `debug`                          | `0` / `1`                        | `0`     | Debug mode. |
+| `[app]`      | `debug`                          | `0` / `1` / `2`                  | `0`     | Debug mode. `2` (`ABYSSAL_ENGINE_DEBUG_SYNC`) adds the validation layer's synchronization validation and its shader-access heuristic. Vertex data read through an index buffer is not checked by the layer. |
 | `[graphics]` | `gpu_id`                         | `VVVV:DDDD` (hex vendorID:deviceID) | unset | Preferred GPU identity. |
 | `[graphics]` | `gpu_instance`                   | integer >= 0                     | `0`     | 0-based rank among the devices that share the same `gpu_id`. |
 | `[graphics]` | `gpu`                            | string (device name)             | `""`    | Human readable name. Used for selection only when `gpu_id` is absent (first device with that exact name). |
@@ -1317,7 +1317,7 @@ API **v13**, additive (v12 sources compile unchanged; buffer usage bit `0x4` is 
 |---|---|
 | `abyssal_engine_create_texture(engine, desc, &texture)` | Any state but an acquired frame (`ENGINE_STATE_EXCEPTION`). 2D, `format` (colour formats; SWAPCHAIN and depth formats refused), `width`/`height` ≥ 1, `mip_levels` (`ABYSSAL_TEXTURE_MIP_FULL_CHAIN` = all), `usage` = `ABYSSAL_TEXTURE_USAGE_SAMPLED`, `generate_mips` (levels 1.. blitted from level 0 after every upload of level 0), optional `initial_data` (level 0, rows tightly packed, copied), optional `debug_name`. Invalid → `GRAPHICS_TEXTURE_EXCEPTION`; format / size / blit not supported by the device → `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`. |
 | `abyssal_engine_update_texture(engine, texture, region, data)` | Region of one level (`NULL` = all of level 0) inside the level; staged and copied at the head of the next recorded frame (creation path). An upload of level 0 of a `generate_mips` texture regenerates the chain. |
-| `abyssal_engine_create_sampler(engine, desc, &sampler)` | Filters, mipmap mode, address modes, `max_anisotropy` (0/1 = off, clamped to the device limit; refused when the device has no anisotropy), LOD range and bias in [-2, 2]. Invalid → `GRAPHICS_SAMPLER_EXCEPTION`. No GPU memory (HOST slot only). |
+| `abyssal_engine_create_sampler(engine, desc, &sampler)` | Filters, mipmap mode, address modes, `max_anisotropy` (0/1 = off; above 1 it is clamped to the device limit, and refused with `GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION` when the device lacks `samplerAnisotropy`: checked at create when the device exists, else at device creation and then reported by `abyssal_engine_sampler_status`), LOD range and bias in [-2, 2]. Invalid → `GRAPHICS_SAMPLER_EXCEPTION`. No GPU memory (HOST slot only). |
 | `abyssal_engine_create_binding_set(engine, desc, &set)` | Layout: explicit `desc.layout`, or `layout NULL` + (`pipeline`, `set_index`) = that set of a live pipeline. One entry per descriptor of the layout; each names a resource of the right type and usage (UNIFORM_BUFFER / UNIFORM_BUFFER_DYNAMIC: `ABYSSAL_BUFFER_USAGE_UNIFORM`, STORAGE_BUFFER: `_STORAGE`, texture: `ABYSSAL_TEXTURE_USAGE_SAMPLED`); offsets aligned on the device minimum and ranges within the device limits (the guaranteed Vulkan minimums before the device exists). A DYNAMIC buffer can only follow a `_DYNAMIC` descriptor. `buffer {0}` + UNIFORM_BUFFER_DYNAMIC = **the transient ring**. Invalid → `GRAPHICS_BINDING_SET_EXCEPTION`. `updatable` 1 allows `abyssal_engine_update_binding_set`. |
 | `abyssal_engine_update_binding_set(engine, set, entries, count)` | Same checks; a READY set gets a new descriptor set, the old one is retired by serial (frames in flight keep reading it). |
 | `abyssal_engine_reserve_transient(engine, bytes_per_segment)` | IDLE only (`ENGINE_STATE_EXCEPTION`). Grows the ring now (refusable like a creation). |
@@ -1337,7 +1337,9 @@ first-error rule of §8.12 is unchanged.
 unchanged): `GRAPHICS_TEXTURE_EXCEPTION`, `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`,
 `GRAPHICS_SAMPLER_EXCEPTION`, `GRAPHICS_BINDING_SET_EXCEPTION`,
 `GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_RESOURCE_UNREADY_EXCEPTION`,
-`TRANSIENT_RING_EXHAUSTED_EXCEPTION`.
+`TRANSIENT_RING_EXHAUSTED_EXCEPTION`. Review follow-up (still API v15, additive):
+`GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION` (= 59, anisotropy above 1 on a device without
+`samplerAnisotropy`; no longer reported as `GRAPHICS_SAMPLER_EXCEPTION`).
 
 **Central lifecycle** (`core/engine_textures.c`, `core/engine_bindings.c`, same steps as §8.14):
 validate (nothing allocated) → slot + name copy (HOST) → device part → commit; every failure
@@ -1744,3 +1746,10 @@ injection sweeps with rollback); 017, 018 and 019 updated for on-demand growth; 
 zero-allocation gates cover the accessors; platform GPU test 055 (shaders, mesh and textures
 loaded by path, drawn, read back, budget eviction on the device, destroy in flight, leak listing,
 validation negative control).
+
+### Review follow-up (API v15)
+
+- **Buffer updates.** The barriers around a STATIC buffer update (and its staged initial data) now cover every stage through which draws use a buffer: vertex input, and vertex and fragment shader reads of uniform and storage buffers. Before this fix, updating a STATIC uniform or storage buffer that earlier frames were still reading was a real write-after-read hazard (found by test 056).
+- **Texture updates.** The source scope of the upload barrier is derived from the texture's current layout.
+- **Cross-frame synchronisation of application images.** Checked with test 056 (353 frames, 2 frames in flight, synchronization validation on): no hazard for render targets, ping-pong targets, resize or texture uploads. On one queue, a pipeline barrier's first scope includes earlier submissions.
+- **Known limit (performance).** The wait on the fence stored per swapchain image (`imagesInFlight`) can make frame N+1 wait for frame N-1 (3 swapchain images, 2 frame slots), so frames overlap less than "2 frames in flight" suggests. To be fixed with per-image frame serials.
