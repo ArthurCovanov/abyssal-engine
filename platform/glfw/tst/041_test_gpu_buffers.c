@@ -292,6 +292,84 @@ static uint32_t live_buffers(const abyssal_engine* engine)
 	return live;
 }
 
+/** "DL|HV|HC|HCa" text of GPU_MEMORY_* flags (buffer of at least 16 bytes). */
+static const char* memory_flags_text(uint32_t flags, char* text)
+{
+	text[0] = '\0';
+	if(0u != (flags & GPU_MEMORY_DEVICE_LOCAL))
+		strcat(text, "DL ");
+	if(0u != (flags & GPU_MEMORY_HOST_VISIBLE))
+		strcat(text, "HV ");
+	if(0u != (flags & GPU_MEMORY_HOST_COHERENT))
+		strcat(text, "HC ");
+	if(0u != (flags & GPU_MEMORY_HOST_CACHED))
+		strcat(text, "HCa ");
+	if('\0' == text[0])
+		strcat(text, "- ");
+	return text;
+}
+
+/**
+ * Memory report of the device (heaps, types, block targets) and the memory type the allocator picks for
+ * STATIC (GPU_ONLY), DYNAMIC, STAGING (UPLOAD) and TRANSIENT (DYNAMIC intent, STAGING category) buffers,
+ * from the real requirements of the STATIC vertex buffer; checks the choices against the rules of
+ * rendering/gpu_memory/gpu_alloc.h and the types really used by the STATIC and DYNAMIC buffers.
+ */
+static void report_memory(const abyssal_engine* engine, const gpu_test* t, int* failures)
+{
+	const gpu_allocator* allocator = &(engine->renderer->vk.gpuMemory.allocator);
+	const gpu_memory_properties* p = &(allocator->properties);
+	char text[32];
+	uint32_t i = 0;
+	fprintf(stderr, "  memory: %s, unified %u, maxMemoryAllocationCount %u, maxMemoryAllocationSize %" PRIu64 " MiB, bufferImageGranularity %" PRIu64 "\n",
+	        p->integrated ? "integrated" : "discrete", (unsigned int)allocator->unified, p->max_allocation_count, p->max_allocation_size >> 20,
+	        p->buffer_image_granularity);
+	for(i = 0; i < p->heap_count; i++)
+		fprintf(stderr, "  memory heap %u: %" PRIu64 " MiB%s, block target %" PRIu64 " MiB\n", i, p->heap_size[i] >> 20,
+		        (0u != (p->heap_flags[i] & GPU_HEAP_DEVICE_LOCAL)) ? " DEVICE_LOCAL" : "", gpu_alloc_block_target(allocator, i) >> 20);
+	for(i = 0; i < p->type_count; i++)
+		fprintf(stderr, "  memory type %u: heap %u, %s\n", i, p->type_heap[i], memory_flags_text(p->type_flags[i], text));
+
+	static const struct { const char* name; gpu_memory_intent intent; gpu_memory_category category; } k_uses[4] = {
+		{ "STATIC", GPU_INTENT_GPU_ONLY, GPU_CATEGORY_GPU },
+		{ "DYNAMIC", GPU_INTENT_DYNAMIC, GPU_CATEGORY_GPU },
+		{ "STAGING", GPU_INTENT_UPLOAD, GPU_CATEGORY_STAGING },
+		{ "TRANSIENT", GPU_INTENT_DYNAMIC, GPU_CATEGORY_STAGING }
+	};
+	uint32_t chosen[4] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+	for(i = 0; i < 4u; i++)
+	{
+		gpu_memory_request request;
+		memset(&request, 0, sizeof(request));
+		request.size = 65536;
+		request.alignment = 256;
+		request.type_bits = gpu_buffer(engine, t->vertices)->requirements.memoryTypeBits;
+		request.intent = k_uses[i].intent;
+		request.category = k_uses[i].category;
+		request.kind = GPU_KIND_LINEAR;
+		const int found = gpu_alloc_choose_type(allocator, &request, 0u, &chosen[i]);
+		fprintf(stderr, "  memory choice %-9s -> type %d (heap %d, %s)\n", k_uses[i].name, found ? (int)chosen[i] : -1,
+		        found ? (int)p->type_heap[chosen[i]] : -1, found ? memory_flags_text(p->type_flags[chosen[i]], text) : "none");
+		CHECK(found, "a memory type is chosen for every buffer use");
+	}
+	const uint32_t hv_hc = GPU_MEMORY_HOST_VISIBLE | GPU_MEMORY_HOST_COHERENT;
+	const uint32_t static_type = gpu_buffer(engine, t->vertices)->allocation.type_index;
+	const uint32_t dynamic_type = gpu_buffer(engine, t->instances)->allocation.type_index;
+	fprintf(stderr, "  memory used: STATIC vertex buffer type %u, DYNAMIC instance buffer type %u\n", static_type, dynamic_type);
+	CHECK(static_type == chosen[0] && dynamic_type == chosen[1], "the real STATIC and DYNAMIC buffers use the chosen types");
+	CHECK(0u != (p->type_flags[static_type] & GPU_MEMORY_DEVICE_LOCAL), "STATIC: DEVICE_LOCAL");
+	if(!p->integrated)
+	{
+		// The STATIC rule depends on integrated, not on unified (a ReBAR discrete GPU is "unified" in the A.2 sense)
+		CHECK(0u == (p->type_flags[static_type] & GPU_MEMORY_HOST_VISIBLE), "discrete: STATIC not host visible (BAR window kept)");
+		CHECK(NULL == renderer_buffer_mapped(gpu_buffer(engine, t->vertices), 0u), "discrete: STATIC not mapped, its initial data went through staging");
+	}
+	CHECK(hv_hc == (p->type_flags[dynamic_type] & hv_hc), "DYNAMIC: HOST_VISIBLE | HOST_COHERENT");
+	CHECK(UINT32_MAX != chosen[2] && hv_hc == (p->type_flags[chosen[2]] & hv_hc) && 0u == (p->type_flags[chosen[2]] & GPU_MEMORY_HOST_CACHED),
+	      "STAGING: HOST_VISIBLE | HOST_COHERENT, not HOST_CACHED");
+	CHECK(UINT32_MAX != chosen[3] && hv_hc == (p->type_flags[chosen[3]] & hv_hc), "TRANSIENT: HOST_VISIBLE | HOST_COHERENT");
+}
+
 /* ------------------------------------------------------------------ */
 /* Scenarios                                                            */
 /* ------------------------------------------------------------------ */
@@ -320,6 +398,7 @@ static void scenario_buffers(gpu_test* t, int* failures_out)
 	renderer_get_gpu_memory_counters(r, &counters);
 	fprintf(stderr, "  GPU: %s (%s memory, maxMemoryAllocationCount %u)\n", properties.deviceName,
 	        counters.unified ? "unified" : "discrete", counters.allocation_limit);
+	report_memory(engine, t, failures);
 	CHECK(ABYSSAL_FRAME_RENDERED == stats.skip_reason && 1u == stats.rendered && RETURN_SUCCESS == stats.command_error,
 	      "indexed instanced quad with vertex attributes drawn (no command error)");
 	CHECK(RETURN_SUCCESS == abyssal_engine_buffer_status(engine, t->vertices) && RETURN_SUCCESS == abyssal_engine_buffer_status(engine, t->indices)
