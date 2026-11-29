@@ -1250,6 +1250,212 @@ static void test_budget_eviction(int* failures)
 	world_close(&w, failures);
 }
 
+/* ------------------------------------------------------------------ */
+/* 3. Failure injection and rollback                                   */
+/* ------------------------------------------------------------------ */
+
+/** What a failed load must leave unchanged: host allocator, GPU texture and buffer counters. */
+typedef struct rollback_state
+{
+	long live_blocks;
+	size_t live_bytes;
+	uint64_t gpu_current;
+	uint32_t textures_prepared;
+	uint32_t buffers_prepared;
+	uint32_t buffers_live;
+} rollback_state;
+
+static rollback_state rollback_snapshot(const world* w)
+{
+	rollback_state s;
+	s.live_blocks = w->allocator.live_blocks;
+	s.live_bytes = w->allocator.live_bytes;
+	s.gpu_current = account(w, MEMORY_CATEGORY_GPU)->current;
+	s.textures_prepared = w->gpu->textures_prepared;
+	s.buffers_prepared = w->gpu->buffers_prepared;
+	s.buffers_live = w->gpu->buffers_live;
+	return s;
+}
+
+/** Every counter of before is back (call after the frames that finish the pending destructions). */
+static void check_rollback(const world* w, const rollback_state* before, int* failures)
+{
+	const rollback_state now = rollback_snapshot(w);
+	CHECK(before->live_blocks == now.live_blocks, "host allocator live blocks back to the baseline");
+	CHECK(before->live_bytes == now.live_bytes, "host allocator live bytes back to the baseline");
+	CHECK(before->gpu_current == now.gpu_current, "GPU bytes back to the baseline");
+	CHECK(before->textures_prepared == now.textures_prepared, "textures prepared back to the baseline");
+	CHECK(before->buffers_prepared == now.buffers_prepared, "buffers prepared back to the baseline");
+	CHECK(before->buffers_live == now.buffers_live, "buffers live back to the baseline");
+}
+
+/** Pool capacity: one load, release, unload and frames, so that the baseline is taken once the pools have
+ *  grown (a failed create keeps the pool chunks it grew, by design). */
+static void warm_up(world* w, abyssal_engine_asset_type type, const char* path, int* failures)
+{
+	abyssal_engine_asset a = { 0 };
+	uint32_t evicted = 0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w->engine, type, path, &a) && 0u != a.id, "warm-up load");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w->engine, a), "warm-up release");
+	CHECK(RETURN_SUCCESS == abyssal_engine_unload_unused_assets(w->engine, &evicted) && 1u == evicted, "warm-up unload evicts the asset");
+	empty_frames(w, 4);
+}
+
+/** Host allocator sweep of one load: the n-th host allocation after the baseline fails, for n = 1, 2, ...
+ *  Every failing run must roll back completely and the same load must then succeed. Returns the first n
+ *  whose load succeeds (the number of host allocations of the load; 0 when none within 200), *failing
+ *  receives the number of failing runs. */
+static unsigned long allocator_sweep(abyssal_engine_asset_type type, const char* path, const unsigned char* bytes,
+                                     size_t size, unsigned long* failing, int* failures)
+{
+	*failing = 0;
+	for(unsigned long n = 1; n <= 200u; n++)
+	{
+		world w;
+		abyssal_engine_asset a = { 0 };
+		world_open(&w, 1, failures);
+		mem_add(&(w.files), path, bytes, size);
+		warm_up(&w, type, path, failures);
+		const rollback_state before = rollback_snapshot(&w);
+		w.allocator.fail_at = w.allocator.calls + n;
+		const abyssal_engine_status status = abyssal_engine_load_asset(w.engine, type, path, &a);
+		w.allocator.fail_at = 0;
+		if(RETURN_SUCCESS == status)
+		{
+			CHECK(0u != a.id, "load that the injection did not reach returns a handle");
+			(void)abyssal_engine_release_asset(w.engine, a);
+			world_close(&w, failures);
+			return n;
+		}
+		(*failing)++;
+		CHECK(MEMORY_ALLOCATION_EXCEPTION == status && 0u == a.id, "host allocation failure: MEMORY_ALLOCATION_EXCEPTION, handle {0}");
+		empty_frames(&w, 4);
+		check_rollback(&w, &before, failures);
+		const abyssal_engine_asset_stats stats = asset_stats(&w);
+		CHECK(0u == stats.referenced && 0u == stats.cached && 1u == stats.loads && 1u == stats.failures,
+		      "failed load keeps nothing: warm-up load only, one failure counted");
+		CHECK(0 == w.files.outstanding, "failed load: file buffer released");
+		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, type, path, &a) && 0u != a.id, "same load succeeds after the injection");
+		(void)abyssal_engine_release_asset(w.engine, a);
+		world_close(&w, failures);
+	}
+	return 0;
+}
+
+static void test_failure_injection(int* failures)
+{
+	unsigned char atex[32 + 8 * 8 * 4];
+	unsigned char amsh[32 + 4 * 12 + 6 * 2];
+	const size_t atex_size = make_atex_rgba8(atex, sizeof(atex), 8, 8, 1);
+	const size_t amsh_size = make_amsh(amsh, sizeof(amsh), 12, 4, 6, ABYSSAL_INDEX_TYPE_UINT16);
+	CHECK(288u == atex_size && 92u == amsh_size, "failure fixtures built");
+
+	// 1. Host allocator sweep: texture, then mesh
+	unsigned long failing = 0;
+	const unsigned long texture_allocs = allocator_sweep(ABYSSAL_ASSET_TEXTURE, "f/t.atex", atex, atex_size, &failing, failures);
+	CHECK(3u < texture_allocs, "texture load: more than 3 host allocations");
+	CHECK(texture_allocs - 1u == failing, "texture load: one failing run per allocation before the first success");
+	fprintf(stderr, "  texture load: %lu host allocations, %lu failing runs rolled back\n", texture_allocs, failing);
+	const unsigned long mesh_allocs = allocator_sweep(ABYSSAL_ASSET_MESH, "f/m.amsh", amsh, amsh_size, &failing, failures);
+	CHECK(3u < mesh_allocs, "mesh load: more than 3 host allocations");
+	CHECK(mesh_allocs - 1u == failing, "mesh load: one failing run per allocation before the first success");
+	fprintf(stderr, "  mesh load: %lu host allocations, %lu failing runs rolled back\n", mesh_allocs, failing);
+	fprintf(stderr, "  ok host allocator sweep: texture and mesh loads roll back at every failing allocation\n");
+
+	// 2. GPU failure on a texture: nothing kept, the next load succeeds
+	{
+		world w;
+		abyssal_engine_asset a = { 0 };
+		abyssal_engine_texture t = { 0 };
+		world_open(&w, 1, failures);
+		mem_add(&(w.files), "f/t.atex", atex, atex_size);
+		warm_up(&w, ABYSSAL_ASSET_TEXTURE, "f/t.atex", failures);
+		const rollback_state before = rollback_snapshot(&w);
+		const abyssal_engine_asset_stats before_stats = asset_stats(&w);
+		w.gpu->fail_texture_prepares = 1;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "f/t.atex", &a) && 0u == a.id,
+		      "texture prepare refused: GPU_OUT_OF_MEMORY_EXCEPTION, handle {0}");
+		CHECK(0u == w.gpu->fail_texture_prepares, "one texture prepare attempted");
+		empty_frames(&w, 4);
+		check_rollback(&w, &before, failures);
+		const abyssal_engine_asset_stats stats = asset_stats(&w);
+		CHECK(0u == stats.referenced && 0u == stats.cached && before_stats.failures + 1u == stats.failures && before_stats.loads == stats.loads,
+		      "refused texture: stats.referenced 0, failures + 1");
+		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "f/t.atex", &a) && 0u != a.id,
+		      "next texture load succeeds");
+		const texture_entry* entry = NULL;
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, a, &t) && NULL != (entry = texture_entry_of(&w, t))
+		      && 8u == entry->desc.width && 8u == entry->desc.height && 1u == entry->desc.mip_levels,
+		      "texture of the retried load: 8x8, one level");
+		CHECK(before.textures_prepared + 1u == w.gpu->textures_prepared, "one texture kept after the retry");
+		(void)abyssal_engine_release_asset(w.engine, a);
+		world_close(&w, failures);
+	}
+
+	// 3. GPU failure on the index buffer of a mesh: the vertex buffer created first is released
+	{
+		world w;
+		abyssal_engine_asset a = { 0 };
+		abyssal_engine_mesh_asset m;
+		world_open(&w, 1, failures);
+		mem_add(&(w.files), "f/m.amsh", amsh, amsh_size);
+		warm_up(&w, ABYSSAL_ASSET_MESH, "f/m.amsh", failures);
+		const rollback_state before = rollback_snapshot(&w);
+		const abyssal_engine_asset_stats before_stats = asset_stats(&w);
+		const unsigned index_prepares_before = frame_test_count(w.gpu, "static 12\n");
+		/* a STATIC buffer binds, then its staging copy binds (non-integrated GPU): the third bind is the index */
+		w.gpu->fail_buffer_binds = 1;
+		w.gpu->fail_buffer_binds_after = 2;
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "f/m.amsh", &a) && 0u == a.id,
+		      "index buffer bind refused: GPU_OUT_OF_MEMORY_EXCEPTION, handle {0}");
+		CHECK(0u == w.gpu->fail_buffer_binds && 0u == w.gpu->fail_buffer_binds_after, "the refused bind is the only one refused");
+		CHECK(1u == frame_test_count(w.gpu, "buffer_bind_fail\n") && index_prepares_before + 1u == frame_test_count(w.gpu, "static 12\n"),
+		      "the index buffer (12 bytes) was prepared and its bind refused");
+		empty_frames(&w, 4);
+		check_rollback(&w, &before, failures);
+		const abyssal_engine_asset_stats stats = asset_stats(&w);
+		CHECK(0u == stats.referenced && 0u == stats.cached && before_stats.failures + 1u == stats.failures && before_stats.loads == stats.loads,
+		      "refused mesh: nothing kept, one failure counted");
+		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "f/m.amsh", &a) && 0u != a.id,
+		      "next mesh load succeeds");
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, a, &m) && 4u == m.vertex_count && 12u == m.vertex_stride
+		      && 6u == m.index_count && ABYSSAL_INDEX_TYPE_UINT16 == m.index_type, "mesh description of the retried load");
+		empty_frames(&w, 1);
+		CHECK(0 == memcmp(fake_buffer_bytes(buffer_backend(&w, m.vertex_buffer), 0), amsh + 32, 48u), "vertex bytes uploaded exactly");
+		CHECK(0 == memcmp(fake_buffer_bytes(buffer_backend(&w, m.index_buffer), 0), amsh + 32 + 48, 12u), "index bytes uploaded exactly");
+		(void)abyssal_engine_release_asset(w.engine, a);
+		world_close(&w, failures);
+	}
+
+	// 4. Source failure: passed through, nothing kept, the next load reads the file
+	{
+		world w;
+		abyssal_engine_asset a = { 0 };
+		world_open(&w, 1, failures);
+		mem_add(&(w.files), "f/t.atex", atex, atex_size);
+		warm_up(&w, ABYSSAL_ASSET_TEXTURE, "f/t.atex", failures);
+		const rollback_state before = rollback_snapshot(&w);
+		const abyssal_engine_asset_stats before_stats = asset_stats(&w);
+		const uint32_t reads_before = w.files.reads;
+		w.files.fail_next_read = MEMORY_ALLOCATION_EXCEPTION;
+		CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "f/t.atex", &a) && 0u == a.id,
+		      "source failure passed through: MEMORY_ALLOCATION_EXCEPTION, handle {0}");
+		CHECK(RETURN_SUCCESS == w.files.fail_next_read && reads_before == w.files.reads && 0 == w.files.outstanding,
+		      "source failure: no read counted, no buffer kept");
+		empty_frames(&w, 4);
+		check_rollback(&w, &before, failures);
+		const abyssal_engine_asset_stats stats = asset_stats(&w);
+		CHECK(0u == stats.referenced && 0u == stats.cached && before_stats.failures + 1u == stats.failures && before_stats.loads == stats.loads,
+		      "source failure: nothing kept, one failure counted");
+		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "f/t.atex", &a) && 0u != a.id,
+		      "next load succeeds");
+		CHECK(reads_before + 1u == w.files.reads && 0 == w.files.outstanding, "the next load reads the file once");
+		(void)abyssal_engine_release_asset(w.engine, a);
+		world_close(&w, failures);
+	}
+	fprintf(stderr, "  ok GPU texture and mesh refusals, source failure: nothing kept, retries succeed\n");
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -1266,6 +1472,8 @@ int main(void)
 	fprintf(stderr, "  ok references, cache limit, eviction, deferred destruction, unload, default limit\n");
 	test_budget_eviction(failures);
 	fprintf(stderr, "  ok budget eviction: cached assets evicted for budgets, reclaimers after, FREE never evicts\n");
+	test_failure_injection(failures);
+	fprintf(stderr, "  ok failure injection and rollback\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
