@@ -288,6 +288,25 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/056_test_gpu_sync.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300)
 endif()
 
+# Frame overlap: a calibrated GPU-bound load keeps two frames in flight (renderer
+# counters: overlapped submits, no blocking swapchain image wait), 0 validation message.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/058_test_gpu_frame_overlap.c")
+	add_executable(abyssal_platform_glfw_gpu_overlap_tests tst/058_test_gpu_frame_overlap.c)
+	set_target_properties(abyssal_platform_glfw_gpu_overlap_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_overlap_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_overlap_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_overlap_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_overlap_tests
+		COMMAND abyssal_platform_glfw_gpu_overlap_tests --log 058_test_gpu_frame_overlap.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_overlap_tests
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300)
+endif()
+
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)

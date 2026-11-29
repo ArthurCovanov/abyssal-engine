@@ -44,10 +44,11 @@
  *          hazard with settings.debug = 1: no hazard message is expected, which
  *          proves the hazards come from the ABYSSAL_ENGINE_DEBUG_SYNC opt-in.
  *
- *          Frames really overlap: the test drops the engine's wait on the
- *          fence that last used the acquired swapchain image (with 3 images
- *          and 2 frames in flight that handle is the previous frame's slot
- *          fence, so the engine would wait for the previous frame).
+ *          Frames really overlap without any test hook: before reusing an
+ *          acquired swapchain image the engine waits only for the submit
+ *          that rendered to it last (submit serial), not for the frame
+ *          before. The overlap is printed (`overlap:` line, renderer white
+ *          box counters) and measured on a GPU-bound load by test 058.
  *
  *          Exit codes: 0 pass, 1 failure, 77 skipped (no window system, no
  *          Vulkan GPU, demo shaders not built, or no validation layer /
@@ -412,18 +413,6 @@ static void record_hazard(gpu_test* t)
 	vkCmdFillBuffer(t->engine->renderer->vk.frameCommandBuffer, backend->buffer, 0, BLOCK_SIZE, 0u);
 }
 
-/** TEST ONLY: forget which frame fence owns each swapchain image. With 3 images and 2 frames in flight that
- *  fence handle is the previous frame's slot fence (re-submitted meanwhile), so the acquire would wait for
- *  the previous frame to complete: frames would not overlap and the layer, which sees host fence waits,
- *  would check almost no cross-frame dependency. Safe here: the slot fence (frame N - 1) is still waited,
- *  and the acquire semaphore orders the swapchain image. */
-static void drop_image_fence_waits(gpu_test* t)
-{
-	VulkanDatas* vk = &(t->engine->renderer->vk);
-	if(NULL != vk->imagesInFlight)
-		memset(vk->imagesInFlight, 0, (size_t)vk->swapChainImagesCount * sizeof(VkFence));
-}
-
 /** One full frame: updates, P[k] pass, A pass, U pass, S pass, swapchain pass sampling A, P[k] and S. 1 when rendered. */
 static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 {
@@ -436,7 +425,6 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 	const uint32_t k = (uint32_t)(t->rendered & 1u);
 	abyssal_engine_status first = RETURN_SUCCESS;
 	queue_updates(t, f);
-	drop_image_fence_waits(t);
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
 	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
@@ -641,10 +629,15 @@ static void scenario_sync(gpu_test* t, int* failures)
 
 	/* (a)-(d) with 2 frames in flight, no device wait */
 	const uint64_t idle_before = renderer_idle_count(r);
+	const uint64_t submits_before = r->vk.frameSubmits;
+	const uint64_t overlapped_before = r->vk.overlappedSubmits;
+	const uint64_t blocked_before = r->vk.imageWaitsBlocked;
 	for(uint32_t i = 0; i < FRAMES_BEFORE_RESIZE; i++)
 		rendered += (uint32_t)frame(t, &stats);
 	fprintf(stderr, "  %u/%u frames rendered before the resize, device waits %" PRIu64 "\n", rendered, FRAMES_BEFORE_RESIZE,
 	        renderer_idle_count(r) - idle_before);
+	fprintf(stderr, "overlap: submits %" PRIu64 ", issued while the previous frame ran %" PRIu64 ", blocking image waits %" PRIu64 "\n",
+	        r->vk.frameSubmits - submits_before, r->vk.overlappedSubmits - overlapped_before, r->vk.imageWaitsBlocked - blocked_before);
 	CHECK(FRAMES_BEFORE_RESIZE == rendered && idle_before == renderer_idle_count(r), "every frame rendered, no device wait (frames overlap)");
 	CHECK(0u == t->frame_errors && 0u == t->update_errors, "no frame or update error");
 	check_contents(t, "before the resize", failures);
