@@ -1797,11 +1797,15 @@ static void waitDeviceIdle(VulkanDatas *vulkanDatas)
 {
 	vkDeviceWaitIdle(vulkanDatas->logicalDevice);
 	vulkanDatas->deviceIdleWaits++;
+	// Every submit is finished: no image needs a wait / toutes les soumissions sont terminées
+	submit_serials_device_idle(&(vulkanDatas->submitSerials));
 }
 
 /* ------------------------------------------------------------------ */
 /* Sync objects (EN / FR)                                             */
 /* ------------------------------------------------------------------ */
+
+_Static_assert(SUBMIT_SERIALS_SLOTS == ABYSSAL_MAX_FRAMES_IN_FLIGHT, "one submit serial per frame slot");
 
 /**
  * @brief	Create frames-in-flight acquire semaphores and fences (device level).
@@ -1826,11 +1830,13 @@ static int createDeviceSyncObjects(VulkanDatas *vulkanDatas)
 		}
 	}
 	vulkanDatas->currentFrame = 0;
+	// New fences: nothing submitted yet / nouvelles fences : rien de soumis
+	submit_serials_init(&(vulkanDatas->submitSerials));
 	return 0;
 }
 
 /**
- * @brief	Create one render-finished semaphore per swapchain image (+ imagesInFlight table).
+ * @brief	Create one render-finished semaphore per swapchain image (+ the per-image submit serials, all 0 = never used).
  */
 static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
 {
@@ -1839,14 +1845,14 @@ static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
 	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
 	vulkanDatas->renderFinishedSemaphores = (VkSemaphore*)calloc(vulkanDatas->swapChainImagesCount, sizeof(VkSemaphore));
-	vulkanDatas->imagesInFlight = (VkFence*)calloc(vulkanDatas->swapChainImagesCount, sizeof(VkFence));
-	if(NULL == vulkanDatas->renderFinishedSemaphores || NULL == vulkanDatas->imagesInFlight)
+	vulkanDatas->imageSubmitSerials = (uint64_t*)calloc(vulkanDatas->swapChainImagesCount, sizeof(uint64_t));
+	if(NULL == vulkanDatas->renderFinishedSemaphores || NULL == vulkanDatas->imageSubmitSerials)
 	{
 		fprintf(stderr, "failed to allocate swapchain sync arrays!\n");
 		free(vulkanDatas->renderFinishedSemaphores);
-		free(vulkanDatas->imagesInFlight);
+		free(vulkanDatas->imageSubmitSerials);
 		vulkanDatas->renderFinishedSemaphores = NULL;
-		vulkanDatas->imagesInFlight = NULL;
+		vulkanDatas->imageSubmitSerials = NULL;
 		return 23;
 	}
 	vulkanDatas->renderFinishedSemaphoresCount = vulkanDatas->swapChainImagesCount;
@@ -1961,8 +1967,8 @@ static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_s
 	free(vulkanDatas->renderFinishedSemaphores);
 	vulkanDatas->renderFinishedSemaphores = NULL;
 	vulkanDatas->renderFinishedSemaphoresCount = 0;
-	free(vulkanDatas->imagesInFlight);
-	vulkanDatas->imagesInFlight = NULL;
+	free(vulkanDatas->imageSubmitSerials);
+	vulkanDatas->imageSubmitSerials = NULL;
 
 	for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
 	{
@@ -2024,6 +2030,7 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 				vulkanDatas->inFlightFences[i] = VK_NULL_HANDLE;
 			}
 		}
+		submit_serials_init(&(vulkanDatas->submitSerials)); // fences gone: no submit to track / plus de soumission suivie
 
 		if(VK_NULL_HANDLE != vulkanDatas->commandPool)
 		{
@@ -2555,8 +2562,9 @@ static int recreateImageAvailableSemaphore(VulkanDatas *vulkanDatas, uint32_t fr
  * @brief	Recreate one in-flight fence already signalled (failure recovery).
  *
  * Call only when the previous fence handle is unsignalled and not pending on
- * the queue (reset without a successful submit). Updates imagesInFlight slots
- * that still point at the destroyed handle.
+ * the queue (reset without a successful submit). The submit serials need no
+ * update: the failed submit took no serial, the last serial of this slot was
+ * already complete (its fence was waited before the reset).
  *
  * @return	0 on success, non-zero on failure.
  */
@@ -2564,7 +2572,6 @@ static int recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t fram
 {
 	VkFence oldFence = vulkanDatas->inFlightFences[frame];
 	VkFenceCreateInfo fenceInfo = { };
-	uint32_t i = 0;
 
 	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
 	fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
@@ -2579,15 +2586,6 @@ static int recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t fram
 	{
 		fprintf(stderr, "failed to recreate in-flight fence!\n");
 		return 1;
-	}
-	/* Keep image ownership table consistent after handle reuse. */
-	if(NULL != vulkanDatas->imagesInFlight && VK_NULL_HANDLE != oldFence)
-	{
-		for(i = 0; i < vulkanDatas->swapChainImagesCount; i++)
-		{
-			if(vulkanDatas->imagesInFlight[i] == oldFence)
-				vulkanDatas->imagesInFlight[i] = vulkanDatas->inFlightFences[frame];
-		}
 	}
 	return 0;
 }
@@ -2658,7 +2656,10 @@ AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask)
 	for(slot = 0; slot < ABYSSAL_MAX_FRAMES_IN_FLIGHT; slot++)
 	{
 		if(slot == vk->currentFrame || VK_SUCCESS == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[slot]))
+		{
 			*signalled_mask |= 1u << slot;
+			submit_serials_slot_signalled(&(vk->submitSerials), slot);
+		}
 	}
 	return info;
 }
@@ -2683,15 +2684,16 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	}
 
 	/*
-	 * Frame-loop order (imageCount may be <= ABYSSAL_MAX_FRAMES_IN_FLIGHT):
-	 *  1) the fence of this slot was waited by renderer_frame_wait
+	 * Frame-loop order (imageCount may be <= or > ABYSSAL_MAX_FRAMES_IN_FLIGHT):
+	 *  1) the fence of this slot was waited by renderer_frame_wait (its serial is complete)
 	 *  2) acquire
-	 *  3) wait imagesInFlight[image] if it is another frame's fence
-	 *  4) claim the image with this frame fence, begin its command buffer
+	 *  3) wait only for the submit that rendered to this image LAST, through the fence of
+	 *     the slot that made it, and only while that serial is not complete
+	 *     (rendering/sync/submit_serials.h). A fence HANDLE per image would be re-submitted
+	 *     meanwhile (3 images, 2 slots: the previous frame), and frames would not overlap.
+	 *  4) begin the command buffer of the slot
 	 *  5) (passes and commands) 6) renderer_frame_end resets the fence only
-	 *     immediately before vkQueueSubmit
-	 * Resetting before the image wait deadlocks when the same fence owns the
-	 * image (common with 2 images and 2 frames in flight).
+	 *     immediately before vkQueueSubmit and records the image's serial
 	 */
 	result->status = RENDERER_SKIP_ERROR;
 	VkResult acquireResult = vkAcquireNextImageKHR(vk->logicalDevice, vk->swapChain, UINT64_MAX,
@@ -2727,24 +2729,24 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
 
-	/* Image may still be owned by another in-flight frame's submit. */
-	if(NULL != vk->imagesInFlight
-	   && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex]
-	   && vk->imagesInFlight[imageIndex] != vk->inFlightFences[frame])
+	/* The image may still be used by an earlier submit of the other slot. */
+	const uint32_t waitSlot = (NULL != vk->imageSubmitSerials)
+	                          ? submit_serials_image_wait(&(vk->submitSerials), vk->imageSubmitSerials[imageIndex])
+	                          : SUBMIT_SERIALS_NO_WAIT;
+	if(SUBMIT_SERIALS_NO_WAIT != waitSlot)
 	{
-		if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->imagesInFlight[imageIndex]))
+		if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[waitSlot]))
 			vk->imageWaitsBlocked++;
-		VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
-		waitInfo = mapFenceWaitResult(waitResult, "imagesInFlight");
+		VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[waitSlot], VK_TRUE, UINT64_MAX);
+		waitInfo = mapFenceWaitResult(waitResult, "swapchain image");
 		if(RETURN_SUCCESS != waitInfo.code)
 		{
 			/* Acquire already signalled this slot's semaphore; drop it. */
 			(void)recreateImageAvailableSemaphore(vk, frame);
 			return waitInfo;
 		}
+		submit_serials_slot_signalled(&(vk->submitSerials), waitSlot);
 	}
-	if(NULL != vk->imagesInFlight)
-		vk->imagesInFlight[imageIndex] = vk->inFlightFences[frame];
 
 	// Command buffer of the frame slot: its fence was waited by renderer_frame_wait
 	// Command buffer du créneau : sa fence a été attendue par renderer_frame_wait
@@ -3052,6 +3054,7 @@ AbyssalReturnInfo renderer_upload_submit(renderer* r, renderer_frame_result* res
 		fprintf(stderr, "failed to submit the upload command buffer!\n");
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
+	(void)submit_serials_submit(&(vk->submitSerials), frame);
 	result->submitted = 1;
 	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
@@ -3121,12 +3124,17 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	submitInfo.signalSemaphoreCount = 1;
 	submitInfo.pSignalSemaphores = signalSemaphores;
 
-	/* Overlap measurement: another slot's submit still running when this one is issued */
+	/* Overlap measurement: a submit of another slot still running when this one is issued
+	   (only slots whose last serial is not known complete are polled) */
 	uint32_t pendingSlots = 0;
 	for(uint32_t slot = 0; slot < ABYSSAL_MAX_FRAMES_IN_FLIGHT; slot++)
 	{
-		if(slot != frame && VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[slot]))
+		if(slot == frame || submit_serials_is_complete(&(vk->submitSerials), vk->submitSerials.slot[slot]))
+			continue;
+		if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[slot]))
 			pendingSlots++;
+		else
+			submit_serials_slot_signalled(&(vk->submitSerials), slot);
 	}
 
 	/* Reset only immediately before submit; on failure restore signalled. */
@@ -3148,6 +3156,10 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 		fprintf(stderr, "failed to submit draw command buffer!\n");
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
+	// The image is used by this submit until its serial completes / l'image appartient à cette soumission
+	const uint64_t serial = submit_serials_submit(&(vk->submitSerials), frame);
+	if(NULL != vk->imageSubmitSerials && imageIndex < vk->swapChainImagesCount)
+		vk->imageSubmitSerials[imageIndex] = serial;
 
 	VkPresentInfoKHR presentInfo = { 0 };
 	VkSwapchainKHR swapChains[] = { vk->swapChain };

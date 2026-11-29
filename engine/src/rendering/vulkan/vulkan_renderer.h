@@ -33,6 +33,7 @@
 
 #include "rendering/gpu/gpu_selection.h"
 #include "rendering/renderer.h"
+#include "rendering/sync/submit_serials.h"
 #include "rendering/vulkan/vulkan_graphics_pipeline.h"
 #include "rendering/vulkan/vulkan_gpu_memory.h"
 #include "rendering/vulkan/vulkan_rendering.h"
@@ -180,6 +181,7 @@ typedef struct
 	VkSemaphore imageAvailableSemaphores[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< Acquire signal per in-flight frame. */
 	VkFence inFlightFences[ABYSSAL_MAX_FRAMES_IN_FLIGHT]; /**< CPU wait per in-flight frame. */
 	uint32_t currentFrame; /**< Round-robin index into the frames-in-flight slots. */
+	submit_serials submitSerials; /**< Serial of every successful submit (per slot, completed): reset with the device. */
 
 	/* GPU memory (DESIGN-0003 S4): the engine allocator of this device, created after vkCreateDevice,
 	   destroyed before vkDestroyDevice. Metadata through the engine host allocator. */
@@ -211,7 +213,8 @@ typedef struct
 	/* Swapchain-level present-complete signal (one per image; avoids semaphore reuse). */
 	VkSemaphore* renderFinishedSemaphores; /**< Signal before present, indexed by swapchain image. */
 	uint32_t renderFinishedSemaphoresCount; /**< Length of renderFinishedSemaphores. */
-	VkFence* imagesInFlight; /**< Fence currently using each swapchain image (non-owning). */
+	uint64_t* imageSubmitSerials; /**< Per swapchain image: serial of the last submit that rendered to it (0 = never used;
+	                                   allocated zeroed with each swapchain, so a new swapchain starts with "never used"). */
 } VulkanDatas;
 
 
