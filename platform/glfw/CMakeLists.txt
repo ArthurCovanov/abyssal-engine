@@ -213,6 +213,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/050_test_gpu_textures.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
+# GPU test of render targets and application passes (S7): render to texture then sampled,
+# depth, several colour targets, pipeline / pass mismatch, steady state, swapchain-sized
+# targets following a resize, budget refusal, destroy in flight; plus its negative control.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/052_test_gpu_passes.c")
+	add_executable(abyssal_platform_glfw_gpu_pass_tests tst/052_test_gpu_passes.c)
+	set_target_properties(abyssal_platform_glfw_gpu_pass_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_pass_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_pass_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_pass_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_pass_tests
+		COMMAND abyssal_platform_glfw_gpu_pass_tests --log 052_test_gpu_passes_normal.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_pass_negative_control
+		COMMAND abyssal_platform_glfw_gpu_pass_tests --negative-control --log 052_test_gpu_passes_negative.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_pass_tests abyssal_platform_glfw_gpu_pass_negative_control
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
+endif()
+
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)
