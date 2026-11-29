@@ -144,8 +144,16 @@ extern "C"
  *  GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION (additive: v13 sources compile
  *  unchanged, abyssal_engine_color_format / ABYSSAL_COLOR_FORMAT_SWAPCHAIN
  *  stay as deprecated aliases of abyssal_engine_format /
- *  ABYSSAL_FORMAT_SWAPCHAIN; ABYSSAL_COLOR_FORMAT_COUNT is gone). */
-#define ABYSSAL_ENGINE_API_VERSION 14
+ *  ABYSSAL_FORMAT_SWAPCHAIN; ABYSSAL_COLOR_FORMAT_COUNT is gone), 15 = asset
+ *  layer above the resource lifecycle (config.assets: host file source and
+ *  cache limit; abyssal_engine_load_asset / retain_asset / release_asset,
+ *  typed accessors asset_texture / asset_mesh / asset_audio / asset_bytes,
+ *  get_asset_stats, unload_unused_assets, set_asset_cache_limit; asset types
+ *  TEXTURE, MESH, SHADER, AUDIO, DATA; engine raw texture / mesh file headers;
+ *  cached assets evicted first when the CONTROLLED policy refuses a
+ *  creation); new status ASSET_UNSUPPORTED_EXCEPTION (additive: v14 sources
+ *  compile unchanged). */
+#define ABYSSAL_ENGINE_API_VERSION 15
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */
@@ -1190,6 +1198,43 @@ typedef enum abyssal_engine_transient_growth
 	ABYSSAL_TRANSIENT_GROWTH_COUNT      /**< Number of policies, not a policy. */
 } abyssal_engine_transient_growth;
 
+/* ------------------------------------------------------------------ */
+/* Asset source and cache (API v15, see "Assets" below)                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Where the asset layer reads its files. Provided by the host: the engine does
+ * no file IO (the PC platform reads files relative to the game directory, the
+ * Android platform reads APK assets). Copied at create; user and the callbacks
+ * must stay valid until abyssal_engine_destroy returns. Called on the engine
+ * thread, only from abyssal_engine_load_asset (never on the frame path).
+ */
+typedef struct abyssal_engine_file_source
+{
+	void* user;  /**< Passed back to both callbacks. */
+	/** Read the whole file at path (the path given to abyssal_engine_load_asset).
+	 *  On success *data and *size are set (*data may be NULL when *size is 0)
+	 *  and *data is later given to release. A missing file returns
+	 *  FILE_NOT_FOUND_EXCEPTION; any other error status is passed through to
+	 *  the caller of load_asset. NULL = no source: no asset layer. */
+	abyssal_engine_status (*read)(void* user, const char* path, void** data, size_t* size);
+	/** Release a buffer returned by read (data may be NULL). Required with read. */
+	void (*release)(void* user, void* data, size_t size);
+} abyssal_engine_file_source;
+
+/** Asset layer settings (abyssal_engine_config.assets). All zero = no asset
+ *  layer: load_asset returns ENGINE_STATE_EXCEPTION. */
+typedef struct abyssal_engine_asset_config
+{
+	abyssal_engine_file_source source;  /**< read NULL = no asset layer; read without release: create returns
+	                                         INVALID_PARAMETER_EXCEPTION. */
+	uint64_t cache_max_bytes;           /**< Assets without reference are kept for reuse up to this many bytes (the
+	                                         bytes counted for them, every category); the oldest released leave first.
+	                                         0 = the engine default (64 MiB, a tunable starting value),
+	                                         ABYSSAL_MEMORY_UNLIMITED = no limit. Changed at run time with
+	                                         abyssal_engine_set_asset_cache_limit. */
+} abyssal_engine_asset_config;
+
 typedef struct abyssal_engine_config
 {
 	uint32_t api_version;              /**< Must be ABYSSAL_ENGINE_API_VERSION. */
@@ -1212,6 +1257,7 @@ typedef struct abyssal_engine_config
 	                                         create returns INVALID_PARAMETER_EXCEPTION. */
 	abyssal_engine_transient_growth transient_growth; /**< AUTO (default) or NONE; any other value: create returns
 	                                                       INVALID_PARAMETER_EXCEPTION. */
+	abyssal_engine_asset_config assets; /**< Asset layer (API v15): host file source and cache limit; all zero = none. */
 } abyssal_engine_config;
 
 /** Fill config with the defaults above (api_version set, strings NULL,
@@ -2331,6 +2377,239 @@ void abyssal_engine_cmd_transient_alloc(abyssal_engine_cmd* cmd, uint32_t size, 
  *  allocation ("push" a uniform block): *dynamic_offset receives its offset.
  *  Same rules and errors (data NULL: GRAPHICS_COMMAND_EXCEPTION). */
 void abyssal_engine_cmd_transient_uniform(abyssal_engine_cmd* cmd, uint32_t size, const void* data, uint32_t* dynamic_offset);
+
+/* ------------------------------------------------------------------ */
+/* Assets (API v15)                                                    */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The asset layer turns files of the host file source (config.assets) into
+ * engine resources. It sits ABOVE the resource lifecycle: a load reads the
+ * file, decodes it on the CPU and creates its resources with the same calls as
+ * the application (create_texture, create_buffer), so validation, budgets,
+ * refusals, deferred destruction and statistics apply unchanged.
+ *   - Key: the path. Loading a path already loaded, or still cached, returns
+ *     the same handle with one more reference without reading the file again;
+ *     another type for that path is RESOURCE_TYPE_EXCEPTION.
+ *   - References: load_asset and retain_asset add one, release_asset removes
+ *     one. After its last release a handle is invalid for the caller
+ *     (RESOURCE_INVALID_HANDLE_EXCEPTION) and the asset enters the cache: its
+ *     resources stay alive so that a later load of the same path reuses them.
+ *     The cache keeps at most cache_max_bytes; beyond, the oldest released
+ *     assets are evicted. Eviction destroys their resources like destroy_*:
+ *     deferred until the GPU finished the frames that used them, never waits.
+ *   - Budget-aware eviction: in the CONTROLLED policy, when a creation is
+ *     refused (step 1 of the refusal sequence, application calls included),
+ *     the engine first evicts cached assets, oldest first, until the refused
+ *     category (or the total) got the missing bytes back or the cache is
+ *     empty, then calls the application's reclaimers. Assets with references
+ *     are never evicted; resources the application created itself (render
+ *     targets included) are never touched by the asset layer.
+ *   - Ownership: the textures and buffers of an asset belong to it: destroy_*
+ *     on them is refused (ENGINE_STATE_EXCEPTION). They stay valid while the
+ *     caller holds a reference.
+ *   - Synchronous: load_asset returns once the resources exist (their GPU
+ *     upload is recorded at the head of the next frame, as for
+ *     create_texture). No background thread, no asynchronous loading.
+ *   - Formats (multi-byte values little-endian):
+ *       TEXTURE: PNG (8 / 16-bit, every colour type; builds with the PNG
+ *         codec, i.e. the PC library) -> ABYSSAL_FORMAT_RGBA8_SRGB with the
+ *         full mip chain generated by the GPU; or the engine raw texture
+ *         format (abyssal_engine_texture_file_header) in any sampled colour
+ *         format. Builds without a PNG codec: ASSET_UNSUPPORTED_EXCEPTION.
+ *       MESH: the engine raw mesh format (abyssal_engine_mesh_file_header):
+ *         one STATIC vertex buffer and, with indices, one STATIC index buffer.
+ *       SHADER: a SPIR-V module, validated and kept in host memory (HOST):
+ *         give abyssal_engine_asset_bytes to a shader description.
+ *       AUDIO: Ogg Vorbis, 1 or 2 channels -> interleaved signed 16-bit PCM
+ *         in host memory counted in the AUDIO category (builds with the
+ *         Vorbis codec, i.e. the PC library; elsewhere
+ *         ASSET_UNSUPPORTED_EXCEPTION). Nothing plays it yet.
+ *       DATA: the bytes of the file as they are (HOST).
+ *   - Memory: the bookkeeping of the layer and every CPU payload come from the
+ *     host allocator (HOST, AUDIO for PCM), counted and refusable like any
+ *     creation; nothing is preallocated.
+ *   - Leaks: assets still referenced at abyssal_engine_destroy are listed (one
+ *     WARNING each, with the path and the reference count) and destroyed with
+ *     the cached ones.
+ */
+
+/** Asset handle: slot index (low 32 bits) and generation (high 32 bits,
+ *  never 0); id 0 is never valid. */
+typedef struct abyssal_engine_asset
+{
+	uint64_t id;
+} abyssal_engine_asset;
+
+/** What an asset becomes. */
+typedef enum abyssal_engine_asset_type
+{
+	ABYSSAL_ASSET_NONE = 0,     /**< Not a type (refused). */
+	ABYSSAL_ASSET_TEXTURE,      /**< A sampled texture (abyssal_engine_asset_texture). */
+	ABYSSAL_ASSET_MESH,         /**< Vertex (+ index) buffers (abyssal_engine_asset_mesh). */
+	ABYSSAL_ASSET_SHADER,       /**< A validated SPIR-V module in host memory (abyssal_engine_asset_bytes). */
+	ABYSSAL_ASSET_AUDIO,        /**< Decoded 16-bit PCM in host memory (abyssal_engine_asset_audio). */
+	ABYSSAL_ASSET_DATA,         /**< The raw bytes of the file (abyssal_engine_asset_bytes). */
+	ABYSSAL_ASSET_TYPE_COUNT    /**< Number of values, not a type. */
+} abyssal_engine_asset_type;
+
+/** Longest asset path accepted by abyssal_engine_load_asset, in bytes
+ *  (terminating NUL excluded). */
+#define ABYSSAL_ASSET_PATH_MAX 255u
+
+/** abyssal_engine_texture_file_header.magic: "ATEX" read as a little-endian uint32. */
+#define ABYSSAL_ASSET_TEXTURE_MAGIC 0x58455441u
+/** abyssal_engine_mesh_file_header.magic: "AMSH" read as a little-endian uint32. */
+#define ABYSSAL_ASSET_MESH_MAGIC 0x48534D41u
+/** Version of both raw file formats. */
+#define ABYSSAL_ASSET_FILE_VERSION 1u
+
+/**
+ * Engine raw texture file: this 32-byte header, then the texels of level 0
+ * (width x height texels of the format, rows tightly packed, top row first)
+ * and nothing after. Checked at load (RESOURCE_DECODE_EXCEPTION otherwise):
+ * magic, version, reserved zero, exact file size; the description rules of
+ * abyssal_engine_create_texture apply (format: a colour format that can be
+ * sampled, size, mip levels).
+ */
+typedef struct abyssal_engine_texture_file_header
+{
+	uint32_t magic;        /**< ABYSSAL_ASSET_TEXTURE_MAGIC. */
+	uint32_t version;      /**< ABYSSAL_ASSET_FILE_VERSION. */
+	uint32_t format;       /**< abyssal_engine_format of the texels (a colour format, not SWAPCHAIN). */
+	uint32_t width;        /**< Texels of level 0. */
+	uint32_t height;       /**< Texels of level 0. */
+	uint32_t mip_levels;   /**< 1 = level 0 only; ABYSSAL_TEXTURE_MIP_FULL_CHAIN (0) or n > 1 = levels generated by
+	                            the GPU from level 0. */
+	uint32_t reserved[2];  /**< 0. */
+} abyssal_engine_texture_file_header;
+
+/**
+ * Engine raw mesh file: this 32-byte header, then vertex_count x
+ * vertex_stride bytes of vertices, then index_count indices of index_type,
+ * and nothing after. Checked at load (RESOURCE_DECODE_EXCEPTION otherwise):
+ * magic, version, reserved zero, vertex_stride and vertex_count > 0,
+ * index_type < ABYSSAL_INDEX_TYPE_COUNT, every index < vertex_count, exact
+ * file size. The application describes the vertex layout in its pipeline.
+ */
+typedef struct abyssal_engine_mesh_file_header
+{
+	uint32_t magic;          /**< ABYSSAL_ASSET_MESH_MAGIC. */
+	uint32_t version;        /**< ABYSSAL_ASSET_FILE_VERSION. */
+	uint32_t vertex_stride;  /**< Bytes per vertex. */
+	uint32_t vertex_count;   /**< Vertices. */
+	uint32_t index_count;    /**< Indices (0 = not indexed: no index buffer). */
+	uint32_t index_type;     /**< abyssal_engine_index_type of the indices (0 when index_count is 0). */
+	uint32_t reserved[2];    /**< 0. */
+} abyssal_engine_mesh_file_header;
+
+/** What a MESH asset holds (abyssal_engine_asset_mesh). */
+typedef struct abyssal_engine_mesh_asset
+{
+	abyssal_engine_buffer vertex_buffer;  /**< STATIC, ABYSSAL_BUFFER_USAGE_VERTEX, vertex_count x vertex_stride bytes. */
+	abyssal_engine_buffer index_buffer;   /**< STATIC, ABYSSAL_BUFFER_USAGE_INDEX; { 0 } when index_count is 0. */
+	uint32_t vertex_stride;               /**< Bytes per vertex. */
+	uint32_t vertex_count;                /**< Vertices. */
+	uint32_t index_count;                 /**< Indices (0 = draw with abyssal_engine_cmd_draw). */
+	abyssal_engine_index_type index_type; /**< Type of the indices. */
+} abyssal_engine_mesh_asset;
+
+/** What an AUDIO asset holds (abyssal_engine_asset_audio). */
+typedef struct abyssal_engine_audio_asset
+{
+	uint32_t channels;       /**< 1 or 2. */
+	uint32_t sample_rate;    /**< Hz. */
+	uint64_t frames;         /**< Samples per channel. */
+	const int16_t* samples;  /**< frames x channels interleaved samples (left first), host byte order. */
+} abyssal_engine_audio_asset;
+
+/** Counters of the asset layer (abyssal_engine_get_asset_stats). */
+typedef struct abyssal_engine_asset_stats
+{
+	uint32_t referenced;        /**< Assets with at least one reference. */
+	uint32_t cached;            /**< Assets without reference kept in the cache. */
+	uint64_t cached_bytes;      /**< Bytes counted for the cached assets (every category). */
+	uint64_t cache_max_bytes;   /**< Current cache limit (ABYSSAL_MEMORY_UNLIMITED = none). */
+	uint64_t loads;             /**< Files read and turned into an asset since create. */
+	uint64_t reuses;            /**< load_asset calls served without reading (already loaded or cached). */
+	uint64_t failures;          /**< load_asset calls that failed. */
+	uint64_t evictions;         /**< Cached assets destroyed (cache limit, budget eviction, unload_unused_assets). */
+	uint64_t budget_evictions;  /**< Part of evictions made for a creation refused by the budgets. */
+} abyssal_engine_asset_stats;
+
+/**
+ * [engine thread, outside an acquired frame: IDLE, or inside the update
+ * phase of a frame] Load the asset of path as type (see "Assets" above): a
+ * new reference to the existing asset of that path, or read + decode +
+ * create. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (no asset
+ * layer, inside an acquired frame, destroyed engine), ENGINE_THREAD_EXCEPTION,
+ * INVALID_PARAMETER_EXCEPTION (type, empty path or longer than
+ * ABYSSAL_ASSET_PATH_MAX), RESOURCE_TYPE_EXCEPTION (path loaded with another
+ * type), FILE_NOT_FOUND_EXCEPTION or the error of source.read,
+ * RESOURCE_DECODE_EXCEPTION (corrupt, truncated or invalid content),
+ * ASSET_UNSUPPORTED_EXCEPTION (no codec for that content in this build), the
+ * errors of create_texture / create_buffer (GRAPHICS_TEXTURE_EXCEPTION,
+ * GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION, ...), MEMORY_BUDGET_EXCEEDED_EXCEPTION
+ * (after the cache eviction and the reclaimers), MEMORY_ALLOCATION_EXCEPTION,
+ * GPU_OUT_OF_MEMORY_EXCEPTION. On error *out is { 0 } and nothing is kept: a
+ * failed load is not cached, the next load reads the file again.
+ */
+abyssal_engine_status abyssal_engine_load_asset(abyssal_engine* engine, abyssal_engine_asset_type type, const char* path,
+                                                abyssal_engine_asset* out);
+
+/** [engine thread, any state] One more reference. Never allocates. Errors:
+ *  NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (destroyed engine),
+ *  ENGINE_THREAD_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION (invalid handle,
+ *  or every reference already released), RESOURCE_REFCOUNT_EXCEPTION (count overflow). */
+abyssal_engine_status abyssal_engine_retain_asset(abyssal_engine* engine, abyssal_engine_asset asset);
+
+/** [engine thread, any state, even inside a pass] One reference less; at 0
+ *  the asset enters the cache and the cache is trimmed to its limit (evicted
+ *  resources are destroyed deferred: never waits, never allocates). Errors as
+ *  abyssal_engine_retain_asset (no overflow). */
+abyssal_engine_status abyssal_engine_release_asset(abyssal_engine* engine, abyssal_engine_asset asset);
+
+/** [engine thread, any state] Texture of a TEXTURE asset (valid while a
+ *  reference is held). Never allocates (usable on the frame path). Errors:
+ *  NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ *  RESOURCE_INVALID_HANDLE_EXCEPTION, RESOURCE_TYPE_EXCEPTION (another type).
+ *  On error *out is { 0 }. */
+abyssal_engine_status abyssal_engine_asset_texture(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                   abyssal_engine_texture* out);
+
+/** [engine thread, any state] Buffers and counts of a MESH asset. Same rules
+ *  and errors as abyssal_engine_asset_texture; on error *out is zeroed. */
+abyssal_engine_status abyssal_engine_asset_mesh(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                abyssal_engine_mesh_asset* out);
+
+/** [engine thread, any state] PCM of an AUDIO asset (samples valid while a
+ *  reference is held). Same rules and errors as abyssal_engine_asset_texture;
+ *  on error *out is zeroed. */
+abyssal_engine_status abyssal_engine_asset_audio(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 abyssal_engine_audio_asset* out);
+
+/** [engine thread, any state] Bytes of a SHADER asset (SPIR-V words in host
+ *  byte order, 4-byte aligned, size a multiple of 4) or of a DATA asset (the
+ *  file), valid while a reference is held. Same rules and errors as
+ *  abyssal_engine_asset_texture; on error *data is NULL and *size 0. */
+abyssal_engine_status abyssal_engine_asset_bytes(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 const void** data, uint64_t* size);
+
+/** [engine thread, any state] Counters of the asset layer (all zero without
+ *  one). Never allocates. Errors: NULL_POINTER_EXCEPTION,
+ *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION. */
+abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats);
+
+/** [engine thread, any state] Evict every cached asset now (deferred
+ *  destruction of their resources). count (may be NULL) receives how many.
+ *  Errors: NULL_POINTER_EXCEPTION (engine), ENGINE_STATE_EXCEPTION (no asset
+ *  layer, destroyed engine), ENGINE_THREAD_EXCEPTION. */
+abyssal_engine_status abyssal_engine_unload_unused_assets(abyssal_engine* engine, uint32_t* count);
+
+/** [engine thread, any state] Change the cache limit (bytes; 0 = keep no
+ *  asset without reference, ABYSSAL_MEMORY_UNLIMITED = no limit) and evict
+ *  what is over it now. Errors as abyssal_engine_unload_unused_assets. */
+abyssal_engine_status abyssal_engine_set_asset_cache_limit(abyssal_engine* engine, uint64_t bytes);
 
 /* ------------------------------------------------------------------ */
 /* Engine-driven mode (built on the primitives above)                  */

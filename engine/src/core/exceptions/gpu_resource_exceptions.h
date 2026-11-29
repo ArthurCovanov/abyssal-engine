@@ -35,6 +35,7 @@
 	EXCEPTION(GRAPHICS_RESOURCE_UNREADY_EXCEPTION, "Texture, sampler or binding set has no GPU object (no graphics device yet, or its creation on the device failed)") \
 	EXCEPTION(TRANSIENT_RING_EXHAUSTED_EXCEPTION, "Transient uniform ring full for this frame (request refused whole), ring ceiling reached, or no ring") \
 	EXCEPTION(GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION, "Pipeline attachments (colour formats, depth format, sample count) differ from the targets of the current pass") \
-	EXCEPTION(GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION, "Binding set names a render target of the current pass (a pass cannot sample its own targets)")
+	EXCEPTION(GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION, "Binding set names a render target of the current pass (a pass cannot sample its own targets)") \
+	EXCEPTION(ASSET_UNSUPPORTED_EXCEPTION,       "Asset content not supported by this build (no codec for its format, e.g. PNG or Ogg Vorbis) or not usable as the requested asset type")
 
 #endif /* GPU_RESOURCE_EXCEPTIONS_H */
