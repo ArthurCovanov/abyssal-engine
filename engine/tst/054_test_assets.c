@@ -631,6 +631,138 @@ static void test_contract_errors(int* failures)
 	world_close(&w, failures);
 }
 
+/* ------------------------------------------------------------------ */
+/* 3. Shader, data and audio bytes: HOST and AUDIO accounting          */
+/* ------------------------------------------------------------------ */
+
+static void test_shader_data_audio(int* failures)
+{
+	world w;
+	uint32_t words[64];
+	const shader_test_entry entry = { SHADER_TEST_MODEL_FRAGMENT, "main" };
+	const size_t module_size = shader_test_module(words, sizeof(words) / sizeof(words[0]), &entry, 1u);
+	unsigned char one[1] = { 0x5A };
+	unsigned char kilo[1000];
+	unsigned char empty_blob[1] = { 0 };
+	unsigned char bad[6] = { 1, 2, 3, 4, 5, 6 };
+	unsigned char* ogg = NULL;
+	unsigned char* png = NULL;
+	const size_t ogg_size = read_fixture(OGG_FIXTURE, &ogg);
+	const size_t png_size = make_png(4, 2, &png);
+	abyssal_engine_asset a = { 0 }, b = { 0 }, c = { 0 }, bad_shader = { 0 }, d1 = { 0 }, dk = { 0 }, de = { 0 }, au = { 0 };
+	abyssal_engine_asset ogg_tex = { 0 }, shader_audio = { 0 }, png_audio = { 0 };
+	abyssal_engine_texture t = { 0 };
+	abyssal_engine_audio_asset pcm = { 0 };
+	const void* data = NULL;
+	uint64_t size = 0;
+	uint64_t host0 = 0, shader_delta = 0, shader_delta_b = 0, shader_delta_c = 0, audio0 = 0, audio_delta = 0;
+	abyssal_engine_asset_stats stats;
+	uint32_t cached_before = 0;
+	uint32_t count = 0;
+	size_t i = 0;
+
+	for(i = 0; i < sizeof(kilo); i++)
+		kilo[i] = (unsigned char)(i & 0xFFu);
+	CHECK(40u == module_size && 0u < ogg_size && 0u < png_size, "fixtures built (module 40 bytes, Ogg read)");
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "shaders/a.spv", words, module_size);
+	mem_add(&(w.files), "shaders/b.spv", words, module_size);
+	mem_add(&(w.files), "shaders/c.spv", words, module_size);
+	mem_add(&(w.files), "shaders/bad.spv", bad, sizeof(bad));
+	mem_add(&(w.files), "shaders/as_audio.spv", words, module_size);
+	mem_add(&(w.files), "data/one.bin", one, sizeof(one));
+	mem_add(&(w.files), "data/k.bin", kilo, sizeof(kilo));
+	mem_add(&(w.files), "data/empty.bin", empty_blob, 0u);
+	mem_add(&(w.files), "snd/a.ogg", ogg, ogg_size);
+	mem_add(&(w.files), "snd/a_as_tex.ogg", ogg, ogg_size);
+	mem_add(&(w.files), "snd/pic.png", png, png_size);
+
+	// 1. Shader: validated module in host memory, 4-byte aligned, bytes = module
+	host0 = account(&w, MEMORY_CATEGORY_HOST)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_SHADER, "shaders/a.spv", &a) && 0u != a.id,
+	      "shader loaded");
+	shader_delta = account(&w, MEMORY_CATEGORY_HOST)->current - host0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(w.engine, a, &data, &size) && (uint64_t)module_size == size,
+	      "shader bytes: module size");
+	CHECK(NULL != data && 0 == memcmp(data, words, module_size) && 0u == (uintptr_t)data % 4u,
+	      "shader bytes = module, 4-byte aligned");
+
+	// Same bytes under two more paths: the first load of the layer also pays its one-time bookkeeping,
+	// so the two equal modules measured after it must cost the same
+	host0 = account(&w, MEMORY_CATEGORY_HOST)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_SHADER, "shaders/b.spv", &b) && 0u != b.id && b.id != a.id,
+	      "equal shader under another path loaded");
+	shader_delta_b = account(&w, MEMORY_CATEGORY_HOST)->current - host0;
+	host0 = account(&w, MEMORY_CATEGORY_HOST)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_SHADER, "shaders/c.spv", &c) && 0u != c.id && c.id != b.id,
+	      "equal shader under a third path loaded");
+	shader_delta_c = account(&w, MEMORY_CATEGORY_HOST)->current - host0;
+	CHECK(shader_delta > (uint64_t)module_size, "first shader load: HOST delta > module size");
+	CHECK(80u == shader_delta_b && shader_delta_b == shader_delta_c, "equal modules cost the same in HOST: 80 bytes each");
+	CHECK(RESOURCE_DECODE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_SHADER, "shaders/bad.spv", &bad_shader)
+	      && 0u == bad_shader.id, "6-byte shader refused (decode)");
+	CHECK(RESOURCE_TYPE_EXCEPTION == abyssal_engine_asset_texture(w.engine, a, &t) && 0u == t.id, "texture of a shader asset refused");
+
+	// 2. Data: exact bytes and sizes, 0-byte file gives NULL
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "data/one.bin", &d1) && 0u != d1.id, "1-byte data loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(w.engine, d1, &data, &size) && 1u == size && NULL != data
+	      && 0x5Au == ((const unsigned char*)data)[0], "1-byte data bytes and size");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "data/k.bin", &dk) && 0u != dk.id, "1000-byte data loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(w.engine, dk, &data, &size) && 1000u == size && NULL != data
+	      && 0 == memcmp(data, kilo, sizeof(kilo)), "1000-byte data bytes and size");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "data/empty.bin", &de) && 0u != de.id, "0-byte data loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_bytes(w.engine, de, &data, &size) && 0u == size && NULL == data,
+	      "0-byte data: size 0, data NULL");
+
+	// 3. Audio: decoded PCM, counted in AUDIO
+	CHECK(0u == account(&w, MEMORY_CATEGORY_AUDIO)->current, "AUDIO empty before the load");
+	audio0 = account(&w, MEMORY_CATEGORY_AUDIO)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_AUDIO, "snd/a.ogg", &au) && 0u != au.id, "Ogg loaded as AUDIO");
+	audio_delta = account(&w, MEMORY_CATEGORY_AUDIO)->current - audio0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_audio(w.engine, au, &pcm), "audio accessor");
+	CHECK(1u == pcm.channels && 44100u == pcm.sample_rate && 47232u == pcm.frames && NULL != pcm.samples, "audio: 1 channel, 44100 Hz, 47232 frames, samples");
+	CHECK(94520u == audio_delta, "AUDIO delta: 94464 bytes of PCM (47232 x 1 x 2) + 56 bytes of bookkeeping");
+
+	// 5. Wrong content for the type: refused, nothing kept
+	CHECK(ASSET_UNSUPPORTED_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "snd/a_as_tex.ogg", &ogg_tex)
+	      && 0u == ogg_tex.id, "Ogg as TEXTURE unsupported");
+	CHECK(ASSET_UNSUPPORTED_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_AUDIO, "shaders/as_audio.spv", &shader_audio)
+	      && 0u == shader_audio.id, "SPIR-V as AUDIO unsupported");
+	CHECK(ASSET_UNSUPPORTED_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_AUDIO, "snd/pic.png", &png_audio)
+	      && 0u == png_audio.id, "PNG as AUDIO unsupported");
+	stats = asset_stats(&w);
+	CHECK(7u == stats.loads && 4u == stats.failures && 0u == stats.reuses && 7u == stats.referenced && 0u == stats.cached,
+	      "stats: seven loads, four refused, seven referenced");
+	CHECK(11u == w.files.reads && 0 == w.files.outstanding, "eleven reads, every buffer released");
+
+	// 4. Release: the audio stays cached (PCM alive), then unload_unused evicts the cached assets
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, au), "release audio");
+	CHECK(audio0 + audio_delta == account(&w, MEMORY_CATEGORY_AUDIO)->current, "released audio stays cached with its PCM");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_asset_audio(w.engine, au, &pcm) && NULL == pcm.samples && 0u == pcm.frames,
+	      "audio accessor after its last release");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "release shader a");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "release shader b");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, c), "release shader c");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, d1), "release 1-byte data");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, dk), "release 1000-byte data");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, de), "release 0-byte data");
+	stats = asset_stats(&w);
+	cached_before = stats.cached;
+	CHECK(7u == cached_before && 0u == stats.referenced, "seven assets cached, none referenced");
+	CHECK(RETURN_SUCCESS == abyssal_engine_unload_unused_assets(w.engine, &count) && cached_before == count && 7u == count,
+	      "unload_unused returns the cached count");
+	CHECK(0u == account(&w, MEMORY_CATEGORY_AUDIO)->current, "AUDIO back to 0 after unload");
+	stats = asset_stats(&w);
+	CHECK(0u == stats.cached && 0u == stats.cached_bytes && 7u == stats.evictions && 0u == stats.budget_evictions,
+	      "stats after unload: nothing cached, seven evictions");
+
+	// 6. Nothing still referenced before world_close
+	CHECK(0u == asset_stats(&w).referenced, "no asset referenced before world_close");
+	world_close(&w, failures);
+	free(ogg);
+	free(png);
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -639,6 +771,8 @@ int main(void)
 	fprintf(stderr, "  ok textures: raw and PNG, deduplication by path, ownership\n");
 	test_contract_errors(failures);
 	fprintf(stderr, "  ok contract errors\n");
+	test_shader_data_audio(failures);
+	fprintf(stderr, "  ok shader, data and audio: HOST and AUDIO accounting, cache release\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
