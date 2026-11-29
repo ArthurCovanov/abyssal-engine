@@ -144,12 +144,201 @@ static void test_signature_default(int* failures)
 	CHECK(pass_desc_is_default(NULL), "NULL pass is the default pass");
 }
 
+static void test_signatures(int* failures)
+{
+	/* Case 1: pipeline attachments {color_formats = {SWAPCHAIN}, count 1, depth NONE}
+	== pass_signature_default() == zero attachments */
+	{
+		static const abyssal_engine_format swapchain_formats[1] = { ABYSSAL_FORMAT_SWAPCHAIN };
+		abyssal_engine_pipeline_attachments_desc attachments;
+		memset(&attachments, 0, sizeof(attachments));
+		attachments.color_formats = swapchain_formats;
+		attachments.color_attachment_count = 1u;
+		attachments.depth_format = ABYSSAL_FORMAT_NONE;
+		CHECK(pass_signature_of_pipeline(&attachments) == pass_signature_default(),
+			"pipeline SWAPCHAIN+no depth == default");
+	}
+
+	/* Case 2: pipeline {count 0, depth D32_FLOAT} (depth-only) != default */
+	{
+		static const abyssal_engine_format depth_only_formats[1] = { ABYSSAL_FORMAT_D32_FLOAT };
+		abyssal_engine_pipeline_attachments_desc attachments;
+		memset(&attachments, 0, sizeof(attachments));
+		attachments.color_formats = depth_only_formats;
+		attachments.color_attachment_count = 0u;
+		attachments.depth_format = ABYSSAL_FORMAT_D32_FLOAT;
+		CHECK(pass_signature_of_pipeline(&attachments) != pass_signature_default(),
+			"depth-only pipeline != default");
+		{
+			abyssal_engine_depth_target depth = depth_on(7);
+			abyssal_engine_pass_desc pass;
+			pass_target_info info = info_texture(7, ABYSSAL_FORMAT_D32_FLOAT, 16, 16);
+			memset(&pass, 0, sizeof(pass));
+			pass.depth = &depth;
+			CHECK(pass_signature_of_pipeline(&attachments) == pass_signature_of_targets(&pass, &info),
+				"depth-only pipeline == depth-only pass targets");
+		}
+	}
+
+	/* Case 3a: one colour format (RGBA8_UNORM vs RGBA8_SRGB) */
+	{
+		static const abyssal_engine_format fmt_unorm[1] = { ABYSSAL_FORMAT_RGBA8_UNORM };
+		static const abyssal_engine_format fmt_srgb[1] = { ABYSSAL_FORMAT_RGBA8_SRGB };
+		CHECK(pass_signature_make(fmt_unorm, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(fmt_srgb, 1, ABYSSAL_FORMAT_NONE, 1),
+			"RGBA8_UNORM vs RGBA8_SRGB differ");
+	}
+
+	/* Case 3b: colour order ({RGBA8, RGBA16F} vs {RGBA16F, RGBA8}) */
+	{
+		static const abyssal_engine_format order1[2] = { ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA16_FLOAT };
+		static const abyssal_engine_format order2[2] = { ABYSSAL_FORMAT_RGBA16_FLOAT, ABYSSAL_FORMAT_RGBA8_UNORM };
+		CHECK(pass_signature_make(order1, 2, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(order2, 2, ABYSSAL_FORMAT_NONE, 1),
+			"color order differs");
+	}
+
+	/* Case 3c: colour count ({RGBA8} vs {RGBA8, RGBA8}) */
+	{
+		static const abyssal_engine_format single[1] = { ABYSSAL_FORMAT_RGBA8_UNORM };
+		static const abyssal_engine_format duo[2] = { ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM };
+		CHECK(pass_signature_make(single, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(duo, 2, ABYSSAL_FORMAT_NONE, 1),
+			"color count differs");
+	}
+
+	/* Case 3d: depth format (NONE vs D16 vs D32) */
+	{
+		static const abyssal_engine_format fmt_rgba8_1[1] = { ABYSSAL_FORMAT_RGBA8_UNORM };
+		CHECK(pass_signature_make(fmt_rgba8_1, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(fmt_rgba8_1, 1, ABYSSAL_FORMAT_D16_UNORM, 1),
+			"depth NONE vs D16 differ");
+		CHECK(pass_signature_make(fmt_rgba8_1, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(fmt_rgba8_1, 1, ABYSSAL_FORMAT_D32_FLOAT, 1),
+			"depth NONE vs D32 differ");
+	}
+
+	/* Case 3e: sample count (1 vs 2 in pass_signature_make) */
+	{
+		static const abyssal_engine_format fmt[1] = { ABYSSAL_FORMAT_RGBA8_UNORM };
+		CHECK(pass_signature_make(fmt, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(fmt, 1, ABYSSAL_FORMAT_NONE, 2),
+			"sample count 1 vs 2 differ");
+	}
+
+	/* Case 4: SWAPCHAIN vs BGRA8_SRGB differ */
+	{
+		static const abyssal_engine_format swapchain = ABYSSAL_FORMAT_SWAPCHAIN;
+		static const abyssal_engine_format bgra_srgb = ABYSSAL_FORMAT_BGRA8_SRGB;
+		CHECK(pass_signature_make(&swapchain, 1, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(&bgra_srgb, 1, ABYSSAL_FORMAT_NONE, 1),
+			"SWAPCHAIN vs BGRA8_SRGB differ");
+	}
+
+	/* Case 5: pipeline {RGBA16F, SWAPCHAIN}, depth D24_UNORM_S8_UINT
+		== targets of a pass {texture RGBA16F, swapchain image}, depth texture D24_UNORM_S8_UINT */
+	{
+		/* Pipeline signature */
+		static const abyssal_engine_format pipeline_formats[2] = {
+				ABYSSAL_FORMAT_RGBA16_FLOAT, ABYSSAL_FORMAT_SWAPCHAIN
+			};
+		abyssal_engine_pipeline_attachments_desc pipeline_attachments;
+		memset(&pipeline_attachments, 0, sizeof(pipeline_attachments));
+		pipeline_attachments.color_formats = pipeline_formats;
+		pipeline_attachments.color_attachment_count = 2u;
+		pipeline_attachments.depth_format = ABYSSAL_FORMAT_D24_UNORM_S8_UINT;
+
+		/* Targets signature - create pass description and resolved targets */
+		{
+			/* Pass description with 2 colour targets and a depth target */
+			static const abyssal_engine_color_target colors[2] = {
+				/* colour 0: RGBA16F texture */
+				{
+					.texture = { .id = 1u }, /* texture handle for RGBA16F */
+					.load = ABYSSAL_LOAD_CLEAR,
+						.store = ABYSSAL_STORE_KEEP,
+						.clear = { 1.0f, 1.0f, 1.0f, 1.0f }
+				},
+				/* colour 1: swapchain image */
+				{
+					.texture = { .id = 0u }, /* 0 = swapchain image */
+					.load = ABYSSAL_LOAD_CLEAR,
+						.store = ABYSSAL_STORE_KEEP,
+						.clear = { 1.0f, 1.0f, 1.0f, 1.0f }
+				}
+			};
+			abyssal_engine_pass_desc pass;
+			memset(&pass, 0, sizeof(pass));
+			pass.colors = colors;
+			pass.color_count = 2u;
+			/* depth target: D24 texture */
+			{
+				static const abyssal_engine_depth_target depth = {
+					.texture = { .id = 2u }, /* texture handle for D24 */
+					.load = ABYSSAL_LOAD_CLEAR,
+						.store = ABYSSAL_STORE_KEEP,
+						.clear_depth = 1.0f,
+						.clear_stencil = 0u
+					};
+				pass.depth = &depth;
+			}
+
+			/* Resolved target info - at least color_count + 1 entries */
+			static pass_target_info infos[3];
+			infos[0] = info_texture(1u, ABYSSAL_FORMAT_RGBA16_FLOAT, 64, 64);
+			infos[0].swapchain = 0; /* it's a texture, not swapchain */
+			infos[1] = info_swapchain(64, 64); /* swapchain image */
+			infos[2] = info_texture(2u, ABYSSAL_FORMAT_D24_UNORM_S8_UINT, 64, 64);
+
+			uint64_t sig_pipeline = pass_signature_of_pipeline(&pipeline_attachments);
+			uint64_t sig_targets = pass_signature_of_targets(&pass, infos);
+			CHECK(sig_pipeline == sig_targets,
+				"pipeline {RGBA16F,SWAPCHAIN}+D24 == targets of same config");
+		}
+	}
+
+	/* Case 6: 8 colours (ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS) with only the last one differing
+		give different signatures (the high bits are used) */
+	{
+		abyssal_engine_format a[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS];
+		abyssal_engine_format b[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS];
+		uint32_t i = 0;
+		for(i = 0; i < ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS; i++)
+		{
+			a[i] = ABYSSAL_FORMAT_RGBA8_UNORM;
+			b[i] = ABYSSAL_FORMAT_RGBA8_UNORM;
+		}
+		b[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS - 1u] = ABYSSAL_FORMAT_RGBA32_FLOAT;
+		CHECK(pass_signature_make(a, ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS, ABYSSAL_FORMAT_NONE, 1) !=
+			pass_signature_make(b, ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS, ABYSSAL_FORMAT_NONE, 1),
+			"8 colours with only the last differing give different signatures");
+	}
+
+	/* Case 7: pass_signature_make with color_count = MAX + 3 equals the same call with MAX
+		(count clamped) */
+	{
+		static const abyssal_engine_format many_formats[11] = {
+				ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM,
+				ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM,
+				ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM
+			};
+		static const abyssal_engine_format eight_formats[8] = {
+				ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM,
+				ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM, ABYSSAL_FORMAT_RGBA8_UNORM
+			};
+		CHECK(pass_signature_make(many_formats, 11, ABYSSAL_FORMAT_NONE, 1) ==
+			pass_signature_make(eight_formats, 8, ABYSSAL_FORMAT_NONE, 1),
+			"count clamped: MAX+3 == MAX");
+	}
+}
+
 int main(void)
 {
 	int failures = 0;
 	test_shape_accepts(&failures);
 	test_targets_accepts(&failures);
 	test_signature_default(&failures);
+	test_signatures(&failures);
 	if(0 != failures)
 	{
 		fprintf(stderr, "049 pass description: %d failure(s)\n", failures);
