@@ -22,9 +22,14 @@
  *                after being read by the draws of frame N - 1 (still in flight)
  *                and read in frame N (vertex input + vertex shader uniform);
  *            (d) a swapchain-sized target S is cleared every frame and sampled
- *                by the swapchain pass, across a window resize.
+ *                by the swapchain pass, across a window resize;
+ *            (e) an unsampled target U is cleared every frame (stays in the
+ *                attachment layout: write after write across frames).
+ *          Every 4th frame and frames 100-199 rewrite only the texture (no
+ *          STATIC buffer), so the texture upload barrier alone must order the
+ *          frame head after the shader reads of the frames still in flight.
  *          Read-backs (TEST ONLY, device wait) before the resize and at the
- *          end compare A, the last P and S with a CPU model texel by texel.
+ *          end compare A, both P, S and U with a CPU model texel by texel.
  *          Also: anisotropy on the real device (GRAPHICS_SAMPLER_UNSUPPORTED_
  *          EXCEPTION when the device has no samplerAnisotropy, forced through
  *          the engine caps when it has it).
@@ -38,6 +43,11 @@
  *          hazard. `--no-sync` (with `--negative-control`) runs the same
  *          hazard with settings.debug = 1: no hazard message is expected, which
  *          proves the hazards come from the ABYSSAL_ENGINE_DEBUG_SYNC opt-in.
+ *
+ *          Frames really overlap: the test drops the engine's wait on the
+ *          fence that last used the acquired swapchain image (with 3 images
+ *          and 2 frames in flight that handle is the previous frame's slot
+ *          fence, so the engine would wait for the previous frame).
  *
  *          Exit codes: 0 pass, 1 failure, 77 skipped (no window system, no
  *          Vulkan GPU, demo shaders not built, or no validation layer /
@@ -242,6 +252,12 @@ static uint32_t frame_mirror(uint64_t f) { return (uint32_t)((f / 3u) & 1u); }
 static uint32_t frame_tint(uint64_t f) { return (0u == (f % 5u)) ? 0u : 1u; }
 static uint32_t frame_pattern(uint64_t f) { return (uint32_t)(f & 1u); }
 static uint32_t frame_clear(uint64_t f) { return (0u == (f & 1u)) ? 0xFF0000FFu : 0xFF00FF00u; } /* red / green */
+static uint32_t frame_clear_u(uint64_t f) { return (0u == (f % 3u)) ? 0xFFFF0000u : 0xFF00FFFFu; } /* blue / yellow */
+/** 1 when frame f rewrites the STATIC buffers: not every 4th frame, nor frames 100-199. Without buffer
+ *  copies only the texture upload barrier orders the frame head after the shader reads of the frames still
+ *  in flight (a buffer upload barrier is a global execution dependency that would hide a texture barrier
+ *  too weak; a long run is needed because the layer also sees the host fence waits of the frame loop). */
+static int frame_updates_buffers(uint64_t f) { return 3u != (f % 4u) && (f < 100u || f >= 200u); }
 
 /* ------------------------------------------------------------------ */
 /* Counting host allocator                                              */
@@ -304,6 +320,7 @@ typedef struct gpu_test
 	abyssal_engine_texture a_depth;                   /**< (a) D16 RENDER_TARGET. */
 	abyssal_engine_texture p[2];                      /**< (b) ping-pong RGBA8 RENDER_TARGET | SAMPLED. */
 	abyssal_engine_texture s;                         /**< (d) swapchain-sized RGBA8 RENDER_TARGET | SAMPLED. */
+	abyssal_engine_texture u;                         /**< RGBA8 RENDER_TARGET only (stays in the attachment layout). */
 	abyssal_engine_binding_set ubo_set;               /**< STATIC ubo + dyn (A's draw). */
 	abyssal_engine_binding_set checker_set;           /**< Ring + checker. */
 	abyssal_engine_binding_set a_set;                 /**< Ring + A. */
@@ -312,6 +329,7 @@ typedef struct gpu_test
 	uint64_t frame_index;                             /**< Frames started (parameters of the updates). */
 	uint64_t rendered;                                /**< Frames rendered (ping-pong parity). */
 	uint64_t last_rendered_index;                     /**< frame_index of the last rendered frame. */
+	uint64_t buffers_index;                           /**< frame_index of the last STATIC buffer rewrite. */
 	uint64_t frame_errors;
 	abyssal_engine_status first_error;
 	uint64_t update_errors;
@@ -364,7 +382,8 @@ static abyssal_engine_status pass_begin(abyssal_engine_acquired_frame* acquired,
 	return abyssal_engine_pass_begin(acquired, &pass, cmd);
 }
 
-/** The updates of frame f (between frames): ubo (tint), quad (mirror), dyn (pattern; twice every 7th frame). */
+/** The updates of frame f (between frames): ubo (tint) and quad (mirror) except every 4th frame, dyn
+ *  (pattern; twice every 7th frame). */
 static void queue_updates(gpu_test* t, uint64_t f)
 {
 	const float tint = (float)frame_tint(f);
@@ -374,8 +393,12 @@ static void queue_updates(gpu_test* t, uint64_t f)
 	whole.width = TEX_SIZE;
 	whole.height = TEX_SIZE;
 	uint64_t errors = 0;
-	errors += (RETURN_SUCCESS != abyssal_engine_update_buffer(t->engine, t->ubo, 0, block, sizeof(block)));
-	errors += (RETURN_SUCCESS != abyssal_engine_update_buffer(t->engine, t->quad, 0, k_vertices[frame_mirror(f)], sizeof(k_vertices[0])));
+	if(frame_updates_buffers(f))
+	{
+		errors += (RETURN_SUCCESS != abyssal_engine_update_buffer(t->engine, t->ubo, 0, block, sizeof(block)));
+		errors += (RETURN_SUCCESS != abyssal_engine_update_buffer(t->engine, t->quad, 0, k_vertices[frame_mirror(f)], sizeof(k_vertices[0])));
+		t->buffers_index = f;
+	}
 	if(0u == (f % 7u))
 		errors += (RETURN_SUCCESS != abyssal_engine_update_texture(t->engine, t->dyn, &whole, t->pattern[1u - frame_pattern(f)]));
 	errors += (RETURN_SUCCESS != abyssal_engine_update_texture(t->engine, t->dyn, &whole, t->pattern[frame_pattern(f)]));
@@ -389,7 +412,19 @@ static void record_hazard(gpu_test* t)
 	vkCmdFillBuffer(t->engine->renderer->vk.frameCommandBuffer, backend->buffer, 0, BLOCK_SIZE, 0u);
 }
 
-/** One full frame: updates, P[k] pass, A pass, S pass, swapchain pass sampling A, P[k] and S. 1 when rendered. */
+/** TEST ONLY: forget which frame fence owns each swapchain image. With 3 images and 2 frames in flight that
+ *  fence handle is the previous frame's slot fence (re-submitted meanwhile), so the acquire would wait for
+ *  the previous frame to complete: frames would not overlap and the layer, which sees host fence waits,
+ *  would check almost no cross-frame dependency. Safe here: the slot fence (frame N - 1) is still waited,
+ *  and the acquire semaphore orders the swapchain image. */
+static void drop_image_fence_waits(gpu_test* t)
+{
+	VulkanDatas* vk = &(t->engine->renderer->vk);
+	if(NULL != vk->imagesInFlight)
+		memset(vk->imagesInFlight, 0, (size_t)vk->swapChainImagesCount * sizeof(VkFence));
+}
+
+/** One full frame: updates, P[k] pass, A pass, U pass, S pass, swapchain pass sampling A, P[k] and S. 1 when rendered. */
 static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 {
 	abyssal_engine_event events[64];
@@ -401,6 +436,7 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 	const uint32_t k = (uint32_t)(t->rendered & 1u);
 	abyssal_engine_status first = RETURN_SUCCESS;
 	queue_updates(t, f);
+	drop_image_fence_waits(t);
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
 	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
@@ -429,6 +465,11 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 			status = abyssal_engine_pass_end(cmd);
 		}
 		first = (RETURN_SUCCESS == first) ? status : first;
+		/* Unsampled target: cleared every frame, stays in COLOR_ATTACHMENT_OPTIMAL (write after write) */
+		status = pass_begin(acquired, t->u, (abyssal_engine_texture){ 0 }, frame_clear_u(f), &cmd);
+		if(RETURN_SUCCESS == status)
+			status = abyssal_engine_pass_end(cmd);
+		first = (RETURN_SUCCESS == first) ? status : first;
 		/* (d) S cleared */
 		status = pass_begin(acquired, t->s, (abyssal_engine_texture){ 0 }, frame_clear(f), &cmd);
 		if(RETURN_SUCCESS == status)
@@ -456,10 +497,11 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 	}
 	if(rendered && 1u == stats->rendered)
 	{
-		/* CPU model of what this frame wrote */
+		/* CPU model of what this frame wrote (buffer contents = the last rewrite) */
+		const uint64_t b = t->buffers_index;
 		const uint32_t* source = (0u == t->rendered) ? t->pattern[0] : t->model_p[1u - k];
-		model_draw(t->model_p[k], source, frame_mirror(f), 1u);
-		model_draw(t->model_a, t->pattern[frame_pattern(f)], frame_mirror(f), frame_tint(f));
+		model_draw(t->model_p[k], source, frame_mirror(b), 1u);
+		model_draw(t->model_a, t->pattern[frame_pattern(f)], frame_mirror(b), frame_tint(b));
 		t->last_p = k;
 		t->last_rendered_index = f;
 		t->rendered++;
@@ -510,9 +552,9 @@ static int target_equals(gpu_test* t, abyssal_engine_texture handle, const uint3
 static void check_contents(gpu_test* t, const char* when, int* failures)
 {
 	char label[160];
-	fprintf(stderr, "  %s: %" PRIu64 " frames rendered, last frame index %" PRIu64 " (mirror %u, tint %u, pattern %u)\n", when, t->rendered,
-	        t->last_rendered_index, frame_mirror(t->last_rendered_index), frame_tint(t->last_rendered_index),
-	        frame_pattern(t->last_rendered_index));
+	fprintf(stderr, "  %s: %" PRIu64 " frames rendered, last frame index %" PRIu64 " (buffers of frame %" PRIu64 ": mirror %u, tint %u;"
+	        " pattern %u)\n", when, t->rendered, t->last_rendered_index, t->buffers_index, frame_mirror(t->buffers_index),
+	        frame_tint(t->buffers_index), frame_pattern(t->last_rendered_index));
 	snprintf(label, sizeof(label), "%s: A = dyn pattern x STATIC ubo tint, through the STATIC rewritten quad (exact)", when);
 	CHECK(target_equals(t, t->a, t->model_a, 0, "A"), label);
 	snprintf(label, sizeof(label), "%s: last ping-pong target = the CPU model of the whole chain (exact)", when);
@@ -521,6 +563,8 @@ static void check_contents(gpu_test* t, const char* when, int* failures)
 	CHECK(target_equals(t, t->p[1u - t->last_p], t->model_p[1u - t->last_p], 0, "P other"), label);
 	snprintf(label, sizeof(label), "%s: swapchain-sized target S = clear colour of the last frame", when);
 	CHECK(target_equals(t, t->s, NULL, frame_clear(t->last_rendered_index), "S"), label);
+	snprintf(label, sizeof(label), "%s: unsampled target U = clear colour of the last frame", when);
+	CHECK(target_equals(t, t->u, NULL, frame_clear_u(t->last_rendered_index), "U"), label);
 }
 
 /* ------------------------------------------------------------------ */
@@ -592,7 +636,7 @@ static void scenario_sync(gpu_test* t, int* failures)
 		CHECK(0, "device and swapchain created by the first surface");
 		return;
 	}
-	CHECK(RETURN_SUCCESS == stats.command_error && 4u == stats.passes, "4 passes per frame (P, A, S, swapchain), no command error");
+	CHECK(RETURN_SUCCESS == stats.command_error && 5u == stats.passes, "5 passes per frame (P, A, U, S, swapchain), no command error");
 	scenario_anisotropy(t, failures);
 
 	/* (a)-(d) with 2 frames in flight, no device wait */
@@ -735,6 +779,8 @@ static int create_resources(gpu_test* t, abyssal_engine_graphics_pipeline_desc* 
 	created &= (RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(t->p[1])));
 	td = texture_desc(ABYSSAL_FORMAT_RGBA8_UNORM, 0, rt, ABYSSAL_TEXTURE_SIZE_SWAPCHAIN, NULL, "S");
 	created &= (RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(t->s)));
+	td = texture_desc(ABYSSAL_FORMAT_RGBA8_UNORM, TEX_SIZE, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_FIXED, NULL, "U");
+	created &= (RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(t->u)));
 	const abyssal_engine_buffer ring = { 0 };
 	created &= create_set(t, t->ubo, t->dyn, "ubo-set", &(t->ubo_set));
 	created &= create_set(t, ring, t->checker, "checker-set", &(t->checker_set));
