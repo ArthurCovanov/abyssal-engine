@@ -83,6 +83,7 @@ typedef struct fake_gpu
 	uint32_t fail_texture_binds;         /**< Next N renderer_texture_bind_memory fail (GPU_OUT_OF_MEMORY_EXCEPTION). */
 	uint32_t textures_live;              /**< Bound textures not released. */
 	uint32_t textures_prepared;          /**< Prepared textures not released. */
+	uint32_t texture_prepare_calls;      /**< Successful renderer_texture_prepare calls (cumulative). */
 	uint64_t texture_bytes_live;         /**< Logical bytes of live textures. */
 	uint32_t texture_uploads;            /**< renderer_cmd_texture_upload calls. */
 	uint32_t texture_initializes;        /**< renderer_cmd_texture_initialize calls. */

@@ -64,6 +64,8 @@ struct renderer
 	renderer_texture* open_targets[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 1u]; /**< Render targets of the open pass. */
 	uint32_t open_target_count;
 	uint64_t combinations[64];                       /**< Target combinations seen (fake render pass cache). */
+	void* combination_storage[64];                   /**< HOST block of each cached combination (engine allocator, like the
+	                                                      real cache entries: refusable, freed at shutdown). */
 	uint32_t combination_count;
 };
 
@@ -413,11 +415,24 @@ uint64_t renderer_idle_count(const renderer* r)
 	return r->idle_waits;
 }
 
+/** Size of the HOST block standing for one cached render pass + framebuffer. */
+#define FAKE_PASS_CACHE_ENTRY_BYTES 96u
+
 void renderer_shutdown(renderer* r)
 {
+	uint32_t i = 0;
 	renderer_destroy_resources(r);
 	if(r->device)
 		wait_device_idle(r);
+	// The pass cache dies with the device / le cache de passes meurt avec le device
+	for(i = 0; i < r->combination_count; i++)
+	{
+		if(NULL != r->desc.memory && NULL != r->combination_storage[i])
+			engine_memory_free(r->desc.memory, MEMORY_CATEGORY_HOST, r->combination_storage[i], FAKE_PASS_CACHE_ENTRY_BYTES,
+			                   ENGINE_MEMORY_DEFAULT_ALIGNMENT);
+		r->combination_storage[i] = NULL;
+	}
+	r->combination_count = 0;
 	if(r->instance)
 		trace_text(r->gpu, "shutdown\n");
 	r->device = 0;
@@ -629,7 +644,6 @@ AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_t
 		trace_text(r->gpu, "pass_targets_fail\n");
 		return CREATE_RETURN_INFO(GPU_OUT_OF_MEMORY_EXCEPTION);
 	}
-	r->open_target_count = 0;
 	for(i = 0; i < targets->color_count; i++)
 	{
 		const renderer_texture* texture = targets->colors[i].texture;
@@ -637,18 +651,32 @@ AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_t
 		combination = combination * 7u + (uint64_t)targets->colors[i].load * 3u + (uint64_t)targets->colors[i].store;
 		if(NULL == texture)
 			swapchain = 1;
-		open_target(r, &(targets->colors[i]), 0);
 	}
 	if(targets->has_depth)
-	{
 		combination = combination * 131u + (uint64_t)targets->depth.texture->desc.format + 1000u;
-		open_target(r, &(targets->depth), 1);
-	}
-	// The fake render pass cache: a new combination is a new render pass / nouvelle combinaison = nouvelle render pass
+	// The fake render pass cache: a new combination is a new render pass + framebuffer, one HOST block from the
+	// engine allocator (refusable, like the real cache); nothing recorded when it is refused
+	// Le faux cache : une nouvelle combinaison = un bloc HOST de l'allocateur de l'engine ; rien d'enregistré si refusé
 	for(i = 0; i < r->combination_count && r->combinations[i] != combination; i++)
 		;
 	if(i == r->combination_count && r->combination_count < 64u)
+	{
+		void* block = (NULL != r->desc.memory) ? engine_memory_alloc(r->desc.memory, MEMORY_CATEGORY_HOST, FAKE_PASS_CACHE_ENTRY_BYTES,
+		                                                              ENGINE_MEMORY_DEFAULT_ALIGNMENT)
+		                                       : NULL;
+		if(NULL != r->desc.memory && NULL == block)
+		{
+			trace_text(r->gpu, "pass_targets_refused\n");
+			return CREATE_RETURN_INFO(MEMORY_ALLOCATION_EXCEPTION);
+		}
+		r->combination_storage[r->combination_count] = block;
 		r->combinations[r->combination_count++] = combination;
+	}
+	r->open_target_count = 0;
+	for(i = 0; i < targets->color_count; i++)
+		open_target(r, &(targets->colors[i]), 0);
+	if(targets->has_depth)
+		open_target(r, &(targets->depth), 1);
 	r->pass_open = 1;
 	if(NULL != r->gpu)
 	{
@@ -1236,7 +1264,10 @@ AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* textur
 	texture->prepared = 1;
 	*logical_bytes = texture->logical_bytes;
 	if(NULL != r->gpu)
+	{
 		r->gpu->textures_prepared++;
+		r->gpu->texture_prepare_calls++;
+	}
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 

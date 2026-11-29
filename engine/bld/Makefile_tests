@@ -336,6 +336,18 @@ $(S6_RESOURCES_TEST): $(UNIT_ODIR)/048_test_s6_resources.o $(FIXTURE_OBJS) $(FRA
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
 
+# S7 render targets and passes on the fake renderer (051: offscreen + sampled, compatibility, MRT + depth,
+# swapchain-sized targets, budgets, failure injection, destroy in flight, zero allocation)
+S7_PASSES_TEST = $(TST_TDIR)/s7_passes_tests
+
+$(UNIT_ODIR)/051_test_s7_passes.o: $(TST_SDIR)/051_test_s7_passes.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(S7_PASSES_TEST): $(UNIT_ODIR)/051_test_s7_passes.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^
+
 # Deferred destruction on the fake renderer (036: serials, retire per frame, idle waits, teardown)
 DEFERRED_DESTRUCTION_TEST = $(TST_TDIR)/deferred_destruction_tests
 
@@ -434,7 +446,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -482,6 +494,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(S6_RESOURCES_TEST)
 	# S7 pure suite: pass descriptions, resolved targets, signatures (049)
 	$(PASS_DESC_TEST)
+	# S7 render targets and passes on the fake renderer (051)
+	$(S7_PASSES_TEST)
 
 al.exe: $(TST_SDIR)/al.c
 	mkdir -p $(TST_ODIR)

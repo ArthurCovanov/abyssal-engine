@@ -512,6 +512,19 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_s6_resources_tests COMMAND abyssal_engine_s6_resources_tests)
 	endif()
 
+	# --- S7 render targets and passes 051 (fake renderer, --wrap for the zero-allocation run) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/051_test_s7_passes.c")
+		add_executable(abyssal_engine_s7_passes_tests
+			tst/051_test_s7_passes.c ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		target_include_directories(abyssal_engine_s7_passes_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_options(abyssal_engine_s7_passes_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		target_compile_options(abyssal_engine_s7_passes_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_s7_passes_tests COMMAND abyssal_engine_s7_passes_tests)
+	endif()
+
 	# --- Controlled memory mode 039 (fake renderer, --wrap for the zero-allocation run) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/039_test_memory_budget.c")
 		add_executable(abyssal_engine_memory_budget_tests
