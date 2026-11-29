@@ -515,7 +515,9 @@ abyssal_engine_status engine_core_create_binding_set(abyssal_engine* engine, con
 		release_layout(engine, layout);
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	}
-	binding_set_store_entry(&(engine->binding_sets), slot)->names_render_target = storage_names_render_target(engine, &storage);
+	// The store took the entries (storage moved into the slot) / le store a pris les entrées
+	binding_set_entry* created = binding_set_store_entry(&(engine->binding_sets), slot);
+	created->names_render_target = storage_names_render_target(engine, &(created->storage));
 	// 4. descriptor set now, or with the device / descriptor set maintenant, ou avec le device
 	if(renderer_has_device(engine->renderer) && RETURN_SUCCESS != (status = materialize_set(engine, slot)))
 	{
