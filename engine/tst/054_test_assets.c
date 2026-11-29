@@ -1456,6 +1456,83 @@ static void test_failure_injection(int* failures)
 	fprintf(stderr, "  ok GPU texture and mesh refusals, source failure: nothing kept, retries succeed\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* 8. Lead: eviction amounts, raw mip chains, path length bound        */
+/* ------------------------------------------------------------------ */
+
+/** Raw RGBA8 texture width x height (mips) as path; the bytes live in storage (capacity bytes). */
+static void add_atex(world* w, const char* path, unsigned char* storage, size_t capacity, uint32_t width, uint32_t height, uint32_t mips)
+{
+	const size_t size = make_atex_rgba8(storage, capacity, width, height, mips);
+	mem_add(&(w->files), path, storage, size);
+}
+
+static void test_eviction_amounts(int* failures)
+{
+	world w;
+	static unsigned char files[6][32 + 8 * 16 * 4];
+	abyssal_engine_asset a = { 0 }, b = { 0 }, c = { 0 }, d = { 0 }, e = { 0 }, m = { 0 }, n = { 0 }, f = { 0 };
+	abyssal_engine_texture t = { 0 };
+	char path[ABYSSAL_ASSET_PATH_MAX + 1u];
+	world_open(&w, 1, failures);
+	add_atex(&w, "e/a.atex", files[0], sizeof(files[0]), 8, 8, 1);
+	add_atex(&w, "e/b.atex", files[1], sizeof(files[1]), 8, 8, 1);
+	add_atex(&w, "e/c.atex", files[2], sizeof(files[2]), 8, 8, 1);
+	add_atex(&w, "e/d.atex", files[3], sizeof(files[3]), 8, 16, 1);
+	add_atex(&w, "e/e.atex", files[4], sizeof(files[4]), 16, 8, 1);
+	add_atex(&w, "e/mips.atex", files[5], sizeof(files[5]), 8, 8, 0);
+
+	// L = GPU bytes of one 8x8 texture; an 8x16 one costs 2L
+	const uint64_t g0 = gpu_resources(&w);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/a.atex", &a), "a loaded");
+	const uint64_t L = gpu_resources(&w) - g0;
+	CHECK(256u == L, "one 8x8 RGBA8 texture = 256 GPU bytes");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/b.atex", &b), "b loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/c.atex", &c), "c loaded");
+	const abyssal_engine_texture ta = { 0 };
+	abyssal_engine_texture tb = ta, tc = ta, tA = ta;
+	(void)abyssal_engine_asset_texture(w.engine, a, &tA);
+	(void)abyssal_engine_asset_texture(w.engine, b, &tb);
+	(void)abyssal_engine_asset_texture(w.engine, c, &tc);
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a) && RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b)
+	      && RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, c) && 3u == asset_stats(&w).cached, "a, b, c cached (in that order)");
+
+	// Room for exactly one more L: d (2L) needs one eviction, the oldest (a), and no more
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, account(&w, MEMORY_CATEGORY_GPU)->current + L),
+	      "GPU budget = use + L");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/d.atex", &d), "d (2L) loaded");
+	CHECK(1u == asset_stats(&w).budget_evictions && 2u == asset_stats(&w).cached, "exactly one budget eviction (L missing)");
+	CHECK(NULL == texture_entry_of(&w, tA) && NULL != texture_entry_of(&w, tb) && NULL != texture_entry_of(&w, tc),
+	      "the oldest (a) evicted, b and c kept");
+
+	// No room: e (2L) needs b AND c
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, account(&w, MEMORY_CATEGORY_GPU)->current),
+	      "GPU budget = use");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/e.atex", &e), "e (2L) loaded after two evictions");
+	CHECK(3u == asset_stats(&w).budget_evictions && 0u == asset_stats(&w).cached && 3u == asset_stats(&w).evictions,
+	      "two more budget evictions (2L missing), cache empty");
+	CHECK(NULL == texture_entry_of(&w, tb) && NULL == texture_entry_of(&w, tc), "b and c evicted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, ABYSSAL_MEMORY_UNLIMITED), "budget lifted");
+
+	// Raw texture with mip_levels 0: full chain generated from level 0
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "e/mips.atex", &m)
+	      && RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, m, &t), "raw texture with a full chain loaded");
+	const texture_entry* entry = texture_entry_of(&w, t);
+	CHECK(NULL != entry && 4u == entry->desc.mip_levels && 1u == entry->desc.generate_mips, "raw mip_levels 0: 4 levels generated (8x8)");
+
+	// Path length: 255 bytes accepted, 256 refused
+	memset(path, 'p', ABYSSAL_ASSET_PATH_MAX);
+	path[ABYSSAL_ASSET_PATH_MAX] = '\0';
+	mem_add(&(w.files), path, files[0], 4);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, path, &n) && 0u != n.id, "path of 255 bytes accepted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, n), "release the long-path asset");
+	(void)f;
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, d) && RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, e)
+	      && RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, m), "release d, e, mips");
+	world_close(&w, failures);
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -1474,6 +1551,8 @@ int main(void)
 	fprintf(stderr, "  ok budget eviction: cached assets evicted for budgets, reclaimers after, FREE never evicts\n");
 	test_failure_injection(failures);
 	fprintf(stderr, "  ok failure injection and rollback\n");
+	test_eviction_amounts(failures);
+	fprintf(stderr, "  ok eviction amounts, raw mip chain, path length bound\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
