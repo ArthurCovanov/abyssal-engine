@@ -154,6 +154,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/binding/set_layout_cache.c
 	src/rendering/binding/binding_set_store.c
 	src/rendering/cmd/command_encoder.c
+	src/rendering/sync/submit_serials.c
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})

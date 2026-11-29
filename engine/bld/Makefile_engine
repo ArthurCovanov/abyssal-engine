@@ -21,7 +21,7 @@ PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
-                $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o \
+                $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o $(ENGINE_ODIR)/submit_serials.o \
                 $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o $(ENGINE_ODIR)/vulkan_texture.o \
                 $(ENGINE_ODIR)/vulkan_binding.o $(ENGINE_ODIR)/vulkan_rendering.o
 # Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
@@ -332,6 +332,11 @@ $(ENGINE_ODIR)/vulkan_version.o: $(SDIR)/rendering/vulkan/vulkan_version.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu/gpu_selection.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+# Submit serials + swapchain image wait decision (pure, no Vulkan)
+$(ENGINE_ODIR)/submit_serials.o: $(SDIR)/rendering/sync/submit_serials.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
