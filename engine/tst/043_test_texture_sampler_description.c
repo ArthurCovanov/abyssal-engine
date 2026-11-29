@@ -677,6 +677,149 @@ static void test_sampler_effective(int* failures)
 	CHECK(16.0f == sampler_effective_anisotropy(&s, &caps), "effective: 32 clamped to max 16");
 }
 
+/* A valid 64x32 RGBA8 colour render target: one level, written by passes, sampled later. */
+static abyssal_engine_texture_desc rt_ok(void)
+{
+	abyssal_engine_texture_desc d;
+	memset(&d, 0, sizeof(d));
+	d.format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	d.width = 64u;
+	d.height = 32u;
+	d.mip_levels = 1u;
+	d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	d.generate_mips = 0u;
+	d.initial_data = NULL;
+	d.size_mode = ABYSSAL_TEXTURE_SIZE_FIXED;
+	return d;
+}
+
+/* Render targets (API v14): validate, device checks, swapchain size, byte estimate. */
+static void test_render_targets(int* failures)
+{
+	abyssal_engine_texture_desc d = rt_ok();
+	abyssal_engine_texture_desc sw;
+	abyssal_engine_format depths[3];
+	uint8_t data[64];
+	uint32_t i = 0u;
+	texture_device_caps caps;
+
+	depths[0] = ABYSSAL_FORMAT_D32_FLOAT;
+	depths[1] = ABYSSAL_FORMAT_D24_UNORM_S8_UINT;
+	depths[2] = ABYSSAL_FORMAT_D16_UNORM;
+	memset(data, 0, sizeof(data));
+
+	/* Accepted descriptions */
+	CHECK(RETURN_SUCCESS == texture_desc_validate(&d), "valid 64x32 RGBA8 render target (RT | SAMPLED)");
+	d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	CHECK(RETURN_SUCCESS == texture_desc_validate(&d), "render target without SAMPLED accepted");
+	for(i = 0u; i < 3u; i++)
+	{
+		d = rt_ok();
+		d.format = depths[i];
+		d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+		CHECK(RETURN_SUCCESS == texture_desc_validate(&d), "depth render target (RENDER_TARGET only) accepted");
+	}
+	sw = rt_ok();
+	sw.size_mode = ABYSSAL_TEXTURE_SIZE_SWAPCHAIN;
+	sw.width = 0u;
+	sw.height = 0u;
+	sw.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	CHECK(RETURN_SUCCESS == texture_desc_validate(&sw), "swapchain-sized colour render target accepted");
+	sw.format = ABYSSAL_FORMAT_D32_FLOAT;
+	CHECK(RETURN_SUCCESS == texture_desc_validate(&sw), "swapchain-sized D32 render target accepted");
+
+	/* Refusals: each starts from the valid render target and breaks one rule */
+	d = rt_ok();
+	d.mip_levels = ABYSSAL_TEXTURE_MIP_FULL_CHAIN;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "render target full chain (mip 0) refused");
+	d = rt_ok();
+	d.mip_levels = 2u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "render target with 2 levels refused");
+	d = rt_ok();
+	d.generate_mips = 1u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "render target with generate_mips refused");
+	d = rt_ok();
+	d.initial_data = data;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "render target with initial_data refused");
+
+	d = rt_ok();
+	d.format = ABYSSAL_FORMAT_D16_UNORM;
+	d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_validate(&d), "depth RENDER_TARGET | SAMPLED -> UNSUPPORTED");
+	d.usage = ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_validate(&d), "depth SAMPLED only -> UNSUPPORTED");
+
+	sw = rt_ok();
+	sw.size_mode = ABYSSAL_TEXTURE_SIZE_SWAPCHAIN;
+	sw.width = 0u;
+	sw.height = 0u;
+	sw.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	sw.width = 1u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&sw), "swapchain-sized with width 1 refused");
+	sw.width = 0u;
+	sw.height = 1u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&sw), "swapchain-sized with height 1 refused");
+	sw.height = 0u;
+	sw.usage = ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&sw), "swapchain-sized SAMPLED only refused");
+
+	d = rt_ok();
+	d.size_mode = ABYSSAL_TEXTURE_SIZE_COUNT;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "size_mode COUNT refused");
+	d = rt_ok();
+	d.usage = 0x4u | ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "unknown usage bit 0x4 with RENDER_TARGET refused");
+
+	/* Order: usage and size_mode before depth support, depth support before size */
+	d = rt_ok();
+	d.size_mode = ABYSSAL_TEXTURE_SIZE_COUNT;
+	d.usage = 0u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "size_mode COUNT with usage 0 -> TEXTURE_EXCEPTION");
+	d = rt_ok();
+	d.format = ABYSSAL_FORMAT_D32_FLOAT;
+	d.usage = 0u;
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_validate(&d), "depth with usage 0 -> TEXTURE_EXCEPTION (usage first)");
+	d = rt_ok();
+	d.format = ABYSSAL_FORMAT_D32_FLOAT;
+	d.usage = ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	d.width = 0u;
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_validate(&d), "depth SAMPLED-only width 0 -> UNSUPPORTED (depth first)");
+
+	/* Device checks */
+	d = rt_ok();
+	caps = caps_make(4096u, TEXTURE_FEATURE_SAMPLED | TEXTURE_FEATURE_COLOR_ATTACHMENT);
+	CHECK(RETURN_SUCCESS == texture_desc_check_device(&d, &caps), "colour RT | SAMPLED with SAMPLED + COLOR_ATTACHMENT accepted (no TRANSFER_DST)");
+	caps = caps_make(4096u, TEXTURE_FEATURE_SAMPLED);
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_check_device(&d, &caps), "colour RT without COLOR_ATTACHMENT -> UNSUPPORTED");
+	caps = caps_make(4096u, TEXTURE_FEATURE_COLOR_ATTACHMENT);
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_check_device(&d, &caps), "colour RT without SAMPLED -> UNSUPPORTED");
+	d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	CHECK(RETURN_SUCCESS == texture_desc_check_device(&d, &caps), "colour RT only with COLOR_ATTACHMENT accepted");
+
+	d = rt_ok();
+	d.format = ABYSSAL_FORMAT_D16_UNORM;
+	d.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET;
+	caps = caps_make(4096u, TEXTURE_FEATURE_DEPTH_ATTACHMENT);
+	CHECK(RETURN_SUCCESS == texture_desc_check_device(&d, &caps), "depth RT with DEPTH_ATTACHMENT accepted");
+	caps = caps_make(4096u, TEXTURE_FEATURE_COLOR_ATTACHMENT);
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_check_device(&d, &caps), "depth RT with only COLOR_ATTACHMENT -> UNSUPPORTED");
+
+	d = tex_ok();
+	caps = caps_make(4096u, TEXTURE_FEATURE_SAMPLED);
+	CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == texture_desc_check_device(&d, &caps), "plain sampled texture without TRANSFER_DST -> UNSUPPORTED");
+
+	d = rt_ok();
+	caps = caps_make(63u, ALL_FEATURES | TEXTURE_FEATURE_COLOR_ATTACHMENT);
+	CHECK(GRAPHICS_TEXTURE_EXCEPTION == texture_desc_check_device(&d, &caps), "render target 64x32 with max dimension 63 -> TEXTURE_EXCEPTION");
+	caps = caps_make(64u, ALL_FEATURES | TEXTURE_FEATURE_COLOR_ATTACHMENT);
+	CHECK(RETURN_SUCCESS == texture_desc_check_device(&d, &caps), "render target 64x32 with max dimension 64 accepted");
+
+	/* Byte estimate of a colour render target (level 0 only) */
+	d = rt_ok();
+	d.format = ABYSSAL_FORMAT_RGBA16_FLOAT;
+	CHECK(16384ULL == texture_estimate_bytes(&d), "RGBA16_FLOAT render target 64x32 = 64*32*8 = 16384");
+}
+
 int main(void)
 {
 	int failures = 0;
@@ -689,6 +832,7 @@ int main(void)
 	test_validate_refusals(&failures);
 	test_validate_order(&failures);
 	test_check_device(&failures);
+	test_render_targets(&failures);
 	test_bytes(&failures);
 	test_region_resolve(&failures);
 	test_sampler_defaults(&failures);
