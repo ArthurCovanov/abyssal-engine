@@ -35,6 +35,14 @@
 #     engine_transient_grow, called by engine_transient_frame_begin when a
 #     growth is due, and by abyssal_engine_reserve_transient); the frame-head
 #     texture upload recording and the ring frame functions are hook-free.
+#  6. S7 (render targets and passes): rendering/vulkan/vulkan_rendering.c (render
+#     pass / framebuffer cache, barriers) never calls the C library allocator;
+#     the host allocator hook is called only by its `grow` (cache storage of a
+#     NEW combination of targets, first use only: documented creation-path
+#     exception of pass_begin); pass recording, pass end, view forgetting, the
+#     encoder pipeline check and the swapchain-sized target follow-up call no
+#     hook directly (a target rebuilt after a swapchain recreation goes through
+#     the normal creation path, like the recreation itself).
 # The runtime counterparts are tst/016_test_frame_alloc.c (--wrap=malloc,
 # headless, both frame modes), tst/033_test_frame_state_machine.c (rendered
 # frames with passes and commands on the fake renderer, both modes) and
@@ -69,7 +77,8 @@ done
 
 # S4 / S6: the Vulkan resource backends never call the C library allocator
 for f in "${ENGINE_DIR}/src/rendering/vulkan/vulkan_buffer.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_gpu_memory.c" \
-         "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_binding.c"; do
+         "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" "${ENGINE_DIR}/src/rendering/vulkan/vulkan_binding.c" \
+         "${ENGINE_DIR}/src/rendering/vulkan/vulkan_rendering.c"; do
 	[ -f "$f" ] || { echo "$f: missing" >&2; fail=1; continue; }
 	hits=$(code_lines "$f" | grep -E "${ALLOC_RE}" || true)
 	if [ -n "$hits" ]; then
@@ -120,6 +129,9 @@ check_body '^AbyssalReturnInfo renderer_upload_begin[(]'
 check_body '^AbyssalReturnInfo renderer_upload_submit[(]'
 check_body '^void renderer_release_buffer[(]'
 check_body '^void[*] renderer_buffer_mapped[(]'
+# S7: application passes (the cache growth of a new combination is in vulkan_rendering.c, rule 6)
+check_body '^AbyssalReturnInfo renderer_pass_begin_targets[(]'
+check_body '^int renderer_swapchain_extent[(]'
 
 # 3. No host allocator hook in the frame primitives and the memory checks they run
 HOOK_RE='(^|[^A-Za-z0-9_])engine_memory_alloc(_infra)?[[:space:]]*[(]'
@@ -161,7 +173,15 @@ check_hook_free "$ENCODER_C" '^void command_encoder_transient_alloc[(]'
 check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_binding.c" '^void renderer_cmd_bind_binding_set[(]'
 check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" '^void renderer_cmd_texture_upload[(]'
 check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_texture.c" '^void renderer_cmd_texture_initialize[(]'
-echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate, S6 frame steps)"
+# S7: pass recording and end, cache invalidation, encoder pipeline check, swapchain-sized targets follow-up
+RENDERING_C="${ENGINE_DIR}/src/rendering/vulkan/vulkan_rendering.c"
+check_hook_free "$RENDERING_C" '^AbyssalReturnCode vulkan_rendering_begin[(]'
+check_hook_free "$RENDERING_C" '^void vulkan_rendering_end[(]'
+check_hook_free "$RENDERING_C" '^void vulkan_rendering_forget_view[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^AbyssalReturnInfo renderer_pass_begin_targets[(]'
+check_hook_free "$ENCODER_C" '^void command_encoder_bind_pipeline[(]'
+check_hook_free "$TEXTURES_C" '^void engine_textures_follow_swapchain[(]'
+echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate, S6 frame steps, S7 passes)"
 
 # 5. The ring growth is the only documented allocation of the frame path: whitelisted hook callers of engine_transient.c
 RING_WHITELIST="core/engine_transient.c:create_buffer"
@@ -181,6 +201,29 @@ done <<EOF
 $ring_callers
 EOF
 echo "  transient ring allocation callers: $(printf '%s\n' "$ring_callers" | tr '\n' ' ')"
+
+# 6. The pass cache growth (first use of a combination of targets) is the only hook caller of vulkan_rendering.c
+PASS_CACHE_WHITELIST="rendering/vulkan/vulkan_rendering.c:grow"
+pass_callers=$(cd "${ENGINE_DIR}/src" && awk -v file="rendering/vulkan/vulkan_rendering.c" -v re="$HOOK_RE" '
+	/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+		name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+	}
+	/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ && $0 ~ re { print file ":" fname }
+' rendering/vulkan/vulkan_rendering.c | sort -u)
+if [ -z "$pass_callers" ]; then
+	echo "pass cache: no host allocation found in vulkan_rendering.c (rule 6 out of date)"
+	fail=1
+fi
+while read -r caller; do
+	[ -n "$caller" ] || continue
+	if ! printf '%s\n' "$PASS_CACHE_WHITELIST" | grep -qxF "$caller"; then
+		echo "host allocation in the pass cache outside its documented growth: $caller"
+		fail=1
+	fi
+done <<EOF
+$pass_callers
+EOF
+echo "  pass cache allocation callers: $(printf '%s\n' "$pass_callers" | tr '\n' ' ')"
 
 # 4. Closed list of forced (infrastructure) allocations: whitelisted callers only
 FORCED_WHITELIST="memory/allocator.c:engine_memory_alloc_infra
