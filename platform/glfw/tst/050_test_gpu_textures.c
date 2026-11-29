@@ -69,6 +69,7 @@
 #include "rendering/vulkan/vulkan_renderer.h"
 #include "rendering/vulkan/vulkan_texture.h"
 #include "rendering/texture/texture_store.h"
+#include "gpu_test_select.h"
 
 /** Exit code of a skipped test (CTest SKIP_RETURN_CODE). */
 #define TEST_SKIPPED 77
@@ -793,6 +794,7 @@ int main(int argc, char** argv)
 	abyssal_engine_config_init(&config);
 	memset(&(config.settings), 0, sizeof(config.settings));
 	config.settings.debug = validation;
+	(void)gpu_test_select(&(config.settings));
 	config.memory.policy = ABYSSAL_MEMORY_POLICY_CONTROLLED; // budgets enforced (scenarios 4, 5), none set yet
 	config.transient_ring_bytes = 1024; // small: the overflow scenario stays cheap / petit anneau
 	test_allocator_user alloc;
