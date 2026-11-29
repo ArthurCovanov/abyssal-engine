@@ -1064,6 +1064,203 @@ static void test_init_errors(int* failures)
 	CHECK(0u == alloc.live && 0u == alloc.bad_frees, "allocator balance zero");
 }
 
+/* ------------------------------------------------------------------ */
+/* Slot table growth, growth failures, maximum, cache oldest / unload  */
+/* ------------------------------------------------------------------ */
+
+/** Generated paths "g/N.fake" read one byte (more paths than the 64 in-memory files); others go to mem_fs. */
+static AbyssalReturnCode slot_fs_read_all(void* user, const char* path, void** data, size_t* size)
+{
+	mem_fs* fs = (mem_fs*)user;
+	void* copy;
+	if(0 != strncmp(path, "g/", 2))
+	{
+		return mem_fs_read_all(user, path, data, size);
+	}
+	copy = malloc(2u);
+	if(NULL == copy)
+	{
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	memcpy(copy, "g", 2u);
+	fs->reads++;
+	fs->outstanding++;
+	*data = copy;
+	*size = 1u;
+	return RETURN_SUCCESS;
+}
+
+/** Use the generated-path reader for the fixture (free_data is the in-memory one, buffers counted in f->files). */
+static void use_slot_fs(rm_fixture* f)
+{
+	f->config.fs = mem_fs_vtable(&f->files);
+	f->config.fs.read_all = slot_fs_read_all;
+}
+
+static void slot_path(char* path, size_t cap, uint32_t index)
+{
+	snprintf(path, cap, "g/%u.fake", (unsigned)index);
+}
+
+/** Synchronous request of generated path number index (LOADED on return). */
+static resource_handle request_slot(resource_manager* rm, uint32_t index)
+{
+	char path[32];
+	slot_path(path, sizeof(path), index);
+	return resource_request(rm, FAKE_TYPE, path, RES_SYNC);
+}
+
+/** Synchronous requests of paths 0..count-1, handles kept in handles[]. */
+static void request_range(resource_manager* rm, resource_handle* handles, uint32_t count)
+{
+	uint32_t i;
+	for(i = 0; i < count; i++)
+	{
+		handles[i] = request_slot(rm, i);
+	}
+}
+
+static uint32_t count_loaded(const resource_manager* rm, const resource_handle* handles, uint32_t count)
+{
+	uint32_t i;
+	uint32_t loaded = 0;
+	for(i = 0; i < count; i++)
+	{
+		if(RES_LOADED == resource_state_of(rm, handles[i]))
+		{
+			loaded++;
+		}
+	}
+	return loaded;
+}
+
+/** Releases handles[0..count-1]; returns how many releases succeeded. */
+static uint32_t release_range(resource_manager* rm, const resource_handle* handles, uint32_t count)
+{
+	uint32_t i;
+	uint32_t done = 0;
+	for(i = 0; i < count; i++)
+	{
+		if(RETURN_SUCCESS == resource_release(rm, handles[i]))
+		{
+			done++;
+		}
+	}
+	return done;
+}
+
+/**
+ * Fresh manager (no maximum): 32 LOADED fill the first chunk; the 33rd request
+ * needs a growth (index resize then chunk, 2 allocations) which fails at
+ * allocation fail_after + 1; earlier handles survive and the retry succeeds.
+ */
+static void test_growth_failure(int* failures, long fail_after)
+{
+	rm_fixture f;
+	resource_handle handles[32];
+	resource_handle probe;
+	AbyssalReturnInfo info;
+	fixture_prepare(&f);
+	f.config.max_resources = 0;
+	use_slot_fs(&f);
+	CHECK(fixture_start(&f), "start (growth failure)");
+	request_range(f.rm, handles, 32u);
+	CHECK(32u == count_loaded(f.rm, handles, 32u), "32 requests fill the first chunk, all LOADED");
+	f.alloc.fail_after = fail_after;
+	probe = request_slot(f.rm, 32u);
+	resource_manager_last_error(f.rm, &info, NULL, 0);
+	f.alloc.fail_after = -1;
+	CHECK(0 == resource_handle_is_set(probe) && MEMORY_ALLOCATION_EXCEPTION == info.code,
+		"growth allocation failure: invalid handle, MEMORY_ALLOCATION_EXCEPTION");
+	CHECK(32u == count_loaded(f.rm, handles, 32u), "earlier 32 handles still LOADED after the failure");
+	probe = request_slot(f.rm, 32u);
+	CHECK(RES_LOADED == resource_state_of(f.rm, probe) && 1u == resource_refcount(f.rm, probe),
+		"33rd request succeeds after the failure, refcount 1");
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, probe), "release 33rd");
+	CHECK(32u == release_range(f.rm, handles, 32u), "release the 32 earlier handles");
+	fixture_close(&f, failures);
+}
+
+static void test_slot_growth(int* failures)
+{
+	rm_fixture f;
+	resource_handle handles[200];
+	resource_handle again;
+	AbyssalReturnInfo info;
+	resource_handle probe;
+
+	/* a. no maximum: table grows by chunks, handles survive growth */
+	fixture_prepare(&f);
+	f.config.max_resources = 0;
+	use_slot_fs(&f);
+	CHECK(fixture_start(&f), "start (no maximum)");
+	CHECK(f.alloc.live <= 6u, "init and loader registration: no slot table allocated (live blocks <= 6, measured 6)");
+	request_range(f.rm, handles, 200u);
+	CHECK(200u == count_loaded(f.rm, handles, 200u), "200 distinct requests all LOADED after growth");
+	CHECK(200u == f.fake.decode_calls, "one decode per path");
+	again = request_slot(f.rm, 0u);
+	CHECK(resource_handle_equal(handles[0], again) && 2u == resource_refcount(f.rm, handles[0]),
+		"first path requested again: same handle, refcount 2");
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, again), "release the extra reference");
+	CHECK(200u == release_range(f.rm, handles, 200u), "release the 200 handles");
+	fixture_close(&f, failures);
+
+	/* b. growth allocation failures (index resize, then chunk) */
+	test_growth_failure(failures, 0);
+	test_growth_failure(failures, 1);
+
+	/* c. maximum not a multiple of the chunk size */
+	fixture_prepare(&f);
+	f.config.max_resources = 40;
+	use_slot_fs(&f);
+	CHECK(fixture_start(&f), "start (maximum 40)");
+	request_range(f.rm, handles, 40u);
+	CHECK(40u == count_loaded(f.rm, handles, 40u), "40 requests (maximum) all LOADED");
+	probe = request_slot(f.rm, 40u);
+	resource_manager_last_error(f.rm, &info, NULL, 0);
+	CHECK(0 == resource_handle_is_set(probe) && RESOURCE_TABLE_FULL_EXCEPTION == info.code,
+		"41st request: invalid handle, RESOURCE_TABLE_FULL_EXCEPTION");
+	CHECK(40u == release_range(f.rm, handles, 40u), "release the 40 handles");
+	fixture_close(&f, failures);
+}
+
+static void test_cache_oldest_unload(int* failures)
+{
+	rm_fixture f;
+	resource_handle a, b, c, oldest;
+	size_t cpu = 0;
+	size_t gpu = 0;
+	fixture_prepare(&f);
+	f.config.cache_ttl_ns = UINT64_MAX / 2u;
+	f.fake.cpu_bytes = 4096u;
+	f.fake.gpu_bytes = 512u;
+	CHECK(fixture_start(&f), "start (cache)");
+	a = resource_request(f.rm, FAKE_TYPE, "x.fake", RES_SYNC);
+	b = resource_request(f.rm, FAKE_TYPE, "y.fake", RES_SYNC);
+	c = resource_request(f.rm, FAKE_TYPE, "z.fake", RES_SYNC);
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, b) && RETURN_SUCCESS == resource_release(f.rm, a), "release b then a");
+	oldest = resource_cache_oldest(f.rm);
+	CHECK(resource_handle_equal(oldest, b), "cache_oldest is b (released first)");
+	resource_memory_of(f.rm, b, &cpu, &gpu);
+	CHECK(4096u == cpu && 512u == gpu, "memory_of b is the memory the loader reported");
+	CHECK(RETURN_SUCCESS == resource_unload(f.rm, b), "unload b (cached)");
+	CHECK(RES_UNLOADED == resource_state_of(f.rm, b), "b stale after unload");
+	oldest = resource_cache_oldest(f.rm);
+	CHECK(resource_handle_equal(oldest, a), "cache_oldest is now a");
+	CHECK(INVALID_PARAMETER_EXCEPTION == resource_unload(f.rm, c), "unload of a referenced entry refused");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == resource_unload(f.rm, b), "unload of the stale handle refused");
+	CHECK(NULL_POINTER_EXCEPTION == resource_unload(NULL, a), "unload with a NULL manager refused");
+	resource_memory_of(f.rm, b, &cpu, &gpu);
+	CHECK(0u == cpu && 0u == gpu, "memory_of of a stale handle is 0 / 0");
+	CHECK(RETURN_SUCCESS == resource_unload(f.rm, a), "unload a (cached)");
+	oldest = resource_cache_oldest(f.rm);
+	CHECK(0 == resource_handle_is_set(oldest), "empty cache: cache_oldest is the invalid handle");
+	oldest = resource_cache_oldest(NULL);
+	CHECK(0 == resource_handle_is_set(oldest), "cache_oldest of a NULL manager is the invalid handle");
+	CHECK(RETURN_SUCCESS == resource_release(f.rm, c), "release c");
+	fixture_close(&f, failures);
+}
+
 int main(void)
 {
 	int failures = 0;
@@ -1114,6 +1311,10 @@ int main(void)
 	printf("  ok budget exceeded by in-use bytes keeps the cache\n");
 	test_permanent_entries(&failures);
 	printf("  ok permanent entries (LOADED and FAILED) are never released\n");
+	test_slot_growth(&failures);
+	printf("  ok slot table growth, growth failures, maximum\n");
+	test_cache_oldest_unload(&failures);
+	printf("  ok cache oldest, unload, memory_of\n");
 	if(0 != failures)
 	{
 		printf("%d resource manager test check(s) FAILED\n", failures);
