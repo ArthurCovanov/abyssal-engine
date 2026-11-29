@@ -36,9 +36,9 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S2 | Pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes ; deux modes (application conduite / engine conduite) | fait |
 | S3 | Numéros de série GPU + slots de frame (2 en vol) + file de retrait intrusive (`retire_per_frame`) + attentes device résiduelles uniquement | fait |
 | S4 | Allocateur GPU propre (pools de blocs, meilleur choix, dédiées) + buffers STATIC/DYNAMIC + staging + liaisons vertex/index et dessins indexés | fait |
-| S5 | Budgets et refus sur la comptabilité | en attente |
-| S6 | Textures, sampleurs, tampons uniformes / de stockage, jeux de descripteurs | en attente |
-| S7 | Cibles de rendu | en attente |
+| S5 | Budgets et refus sur la comptabilité | fait |
+| S6 | Textures, sampleurs, tampons uniformes / de stockage, jeux de descripteurs | fait |
+| S7 | Cibles de rendu | fait |
 | S8 | Assets | fait |
 
 ## État d'avancement Mission-0003
@@ -49,16 +49,18 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S2 | Handles, magasin de pipelines, Vulkan 1.1, primitives de frame, encodeur, deux modes | terminé |
 | S3 | Serials GPU, file de retrait, slots de frame, attentes device | terminé |
 | S4 | Allocateur GPU, buffers, staging, vertex/index | terminé |
-| S5 | Budgets et refus | non commencé |
-| S6 | Textures, sampleurs, UBO/SSBO, descripteurs | non commencé |
-| S7 | Cibles de rendu | non commencé |
+| S5 | Budgets et refus | terminé |
+| S6 | Textures, sampleurs, UBO/SSBO, descripteurs | terminé |
+| S7 | Cibles de rendu | terminé |
 | S8 | Assets | terminé |
+
+> **API v15** : toutes les étapes S1 à S8 de Mission-0003 sont terminées ; `ABYSSAL_ENGINE_API_VERSION == 15` (`engine/src/api/engine.h`).
 
 ## Graphe de dépendances internes
 
 Le graphe est produit par `graphify` (code du projet uniquement, bibliothèques externes exclues) et se trouve sous `graphify-out/` :
 
-- [graphify-out/GRAPH_REPORT.md](graphify-out/GRAPH_REPORT.md) — rapport du graphe
-- [graphify-out/graph.html](graphify-out/graph.html) — visualisation du graphe
+- [graphify-out/GRAPH_REPORT.md](../graphify-out/GRAPH_REPORT.md) — rapport du graphe
+- [graphify-out/graph.html](../graphify-out/graph.html) — visualisation du graphe
 
 `graphify-out/`, `.obsidian/` et le cache sont des artefacts locaux générés par l'interface / l'outil : ils ne sont pas committés (voir `.git/info/exclude`).

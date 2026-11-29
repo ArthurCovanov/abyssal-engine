@@ -259,6 +259,9 @@ v13 with v14, v14 with v15.
 | `sim_step_ns` | Fixed timestep of the scheduler; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
+| `transient_ring_bytes` | Anneau uniforme transitoire, octets initiaux par segment (§8.16) ; `0` = défaut du moteur (1 MiB, valeur de départ tunable), arrondi à 256 ; au-dessus de 2^31 octets, `create` renvoie `INVALID_PARAMETER_EXCEPTION`. |
+| `transient_ring_max_bytes` | Plafond de croissance par segment (§8.16), arrondi à 256 ; `0` = 2^31 octets (le plus grand, les décalages dynamiques sont sur 32 bits) ; une taille initiale au-dessus du plafond est clampée ; les budgets limitent aussi la croissance ; au-dessus de 2^31 octets, `create` renvoie `INVALID_PARAMETER_EXCEPTION`. |
+| `transient_growth` | `ABYSSAL_TRANSIENT_GROWTH_AUTO` (défaut) ou `ABYSSAL_TRANSIENT_GROWTH_NONE` (§8.16) ; toute autre valeur : `create` renvoie `INVALID_PARAMETER_EXCEPTION`. |
 | `assets` | `abyssal_engine_asset_config` (§8.18): host file source (`read` / `release`) and cache limit; all zero = no asset layer (API v15). |
 
 `resources_dir` is **removed** (API v2 field), `graphics_pipeline` is **removed**
@@ -841,6 +844,11 @@ outside a frame (no step, no rendering): Android uses it for `APP_CMD_TERM_WINDO
 | `create_graphics_pipeline` | ok | ok | refused | refused |
 | `destroy_graphics_pipeline` (deferred, §8.13) | ok | ok | ok | ok |
 
+**Étendue de l'image.** `abyssal_engine_frame_extent(frame, &width_px, &height_px)` renvoie la
+taille en pixels de l'image acquise (la cible de la passe par défaut), utile pour un ratio
+d'aspect ; `0x0` pour `frame` NULL ou pour une frame terminée (engine.h,
+`abyssal_engine_frame_extent`).
+
 A refused call returns `ENGINE_STATE_EXCEPTION`, has no effect, and the first refusal of
 the frame is returned again by `frame_end`.
 
@@ -862,9 +870,11 @@ the stages of the layout ranges covering those bytes; viewport finite with a pos
 scissor offsets ≥ 0 without overflow; vertex / index bindings and draw ranges as in
 §8.14 (`GRAPHICS_VERTEX_BINDING_EXCEPTION`, API v11; before it `cmd_draw` was refused on a
 pipeline with vertex attributes); any other violation →
-`GRAPHICS_COMMAND_EXCEPTION`. Pass descriptions (S2): only the swapchain image
-(`texture {0}`), one colour target, `ABYSSAL_LOAD_CLEAR` / `ABYSSAL_STORE_KEEP`, no depth;
-anything else → `GRAPHICS_PASS_EXCEPTION`.
+`GRAPHICS_COMMAND_EXCEPTION`. Pass descriptions (cibles + opérations de load / store) sont
+documentées en §8.17 (API v14) : description NULL = image du swapchain effacée en noir opaque,
+jusqu'à `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (8) cibles couleur plus une cible profondeur
+optionnelle, opérations de load `CLEAR` / `KEEP` / `DONT_CARE` et de store `KEEP` /
+`DONT_CARE` ; toute cible invalide → `GRAPHICS_PASS_EXCEPTION`.
 
 **Pipelines and deferred builds.** A pipeline created before the first surface is built
 with the swapchain. If that **deferred** build fails, the frame reports it **once** in
