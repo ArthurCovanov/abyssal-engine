@@ -11,7 +11,7 @@ document can start, configure and query the engine. The optional library form
 > **Français (résumé)** : contrat entre le moteur et les outils externes
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
 > *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_run_app`. En
-> bibliothèque (section 8) : API version 14, moteur sans jeu (pas de simulation
+> bibliothèque (section 8) : API version 15, moteur sans jeu (pas de simulation
 > ni de dessin intégré) ; primitives de frame (`frame_begin` / `frame_acquire` /
 > passes / `frame_end`), encodeur de commandes, mode piloté par l'engine
 > (`abyssal_engine_frame` + callbacks `config.app`) construit sur les mêmes
@@ -207,7 +207,7 @@ input**, **pipeline states**, colour **attachments**) with
 `abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
 fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **14**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **15**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -232,8 +232,10 @@ layout cache, extensible descriptor pools), the transient uniform ring, `cmd_bin
 with dynamic offsets, `cmd_transient_alloc` / `cmd_transient_uniform` and the UNIFORM / STORAGE
 buffer usages; **14** (S7, §8.17) added render targets (colour and depth textures written by a pass
 and sampled by a later one), application passes with their targets, and the render target
-size modes. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13,
-v13 with v14.
+size modes; **15** (S8, §8.18) added the asset layer (`config.assets`, load / retain / release by
+path, typed accessors, a cache with budget-aware eviction, the raw texture and mesh file formats) and the status
+ASSET_UNSUPPORTED_EXCEPTION. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13,
+v13 with v14, v14 with v15.
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -249,7 +251,7 @@ v13 with v14.
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (14). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (15). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `app` | `const abyssal_engine_app*` (§8.12): application callbacks for the engine-driven mode (`init` inside create, `update` per fixed step, `render` per rendered frame, `shutdown` inside destroy), copied by value; NULL = application-driven mode only. |
 | `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
@@ -257,6 +259,7 @@ v13 with v14.
 | `sim_step_ns` | Fixed timestep of the scheduler; 0 = 16 666 667 (60 Hz). |
 | `max_steps_per_frame` | Catch-up clamp; 0 = 5. |
 | `max_pending_events` | Input queue capacity; 0 = 256. |
+| `assets` | `abyssal_engine_asset_config` (§8.18): host file source (`read` / `release`) and cache limit; all zero = no asset layer (API v15). |
 
 `resources_dir` is **removed** (API v2 field), `graphics_pipeline` is **removed**
 (API v10): pipelines are created with `abyssal_engine_create_graphics_pipeline`.
@@ -731,9 +734,9 @@ wait and reported as leaks (one `ABYSSAL_LOG_WARNING` line per handle).
 
 Because rebuilds use the engine's copies, the application never has to re-create its
 pipelines after a surface or format change; the cost is one deep copy per pipeline in
-the block. A future render-target description (Mission 0003 phase 8) will add formats
-other than `SWAPCHAIN` and non-swapchain render passes; the per-pipeline attachment
-description is where that compatibility information will live.
+the block. The render-target description arrived with S7 (§8.17): the attachment formats are no
+longer limited to `SWAPCHAIN`, and the per-pipeline attachment description carries the
+compatibility information.
 
 Apps 00/01, the platform demo and the Android bridge describe their drawn pipeline in
 `config.graphics_pipeline` (shaders + one VERTEX push range [0, 8), everything else
@@ -1207,7 +1210,7 @@ Totals: `total_current`, `total_peak`, `total_budget`, `total_refusals`,
 `physical[GPU]` and `physical[STAGING]` only: `committed`, `committed_peak`, `used`, `used_peak`,
 `block_count`, `dedicated_count`; with `device_memory_allocations`,
 `device_memory_allocation_limit` and `unified_memory`. `live[kind]` counts the live buffers and
-pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired yet.
+pipelines (diagnostics, never a quota). AUDIO counts the decoded PCM of audio assets (since S8, §8.18).
 
 **New status** (`core/exceptions/gpu_resource_exceptions.h`, appended **last** after
 `GRAPHICS_VERTEX_BINDING_EXCEPTION`, existing values unchanged): `MEMORY_BUDGET_EXCEEDED_EXCEPTION`.
@@ -1238,8 +1241,9 @@ pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired ye
    per-heap statistics of A.2 (`heap[]`) are not exposed yet.
 8. `VK_EXT_memory_budget` is not used (the design says "not used for now"): the
    `gpu_alloc_heap_budget` hook returns 0, meaning unknown.
-9. The only tunable is `engine_tuning.reclaimers_initial` (4, first capacity of the reclaimer
-   array, grown by doubling). No other number is structural.
+9. At S5 the only tunable was `engine_tuning.reclaimers_initial` (4, first capacity of the reclaimer
+   array, grown by doubling). No other number was structural. Later steps added starting values in
+   `engine_tuning` (S6: `transient_ring_segment_bytes`; S8: `asset_cache_max_bytes`).
 10. Teardown balance (A.4 steps 6-7): after the resources and the renderer, every category must
     hold only the central state (HOST = `state_size`, counted as infrastructure), with nothing
     pending and no pending release; otherwise one WARNING "out of balance at destroy" line per
@@ -1525,3 +1529,208 @@ of `abyssal_engine_format` and `ABYSSAL_FORMAT_SWAPCHAIN`.
 **Tests:** engine 049 (pure pass descriptions, target rules, signatures), 051 (S7 on the fake
 renderer), 033 (zero-allocation gate, both modes), 016 (frames with render targets alive),
 `tst/check_frame_alloc.sh` rule 6; platform GPU test 052 (`platform` GPU suite).
+
+### 8.18 Assets: files, references and cache (S8, API v15)
+
+> **Français** : la couche assets charge des fichiers par chemin et crée les ressources
+> correspondantes : textures (PNG, ou brut ATEX), maillages (brut AMSH), shaders SPIR-V,
+> audio Ogg décodé en PCM 16 bits, données brutes. Le moteur ne fait aucune E/S : la lecture
+> vient de la source fournie par l'hôte. Un chargement est synchrone et partagé par chemin ;
+> les références comptent. Après la dernière libération l'asset reste en cache, borné en
+> octets ; quand une création est refusée par les budgets (politique CONTROLLED), le cache
+> est évincé en premier, avant les reclaimers de l'application. Les ressources d'un asset ne
+> se détruisent pas à la main.
+
+API **v15**, additive (v14 sources compile unchanged). Declarations and rules: `engine.h`,
+section "Assets (API v15)" and `abyssal_engine_asset_config` in `abyssal_engine_config`. The
+layer is `core/engine_assets.{h,c}`; the file formats are `resources/assets/asset_formats.{h,c}`;
+the decoders are `resources/assets/asset_codecs.c` (PC) and `asset_codecs_none.c` (other builds).
+
+**Configuration** (`abyssal_engine_config.assets`, copied at create):
+
+| Field | Rule |
+|---|---|
+| `source.read` | `(void* user, const char* path, void** data, size_t* size)`: the whole file at `path` (the path given to load_asset). A missing file returns FILE_NOT_FOUND_EXCEPTION; any other error is passed to the caller of load_asset. NULL = no source: no asset layer. |
+| `source.release` | `(void* user, void* data, size_t size)`: frees the buffer returned by read. Required with read; read without release → INVALID_PARAMETER_EXCEPTION at create. |
+| `source.user` | Passed back to both callbacks. |
+| `cache_max_bytes` | Limit of the cache in bytes. 0 = the engine default (64 MiB, `engine_tuning` `asset_cache_max_bytes`); ABYSSAL_MEMORY_UNLIMITED = no limit. Note: at run time, `set_asset_cache_limit(0)` keeps no unreferenced asset. |
+
+The asset layer exists only when `source.read` is set; one per engine instance, no globals. The
+callbacks must stay valid until `abyssal_engine_destroy` returns. Without a source, load_asset
+returns ENGINE_STATE_EXCEPTION, unload_unused_assets and set_asset_cache_limit return
+ENGINE_STATE_EXCEPTION, and get_asset_stats returns zeros.
+
+**Public surface** (`engine.h`; every error next to its declaration):
+
+| Function | Rule |
+|---|---|
+| `abyssal_engine_load_asset(engine, type, path, &asset)` | Engine thread, IDLE or the update phase of a frame; **refused inside an acquired frame** (`ENGINE_STATE_EXCEPTION`), like every creation. Path already loaded or cached: same handle, one more reference, no read (`reuses`). Otherwise read, decode and create (synchronous). Invalid type, empty or longer than `ABYSSAL_ASSET_PATH_MAX` (255 bytes) → INVALID_PARAMETER_EXCEPTION; path loaded with another type → RESOURCE_TYPE_EXCEPTION; FILE_NOT_FOUND_EXCEPTION or the error of read; RESOURCE_DECODE_EXCEPTION (corrupt, truncated or invalid content); ASSET_UNSUPPORTED_EXCEPTION (no codec for that content in this build, or content not usable as that type); the errors of create_texture / create_buffer; MEMORY_BUDGET_EXCEEDED_EXCEPTION (after the cache eviction and the reclaimers); MEMORY_ALLOCATION_EXCEPTION; GPU_OUT_OF_MEMORY_EXCEPTION. On error `*asset` is `{ 0 }` and nothing is kept: a failed load is not cached, the next load reads the file again. |
+| `abyssal_engine_retain_asset(engine, asset)` | Any state, even inside a pass. One more reference; never allocates. RESOURCE_INVALID_HANDLE_EXCEPTION (invalid handle, or every reference already released), RESOURCE_REFCOUNT_EXCEPTION (count overflow). |
+| `abyssal_engine_release_asset(engine, asset)` | Any state, even inside a pass. One reference less. At 0 the asset enters the cache and the cache is trimmed to its limit. Never waits, never allocates. Errors as retain. |
+| `abyssal_engine_asset_texture / _asset_mesh / _asset_audio / _asset_bytes (engine, asset, out)` | Any state. The data is valid while a reference is held. **Never allocate** (usable on the frame path). RESOURCE_INVALID_HANDLE_EXCEPTION, RESOURCE_TYPE_EXCEPTION (another type); `*out` zeroed on error. `asset_bytes` gives the SPIR-V words of a SHADER (4-byte aligned, size a multiple of 4) or the file of a DATA asset. |
+| `abyssal_engine_get_asset_stats(engine, &stats)` | Any state. Counters, all zero without a layer. Never allocates. |
+| `abyssal_engine_unload_unused_assets(engine, count)` | Any state. Evicts every cached asset now (deferred destruction). `count` (may be NULL) receives the number. ENGINE_STATE_EXCEPTION without a layer. |
+| `abyssal_engine_set_asset_cache_limit(engine, bytes)` | Any state. New limit (0 = keep no unreferenced asset; ABYSSAL_MEMORY_UNLIMITED = none); evicts what is over it now. |
+
+**Statistics** (`abyssal_engine_asset_stats`): `referenced`, `cached`, `cached_bytes` (every
+category), `cache_max_bytes`, `loads` (files read and turned into an asset), `reuses`,
+`failures`, `evictions` (cache limit, budget eviction, unload), `budget_evictions` (the part of
+`evictions` made for a refused creation).
+
+**Statuses** (appended last in `core/exceptions/gpu_resource_exceptions.h`, earlier values
+unchanged): `ASSET_UNSUPPORTED_EXCEPTION`, returned when the content needs a codec this build
+does not have (PNG and Ogg Vorbis outside the PC build) or cannot be used as the requested type.
+
+**Paths and keys:** the path is the key. It is relative to the root of the file source (the
+game directory with the glfw platform). `..` segments are refused by the asset registry before
+any read. The first load declares the path with its type in the registry; the registry grows on
+demand.
+
+**References and cache:**
+
+* load_asset and retain_asset add one reference; release_asset removes one. After the last
+  release the handle is invalid for the caller (RESOURCE_INVALID_HANDLE_EXCEPTION) and the asset
+  is **cached**: its resources stay alive, and a later load of the same path reuses them without
+  reading the file.
+* The cache keeps at most `cache_max_bytes`, counting the CPU and GPU bytes of the cached assets
+  together. Beyond the limit the oldest released assets are evicted first.
+* Eviction destroys the resources of the asset like destroy_* does: the handle is retired and
+  the GPU part is released when the frames that used it complete (§8.13). It never waits and
+  never allocates.
+* Assets with at least one reference are **never evicted**.
+
+**Budget-aware eviction (CONTROLLED policy only).** When a creation is refused (step 1 of the
+refusal sequence of §8.15), the engine first evicts cached assets, oldest first, until the
+refused category (or the total) has the missing bytes back or the cache is empty. Only then it
+calls the application's reclaimers. The same happens when `abyssal_engine_set_memory_budget` lowers a budget
+below the current use. The refusal sequence of load_asset runs once around the whole load: a
+refused first attempt triggers the reclaim, then the load is retried once. Under the FREE
+policy the cache is never evicted for a budget.
+
+* **Evicted:** cached assets only (the oldest first).
+* **Never evicted:** referenced assets, and the resources the application created itself
+  (render targets included): the asset layer does not touch them.
+
+**Ownership:** the textures and buffers of an asset belong to the asset layer. destroy_texture
+and destroy_buffer on them return ENGINE_STATE_EXCEPTION. They stay valid while the caller holds
+a reference; their release is the release of the asset.
+
+**Formats** (multi-byte values little-endian; the content is recognised by its signature: PNG
+8-byte signature, "OggS", the ATEX magic):
+
+| Type | File | Result |
+|---|---|---|
+| TEXTURE | PNG (8 or 16 bits, every colour type). PC build only (libpng). | `ABYSSAL_FORMAT_RGBA8_SRGB`, created as a sampled texture with its initial data; the full mip chain is generated by the GPU. |
+| TEXTURE | Engine raw texture "ATEX" (below) | The texel format of the header (a sampled colour format), mip levels as the header says. |
+| MESH | Engine raw mesh "AMSH" (below) | One STATIC vertex buffer (`ABYSSAL_BUFFER_USAGE_VERTEX`) and, when indexed, one STATIC index buffer (`_INDEX`). The app describes the vertex layout in its pipeline. |
+| SHADER | SPIR-V module | Validated by the existing shader loader; kept in HOST memory, 4-byte aligned. Read with asset_bytes and given to a shader description. |
+| AUDIO | Ogg Vorbis, 1 or 2 channels. PC build only (vorbisfile). | Interleaved signed 16-bit PCM in host memory (`abyssal_engine_asset_audio`), counted in the AUDIO category. Nothing plays it yet (no audio backend in the frame API). |
+| DATA | any | The bytes of the file as they are, HOST. |
+
+**Raw texture file (ATEX):** a 32-byte header, then the texels of level 0 (rows tightly packed,
+top row first) and nothing after. All fields are uint32, little-endian.
+
+| Offset | Field | Meaning |
+|---|---|---|
+| 0 | magic | `ABYSSAL_ASSET_TEXTURE_MAGIC`: "ATEX" (0x58455441). |
+| 4 | version | 1 (`ABYSSAL_ASSET_FILE_VERSION`). |
+| 8 | format | `abyssal_engine_format` of the texels: a colour format that can be sampled; not SWAPCHAIN, not a depth format. |
+| 12 | width | Texels of level 0, 1 to 16384. |
+| 16 | height | Texels of level 0, 1 to 16384. |
+| 20 | mip_levels | 1 = level 0 only; 0 = full chain (generated by the GPU); n > 1 = n levels generated from level 0, at most the full chain. |
+| 24 | reserved[0] | Must be 0. |
+| 28 | reserved[1] | Must be 0. |
+
+Validation at load (failure: RESOURCE_DECODE_EXCEPTION, nothing kept): size at least 32 bytes;
+magic; version; both reserved words 0; format valid and sampled; width and height in range;
+mip_levels rule; file size exactly 32 + width x height x texel size. The description rules of
+create_texture then apply.
+
+**Raw mesh file (AMSH):** a 32-byte header, then vertex_count x vertex_stride bytes of vertices,
+then index_count indices of index_type, and nothing after. All fields are uint32, little-endian.
+
+| Offset | Field | Meaning |
+|---|---|---|
+| 0 | magic | `ABYSSAL_ASSET_MESH_MAGIC`: "AMSH" (0x48534D41). |
+| 4 | version | 1. |
+| 8 | vertex_stride | Bytes per vertex; must be greater than 0. |
+| 12 | vertex_count | Vertices; must be greater than 0. |
+| 16 | index_count | Indices; 0 = not indexed (no index buffer). |
+| 20 | index_type | `abyssal_engine_index_type`: 0 = UINT16, 1 = UINT32. Must be 0 when index_count is 0. |
+| 24 | reserved[0] | Must be 0. |
+| 28 | reserved[1] | Must be 0. |
+
+Validation at load (failure: RESOURCE_DECODE_EXCEPTION, nothing kept): size at least 32 bytes;
+magic; version; reserved words 0; vertex_stride and vertex_count > 0; index_type valid (and 0
+when not indexed); file size exactly 32 + vertex_count x vertex_stride + index_count x index
+size (computed without overflow); every index < vertex_count.
+
+**Codecs per build** (chosen by the build: the file compiled in, no #ifdef, no new dependency):
+
+| Content | PC build (`asset_codecs.c`: libpng, vorbisfile, through the built-in loaders) | Builds without those libraries (`asset_codecs_none.c`, e.g. Android, fake-renderer tests) |
+|---|---|---|
+| PNG | Decoded | ASSET_UNSUPPORTED_EXCEPTION |
+| Ogg Vorbis | Decoded | ASSET_UNSUPPORTED_EXCEPTION |
+| ATEX, AMSH, SPIR-V, DATA | Parsed by `asset_formats.c` on every platform | same |
+
+**Memory:** the bookkeeping of the layer and every CPU payload come from the engine host
+allocator through a 16-byte bridge header (size, category, magic "ABLK"). Categories: HOST, and
+AUDIO for the decoded PCM. They are counted and refusable like any creation. The GPU part of a
+texture or a buffer follows the rules of §8.14 and §8.16. Nothing is preallocated: the resource
+manager's slot table grows on demand by chunks (slots never move), its path index starts at 64
+and doubles, and the asset registry grows by chunks. `max_resources` and `max_assets` are
+maximums (0 = the hard maximum).
+
+**Frame path:**
+
+* load_asset is refused inside an acquired frame (`ENGINE_STATE_EXCEPTION`). Load between
+  frames or in the update phase; before the first frame is fine. Before the device exists, the
+  textures and buffers keep their CPU copy until the first surface, as create_* does.
+* retain_asset, release_asset: allowed in any state, including inside a pass.
+* The accessors and get_asset_stats allocate nothing. `tst/check_frame_alloc.sh` scans them.
+* A release that trims the cache only queues the destruction (no device wait).
+
+**Thread contract:** the engine thread only, like every abyssal_engine_* call (§8.12). The
+file source callbacks are called on that thread, synchronously, inside load_asset.
+
+**Synchronous loads (design Q10):** no background loader thread and no asynchronous or
+streamed loading in S8. A load returns once its resources exist; their GPU upload is recorded at
+the head of the next frame, as for create_texture.
+
+**Leaks:** assets still referenced at `abyssal_engine_destroy` are listed, one WARNING each
+(resource path and reference count), then destroyed with the cached ones.
+
+**Platforms:** the glfw platform provides `abyssal_platform_glfw_file_source`
+(`platform_glfw.h`): paths relative to the current directory, which is the game directory under
+run_app; run_app installs it in the engine configuration.
+
+**Decisions** (S8):
+
+1. The asset layer is a client of the existing resource manager and registry: one resource
+   manager per engine, created at create only when `source.read` is set.
+2. The path is the key (dedup); the declaration is made on first use.
+3. Resources are created through the same internal calls as the public API (create_texture with
+   initial data, create_buffer STATIC), so validation, budgets, refusals, deferred destruction and
+   statistics are unchanged.
+4. Asset-owned textures and buffers carry an ownership flag: public destroy is refused.
+5. The cache is bounded in bytes, oldest released evicted first; eviction is budget-aware in
+   CONTROLLED, before the application reclaimers.
+6. Codecs are chosen by the build; the raw formats are parsed the same way on every platform.
+
+**Known limits (S8):**
+
+* Synchronous loads only: no asynchronous or streamed loading.
+* Mesh: only the raw AMSH format. No glTF or OBJ (that needs a parser, not added).
+* PNG and Ogg decoding only in the PC build.
+* Audio assets are decoded, but nothing plays them.
+* No hot reload.
+* PNG textures are always RGBA8_SRGB with a full mip chain.
+* The cache limit counts CPU and GPU bytes together.
+
+**Tests:** engine 053 (`asset_formats` pure parsers), 054 (assets on the fake renderer, with the
+real PNG and Ogg codecs: textures raw and PNG, dedup, ownership, contract errors, meshes,
+shader / data / audio, references and cache, budget eviction before the reclaimers, failure
+injection sweeps with rollback); 017, 018 and 019 updated for on-demand growth; 016 and 033
+zero-allocation gates cover the accessors; platform GPU test 055 (shaders, mesh and textures
+loaded by path, drawn, read back, budget eviction on the device, destroy in flight, leak listing,
+validation negative control).
