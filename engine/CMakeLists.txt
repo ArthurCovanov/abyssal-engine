@@ -178,16 +178,18 @@ install(FILES src/api/engine.h
 	DESTINATION include/abyssal_engine)
 install(FILES
 	src/core/return_codes.h
-	src/core/managers_exceptions.h
-	src/core/layers_exceptions.h
-	src/core/audio_exceptions.h
-	src/core/graphic_exceptions.h
-	src/core/engine_exceptions.h
-	src/core/resources_exceptions.h
-	src/core/graphics_description_exceptions.h
-	src/core/frame_exceptions.h
-	src/core/gpu_resource_exceptions.h
 	DESTINATION include/abyssal_engine/core)
+install(FILES
+	src/core/exceptions/managers_exceptions.h
+	src/core/exceptions/layers_exceptions.h
+	src/core/exceptions/audio_exceptions.h
+	src/core/exceptions/graphic_exceptions.h
+	src/core/exceptions/engine_exceptions.h
+	src/core/exceptions/resources_exceptions.h
+	src/core/exceptions/graphics_description_exceptions.h
+	src/core/exceptions/frame_exceptions.h
+	src/core/exceptions/gpu_resource_exceptions.h
+	DESTINATION include/abyssal_engine/core/exceptions)
 # Drop the obsolete public header name and the old share/ shader tree if a
 # previous install left them behind.
 install(CODE "file(REMOVE \"\${CMAKE_INSTALL_PREFIX}/include/abyssal_engine/abyssal_engine_api.h\")")

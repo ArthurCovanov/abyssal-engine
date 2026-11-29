@@ -50,7 +50,7 @@ See [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 Games and hosts link the engine as a library. The public header is
 `engine/src/api/engine.h` (installed as
 `<prefix>/include/abyssal_engine/engine.h`, with `core/return_codes.h` and
-`core/*_exceptions.h` under `include/abyssal_engine/core/`). Consumers write
+`core/exceptions/*_exceptions.h` under `include/abyssal_engine/core/exceptions/`). Consumers write
 `#include <abyssal_engine/engine.h>`.
 
 Produced by `./build_win.sh lib` in `engine/` (also the default build):
@@ -194,7 +194,7 @@ to `make`. The `.pc` file therefore uses `prefix=/usr/local`.
 Engine `install` copies to `C:/msys64/usr/local`:
 
 * `lib/libabyssal_engine.a`, `.dll`, `.dll.a` to `lib/`;
-* `include/abyssal_engine/engine.h` and `include/abyssal_engine/core/{return_codes.h,*_exceptions.h}`;
+* `include/abyssal_engine/engine.h`, `include/abyssal_engine/core/return_codes.h` and `include/abyssal_engine/core/exceptions/*_exceptions.h`;
 * removes obsolete `include/abyssal_engine/abyssal_engine_api.h` if present;
 * `abyssal_engine.pc` to `pkgconfig/`;
 * **no** shader or other data under `share/` — install **removes** a stale
