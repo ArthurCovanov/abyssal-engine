@@ -181,7 +181,17 @@ check_hook_free "$RENDERING_C" '^void vulkan_rendering_forget_view[(]'
 check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^AbyssalReturnInfo renderer_pass_begin_targets[(]'
 check_hook_free "$ENCODER_C" '^void command_encoder_bind_pipeline[(]'
 check_hook_free "$TEXTURES_C" '^void engine_textures_follow_swapchain[(]'
-echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate, S6 frame steps, S7 passes)"
+# S8: asset accessors and statistics (callable inside a frame)
+ASSETS_C="${ENGINE_DIR}/src/core/engine_assets.c"
+for fn in engine_assets_texture engine_assets_mesh engine_assets_audio engine_assets_bytes; do
+	check_hook_free "$ASSETS_C" "^abyssal_engine_status ${fn}[(]"
+done
+check_hook_free "$ASSETS_C" '^static int referenced[(]'
+check_hook_free "$ASSETS_C" '^static abyssal_engine_status typed_payload[(]'
+check_hook_free "$ASSETS_C" '^void engine_assets_stats[(]'
+check_hook_free "$ASSETS_C" '^int engine_assets_own_texture[(]'
+check_hook_free "$ASSETS_C" '^int engine_assets_own_buffer[(]'
+echo "  checked the hook-free bodies (frame primitives, memory reports and statistics, swapchain estimate, S6 frame steps, S7 passes, S8 asset accessors)"
 
 # 5. The ring growth is the only documented allocation of the frame path: whitelisted hook callers of engine_transient.c
 RING_WHITELIST="core/engine_transient.c:create_buffer"
