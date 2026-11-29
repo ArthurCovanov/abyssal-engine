@@ -114,6 +114,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/memory/allocator.c
 	src/resources/core/resource_pool.c
 	src/resources/core/retire_queue.c
+	src/resources/assets/asset_formats.c
 	src/api/engine.c
 	src/core/threads_manager.c
 	${ABYSSAL_RESOURCE_CORE_SOURCES}
@@ -634,6 +635,18 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_pass_description_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_pass_description_tests COMMAND abyssal_engine_pass_description_tests)
+	endif()
+	# --- S8 pure suite (053): engine raw texture / mesh files, content sniffing ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/053_test_asset_formats.c")
+		add_executable(abyssal_engine_asset_formats_tests
+			tst/053_test_asset_formats.c
+			src/resources/assets/asset_formats.c
+			src/rendering/description/texture_description.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_asset_formats_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_asset_formats_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_asset_formats_tests COMMAND abyssal_engine_asset_formats_tests)
 	endif()
 	# --- S6 CPU stores (047): set layout cache, binding set store, texture/sampler stores, uploads (pure) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/047_test_s6_stores.c")

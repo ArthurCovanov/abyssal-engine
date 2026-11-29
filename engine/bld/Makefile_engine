@@ -41,6 +41,8 @@ RENDERING_BINDING_OBJS = $(ENGINE_ODIR)/transient_ring.o $(ENGINE_ODIR)/descript
                          $(ENGINE_ODIR)/set_layout_cache.o $(ENGINE_ODIR)/binding_set_store.o
 # Resource lifetime core: generic pool + deferred destruction queue (pure, no Vulkan)
 RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue.o
+# Asset layer (S8): pure file formats (no allocation, no Vulkan)
+RESOURCES_ASSETS_OBJS = $(ENGINE_ODIR)/asset_formats.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
                 $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o $(ENGINE_ODIR)/engine_textures.o \
                 $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o
@@ -49,7 +51,7 @@ RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
 MEMORY_OBJS   = $(ENGINE_ODIR)/arena.o $(ENGINE_ODIR)/memory_accounting.o $(ENGINE_ODIR)/allocator.o
 API_OBJS      = $(ENGINE_ODIR)/engine.o
-ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_TEXTURE_OBJS) $(RENDERING_BINDING_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
+ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(RESOURCES_ASSETS_OBJS) $(ENGINES_OBJS) $(RENDERING_DESC_OBJS) $(RENDERING_GPU_MEMORY_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_TEXTURE_OBJS) $(RENDERING_BINDING_OBJS) $(RENDERING_CMD_OBJS) $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(API_OBJS)
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
@@ -232,6 +234,10 @@ $(ENGINE_ODIR)/buffer_description.o: $(SDIR)/rendering/description/buffer_descri
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/texture_description.o: $(SDIR)/rendering/description/texture_description.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/asset_formats.o: $(SDIR)/resources/assets/asset_formats.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
