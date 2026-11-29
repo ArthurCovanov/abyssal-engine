@@ -631,6 +631,200 @@ static void test_contract_errors(int* failures)
 	world_close(&w, failures);
 }
 
+/* ------------------------------------------------------------------ */
+/* 3. Budget eviction of cached assets                                 */
+/* ------------------------------------------------------------------ */
+
+/** What the reclaimer saw at its call. */
+typedef struct reclaim_probe
+{
+	uint32_t calls;
+	uint32_t cached_seen;
+	abyssal_engine_memory_category category_seen;
+	uint64_t requested_seen;
+} reclaim_probe;
+
+static void probe_reclaimer(void* user, abyssal_engine* engine, const abyssal_engine_memory_failure* need)
+{
+	reclaim_probe* probe = (reclaim_probe*)user;
+	abyssal_engine_asset_stats stats;
+	memset(&stats, 0, sizeof(stats));
+	probe->calls++;
+	(void)abyssal_engine_get_asset_stats(engine, &stats);
+	probe->cached_seen = stats.cached;
+	probe->category_seen = need->category;
+	probe->requested_seen = need->requested;
+}
+
+/** Tweak: CONTROLLED is replaced by FREE, with a GPU budget of 1 byte that FREE must not enforce. */
+static void tweak_free_tiny_budget(abyssal_engine_config* config, fake_gpu* gpu)
+{
+	(void)gpu;
+	config->memory.policy = ABYSSAL_MEMORY_POLICY_FREE;
+	config->memory.budget[ABYSSAL_MEMORY_GPU] = 1u;
+}
+
+/** Create the 16x16 RGBA8 render target of the application (no data, mip 1, RENDER_TARGET | SAMPLED). */
+static abyssal_engine_status create_render_target(world* w, abyssal_engine_texture* out)
+{
+	abyssal_engine_texture_desc desc;
+	memset(&desc, 0, sizeof(desc));
+	desc.format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	desc.width = 16u;
+	desc.height = 16u;
+	desc.mip_levels = 1u;
+	desc.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	desc.debug_name = "app/rt";
+	return abyssal_engine_create_texture(w->engine, &desc, out);
+}
+
+static void test_budget_eviction(int* failures)
+{
+	world w;
+	unsigned char atex[32 + 16 * 16 * 4];
+	const size_t atex_size = make_atex_rgba8(atex, sizeof(atex), 16, 16, 1);
+	abyssal_engine_asset a = { 0 }, b = { 0 }, c = { 0 };
+	abyssal_engine_texture ta = { 0 }, tb = { 0 }, rt = { 0 };
+	abyssal_engine_memory_failure failure;
+	reclaim_probe probe;
+	abyssal_engine_asset_stats stats;
+	uint64_t before = 0, one = 0, current = 0, before_b = 0, refusals = 0;
+	CHECK(0u < atex_size, "budget fixture built");
+
+	// Cases 1 and 2 (one world): eviction makes room, referenced assets are never evicted
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "b/a.atex", atex, atex_size);
+	mem_add(&(w.files), "b/b.atex", atex, atex_size);
+	mem_add(&(w.files), "b/c.atex", atex, atex_size);
+
+	before = gpu_resources(&w);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/a.atex", &a) && 0u != a.id, "a loaded");
+	one = gpu_resources(&w) - before;
+	CHECK(1024u == one, "one 16x16 RGBA8 texture = 1024 GPU bytes");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, a, &ta) && 0u != ta.id, "texture of a");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "release a (cached)");
+	stats = asset_stats(&w);
+	CHECK(1u == stats.cached && 0u == stats.referenced, "a cached, nothing referenced");
+
+	// Case 1: the whole GPU category is the budget, a new texture needs a's bytes back
+	current = account(&w, MEMORY_CATEGORY_GPU)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, current), "budget = current use");
+	before_b = gpu_resources(&w);
+	refusals = account(&w, MEMORY_CATEGORY_GPU)->refusals;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/b.atex", &b) && 0u != b.id,
+	      "b loaded after evicting a");
+	stats = asset_stats(&w);
+	CHECK(1u == stats.budget_evictions && 1u == stats.evictions && 0u == stats.cached, "a evicted for b (1 budget eviction)");
+	CHECK(NULL == texture_entry_of(&w, ta), "a's texture handle is stale");
+	CHECK(before_b == gpu_resources(&w), "a's bytes replaced by b's");
+	CHECK(refusals == account(&w, MEMORY_CATEGORY_GPU)->refusals, "a refusal that ends in success is not counted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, b, &tb) && NULL != texture_entry_of(&w, tb), "texture of b");
+
+	// Case 2: b is referenced, the budget is unchanged: c is refused and b is never evicted
+	refusals = account(&w, MEMORY_CATEGORY_GPU)->refusals;
+	stats = asset_stats(&w);
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/c.atex", &c) && 0u == c.id,
+	      "c refused: nothing evictable");
+	CHECK(refusals + 1u == account(&w, MEMORY_CATEGORY_GPU)->refusals, "the final refusal counted once");
+	CHECK(stats.failures + 1u == asset_stats(&w).failures, "the failed load counted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure)
+	      && ABYSSAL_MEMORY_FAILURE_BUDGET == failure.reason && ABYSSAL_MEMORY_GPU == failure.category && one == failure.requested,
+	      "last failure: GPU budget, requested = one texture");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, b, &tb) && NULL != texture_entry_of(&w, tb), "b still usable");
+	CHECK(1u == asset_stats(&w).budget_evictions && 0u == asset_stats(&w).cached, "no further eviction");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "release b");
+	world_close(&w, failures);
+
+	// Case 3: application render targets are not evicted by the asset layer
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "b/a.atex", atex, atex_size);
+	mem_add(&(w.files), "b/b.atex", atex, atex_size);
+	mem_add(&(w.files), "b/c.atex", atex, atex_size);
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0), "budget unlimited");
+	before = gpu_resources(&w);
+	CHECK(RETURN_SUCCESS == create_render_target(&w, &rt) && 0u != rt.id, "render target created");
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, rt), "render target usable");
+	CHECK(1024u == gpu_resources(&w) - before, "render target = 1024 GPU bytes");
+	before = gpu_resources(&w);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/b.atex", &b) && 0u != b.id, "b loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, b, &tb), "texture of b (case 3)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "release b (cached, case 3)");
+	CHECK(1u == asset_stats(&w).cached, "b cached");
+	current = account(&w, MEMORY_CATEGORY_GPU)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, current), "budget = current use (case 3)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/c.atex", &c) && 0u != c.id,
+	      "c loaded by evicting b");
+	stats = asset_stats(&w);
+	CHECK(1u == stats.budget_evictions && 1u == stats.evictions && 0u == stats.cached, "b evicted (1 budget eviction)");
+	CHECK(NULL == texture_entry_of(&w, tb), "b's texture handle is stale");
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, rt), "render target still alive");
+	CHECK(NULL != texture_entry_of(&w, rt) && 0u == texture_entry_of(&w, rt)->asset_owned, "render target owned by the application");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, c), "release c");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, rt), "destroy the render target");
+	world_close(&w, failures);
+
+	// Case 4: assets are evicted BEFORE the application's reclaimers
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "b/a.atex", atex, atex_size);
+	mem_add(&(w.files), "b/b.atex", atex, atex_size);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/a.atex", &a) && 0u != a.id, "a loaded (case 4)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, a, &ta), "texture of a (case 4)");
+	current = account(&w, MEMORY_CATEGORY_GPU)->current;
+	// Set while a is still referenced: nothing is evicted, no reclaimer is registered yet
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, current - 1u), "budget = current - 1");
+	memset(&probe, 0, sizeof(probe));
+	CHECK(RETURN_SUCCESS == abyssal_engine_add_memory_reclaimer(w.engine, probe_reclaimer, &probe), "reclaimer registered");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "release a (cached, case 4)");
+	CHECK(1u == asset_stats(&w).cached, "a cached before the refused load");
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/b.atex", &b) && 0u == b.id,
+	      "b refused: even evicting a does not fit");
+	CHECK(1u == probe.calls, "reclaimer called exactly once");
+	CHECK(0u == probe.cached_seen, "assets evicted before the reclaimers (cached 0 at the call)");
+	CHECK(ABYSSAL_MEMORY_GPU == probe.category_seen && one == probe.requested_seen, "reclaimer detail: GPU, one texture");
+	stats = asset_stats(&w);
+	CHECK(1u == stats.budget_evictions && 1u == stats.evictions && 0u == stats.cached, "a evicted before the refusal");
+	CHECK(NULL == texture_entry_of(&w, ta), "a's texture handle is stale (case 4)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_remove_memory_reclaimer(w.engine, probe_reclaimer, &probe), "reclaimer removed");
+	world_close(&w, failures);
+
+	// Case 5: lowering a budget below the use evicts the oldest cached assets
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "b/a.atex", atex, atex_size);
+	mem_add(&(w.files), "b/b.atex", atex, atex_size);
+	before = gpu_resources(&w);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/a.atex", &a) && 0u != a.id, "a loaded (case 5)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, a, &ta), "texture of a (case 5)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "release a (case 5)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/b.atex", &b) && 0u != b.id, "b loaded (case 5)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, b, &tb), "texture of b (case 5)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "release b (case 5)");
+	stats = asset_stats(&w);
+	CHECK(2u == stats.cached && 0u == stats.budget_evictions, "two cached, no eviction yet");
+	current = account(&w, MEMORY_CATEGORY_GPU)->current;
+	CHECK(2u * one == gpu_resources(&w) - before, "two textures counted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, current - one), "budget = current - one texture");
+	stats = asset_stats(&w);
+	CHECK(1u == stats.cached && 1u == stats.budget_evictions && 1u == stats.evictions, "one cached asset evicted by the lowered budget");
+	CHECK(NULL == texture_entry_of(&w, ta), "oldest released (a) evicted first");
+	CHECK(NULL != texture_entry_of(&w, tb), "newest released (b) kept");
+	world_close(&w, failures);
+
+	// Case 6: FREE never evicts and never refuses
+	world_open_tweaked(&w, 1, tweak_free_tiny_budget, failures);
+	mem_add(&(w.files), "b/a.atex", atex, atex_size);
+	mem_add(&(w.files), "b/b.atex", atex, atex_size);
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/a.atex", &a) && 0u != a.id, "FREE: a loaded over a 1-byte budget");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, a, &ta), "FREE: texture of a");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "FREE: release a (cached)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_TEXTURE, "b/b.atex", &b) && 0u != b.id, "FREE: b loaded, no eviction");
+	stats = asset_stats(&w);
+	CHECK(0u == stats.budget_evictions && 0u == stats.evictions && 1u == stats.cached, "FREE: a still cached");
+	CHECK(NULL != texture_entry_of(&w, ta), "FREE: a's texture alive");
+	CHECK(0u == account(&w, MEMORY_CATEGORY_GPU)->refusals, "FREE: nothing refused");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "FREE: release b");
+	world_close(&w, failures);
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -639,6 +833,8 @@ int main(void)
 	fprintf(stderr, "  ok textures: raw and PNG, deduplication by path, ownership\n");
 	test_contract_errors(failures);
 	fprintf(stderr, "  ok contract errors\n");
+	test_budget_eviction(failures);
+	fprintf(stderr, "  ok budget eviction: cached assets evicted for budgets, reclaimers after, FREE never evicts\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
