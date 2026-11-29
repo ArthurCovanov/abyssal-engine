@@ -68,7 +68,6 @@ void gpu_alloc_init(gpu_allocator* allocator, engine_memory* memory, const engin
                     const gpu_memory_properties* properties, const gpu_memory_backend* backend)
 {
 	uint32_t heap = 0;
-	uint32_t type = 0;
 	memset(allocator, 0, sizeof(*allocator));
 	allocator->memory = memory;
 	allocator->tuning = *tuning;
