@@ -1194,7 +1194,9 @@ static void test_slot_growth(int* failures)
 	f.config.max_resources = 0;
 	use_slot_fs(&f);
 	CHECK(fixture_start(&f), "start (no maximum)");
-	CHECK(f.alloc.live <= 6u, "init and loader registration: no slot table allocated (live blocks <= 6, measured 6)");
+	/* manager + dependency lists, path index, registry + 2 indexes, 3 placeholders: no table sized for a capacity
+	   (1024 slots or registry entries would take several hundred KiB) */
+	CHECK(f.alloc.live <= 8u && f.alloc.live_bytes < 64u * 1024u, "init and loader registration: no slot or registry table allocated");
 	request_range(f.rm, handles, 200u);
 	CHECK(200u == count_loaded(f.rm, handles, 200u), "200 distinct requests all LOADED after growth");
 	CHECK(200u == f.fake.decode_calls, "one decode per path");
