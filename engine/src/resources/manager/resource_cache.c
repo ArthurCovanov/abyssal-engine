@@ -201,6 +201,18 @@ AbyssalReturnCode resource_unload(resource_manager* manager, resource_handle han
 	return RETURN_SUCCESS;
 }
 
+void resource_cache_bytes(const resource_manager* manager, size_t* cpu_bytes, size_t* gpu_bytes)
+{
+	if(NULL != cpu_bytes)
+	{
+		*cpu_bytes = (NULL != manager) ? manager->unused_cpu_bytes : 0u;
+	}
+	if(NULL != gpu_bytes)
+	{
+		*gpu_bytes = (NULL != manager) ? manager->unused_gpu_bytes : 0u;
+	}
+}
+
 void resource_memory_of(const resource_manager* manager, resource_handle handle, size_t* cpu_bytes, size_t* gpu_bytes)
 {
 	const resource_entry* entry = resource_manager_entry(manager, handle);

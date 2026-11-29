@@ -51,6 +51,7 @@ typedef struct texture_entry
 	abyssal_engine_status failure;       /**< Status of the failed creation (FAILED). */
 	uint8_t state;                       /**< device_object_state. */
 	uint32_t pending_uploads;            /**< Uploads not recorded yet that target this texture. */
+	uint8_t asset_owned;                 /**< Created by the asset layer (API v15): the public destroy refuses it. */
 	uint8_t swapchain_sized;             /**< ABYSSAL_TEXTURE_SIZE_SWAPCHAIN render target (API v14): desc width / height =
 	                                          the swapchain extent it was built for (0 x 0 before any swapchain). */
 	retire_link retire;                  /**< Intrusive retire queue link (allocated with the slot). */

@@ -274,7 +274,7 @@ $(RETIRE_QUEUE_TEST): $(UNIT_ODIR)/035_test_retire_queue.o $(RESOURCES_POOL_OBJS
 # --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
 # Engine objects WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (no GPU, no loader).
 FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_TEXTURE_OBJS) $(RENDERING_BINDING_OBJS) \
-                  $(RENDERING_CMD_OBJS) $(RENDERING_DESC_OBJS) $(API_OBJS)
+                  $(RENDERING_CMD_OBJS) $(RENDERING_DESC_OBJS) $(API_OBJS) $(RESOURCES_CORE_OBJS) $(RESOURCES_ASSETS_OBJS) $(ASSET_CODECS_NONE_OBJ)
 FIXTURE_OBJS = $(UNIT_ODIR)/fake_renderer.o $(UNIT_ODIR)/test_simulation.o
 FRAME_STATE_TEST = $(TST_TDIR)/frame_state_machine_tests
 FRAME_MODES_TEST = $(TST_TDIR)/frame_modes_tests

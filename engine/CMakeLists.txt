@@ -91,7 +91,8 @@ set(ABYSSAL_RESOURCE_LOADER_SOURCES
 	src/resources/loader/font/loader_font.c
 	src/resources/loader/png/loader_image.c
 	src/resources/loader/ogg/loader_audio.c
-	src/resources/loader/builtin/resource_builtin_loaders.c)
+	src/resources/loader/builtin/resource_builtin_loaders.c
+	src/resources/assets/asset_codecs.c)
 
 # ---------------------------------------------------------------------------
 # abyssal_engine (static library): LIB_OBJS of the Makefile
@@ -108,6 +109,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_textures.c
 	src/core/engine_bindings.c
 	src/core/engine_transient.c
+	src/core/engine_assets.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
@@ -440,6 +442,10 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/engine_textures.c
 		src/core/engine_bindings.c
 		src/core/engine_transient.c
+		src/core/engine_assets.c
+		${ABYSSAL_RESOURCE_CORE_SOURCES}
+		src/resources/assets/asset_formats.c
+		src/resources/assets/asset_codecs_none.c
 		src/events/event_queue.c
 		src/memory/arena.c
 		src/memory/memory_accounting.c

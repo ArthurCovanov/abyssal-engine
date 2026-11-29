@@ -12,7 +12,9 @@ RESOURCES_CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_ma
 RESOURCES_FS_OBJS = $(ENGINE_ODIR)/posix_file_system.o
 # Library-backed loaders (Phase 3, CPU side): font (FreeType), image (libpng), audio (vorbisfile) + builtin registration
 RESOURCES_LOADER_OBJS = $(ENGINE_ODIR)/loader_font.o $(ENGINE_ODIR)/loader_image.o $(ENGINE_ODIR)/loader_audio.o \
-                 $(ENGINE_ODIR)/resource_builtin_loaders.o
+                 $(ENGINE_ODIR)/resource_builtin_loaders.o $(ENGINE_ODIR)/asset_codecs.o
+# Asset codecs of builds without libpng / vorbisfile (Android, the fake-renderer tests): NOT in the PC library
+ASSET_CODECS_NONE_OBJ = $(ENGINE_ODIR)/asset_codecs_none.o
 RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
 # Headers of the decoder libraries (already linked by PKGCLIBS)
 PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
@@ -45,7 +47,7 @@ RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue
 RESOURCES_ASSETS_OBJS = $(ENGINE_ODIR)/asset_formats.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
                 $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o $(ENGINE_ODIR)/engine_textures.o \
-                $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o
+                $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o $(ENGINE_ODIR)/engine_assets.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -286,6 +288,18 @@ $(ENGINE_ODIR)/engine_bindings.o: $(SDIR)/core/engine_bindings.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_transient.o: $(SDIR)/core/engine_transient.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/engine_assets.o: $(SDIR)/core/engine_assets.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/asset_codecs.o: $(SDIR)/resources/assets/asset_codecs.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/asset_codecs_none.o: $(SDIR)/resources/assets/asset_codecs_none.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

@@ -63,6 +63,9 @@ typedef struct engine_tuning
 	uint32_t descriptor_pool_sets;          /**< Sets of a new descriptor pool (start: 64). */
 	uint32_t descriptor_pool_descriptors_per_set; /**< Descriptors per type and per set of a new pool (start: 4):
 	                                             a pool holds sets x this of every type, or what a larger set needs. */
+	/* Asset layer (DESIGN-0003 step S8) */
+	uint64_t asset_cache_max_bytes;         /**< Cache limit of assets without reference when config.assets.cache_max_bytes
+	                                             is 0 (start: 64 MiB; a starting value, never structural). */
 	uint32_t descriptor_pools_empty_kept;   /**< Empty descriptor pools kept for reuse (start: 1); the others are
 	                                             destroyed when their last set is retired. */
 } engine_tuning;

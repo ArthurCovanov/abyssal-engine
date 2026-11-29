@@ -261,6 +261,9 @@ static void destroy_live_pipelines(abyssal_engine* engine)
 /** Teardown shared by destroy and a failed create (no app.shutdown here). */
 static void engine_core_release(abyssal_engine* engine)
 {
+	// Assets first: referenced ones are listed, their resources destroyed (deferred) like the application's
+	// Les assets d'abord : ceux encore référencés sont listés, leurs ressources détruites (différé)
+	engine_assets_destroy(engine);
 	// A.4 teardown: full GPU wait, whole retire queue, then the leaks
 	// Démontage A.4 : attente complète du GPU, toute la file de retrait, puis les fuites
 	renderer_wait_idle(engine->renderer);
@@ -320,6 +323,12 @@ abyssal_engine_status engine_core_create(const abyssal_engine_host* host, const 
 	}
 	// The transient ring is reserved like any resource: refusable (A.3) / réservé comme toute ressource
 	if(RETURN_SUCCESS != (status = engine_transient_reserve_initial(engine)))
+	{
+		engine_core_release(engine);
+		return status;
+	}
+	// The asset layer sits above the resource lifecycle (S8) / la couche assets est au-dessus du cycle de vie
+	if(NULL != config->assets.source.read && RETURN_SUCCESS != (status = engine_assets_create(engine)))
 	{
 		engine_core_release(engine);
 		return status;

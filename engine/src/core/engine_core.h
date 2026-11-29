@@ -29,6 +29,7 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "core/engine_assets.h"
 #include "core/engine_memory_control.h"
 #include "core/engine_tuning.h"
 #include "core/frame/frame_serial.h"
@@ -158,6 +159,9 @@ struct abyssal_engine
 	frame_serial serials;                     /**< GPU frame serials (recording / submitted / completed). */
 	retire_queue retire;                      /**< Destroyed resources waiting for their serial (intrusive links). */
 	uint64_t idle_seen;                       /**< renderer_idle_count when last checked (engine_retire_after_idle). */
+	/* Asset layer (API v15, DESIGN-0003 S8) */
+	engine_assets* assets;                    /**< NULL without config.assets.source.read (core/engine_assets.h). */
+
 	uint8_t retire_immediately;               /**< TEST ONLY, white box (never set by the API): destroy releases
 	                                               at once, the unsafe behaviour the GPU negative control needs. */
 };

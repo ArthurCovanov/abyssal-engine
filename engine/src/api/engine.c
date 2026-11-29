@@ -89,6 +89,9 @@ abyssal_engine_status abyssal_engine_create(const abyssal_engine_host* host,
 	if((uint32_t)config->transient_growth >= (uint32_t)ABYSSAL_TRANSIENT_GROWTH_COUNT || config->transient_ring_bytes > TRANSIENT_RING_MAX_SEGMENT
 	   || config->transient_ring_max_bytes > TRANSIENT_RING_MAX_SEGMENT)
 		return INVALID_PARAMETER_EXCEPTION;
+	// Asset source (API v15): read and release go together / read et release vont ensemble
+	if(NULL != config->assets.source.read && NULL == config->assets.source.release)
+		return INVALID_PARAMETER_EXCEPTION;
 	return engine_core_create(host, config, out);
 }
 
@@ -199,6 +202,9 @@ abyssal_engine_status abyssal_engine_destroy_buffer(abyssal_engine* engine, abys
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
+	// The buffers of a mesh asset belong to it (API v15) / les buffers d'un asset lui appartiennent
+	if(engine_assets_own_buffer(engine, buffer))
+		return ENGINE_STATE_EXCEPTION;
 	// Deferred destruction: allowed in every frame state / destruction différée : tout état
 	return engine_core_destroy_buffer(engine, buffer);
 }
@@ -576,6 +582,9 @@ abyssal_engine_status abyssal_engine_destroy_texture(abyssal_engine* engine, aby
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
+	// The texture of an asset belongs to it (API v15) / la texture d'un asset lui appartient
+	if(engine_assets_own_texture(engine, texture))
+		return ENGINE_STATE_EXCEPTION;
 	return engine_core_destroy_texture(engine, texture); // deferred: any frame state / différée : tout état
 }
 
@@ -732,4 +741,138 @@ void abyssal_engine_cmd_transient_uniform(abyssal_engine_cmd* cmd, uint32_t size
 		return;
 	}
 	command_encoder_transient_alloc(cmd, size, &target, dynamic_offset, data);
+}
+
+/* ------------------------------------------------------------------ */
+/* Assets (API v15)                                                    */
+/* ------------------------------------------------------------------ */
+
+abyssal_engine_status abyssal_engine_load_asset(abyssal_engine* engine, abyssal_engine_asset_type type, const char* path,
+                                                abyssal_engine_asset* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == path || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == engine->assets)
+		return ENGINE_STATE_EXCEPTION;
+	// One refusal sequence around the whole load (read, decode, create) / une séquence de refus autour du chargement
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_assets_load(engine, type, path, out);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_assets_load(engine, type, path, out);
+	status = engine_memory_finish(engine, status, mark);
+	if(RETURN_SUCCESS != status)
+		engine_assets_count_failure(engine);
+	return status;
+}
+
+abyssal_engine_status abyssal_engine_retain_asset(abyssal_engine* engine, abyssal_engine_asset asset)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_retain(engine, asset);
+}
+
+abyssal_engine_status abyssal_engine_release_asset(abyssal_engine* engine, abyssal_engine_asset asset)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_release(engine, asset);
+}
+
+abyssal_engine_status abyssal_engine_asset_texture(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                   abyssal_engine_texture* out)
+{
+	if(NULL != out)
+		out->id = 0;
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_texture(engine, asset, out);
+}
+
+abyssal_engine_status abyssal_engine_asset_mesh(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                abyssal_engine_mesh_asset* out)
+{
+	if(NULL != out)
+		memset(out, 0, sizeof(*out));
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_mesh(engine, asset, out);
+}
+
+abyssal_engine_status abyssal_engine_asset_audio(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 abyssal_engine_audio_asset* out)
+{
+	if(NULL != out)
+		memset(out, 0, sizeof(*out));
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_audio(engine, asset, out);
+}
+
+abyssal_engine_status abyssal_engine_asset_bytes(const abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 const void** data, uint64_t* size)
+{
+	if(NULL != data)
+		*data = NULL;
+	if(NULL != size)
+		*size = 0;
+	if(NULL == data || NULL == size)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_assets_bytes(engine, asset, data, size);
+}
+
+abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats)
+{
+	if(NULL == stats)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	engine_assets_stats(engine, stats);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_unload_unused_assets(abyssal_engine* engine, uint32_t* count)
+{
+	if(NULL != count)
+		*count = 0;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == engine->assets)
+		return ENGINE_STATE_EXCEPTION;
+	const uint32_t evicted = engine_assets_unload_unused(engine);
+	if(NULL != count)
+		*count = evicted;
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_set_asset_cache_limit(abyssal_engine* engine, uint64_t bytes)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == engine->assets)
+		return ENGINE_STATE_EXCEPTION;
+	engine_assets_set_cache_limit(engine, bytes);
+	return RETURN_SUCCESS;
 }

@@ -92,6 +92,8 @@ static void call_reclaimers(abyssal_engine* engine, const abyssal_engine_memory_
 	uint32_t i = 0;
 	uint32_t kept = 0;
 	engine->reclaiming = 1;
+	// Cached assets go first, before the application's reclaimers (S8) / les assets en cache d'abord
+	engine_assets_reclaim(engine, need);
 	// Count read each time: a reclaimer may add one (called in this pass too) / un ajout est aussi appelé
 	for(i = 0; i < engine->reclaimer_count; i++)
 	{
@@ -264,7 +266,8 @@ void engine_memory_set_budget(abyssal_engine* engine, uint32_t category, uint64_
 	// A ring growth refused by the old budget is retried at the next frame_begin (A.3) / nouvel essai de croissance
 	engine_transient_budget_changed(engine);
 	// Below the use: frees nothing, asks the reclaimers once (Q6) / sous l'usage : rien n'est libéré
-	if(accounting->enforce && memory_budget_limits(bytes) && used > bytes && !engine->reclaiming && 0u < engine->reclaimer_count)
+	if(accounting->enforce && memory_budget_limits(bytes) && used > bytes && !engine->reclaiming
+	   && (0u < engine->reclaimer_count || engine_assets_have_cache(engine)))
 	{
 		abyssal_engine_memory_failure need;
 		memset(&need, 0, sizeof(need));

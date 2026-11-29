@@ -359,6 +359,9 @@ resource_handle resource_cache_oldest(const resource_manager* manager);
  */
 AbyssalReturnCode resource_unload(resource_manager* manager, resource_handle handle);
 
+/** Bytes reported by the loaders for the cached entries (the unused_* totals of resource_stats, without a scan). / Octets des entrées du cache. */
+void resource_cache_bytes(const resource_manager* manager, size_t* cpu_bytes, size_t* gpu_bytes);
+
 /** Memory reported by the loader for a LOADED entry (0 / 0 otherwise or for an invalid handle). / Mémoire déclarée par le loader. */
 void resource_memory_of(const resource_manager* manager, resource_handle handle, size_t* cpu_bytes, size_t* gpu_bytes);
 

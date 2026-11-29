@@ -32,4 +32,6 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->descriptor_pool_sets = 64u;
 	tuning->descriptor_pool_descriptors_per_set = 4u;
 	tuning->descriptor_pools_empty_kept = 1u;
+
+	tuning->asset_cache_max_bytes = 64ull * 1024ull * 1024ull;
 }

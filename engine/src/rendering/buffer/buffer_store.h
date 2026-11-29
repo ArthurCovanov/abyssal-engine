@@ -61,6 +61,7 @@ typedef struct buffer_entry
 	abyssal_engine_status failure;       /**< Status of the failed creation (FAILED). */
 	uint8_t state;                       /**< buffer_state. */
 	uint8_t dirty;                       /**< In the dirty list (DYNAMIC copies differ). */
+	uint8_t asset_owned;                 /**< Created by the asset layer (API v15): the public destroy refuses it. */
 	uint32_t last_copy;                  /**< DYNAMIC: copy written last (complete). */
 	uint64_t stale_begin[RENDERER_FRAMES_IN_FLIGHT];  /**< DYNAMIC: per copy, bytes [begin, end) older */
 	uint64_t stale_end[RENDERER_FRAMES_IN_FLIGHT];    /**< than last_copy (begin == end: up to date). */
