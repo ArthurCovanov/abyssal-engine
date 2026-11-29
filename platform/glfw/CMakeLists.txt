@@ -259,6 +259,35 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/055_test_gpu_assets.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120)
 endif()
 
+# GPU test of the cross-frame synchronization (review follow-up): render target rendered and
+# sampled every frame, ping-pong targets (sampled then attachment), STATIC buffers and a
+# texture rewritten every frame, swapchain-sized target across a resize, all under the
+# synchronization validation of the layer; negative control (SYNC-HAZARD expected) and the
+# same hazard without the opt-in (none expected).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/056_test_gpu_sync.c")
+	add_executable(abyssal_platform_glfw_gpu_sync_tests tst/056_test_gpu_sync.c)
+	set_target_properties(abyssal_platform_glfw_gpu_sync_tests PROPERTIES
+		LINKER_LANGUAGE CXX
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+	target_compile_options(abyssal_platform_glfw_gpu_sync_tests PRIVATE -Wall -fmessage-length=0)
+	target_link_libraries(abyssal_platform_glfw_gpu_sync_tests PRIVATE abyssal_platform_glfw)
+	if(TARGET abyssal_glfw_demo_shaders)
+		add_dependencies(abyssal_platform_glfw_gpu_sync_tests abyssal_glfw_demo_shaders)
+	endif()
+	add_test(NAME abyssal_platform_glfw_gpu_sync_tests
+		COMMAND abyssal_platform_glfw_gpu_sync_tests --log 056_test_gpu_sync_normal.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_sync_negative_control
+		COMMAND abyssal_platform_glfw_gpu_sync_tests --negative-control --log 056_test_gpu_sync_negative.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME abyssal_platform_glfw_gpu_sync_without_opt_in
+		COMMAND abyssal_platform_glfw_gpu_sync_tests --negative-control --no-sync --log 056_test_gpu_sync_nosync.log
+		WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	set_tests_properties(abyssal_platform_glfw_gpu_sync_tests abyssal_platform_glfw_gpu_sync_negative_control
+		abyssal_platform_glfw_gpu_sync_without_opt_in
+		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300)
+endif()
+
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)
 if(ABYSSAL_PLATFORM_GLFW_SMOKE)
