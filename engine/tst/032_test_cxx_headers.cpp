@@ -188,6 +188,40 @@ int main()
 		failures++;
 	}
 
+	/* API v15 asset layer from C++: types, constants, file source as capture-less lambdas, calls without a source */
+	{
+		abyssal_engine_file_source source = {};
+		source.read = [](void* user, const char* path, void** data, size_t* size) -> abyssal_engine_status
+		{
+			(void)user;
+			(void)path;
+			*data = nullptr;
+			*size = 0;
+			return FILE_NOT_FOUND_EXCEPTION;
+		};
+		source.release = [](void* user, void* data, size_t size)
+		{
+			(void)user;
+			(void)data;
+			(void)size;
+		};
+		abyssal_engine_texture_file_header texture_header = {};
+		abyssal_engine_mesh_file_header mesh_header = {};
+		texture_header.magic = ABYSSAL_ASSET_TEXTURE_MAGIC;
+		mesh_header.magic = ABYSSAL_ASSET_MESH_MAGIC;
+		abyssal_engine_asset asset = {};
+		abyssal_engine_asset_stats asset_stats = {};
+		const abyssal_engine_status load_status = abyssal_engine_load_asset(engine, ABYSSAL_ASSET_TEXTURE, "a.atex", &asset);
+		if(32u != sizeof(texture_header) || 32u != sizeof(mesh_header) || nullptr == source.read || nullptr == source.release
+		   || ENGINE_STATE_EXCEPTION != load_status || 0u != asset.id
+		   || RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &asset_stats) || 0u != asset_stats.loads
+		   || RETURN_SUCCESS == ASSET_UNSUPPORTED_EXCEPTION || 255u != ABYSSAL_ASSET_PATH_MAX)
+		{
+			std::fprintf(stderr, "  FAIL asset layer from C++ (load without source returned %d)\n", (int)load_status);
+			failures++;
+		}
+	}
+
 	abyssal_engine_destroy(engine);
 	if(0 != g_live)
 	{
