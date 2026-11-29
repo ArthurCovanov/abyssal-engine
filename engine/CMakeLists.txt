@@ -532,6 +532,24 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_s7_passes_tests COMMAND abyssal_engine_s7_passes_tests)
 	endif()
 
+	# --- S8 asset layer 054 (fake renderer with the real PNG / Ogg codecs, --wrap; run from engine/) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/054_test_assets.c")
+		set(ABYSSAL_ASSETS_TEST_SOURCES ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		list(REMOVE_ITEM ABYSSAL_ASSETS_TEST_SOURCES src/resources/assets/asset_codecs_none.c)
+		list(APPEND ABYSSAL_ASSETS_TEST_SOURCES src/resources/assets/asset_codecs.c
+			src/resources/loader/png/loader_image.c src/resources/loader/ogg/loader_audio.c)
+		add_executable(abyssal_engine_assets_tests tst/054_test_assets.c ${ABYSSAL_ASSETS_TEST_SOURCES})
+		target_include_directories(abyssal_engine_assets_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_libraries(abyssal_engine_assets_tests PRIVATE PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
+		target_link_options(abyssal_engine_assets_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		target_compile_options(abyssal_engine_assets_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_assets_tests COMMAND abyssal_engine_assets_tests
+			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+	endif()
+
 	# --- Controlled memory mode 039 (fake renderer, --wrap for the zero-allocation run) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/039_test_memory_budget.c")
 		add_executable(abyssal_engine_memory_budget_tests
