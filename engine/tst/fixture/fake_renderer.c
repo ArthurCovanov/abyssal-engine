@@ -665,10 +665,7 @@ AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_t
 		                                                              ENGINE_MEMORY_DEFAULT_ALIGNMENT)
 		                                       : NULL;
 		if(NULL != r->desc.memory && NULL == block)
-		{
-			trace_text(r->gpu, "pass_targets_refused\n");
-			return CREATE_RETURN_INFO(MEMORY_ALLOCATION_EXCEPTION);
-		}
+			return CREATE_RETURN_INFO(MEMORY_ALLOCATION_EXCEPTION); // nothing recorded / rien d'enregistré
 		r->combination_storage[r->combination_count] = block;
 		r->combinations[r->combination_count++] = combination;
 	}
