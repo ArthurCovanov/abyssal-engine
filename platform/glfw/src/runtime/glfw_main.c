@@ -457,6 +457,8 @@ int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_
 	// The application callbacks: init creates its pipelines (files relative to <game>/, the cwd now)
 	// Les callbacks de l'application : init crée ses pipelines (fichiers relatifs à <game>/, le cwd)
 	ecfg.app = app;
+	// Asset layer on the platform file source (API v15): paths relative to <game>/ / chemins relatifs à <game>/
+	abyssal_platform_glfw_file_source(&(ecfg.assets.source));
 
 	abyssal_platform_glfw_config_init(&pcfg);
 	pcfg.title = (NULL != desc && NULL != desc->title) ? desc->title : "Abyssal Engine";

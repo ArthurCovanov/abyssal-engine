@@ -44,6 +44,8 @@ GPU_MEMORY_BUDGET_TEST_EXE = $(TDIR)/042_test_gpu_memory_budget.exe
 GPU_TEXTURES_TEST_EXE = $(TDIR)/050_test_gpu_textures.exe
 # Render targets and application passes (S7): render to texture + sampling, depth, MRT, resize, budget, destroy in flight
 GPU_PASSES_TEST_EXE = $(TDIR)/052_test_gpu_passes.exe
+# Asset layer (S8): shaders, mesh and textures loaded by path, drawn and read back, budget eviction, destroy in flight, leak
+GPU_ASSETS_TEST_EXE = $(TDIR)/055_test_gpu_assets.exe
 
 # Built every time like the other tests (LIB_STATIC is defined after this file is included)
 gpu_tests: lib shaders
@@ -66,8 +68,11 @@ gpu_tests: lib shaders
 	$(GCC) -o $(TESTS_ODIR)/052_test_gpu_passes.o -c tst/052_test_gpu_passes.c $(INCLUDES) $(PKGCCFLAGS)
 	$(GPP) -o $(GPU_PASSES_TEST_EXE) $(TESTS_ODIR)/052_test_gpu_passes.o $(LIB_STATIC) $(ENGINE_LIB) \
 		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+	$(GCC) -o $(TESTS_ODIR)/055_test_gpu_assets.o -c tst/055_test_gpu_assets.c $(INCLUDES) $(PKGCCFLAGS)
+	$(GPP) -o $(GPU_ASSETS_TEST_EXE) $(TESTS_ODIR)/055_test_gpu_assets.o $(LIB_STATIC) $(ENGINE_LIB) \
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
 	@mkdir -p tst/out; \
-	for exe in $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_TEXTURES_TEST_EXE) $(GPU_PASSES_TEST_EXE); do \
+	for exe in $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_TEXTURES_TEST_EXE) $(GPU_PASSES_TEST_EXE) $(GPU_ASSETS_TEST_EXE); do \
 		name=$$(basename $$exe .exe); \
 		for mode in normal negative; do \
 			opt=""; if [ "$$mode" = negative ]; then opt="--negative-control"; fi; \

@@ -79,6 +79,28 @@ void abyssal_platform_glfw_free_file(void* data)
 	free(data);
 }
 
+static abyssal_engine_status file_source_read(void* user, const char* path, void** data, size_t* size)
+{
+	(void)user;
+	return abyssal_platform_glfw_read_file(path, data, size);
+}
+
+static void file_source_release(void* user, void* data, size_t size)
+{
+	(void)user;
+	(void)size;
+	free(data);
+}
+
+void abyssal_platform_glfw_file_source(abyssal_engine_file_source* out)
+{
+	if(NULL == out)
+		return;
+	out->user = NULL;
+	out->read = file_source_read;
+	out->release = file_source_release;
+}
+
 abyssal_engine_status abyssal_platform_glfw_load_shaders(const abyssal_platform_glfw_shader_file* files,
                                                          uint32_t count,
                                                          abyssal_engine_shader_desc* shaders)

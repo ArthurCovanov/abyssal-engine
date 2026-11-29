@@ -127,6 +127,13 @@ abyssal_engine_status abyssal_platform_glfw_read_file(const char* path, void** d
 /** free() of a buffer returned by abyssal_platform_glfw_read_file. NULL = no-op. */
 void abyssal_platform_glfw_free_file(void* data);
 
+/** Fill out with the host file source of the PC platform for the engine asset
+ *  layer (abyssal_engine_config.assets.source, engine API v15): read =
+ *  abyssal_platform_glfw_read_file (paths relative to the current directory:
+ *  the game directory under abyssal_platform_glfw_run_app; an empty file is
+ *  EMPTY_DATAS_EXCEPTION), release = free. user is NULL (no state). */
+void abyssal_platform_glfw_file_source(abyssal_engine_file_source* out);
+
 /** One compiled SPIR-V file of the application and how the engine uses it. */
 typedef struct abyssal_platform_glfw_shader_file
 {
@@ -232,7 +239,9 @@ typedef struct abyssal_platform_glfw_app_desc
  *  abyssal_platform_glfw_load_shaders + abyssal_engine_create_graphics_pipeline),
  *  abyssal_platform_glfw_run (app->update per fixed step, app->render per
  *  rendered frame), abyssal_engine_destroy (app->shutdown), teardown.
- *  The engine uses its default host allocator. Exit codes 0 / 1 / 2
+ *  The engine uses its default host allocator and gets the asset layer on
+ *  the platform file source (abyssal_platform_glfw_file_source: app->init can
+ *  call abyssal_engine_load_asset with paths relative to <game>/). Exit codes 0 / 1 / 2
  *  (contract §4): 1 when app is NULL, app->init fails (create fails) or a
  *  frame fails. Platform options on top of the contract: --max-frames N,
  *  --windowed, --resizable, --surface-cycle N, --resize-test, --stats.
