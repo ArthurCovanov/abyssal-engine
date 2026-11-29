@@ -2851,6 +2851,195 @@ static void test_host_allocation_failure_sweep(int* failures)
 	printf("  ok host allocation failure sweep (texture, binding set)\n");
 }
 
+/* Device without samplerAnisotropy: set before the device exists (caps are read at device creation). */
+static void tweak_no_anisotropy(abyssal_engine_config* config, fake_gpu* gpu)
+{
+	(void)config;
+	gpu->no_anisotropy = 1;
+}
+
+/* Host, sampler and GPU counters compared before and after a refused sampler create. */
+typedef struct aniso_snapshot
+{
+	uint32_t samplers_live;
+	uint32_t live_samplers;
+	long host_blocks;
+	size_t host_bytes;
+	uint64_t host_current;
+} aniso_snapshot;
+
+static aniso_snapshot aniso_take(const world* w, int* failures)
+{
+	aniso_snapshot s;
+	abyssal_engine_memory_stats mem;
+	memset(&s, 0, sizeof(s));
+	s.samplers_live = w->gpu->samplers_live;
+	s.host_blocks = w->allocator.live_blocks;
+	s.host_bytes = w->allocator.live_bytes;
+	s.host_current = account(w, MEMORY_CATEGORY_HOST)->current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats (aniso snapshot)");
+	s.live_samplers = mem.live[ABYSSAL_RESOURCE_SAMPLER];
+	return s;
+}
+
+static int aniso_equal(const aniso_snapshot* a, const aniso_snapshot* b)
+{
+	return 0 == memcmp(a, b, sizeof(*a));
+}
+
+/** Header of a slot of a resource pool (the free list links live there). */
+static resource_slot_header* aniso_slot_header(const resource_pool* pool, uint32_t index)
+{
+	return (resource_slot_header*)((unsigned char*)resource_pool_payload(pool, index) - pool->payload_offset);
+}
+
+/* Anisotropy above 1 without samplerAnisotropy: GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION, nothing kept; with the feature it is clamped. */
+static void test_sampler_anisotropy_device(int* failures)
+{
+	world w;
+	abyssal_engine_sampler_desc sd;
+	abyssal_engine_sampler s;
+	aniso_snapshot before, after;
+
+	/* 1. Device WITHOUT samplerAnisotropy (surface 1: device exists when the sampler is created) */
+	world_open_tweaked(&w, 1, 256, ABYSSAL_TRANSIENT_GROWTH_AUTO, tweak_no_anisotropy, failures);
+	memset(&sd, 0, sizeof(sd));
+	s.id = 0;
+	{
+		abyssal_engine_sampler warm = { 0 };
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &warm) && 0u != warm.id, "no-aniso: warm-up sampler created");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, warm), "no-aniso: warm-up sampler destroyed");
+		empty_frames(&w, 3);
+	}
+	CHECK(0u == w.gpu->samplers_live, "no-aniso: no sampler live after warm-up");
+	before = aniso_take(&w, failures);
+
+	/* 1a. max_anisotropy 16 is refused: exact status, handle 0, nothing kept */
+	sd.max_anisotropy = 16.0f;
+	sd.debug_name = "aniso";
+	s.id = 77;
+	w.gpu->last_sampler_anisotropy = -1.0f;
+	CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id,
+	      "no-aniso: anisotropy 16 -> GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION, handle 0");
+	CHECK(-1.0f == w.gpu->last_sampler_anisotropy, "no-aniso: refused create never reaches the fake renderer");
+	after = aniso_take(&w, failures);
+	CHECK(aniso_equal(&before, &after), "no-aniso: refusal keeps samplers_live, host blocks/bytes, HOST current and live[SAMPLER] unchanged");
+
+	/* 1b. max_anisotropy 1 and 0 mean off: success, anisotropy 1 sent to the device */
+	sd.debug_name = NULL;
+	{
+		const float off[2] = { 1.0f, 0.0f };
+		for(int i = 0; i < 2; i++)
+		{
+			abyssal_engine_sampler ok = { 0 };
+			sd.max_anisotropy = off[i];
+			w.gpu->last_sampler_anisotropy = -1.0f;
+			CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &ok) && 0u != ok.id, "no-aniso: off anisotropy created");
+			CHECK(1.0f == w.gpu->last_sampler_anisotropy, "no-aniso: off anisotropy sent to the device as 1.0");
+			CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, ok), "no-aniso: off sampler destroyed");
+		}
+	}
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->samplers_live, "no-aniso: off samplers reclaimed");
+
+	/* 1c. A refusal gives its slot back without spending a generation (resource_pool.h: rollback keeps the generation) */
+	{
+		resource_pool* pool = &(w.engine->samplers.pool);
+		abyssal_engine_sampler a = { 0 };
+		abyssal_engine_sampler b = { 0 };
+		sd.max_anisotropy = 0.0f;
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &a) && 0u != a.id, "no-aniso rollback: sampler A created");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, a), "no-aniso rollback: sampler A destroyed");
+		empty_frames(&w, 3);
+		CHECK(RESOURCE_POOL_NO_SLOT != pool->free_head, "no-aniso rollback: free list not empty");
+		const uint32_t head = pool->free_head;
+		const uint32_t second = aniso_slot_header(pool, head)->next_free;
+		CHECK(RESOURCE_POOL_NO_SLOT != second, "no-aniso rollback: two free slots");
+		const uint64_t head_handle = resource_pool_handle(pool, head);
+		const uint64_t second_handle = resource_pool_handle(pool, second);
+
+		sd.max_anisotropy = 16.0f;
+		sd.debug_name = "aniso";
+		s.id = 77;
+		CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id,
+		      "no-aniso rollback: refusal");
+		CHECK(second == pool->free_head, "no-aniso rollback: refused slot went to the free list tail (FIFO)");
+		CHECK(head_handle == resource_pool_handle(pool, head), "no-aniso rollback: refused slot keeps its generation");
+
+		sd.max_anisotropy = 0.0f;
+		sd.debug_name = NULL;
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &b) && 0u != b.id, "no-aniso rollback: sampler B created");
+		CHECK(second_handle == b.id, "no-aniso rollback: B takes the next free slot with its generation (no generation spent)");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, b), "no-aniso rollback: sampler B destroyed");
+		empty_frames(&w, 3);
+	}
+	CHECK(0u == w.gpu->samplers_live, "no-aniso: nothing live after rollback checks");
+	world_close(&w, failures);
+
+	/* 1d. Sampler created BEFORE the device: the check runs at device arrival (status, nothing on the GPU) */
+	world_open_tweaked(&w, 0, 256, ABYSSAL_TRANSIENT_GROWTH_AUTO, tweak_no_anisotropy, failures);
+	sd.max_anisotropy = 16.0f;
+	sd.debug_name = "pending";
+	s.id = 0;
+	w.gpu->last_sampler_anisotropy = -1.0f;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u != s.id, "no-aniso pre-device: create with 16 succeeds before device");
+	CHECK(0u == w.gpu->samplers_live, "no-aniso pre-device: nothing on the GPU before device");
+	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "no-aniso pre-device: SURFACE_CREATED");
+	lifecycle_frame(&w, failures);
+	CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == abyssal_engine_sampler_status(w.engine, s), "no-aniso pre-device: status UNSUPPORTED after device");
+	CHECK(0u == w.gpu->samplers_live, "no-aniso pre-device: no sampler live on the GPU");
+	CHECK(-1.0f == w.gpu->last_sampler_anisotropy, "no-aniso pre-device: no sampler created on the device");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s), "no-aniso pre-device: destroy returns success");
+	empty_frames(&w, 3);
+	world_close(&w, failures);
+
+	/* 2. Device WITH samplerAnisotropy (default fake caps: maxSamplerAnisotropy 16) */
+	world_open(&w, 1, failures);
+	abyssal_engine_sampler s16 = { 0 };
+	abyssal_engine_sampler s64 = { 0 };
+	memset(&sd, 0, sizeof(sd));
+
+	/* 2a. 16 is accepted and sent as is */
+	sd.max_anisotropy = 16.0f;
+	sd.debug_name = "aniso16";
+	w.gpu->last_sampler_anisotropy = -1.0f;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s16) && 0u != s16.id, "aniso: 16 created");
+	CHECK(16.0f == w.gpu->last_sampler_anisotropy, "aniso: 16 sent to the device as 16");
+	CHECK(1u == w.gpu->samplers_live, "aniso: one sampler live after 16");
+
+	/* 2b. 64 is clamped to the device maximum (16) */
+	sd.max_anisotropy = 64.0f;
+	sd.debug_name = "aniso64";
+	w.gpu->last_sampler_anisotropy = -1.0f;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s64) && 0u != s64.id, "aniso: 64 created");
+	CHECK(16.0f == w.gpu->last_sampler_anisotropy, "aniso: 64 clamped to the device maximum 16");
+	CHECK(2u == w.gpu->samplers_live, "aniso: two samplers live after 64");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s16), "aniso: destroy 16");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s64), "aniso: destroy 64");
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->samplers_live, "aniso: both reclaimed");
+
+	/* 2c. Injected GPU failure on an anisotropic create: exact status, handle 0, nothing kept, then the same create succeeds */
+	sd.max_anisotropy = 8.0f;
+	sd.debug_name = "aniso-oom";
+	before = aniso_take(&w, failures);
+	w.gpu->fail_sampler_creates = 1;
+	s.id = 77;
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u == s.id,
+	      "aniso failure: GPU_OUT_OF_MEMORY_EXCEPTION, handle 0");
+	CHECK(0u == w.gpu->fail_sampler_creates, "aniso failure: injected failure consumed once");
+	after = aniso_take(&w, failures);
+	CHECK(aniso_equal(&before, &after), "aniso failure: samplers_live, host blocks/bytes, HOST current, live[SAMPLER] unchanged");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_sampler(w.engine, &sd, &s) && 0u != s.id, "aniso failure: the same create then succeeds");
+	CHECK(8.0f == w.gpu->last_sampler_anisotropy, "aniso failure: the retry sent 8");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w.engine, s), "aniso failure: sampler destroyed");
+	empty_frames(&w, 3);
+	CHECK(0u == w.gpu->samplers_live, "aniso failure: nothing live at the end");
+	world_close(&w, failures);
+	printf("  ok sampler anisotropy on a device without the feature (refused, off, slot rollback, pre-device) and with it (clamped, injected failure)\n");
+}
+
 int main(void)
 {
 	int failure_count = 0;
@@ -2880,6 +3069,7 @@ int main(void)
 	test_destroy_in_flight(failures);
 	test_zero_allocation(failures);
 	test_leak_report(failures);
+	test_sampler_anisotropy_device(failures);
 	if(0 != failure_count)
 	{
 		printf("%d S6 resources test failure(s)\n", failure_count);
