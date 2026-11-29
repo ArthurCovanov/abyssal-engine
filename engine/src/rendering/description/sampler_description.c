@@ -49,8 +49,10 @@ abyssal_engine_status sampler_desc_validate(const abyssal_engine_sampler_desc* d
 abyssal_engine_status sampler_desc_check_device(const abyssal_engine_sampler_desc* desc, const sampler_device_caps* caps)
 {
 	// Anisotropy above 1 needs the feature / l'anisotropie au-delà de 1 exige la fonctionnalité
+	// (its own status, not the description error: the same description is valid on another GPU)
+	// (statut propre, pas l'erreur de description : la même description est valide sur un autre GPU)
 	if(desc->max_anisotropy > 1.0f && 0u == caps->anisotropy)
-		return GRAPHICS_SAMPLER_EXCEPTION;
+		return GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION;
 	return RETURN_SUCCESS;
 }
 

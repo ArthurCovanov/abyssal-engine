@@ -29,13 +29,14 @@
 	EXCEPTION(MEMORY_BUDGET_EXCEEDED_EXCEPTION,  "Memory request refused by the controlled memory policy (category or total budget exceeded)") \
 	EXCEPTION(GRAPHICS_TEXTURE_EXCEPTION,        "Texture description or update invalid (format, size, mip levels, usage, mip generation, data or region)") \
 	EXCEPTION(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION, "Texture format, usage or mip generation not supported by the engine yet or by the graphics device") \
-	EXCEPTION(GRAPHICS_SAMPLER_EXCEPTION,        "Sampler description invalid (filter, mipmap mode, address mode, anisotropy, LOD range or bias) or anisotropy not supported by the graphics device") \
+	EXCEPTION(GRAPHICS_SAMPLER_EXCEPTION,        "Sampler description invalid (filter, mipmap mode, address mode, anisotropy, LOD range or bias)") \
 	EXCEPTION(GRAPHICS_BINDING_SET_EXCEPTION,    "Binding set description or update invalid (layout, missing or extra entry, resource type, usage, offset or range)") \
 	EXCEPTION(GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION, "Binding set not compatible with the bound pipeline layout, required set not bound, or dynamic offsets invalid") \
 	EXCEPTION(GRAPHICS_RESOURCE_UNREADY_EXCEPTION, "Texture, sampler or binding set has no GPU object (no graphics device yet, or its creation on the device failed)") \
 	EXCEPTION(TRANSIENT_RING_EXHAUSTED_EXCEPTION, "Transient uniform ring full for this frame (request refused whole), ring ceiling reached, or no ring") \
 	EXCEPTION(GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION, "Pipeline attachments (colour formats, depth format, sample count) differ from the targets of the current pass") \
 	EXCEPTION(GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION, "Binding set names a render target of the current pass (a pass cannot sample its own targets)") \
-	EXCEPTION(ASSET_UNSUPPORTED_EXCEPTION,       "Asset content not supported by this build (no codec for its format, e.g. PNG or Ogg Vorbis) or not usable as the requested asset type")
+	EXCEPTION(ASSET_UNSUPPORTED_EXCEPTION,       "Asset content not supported by this build (no codec for its format, e.g. PNG or Ogg Vorbis) or not usable as the requested asset type") \
+	EXCEPTION(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION, "Sampler anisotropy (max_anisotropy above 1) requested but the graphics device has no samplerAnisotropy feature")
 
 #endif /* GPU_RESOURCE_EXCEPTIONS_H */

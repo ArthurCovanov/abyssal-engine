@@ -53,7 +53,7 @@ abyssal_engine_status sampler_desc_validate(const abyssal_engine_sampler_desc* d
 
 /**
  * @brief   Check a VALID description against the GPU: max_anisotropy > 1 needs
- *          caps->anisotropy (GRAPHICS_SAMPLER_EXCEPTION otherwise).
+ *          caps->anisotropy (GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION otherwise).
  *
  * @return  RETURN_SUCCESS or GRAPHICS_SAMPLER_EXCEPTION.
  */

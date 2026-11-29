@@ -652,7 +652,7 @@ static void test_sampler_device(int* failures)
 	aniso.max_anisotropy = 16.0f;
 
 	s.max_anisotropy = 16.0f;
-	CHECK(GRAPHICS_SAMPLER_EXCEPTION == sampler_desc_check_device(&s, &no_aniso), "anisotropy 16 without feature refused");
+	CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == sampler_desc_check_device(&s, &no_aniso), "anisotropy 16 without feature refused (GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION)");
 	CHECK(RETURN_SUCCESS == sampler_desc_check_device(&s, &aniso), "anisotropy 16 with feature accepted");
 	s.max_anisotropy = 1.0f;
 	CHECK(RETURN_SUCCESS == sampler_desc_check_device(&s, &no_aniso), "anisotropy 1 without feature accepted");
