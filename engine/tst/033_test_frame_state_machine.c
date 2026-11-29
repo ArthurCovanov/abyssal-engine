@@ -949,6 +949,9 @@ typedef struct draw_app
 	abyssal_engine_binding_set set; /**< S6: set 0 {ring UBO dynamic, texture + sampler}; id 0 = no S6 commands. */
 	uint32_t transient_bytes;       /**< S6: bytes of the per-frame transient uniform. */
 	uint32_t last_offset;           /**< S6: dynamic offset of the last transient uniform. */
+	abyssal_engine_texture target;  /**< S7: RGBA8 render target drawn by an offscreen pass first; id 0 = no offscreen pass. */
+	abyssal_engine_graphics_pipeline offscreen_pipeline; /**< S7: pipeline of the offscreen pass (RGBA8 attachment). */
+	abyssal_engine_binding_set target_set; /**< S7: set 0 {ring UBO dynamic, the render target + sampler}, bound in the swapchain pass. */
 } draw_app;
 
 static void draw_update(void* user, abyssal_engine* engine, const abyssal_engine_step_info* step)
@@ -965,6 +968,22 @@ static void draw_frame(draw_app* app, abyssal_engine_acquired_frame* frame)
 {
 	abyssal_engine_cmd* cmd = NULL;
 	const float push[2] = { 0.5f, 1.25f };
+	if(0u != app->target.id)
+	{
+		/* S7 frame path: an offscreen pass on the render target, sampled by the swapchain pass below */
+		abyssal_engine_color_target target;
+		memset(&target, 0, sizeof(target));
+		target.texture = app->target;
+		target.load = ABYSSAL_LOAD_CLEAR;
+		target.store = ABYSSAL_STORE_KEEP;
+		target.clear[3] = 1.0f;
+		const abyssal_engine_pass_desc offscreen = { &target, 1, NULL };
+		if(RETURN_SUCCESS != abyssal_engine_pass_begin(frame, &offscreen, &cmd))
+			return;
+		abyssal_engine_cmd_bind_pipeline(cmd, app->offscreen_pipeline);
+		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+		(void)abyssal_engine_pass_end(cmd);
+	}
 	if(RETURN_SUCCESS != abyssal_engine_pass_begin(frame, NULL, &cmd))
 		return;
 	abyssal_engine_cmd_bind_pipeline(cmd, app->pipeline);
@@ -976,6 +995,8 @@ static void draw_frame(draw_app* app, abyssal_engine_acquired_frame* frame)
 		app->last_offset = UINT32_MAX;
 		abyssal_engine_cmd_transient_uniform(cmd, app->transient_bytes, uniform, &(app->last_offset));
 		abyssal_engine_cmd_bind_binding_set(cmd, 0, app->set, 1, &(app->last_offset));
+		if(0u != app->target_set.id)
+			abyssal_engine_cmd_bind_binding_set(cmd, 0, app->target_set, 1, &(app->last_offset));
 	}
 	abyssal_engine_cmd_set_viewport(cmd, 0.0f, 0.0f, 64.0f, 64.0f);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
@@ -1100,9 +1121,47 @@ static void s6_resources_create(abyssal_engine* engine, draw_app* app, s6_resour
 	app->transient_bytes = 64;
 }
 
-/** 1000 rendered frames with a pass, binds, push constants, a transient uniform, a binding set bind with its
- *  dynamic offset and draws, plus a texture update queued (outside the counted window) every 100 frames and
- *  recorded at the next frame head: 0 libc and 0 hook allocations. */
+/** S7 resources of a draw_app (creation path): a 32x32 RGBA8 render target (sampled), its offscreen pipeline and a
+ *  second binding set of the S6 layout naming it (needs s6_resources_create first for the sampler). */
+static void s7_resources_create(abyssal_engine* engine, draw_app* app, const s6_resources* r, int* failures)
+{
+	abyssal_engine_texture_desc td;
+	abyssal_engine_binding_set_entry entries[2];
+	abyssal_engine_binding_set_desc bsd;
+	frame_test_pipeline offscreen;
+	static const abyssal_engine_format rgba8 = ABYSSAL_FORMAT_RGBA8_UNORM;
+	memset(&td, 0, sizeof(td));
+	td.format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	td.width = 32;
+	td.height = 32;
+	td.mip_levels = 1;
+	td.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	td.debug_name = "s7 target";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(app->target)), "S7 render target");
+	frame_test_pipeline_init(&offscreen, 0, 0);
+	offscreen.desc.attachments.color_formats = &rgba8;
+	offscreen.desc.attachments.color_attachment_count = 1;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(offscreen.desc), &(app->offscreen_pipeline)), "S7 offscreen pipeline");
+	memset(entries, 0, sizeof(entries));
+	entries[0].binding = 0;
+	entries[0].range = 64;
+	entries[1].binding = 1;
+	entries[1].texture = app->target;
+	entries[1].sampler = r->sampler;
+	memset(&bsd, 0, sizeof(bsd));
+	bsd.pipeline = app->pipeline;
+	bsd.set_index = 0;
+	bsd.entries = entries;
+	bsd.entry_count = 2;
+	bsd.debug_name = "s7 set";
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(engine, &bsd, &(app->target_set)), "S7 binding set naming the target");
+}
+
+/** 1000 rendered frames with an offscreen pass on a render target (S7), then a swapchain pass with binds, push
+ *  constants, a transient uniform, two binding set binds with their dynamic offset (the second one samples the
+ *  render target) and draws, plus a texture update queued (outside the counted window) every 100 frames and
+ *  recorded at the next frame head: 0 libc and 0 hook allocations (the pass cache entry of the offscreen
+ *  combination is created by the warm-up frame). */
 static void test_zero_allocation(int* failures)
 {
 	for(int mode = 0; mode < 2; mode++)
@@ -1137,7 +1196,21 @@ static void test_zero_allocation(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(engine, &ev, 1), "surface");
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.base.desc), &(ctx.pipeline)), "pipeline");
 		s6_resources_create(engine, &ctx, &res, failures);
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL), "warm-up frame");
+		s7_resources_create(engine, &ctx, &res, failures);
+		if(0 == mode)
+			CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL), "warm-up frame");
+		else
+		{
+			/* Warm-up with the same passes as the counted frames (the app callbacks are not wired in this mode) */
+			abyssal_engine_acquired_frame* warm = NULL;
+			abyssal_engine_frame_skip warm_skip;
+			(void)abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL);
+			if(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &warm, &warm_skip) && ABYSSAL_FRAME_RENDERED == warm_skip)
+				draw_frame(&ctx, warm);
+			CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL), "warm-up frame");
+		}
+		CHECK(1u == gpu->pass_combinations && 1u == gpu->target_passes, "warm-up frame recorded the offscreen pass (cache entry created)");
+		const uint32_t target_passes_before = gpu->target_passes;
 		const unsigned long hook_before = allocator.calls;
 		const uint32_t draws_before = gpu->draws;
 		const uint32_t binds_before = gpu->binding_set_binds;
@@ -1191,15 +1264,18 @@ static void test_zero_allocation(int* failures)
 		       (unsigned long long)steps, g_alloc_calls, allocator.calls - hook_before);
 		CHECK(RETURN_SUCCESS == failed, "1000 frames succeed");
 		CHECK(1000u == rendered && 1000u == steps, "every frame rendered with one step");
-		CHECK(1000u == gpu->draws - draws_before, "one draw recorded per frame");
+		CHECK(2000u == gpu->draws - draws_before, "two draws recorded per frame (offscreen + swapchain)");
+		CHECK(1000u == gpu->target_passes - target_passes_before && 1u == gpu->pass_combinations, "one offscreen pass per frame, one cached combination");
 		/* The only libc calls are the fake renderer's free() of each retired upload staging buffer (test double
 		 * storage; the Vulkan backend destroys the buffer and gives its range back to the GPU allocator) */
 		CHECK(updates == g_free_calls && g_free_calls == g_alloc_calls, "0 libc allocation in 1000 rendered frames (only the fake's staging frees)");
 		CHECK(hook_before + hook_outside == allocator.calls, "0 engine allocator call in 1000 rendered frames");
-		CHECK(1000u == gpu->binding_set_binds - binds_before, "one binding set bind per frame");
+		CHECK(2000u == gpu->binding_set_binds - binds_before, "two binding set binds per frame (S6 set + the set sampling the target)");
 		CHECK(0u == bad_offsets, "every bind carries the frame's ring offset (aligned to 256)");
 		CHECK(10u == updates && 10u == gpu->texture_uploads - uploads_before, "10 texture updates recorded at the frame head");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, ctx.set), "destroy S6 set");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, ctx.target_set), "destroy S7 set");
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, ctx.target), "destroy S7 render target");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(engine, res.sampler), "destroy S6 sampler");
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, res.texture), "destroy S6 texture");
 		abyssal_engine_destroy(engine);
