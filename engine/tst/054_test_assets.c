@@ -631,6 +631,144 @@ static void test_contract_errors(int* failures)
 	world_close(&w, failures);
 }
 
+/* ------------------------------------------------------------------ */
+/* 3. Meshes: buffers, indexed and not indexed, corrupt files, cache   */
+/* ------------------------------------------------------------------ */
+
+static void test_mesh_assets(int* failures)
+{
+	world w;
+	unsigned char quad[32u + 48u + 12u];        /* 4 vertices of 12 bytes, 6 UINT16 indices */
+	unsigned char tri[32u + 48u];               /* 3 vertices of 16 bytes, not indexed */
+	unsigned char u32m[32u + 40u + 28u];        /* 5 vertices of 8 bytes, 7 UINT32 indices */
+	unsigned char bad_index[32u + 48u + 12u];   /* quad copy, first index = vertex_count */
+	unsigned char bad_magic[32u + 48u + 12u];   /* quad copy, magic changed */
+	unsigned char tex[32u + 4u * 4u * 4u];      /* raw texture file loaded as a mesh */
+	unsigned char blob[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+	const size_t quad_size = make_amsh(quad, sizeof(quad), 12, 4, 6, ABYSSAL_INDEX_TYPE_UINT16);
+	const size_t tri_size = make_amsh(tri, sizeof(tri), 16, 3, 0, ABYSSAL_INDEX_TYPE_UINT16);
+	const size_t u32_size = make_amsh(u32m, sizeof(u32m), 8, 5, 7, ABYSSAL_INDEX_TYPE_UINT32);
+	const size_t tex_size = make_atex_rgba8(tex, sizeof(tex), 4, 4, 1);
+	abyssal_engine_asset quad_a = { 0 }, tri_a = { 0 }, u32_a = { 0 }, blob_a = { 0 }, out = { 0 };
+	abyssal_engine_mesh_asset mesh = { 0 }, zero_mesh;
+	abyssal_engine_texture tex_out = { 0 }, zero_texture = { 0 };
+	uint32_t before_first = 0, before = 0;
+	uint32_t cached_assets = 0;
+
+	memset(&zero_mesh, 0, sizeof(zero_mesh));
+	memcpy(bad_index, quad, sizeof(quad));
+	memcpy(bad_magic, quad, sizeof(quad));
+	bad_index[32u + 48u] = 4u;                  /* first UINT16 index = vertex_count (4) */
+	bad_index[32u + 48u + 1u] = 0u;
+	bad_magic[0] ^= 0xFFu;
+	CHECK(32u + 48u + 12u == quad_size && 32u + 48u == tri_size && 32u + 40u + 28u == u32_size && 96u == tex_size,
+	      "mesh and texture fixtures built");
+
+	world_open(&w, 1, failures);
+	mem_add(&(w.files), "mesh/quad.amsh", quad, quad_size);
+	mem_add(&(w.files), "mesh/tri.amsh", tri, tri_size);
+	mem_add(&(w.files), "mesh/u32.amsh", u32m, u32_size);
+	mem_add(&(w.files), "mesh/trunc.amsh", quad, quad_size - 1u);
+	mem_add(&(w.files), "mesh/bad_index.amsh", bad_index, sizeof(bad_index));
+	mem_add(&(w.files), "mesh/bad_magic.amsh", bad_magic, sizeof(bad_magic));
+	mem_add(&(w.files), "tex/as_mesh.atex", tex, tex_size);
+	mem_add(&(w.files), "blob.bin", blob, sizeof(blob));
+
+	// 1. Indexed mesh: exact counts, buffers hold the file bytes
+	before_first = w.gpu->buffers_live;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/quad.amsh", &quad_a) && 0u != quad_a.id,
+	      "indexed mesh loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, quad_a, &mesh), "mesh of the indexed asset");
+	CHECK(12u == mesh.vertex_stride && 4u == mesh.vertex_count && 6u == mesh.index_count
+	      && ABYSSAL_INDEX_TYPE_UINT16 == mesh.index_type, "indexed mesh description");
+	CHECK(0u != mesh.vertex_buffer.id && 0u != mesh.index_buffer.id && mesh.vertex_buffer.id != mesh.index_buffer.id,
+	      "vertex and index buffers, distinct");
+	empty_frames(&w, 1);
+	const unsigned char* bytes = fake_buffer_bytes(buffer_backend(&w, mesh.vertex_buffer), 0);
+	CHECK(NULL != bytes && 0 == memcmp(bytes, quad + 32, 48u), "vertex bytes uploaded exactly");
+	bytes = fake_buffer_bytes(buffer_backend(&w, mesh.index_buffer), 0);
+	CHECK(NULL != bytes && 0 == memcmp(bytes, quad + 32 + 48, 12u), "index bytes uploaded exactly");
+	// The upload frame still holds the two staging buffers (buffers_live counts them): +4; released one frame later: +2
+	CHECK(before_first + 4u == w.gpu->buffers_live, "indexed mesh: two GPU buffers and two staging after the upload frame");
+	empty_frames(&w, 1);
+	CHECK(before_first + 2u == w.gpu->buffers_live, "indexed mesh: two GPU buffers once the staging is released");
+
+	// 2. The buffers belong to the asset
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_destroy_buffer(w.engine, mesh.vertex_buffer), "destroy the vertex buffer refused");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_destroy_buffer(w.engine, mesh.index_buffer), "destroy the index buffer refused");
+	CHECK(NULL != buffer_backend(&w, mesh.vertex_buffer) && NULL != buffer_backend(&w, mesh.index_buffer),
+	      "asset buffers still alive");
+
+	// 3. Not indexed: no index buffer, one GPU buffer
+	before = w.gpu->buffers_live;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/tri.amsh", &tri_a) && 0u != tri_a.id,
+	      "not indexed mesh loaded");
+	mesh = (abyssal_engine_mesh_asset){ 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, tri_a, &mesh) && 16u == mesh.vertex_stride && 3u == mesh.vertex_count
+	      && 0u == mesh.index_count && 0u == mesh.index_buffer.id && 0u != mesh.vertex_buffer.id, "not indexed mesh description");
+	empty_frames(&w, 1);
+	bytes = fake_buffer_bytes(buffer_backend(&w, mesh.vertex_buffer), 0);
+	CHECK(NULL != bytes && 0 == memcmp(bytes, tri + 32, 48u), "not indexed: vertex bytes uploaded exactly");
+	CHECK(before + 2u == w.gpu->buffers_live, "not indexed mesh: one GPU buffer and its staging after the upload frame");
+	empty_frames(&w, 1);
+	CHECK(before + 1u == w.gpu->buffers_live, "not indexed mesh: one GPU buffer once the staging is released");
+
+	// 4. UINT32 indices
+	before = w.gpu->buffers_live;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/u32.amsh", &u32_a) && 0u != u32_a.id,
+	      "UINT32 mesh loaded");
+	mesh = (abyssal_engine_mesh_asset){ 0 };
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, u32_a, &mesh) && 8u == mesh.vertex_stride && 5u == mesh.vertex_count
+	      && 7u == mesh.index_count && ABYSSAL_INDEX_TYPE_UINT32 == mesh.index_type && 0u != mesh.index_buffer.id,
+	      "UINT32 mesh description");
+	empty_frames(&w, 1);
+	bytes = fake_buffer_bytes(buffer_backend(&w, mesh.index_buffer), 0);
+	CHECK(NULL != bytes && 0 == memcmp(bytes, u32m + 32 + 40, 28u), "UINT32 index bytes uploaded exactly");
+	CHECK(before + 4u == w.gpu->buffers_live, "UINT32 mesh: two GPU buffers and two staging after the upload frame");
+	empty_frames(&w, 1);
+	CHECK(before + 2u == w.gpu->buffers_live, "UINT32 mesh: two GPU buffers once the staging is released");
+
+	// 5. Corrupt files: refused, nothing kept, nothing created
+	before = w.gpu->buffers_live;
+	CHECK(RESOURCE_DECODE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/trunc.amsh", &out) && 0u == out.id,
+	      "truncated mesh refused");
+	CHECK(RESOURCE_DECODE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/bad_index.amsh", &out) && 0u == out.id,
+	      "index out of range refused");
+	CHECK(RESOURCE_DECODE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/bad_magic.amsh", &out) && 0u == out.id,
+	      "bad magic refused");
+	CHECK(RESOURCE_DECODE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "tex/as_mesh.atex", &out) && 0u == out.id,
+	      "texture file as mesh refused");
+	CHECK(before == w.gpu->buffers_live, "corrupt files: buffers_live unchanged");
+	CHECK(4u == asset_stats(&w).failures, "four corrupt loads counted as failures");
+
+	// 6. Typed accessors refuse the other type; the out structs are zeroed
+	memset(&tex_out, 0xAB, sizeof(tex_out));
+	CHECK(RESOURCE_TYPE_EXCEPTION == abyssal_engine_asset_texture(w.engine, quad_a, &tex_out)
+	      && 0 == memcmp(&tex_out, &zero_texture, sizeof(tex_out)), "texture of a MESH asset refused, out zeroed");
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "blob.bin", &blob_a) && 0u != blob_a.id,
+	      "data loaded");
+	memset(&mesh, 0xAB, sizeof(mesh));
+	CHECK(RESOURCE_TYPE_EXCEPTION == abyssal_engine_asset_mesh(w.engine, blob_a, &mesh)
+	      && 0 == memcmp(&mesh, &zero_mesh, sizeof(mesh)), "mesh of a DATA asset refused, out zeroed");
+
+	// 7. Release everything: the four assets are cached, then the limit 0 evicts them all at once
+	CHECK(4u == asset_stats(&w).loads && 0u == asset_stats(&w).reuses && 4u == asset_stats(&w).referenced
+	      && 0u == asset_stats(&w).cached, "four assets loaded and referenced before release");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, quad_a), "release the indexed mesh");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, tri_a), "release the not indexed mesh");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, u32_a), "release the UINT32 mesh");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, blob_a), "release the data");
+	// Three meshes AND the DATA asset are cached: every released asset counts (engine.h \"Assets without reference kept in the cache\")
+	cached_assets = 4u;
+	CHECK(cached_assets == asset_stats(&w).cached && 0u == asset_stats(&w).referenced, "four cached after the last releases");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_asset_cache_limit(w.engine, 0), "cache limit 0");
+	CHECK(0u == asset_stats(&w).cached && cached_assets == asset_stats(&w).evictions, "limit 0 evicts all cached assets at once");
+	empty_frames(&w, 4);
+	CHECK(before_first == w.gpu->buffers_live, "GPU buffers back to their value before the first load");
+	CHECK(0u == asset_stats(&w).cached && cached_assets == asset_stats(&w).evictions, "stats after the frames");
+	world_close(&w, failures);
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -639,6 +777,8 @@ int main(void)
 	fprintf(stderr, "  ok textures: raw and PNG, deduplication by path, ownership\n");
 	test_contract_errors(failures);
 	fprintf(stderr, "  ok contract errors\n");
+	test_mesh_assets(failures);
+	fprintf(stderr, "  ok meshes: indexed, not indexed, UINT32, corrupt files, ownership, eviction at limit 0\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
