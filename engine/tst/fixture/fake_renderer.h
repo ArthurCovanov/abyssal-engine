@@ -170,7 +170,8 @@ const unsigned char* fake_texture_level(const struct renderer_texture* t, uint32
 int fake_texture_layout_ready(const struct renderer_texture* t);
 
 /** Colour render target content: a pass with load CLEAR fills the bytes of RGBA8 / BGRA8 / R8 formats with
- *  the clear value (rounded to 0..255), others with 0xCD; the depth target with 0xDE. 1 = attachment
+ *  the clear value (rounded to 0..255), others with 0xCD; a D32_FLOAT depth target with the clear depth
+ *  (float per texel), other depth formats with 0xDE. 1 = attachment
  *  layout (pass open), 2 = shader read after a pass, 0 otherwise. */
 int fake_texture_pass_state(const struct renderer_texture* t);
 

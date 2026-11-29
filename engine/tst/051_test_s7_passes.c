@@ -657,11 +657,21 @@ static void test_swapchain_sized(int* failures)
 	d.texture = depth;
 	d.load = ABYSSAL_LOAD_CLEAR;
 	d.store = ABYSSAL_STORE_DONT_CARE;
-	d.clear_depth = 1.0f;
+	d.clear_depth = 0.25f;
 	abyssal_engine_pass_desc scene = { &c, 1, &d };
 	abyssal_engine_acquired_frame* frame = begin_frame(&w);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &scene, &cmd) && 64u == w.gpu->last_target_width && 48u == w.gpu->last_target_height,
 	      "pass on the swapchain-sized targets at 64x48");
+	{
+		const unsigned char* depth_bytes = fake_texture_level(backend_of(&w, depth), 0);
+		float first = 0.0f, last = 0.0f;
+		if(NULL != depth_bytes)
+		{
+			memcpy(&first, depth_bytes, sizeof(float));
+			memcpy(&last, depth_bytes + (64u * 48u - 1u) * sizeof(float), sizeof(float));
+		}
+		CHECK(NULL != depth_bytes && 0.25f == first && 0.25f == last, "D32 depth target cleared to the clear_depth of the pass (0.25)");
+	}
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL), "frame");
 
 	/* Resize: both targets follow, the binding set naming the colour target is rewritten */
@@ -687,6 +697,38 @@ static void test_swapchain_sized(int* failures)
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL),
 	      "the rewritten set samples the resized target");
+
+	/* Created while the surface is gone, the swapchain coming back with the SAME extent: built then */
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_DESTROYED, 0, 0);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_DESTROYED");
+	abyssal_engine_texture late = make_rt(&w, ABYSSAL_FORMAT_RGBA8_UNORM, 0, 0, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_SWAPCHAIN,
+	                                      "late-screen", failures);
+	CHECK(NULL != entry_of(&w, late) && DEVICE_OBJECT_READY != entry_of(&w, late)->state, "no swapchain: the late target has no image");
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 100, 50);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_CREATED 100x50 again");
+	CHECK(NULL != entry_of(&w, late) && DEVICE_OBJECT_READY == entry_of(&w, late)->state && 100u == entry_of(&w, late)->desc.width
+	      && 50u == entry_of(&w, late)->desc.height, "late target built with the swapchain of the same extent");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, late), "late target destroyed");
+
+	/* A set naming a target left without image (refused at a resize) cannot be bound */
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, account(&w, MEMORY_CATEGORY_GPU)->current),
+	      "GPU budget at the current use");
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 200, 100);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_RESIZED 200x100 under the budget");
+	empty_frames(&w, 1);
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_texture_status(w.engine, color), "colour target refused at the resize");
+	frame = begin_frame(&w);
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "swapchain pass");
+	abyssal_engine_cmd_bind_pipeline(cmd, sampling);
+	abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 0, NULL);
+	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_pass_end(cmd), "set naming the target without image refused: GRAPHICS_RESOURCE_UNREADY_EXCEPTION");
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL), "frame_end returns it");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0), "GPU budget lifted");
+	ev = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 100, 50);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_RESIZED 100x50 again");
+	empty_frames(&w, 1);
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, color), "colour target rebuilt once the budget allows it");
 
 	/* Same size again: nothing rebuilt / même taille : rien de reconstruit */
 	const uint32_t prepares = w.gpu->texture_prepare_calls;

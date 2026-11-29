@@ -623,7 +623,13 @@ static void open_target(renderer* r, const renderer_pass_target* target, int dep
 		return;
 	if(ABYSSAL_LOAD_CLEAR == target->load && NULL != texture->storage)
 	{
-		if(depth)
+		if(depth && ABYSSAL_FORMAT_D32_FLOAT == texture->desc.format)
+		{
+			// D32: every texel holds the clear depth (float) / chaque texel contient la profondeur d'effacement
+			for(uint64_t offset = 0; offset + sizeof(float) <= texture->level_sizes[0]; offset += sizeof(float))
+				memcpy(texture->storage + offset, &(target->clear_depth), sizeof(float));
+		}
+		else if(depth)
 			memset(texture->storage, 0xDE, (size_t)texture->level_sizes[0]);
 		else
 			clear_color_target(texture, target->clear);
