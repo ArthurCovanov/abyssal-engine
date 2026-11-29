@@ -271,6 +271,17 @@ $(RETIRE_QUEUE_TEST): $(UNIT_ODIR)/035_test_retire_queue.o $(RESOURCES_POOL_OBJS
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- Submit serials: per-image swapchain wait decision (057, pure) ---
+SUBMIT_SERIALS_TEST = $(TST_TDIR)/submit_serials_tests
+
+$(UNIT_ODIR)/057_test_submit_serials.o: $(TST_SDIR)/057_test_submit_serials.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(SUBMIT_SERIALS_TEST): $(UNIT_ODIR)/057_test_submit_serials.o $(ENGINE_ODIR)/submit_serials.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
 # --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
 # Engine objects WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (no GPU, no loader).
 FRAME_CORE_OBJS = $(CORE_OBJS) $(EVENTS_OBJS) $(MEMORY_OBJS) $(RESOURCES_POOL_OBJS) $(RENDERING_PIPELINE_OBJS) $(RENDERING_BUFFER_OBJS) $(RENDERING_TEXTURE_OBJS) $(RENDERING_BINDING_OBJS) \
@@ -470,7 +481,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -484,6 +495,8 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE
 	$(FRAME_MODES_TEST)
 	# Deferred destruction (035 pure queue/serials, 036 engine on the fake renderer)
 	$(RETIRE_QUEUE_TEST)
+	# Submit serials: per-image swapchain wait decision (057, pure)
+	$(SUBMIT_SERIALS_TEST)
 	$(DEFERRED_DESTRUCTION_TEST)
 	# Resource manager (017-020); 019/020 read fixtures relative to engine/ (the make directory)
 	$(RES_REGISTRY_TEST)
