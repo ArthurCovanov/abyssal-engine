@@ -1006,6 +1006,95 @@ static void test_render_target_budget(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* 6. Destroy in flight: the handle dies at once, the image later      */
+/* ------------------------------------------------------------------ */
+
+static void test_destroy_in_flight(int* failures)
+{
+	world w;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_frame_stats stats;
+	world_open(&w, 1, failures);
+	const abyssal_engine_format rgba8 = ABYSSAL_FORMAT_RGBA8_UNORM;
+	const unsigned char green[4] = { 0x00, 0xFF, 0x00, 0xFF };
+
+	/* 1. A frame that renders into rt (cleared to green) and draws into it */
+	abyssal_engine_texture rt = make_rt(&w, rgba8, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+	                                    ABYSSAL_TEXTURE_SIZE_FIXED, "in-flight", failures);
+	abyssal_engine_graphics_pipeline offscreen = make_pipeline(&w, &rgba8, 1, ABYSSAL_FORMAT_NONE, 0, failures);
+	const texture_entry* rt_entry = entry_of(&w, rt);
+	CHECK(NULL != rt_entry && DEVICE_OBJECT_READY == rt_entry->state, "in-flight render target READY at once");
+	const uint64_t rt_bytes = (NULL != rt_entry) ? fake_gpu_texture_logical_size(&(rt_entry->desc)) : 0u;
+	abyssal_engine_color_target green_target = color_target(rt, ABYSSAL_LOAD_CLEAR, ABYSSAL_STORE_KEEP, 0.0f, 1.0f, 0.0f, 1.0f);
+	abyssal_engine_pass_desc green_pass = { &green_target, 1, NULL };
+	fake_gpu_clear_trace(w.gpu);
+	abyssal_engine_acquired_frame* frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired (render frame)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &green_pass, &cmd) && NULL != cmd, "pass_begin on rt");
+	abyssal_engine_cmd_bind_pipeline(cmd, offscreen);
+	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end on rt");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end of the render frame");
+	CHECK(texels_equal(&w, rt, 16, 16, green), "rt holds its clear colour before the destroy");
+	const uint32_t live = w.gpu->textures_live;
+	const uint64_t gpu_with_rt = gpu_resources(&w);
+
+	/* 2. Destroy inside a pass: the handle dies at once, the image lives until the frame in flight is done */
+	fake_gpu_clear_trace(w.gpu);
+	frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired (destroy frame)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &green_pass, &cmd) && NULL != cmd, "pass_begin on rt before the destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, rt), "destroy rt inside the pass: RETURN_SUCCESS");
+	abyssal_engine_cmd_bind_pipeline(cmd, offscreen);
+	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+	CHECK(1u == frame_test_count(w.gpu, "draw"), "draw after the destroy still recorded (one draw in the trace)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end after the destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end after the destroy");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(w.engine, rt), "handle dead at once: texture_status RESOURCE_INVALID_HANDLE_EXCEPTION");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_destroy_texture(w.engine, rt), "second destroy: RESOURCE_INVALID_HANDLE_EXCEPTION");
+	CHECK(live == w.gpu->textures_live, "image not released yet (frame in flight): textures_live unchanged");
+	CHECK(gpu_with_rt == gpu_resources(&w), "image bytes still counted while the frame is in flight");
+
+	/* 3. A later pass naming the dead handle is refused */
+	fake_gpu_clear_trace(w.gpu);
+	frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired (dead handle frame)");
+	cmd = (abyssal_engine_cmd*)1;
+	const size_t mark = w.gpu->trace_length;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_begin(frame, &green_pass, &cmd) && NULL == cmd,
+	      "pass_begin naming the dead handle: RESOURCE_INVALID_HANDLE_EXCEPTION, cmd NULL");
+	CHECK(mark == w.gpu->trace_length, "refused pass records nothing");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
+
+	/* 4. Once the GPU is done with the frames, the image is released and its bytes leave the GPU category */
+	empty_frames(&w, 4);
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(w.engine, rt), "still dead after the image is released");
+	CHECK(live - 1u == w.gpu->textures_live, "image released: textures_live = live - 1");
+	CHECK(gpu_with_rt - rt_bytes == gpu_resources(&w), "GPU bytes = L - logical size of the 16x16 target");
+
+	/* 5. A binding set sampling a render target destroyed since it was built: the draw is refused */
+	abyssal_engine_texture rt2 = make_rt(&w, rgba8, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+	                                     ABYSSAL_TEXTURE_SIZE_FIXED, "sampled-then-destroyed", failures);
+	abyssal_engine_graphics_pipeline sampling = make_pipeline(&w, NULL, 0, ABYSSAL_FORMAT_NONE, 1, failures);
+	abyssal_engine_sampler sampler = make_sampler(&w, failures);
+	abyssal_engine_binding_set set = make_sampling_set(&w, sampling, rt2, sampler, failures);
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, rt2), "destroy the render target named by the binding set");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(w.engine, rt2), "rt2 dead at once");
+	fake_gpu_clear_trace(w.gpu);
+	frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired (set frame)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd) && NULL != cmd, "default pass_begin");
+	abyssal_engine_cmd_bind_pipeline(cmd, sampling);
+	abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 0, NULL);
+	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_end(cmd), "pass_end: set naming the destroyed target gives RESOURCE_INVALID_HANDLE_EXCEPTION");
+	CHECK(0u == frame_test_count(w.gpu, "draw"), "the refused draw is not recorded");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
+	world_close(&w, failures);
+	printf("  ok destroy in flight (handle dead at once, image released later, set on a destroyed target)\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1020,6 +1109,7 @@ int main(void)
 	test_swapchain_sized(failures);
 	test_failure_injection(failures);
 	test_render_target_budget(failures);
+	test_destroy_in_flight(failures);
 	(void)g_alloc_calls;
 	if(0 != failure_count)
 	{
