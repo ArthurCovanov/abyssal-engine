@@ -133,6 +133,105 @@ static void test_targets_accepts(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* pass_targets_check refusals: one broken rule per case, rule order    */
+/* ------------------------------------------------------------------ */
+
+static void test_targets_refusals(int* failures)
+{
+	abyssal_engine_color_target colors[2];
+	abyssal_engine_depth_target depth = depth_on(3);
+	abyssal_engine_pass_desc pass;
+	pass_target_info infos[3];
+	pass_target_info base[3];
+	uint32_t w = 0;
+	uint32_t h = 0;
+	colors[0] = color_on(0);
+	colors[1] = color_on(2);
+	pass.colors = colors;
+	pass.color_count = 2;
+	pass.depth = &depth;
+	base[0] = info_swapchain(64, 32);
+	base[1] = info_texture(2, ABYSSAL_FORMAT_RGBA16_FLOAT, 64, 32);
+	base[2] = info_texture(3, ABYSSAL_FORMAT_D32_FLOAT, 64, 32);
+	infos[0] = base[0];
+	infos[1] = base[1];
+	infos[2] = base[2];
+
+	/* Resolution: found, ready, usage, format class (colour 1 = texture 2) */
+	infos[1].found = 0;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour texture not found");
+	infos[1] = base[1];
+
+	infos[1].ready = 0;
+	infos[1].unready_status = MEMORY_BUDGET_EXCEEDED_EXCEPTION;
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour not ready, budget status");
+	infos[1].unready_status = RETURN_SUCCESS;
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour not ready, no status");
+	infos[1] = base[1];
+
+	infos[1].usage = ABYSSAL_TEXTURE_USAGE_SAMPLED;
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour without RENDER_TARGET usage");
+	infos[1] = base[1];
+
+	infos[1].format = ABYSSAL_FORMAT_D16_UNORM;
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour with a depth format");
+	infos[1] = base[1];
+
+	infos[2].format = ABYSSAL_FORMAT_RGBA8_UNORM;
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "depth with a colour format");
+	infos[2] = base[2];
+
+	/* Same texture named twice */
+	depth.texture.id = 2;
+	infos[2] = info_texture(2, ABYSSAL_FORMAT_D32_FLOAT, 64, 32);
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "depth names colour texture 2");
+	depth = depth_on(3);
+	infos[2] = base[2];
+
+	colors[0] = color_on(2);
+	infos[0] = info_texture(2, ABYSSAL_FORMAT_RGBA16_FLOAT, 64, 32);
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "two colours both texture 2");
+	colors[0] = color_on(0);
+	infos[0] = base[0];
+
+	/* Sizes */
+	infos[1] = info_texture(2, ABYSSAL_FORMAT_RGBA16_FLOAT, 64, 33);
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour texture 64x33");
+	infos[1] = base[1];
+
+	infos[2] = info_texture(3, ABYSSAL_FORMAT_D32_FLOAT, 63, 32);
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "depth 63x32");
+	infos[2] = base[2];
+
+	/* max_color_attachments: boundary, 2 accepted, 1 refused */
+	CHECK(RETURN_SUCCESS == pass_targets_check(&pass, infos, 2, &w, &h), "two colours, max 2 accepted");
+	CHECK(GRAPHICS_PASS_EXCEPTION == pass_targets_check(&pass, infos, 1, &w, &h), "two colours, max 1 refused");
+
+	/* Order: resolution before sizes, targets in order */
+	infos[1] = info_texture(2, ABYSSAL_FORMAT_RGBA16_FLOAT, 64, 33);
+	infos[2].found = 0;
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "depth not found before size mismatch");
+	infos[1] = base[1];
+	infos[1].ready = 0;
+	infos[1].unready_status = MEMORY_BUDGET_EXCEEDED_EXCEPTION;
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == pass_targets_check(&pass, infos, 4, &w, &h), "colour 1 not ready before depth not found");
+	infos[1] = base[1];
+	infos[2] = base[2];
+
+	/* NULL out pointers */
+	CHECK(RETURN_SUCCESS == pass_targets_check(&pass, infos, 4, NULL, NULL), "NULL width and height");
+
+	/* Depth-only pass: size from the depth, max 0 accepted */
+	pass.colors = NULL;
+	pass.color_count = 0;
+	infos[0] = info_texture(3, ABYSSAL_FORMAT_D32_FLOAT, 32, 16);
+	w = 0;
+	h = 0;
+	CHECK(RETURN_SUCCESS == pass_targets_check(&pass, infos, 0, &w, &h), "depth-only pass, max 0");
+	CHECK(32u == w && 16u == h, "depth-only pass size");
+}
+
+/* ------------------------------------------------------------------ */
 /* Signatures                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -149,6 +248,7 @@ int main(void)
 	int failures = 0;
 	test_shape_accepts(&failures);
 	test_targets_accepts(&failures);
+	test_targets_refusals(&failures);
 	test_signature_default(&failures);
 	if(0 != failures)
 	{
