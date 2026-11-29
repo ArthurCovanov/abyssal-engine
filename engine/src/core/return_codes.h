@@ -22,15 +22,15 @@
 
 #include <stdio.h>
 
-#include "core/managers_exceptions.h"
-#include "core/layers_exceptions.h"
-#include "core/audio_exceptions.h"
-#include "core/graphic_exceptions.h"
-#include "core/engine_exceptions.h"
-#include "core/resources_exceptions.h"
-#include "core/graphics_description_exceptions.h"
-#include "core/frame_exceptions.h"
-#include "core/gpu_resource_exceptions.h"
+#include "core/exceptions/managers_exceptions.h"
+#include "core/exceptions/layers_exceptions.h"
+#include "core/exceptions/audio_exceptions.h"
+#include "core/exceptions/graphic_exceptions.h"
+#include "core/exceptions/engine_exceptions.h"
+#include "core/exceptions/resources_exceptions.h"
+#include "core/exceptions/graphics_description_exceptions.h"
+#include "core/exceptions/frame_exceptions.h"
+#include "core/exceptions/gpu_resource_exceptions.h"
 
 /* Public header (installed): usable from C++ applications / utilisable depuis le C++ */
 #ifdef __cplusplus

@@ -75,9 +75,10 @@ else
 endif
 LIB_OBJS    = $(ENGINE_OBJS)
 # Public header: src/api/engine.h -> <prefix>/include/abyssal_engine/engine.h
-# plus core/return_codes.h and core/*_exceptions.h under include/abyssal_engine/core/
+# plus core/return_codes.h under include/abyssal_engine/core/ and core/exceptions/*_exceptions.h under include/abyssal_engine/core/exceptions/
 PUBLIC_HEADER = $(IDIR)/api/engine.h
-CORE_PUBLIC_HEADERS = $(IDIR)/core/return_codes.h $(wildcard $(IDIR)/core/*_exceptions.h)
+CORE_PUBLIC_HEADERS = $(IDIR)/core/return_codes.h
+EXCEPTION_PUBLIC_HEADERS = $(wildcard $(IDIR)/core/exceptions/*_exceptions.h)
 
 PREFIX    ?= /usr/local
 PC_PREFIX ?= /usr/local
@@ -128,7 +129,7 @@ build:     lib
 rebuild:   clean build
 install:   lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
-	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core
+	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/exceptions
 	mkdir -p $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	cp $(LIB_STATIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	cp $(LIB_DYNAMIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
@@ -137,6 +138,7 @@ ifneq ($(UNAME_S), Linux)
 endif
 	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/engine.h
 	cp $(CORE_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/
+	cp $(EXCEPTION_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/exceptions/
 	rm -f $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/abyssal_engine_api.h
 	cp $(PC_FOLD)/$(PC_FILE) $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	# No runtime data: shaders belong to the applications (engine.h v0 shader contract).

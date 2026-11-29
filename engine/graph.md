@@ -13,8 +13,9 @@ du backend Vulkan (`rendering/vulkan/`) et des tests.
 
 | Répertoire | Fichiers principaux | Dépendances internes | Dépendances externes |
 |---|---|---|---|
-| `src/api/` | `engine.{h,c}` | `core/`, `core/*_exceptions.h`, `core/return_codes.h` | none (contrat public installé) |
-| `src/core/` | `engine_core.{h,c}`, `timing.{h,c}`, `return_codes.{h,c}`, `*_exceptions.h` | `events/`, `memory/`, `rendering/`, `core/frame/` | libc (allocateur par défaut) |
+| `src/api/` | `engine.{h,c}` | `core/`, `core/exceptions/*_exceptions.h`, `core/return_codes.h` | none (contrat public installé) |
+| `src/core/` | `engine_core.{h,c}`, `timing.{h,c}`, `return_codes.{h,c}` | `events/`, `memory/`, `rendering/`, `core/frame/` | libc (allocateur par défaut) |
+| `src/core/exceptions/` | `*_exceptions.h` | none | none |
 | `src/core/frame/` | `engine_frame.{h,c}` | `core/`, `events/`, `rendering/` | none |
 | `src/events/` | `event_queue.{h,c}` | `core/` | none |
 | `src/memory/` | `allocator.{h,c}`, `memory_accounting.{h,c}`, `arena.{h,c}` | none | libc (allocateur par défaut) |

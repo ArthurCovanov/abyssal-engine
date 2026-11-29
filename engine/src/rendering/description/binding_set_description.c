@@ -14,8 +14,8 @@
 
 #include "rendering/description/binding_set_description.h"
 #include "rendering/description/pipeline_layout_description.h"
-#include "core/gpu_resource_exceptions.h"
-#include "core/graphics_description_exceptions.h"
+#include "core/exceptions/gpu_resource_exceptions.h"
+#include "core/exceptions/graphics_description_exceptions.h"
 #include "core/return_codes.h"
 
 #include <string.h>

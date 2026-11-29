@@ -14,8 +14,8 @@
 #include <string.h>
 
 #include "rendering/description/binding_set_description.h"
-#include "core/gpu_resource_exceptions.h"
-#include "core/graphics_description_exceptions.h"
+#include "core/exceptions/gpu_resource_exceptions.h"
+#include "core/exceptions/graphics_description_exceptions.h"
 #include "core/return_codes.h"
 
 #define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)

@@ -296,12 +296,12 @@ buffers right after the call (`abyssal_platform_glfw_free_shaders` on PC,
 `android_assets_free_shaders` on Android).
 
 `GRAPHICS_SHADER_EXCEPTION` (API v3) is the last row of `ENGINE_EXCEPTIONS`
-(`core/engine_exceptions.h`). `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4)
+(`core/exceptions/engine_exceptions.h`). `GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION` (API v4)
 the pipeline layout codes (API v5), the vertex input codes (API v6), the pipeline state codes (API v7) and the pipeline codes
 (API v8: `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`, `_CAPACITY_EXCEPTION`, `_HANDLE_EXCEPTION`) are in `GRAPHICS_DESCRIPTION_EXCEPTIONS`
-(`core/graphics_description_exceptions.h`), aggregated after
+(`core/exceptions/graphics_description_exceptions.h`), aggregated after
 `RESOURCES_EXCEPTIONS`; the frame codes of API v10 are in `FRAME_EXCEPTIONS`
-(`core/frame_exceptions.h`), aggregated **last** (§8.12). (The first API v4 build appended the stage code to
+(`core/exceptions/frame_exceptions.h`), aggregated **last** (§8.12). (The first API v4 build appended the stage code to
 `ENGINE_EXCEPTIONS`, which shifted every `RESOURCE_*` code by one; API v5 restores
 their API v3 values.)
 
@@ -997,7 +997,7 @@ no-op. A binding no attribute reads may stay unbound. Bindings do not survive th
 The first-error semantic of §8.12 (Q8) is unchanged: first error kept with its index,
 the rest of the pass recorded nothing.
 
-**New statuses** (own X-macro table `core/gpu_resource_exceptions.h`, aggregated **last**
+**New statuses** (own X-macro table `core/exceptions/gpu_resource_exceptions.h`, aggregated **last**
 after `FRAME_EXCEPTIONS`, existing values unchanged; shared with Android through
 `abyssal_engine_status_string`): `GPU_OUT_OF_MEMORY_EXCEPTION`, `GRAPHICS_BUFFER_EXCEPTION`,
 `GRAPHICS_BUFFER_UNREADY_EXCEPTION`, `GRAPHICS_VERTEX_BINDING_EXCEPTION`.
@@ -1202,7 +1202,7 @@ Totals: `total_current`, `total_peak`, `total_budget`, `total_refusals`,
 `device_memory_allocation_limit` and `unified_memory`. `live[kind]` counts the live buffers and
 pipelines (diagnostics, never a quota). AUDIO is always 0: audio is not wired yet.
 
-**New status** (`core/gpu_resource_exceptions.h`, appended **last** after
+**New status** (`core/exceptions/gpu_resource_exceptions.h`, appended **last** after
 `GRAPHICS_VERTEX_BINDING_EXCEPTION`, existing values unchanged): `MEMORY_BUDGET_EXCEEDED_EXCEPTION`.
 
 **Decisions taken in S5**:
@@ -1312,7 +1312,7 @@ checked through `engine->destroy_epoch`: a destroy of a texture, sampler or buff
 epoch, a set is re-checked once per epoch). Bindings of sets do not survive the pass; the
 first-error rule of §8.12 is unchanged.
 
-**New statuses** (appended at the end of `core/gpu_resource_exceptions.h`, earlier values
+**New statuses** (appended at the end of `core/exceptions/gpu_resource_exceptions.h`, earlier values
 unchanged): `GRAPHICS_TEXTURE_EXCEPTION`, `GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`,
 `GRAPHICS_SAMPLER_EXCEPTION`, `GRAPHICS_BINDING_SET_EXCEPTION`,
 `GRAPHICS_BINDING_SET_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_RESOURCE_UNREADY_EXCEPTION`,

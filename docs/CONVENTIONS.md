@@ -70,8 +70,8 @@ consumers) lives in `src/api/` next to its `.c`. Install rules (engine installs
 **no data**; there is no `share/abyssal_engine`):
 
 * `engine/src/api/engine.h` -> `<prefix>/include/abyssal_engine/engine.h`, plus
-  `core/return_codes.h` and `core/*_exceptions.h` under
-  `<prefix>/include/abyssal_engine/core/`
+  `core/return_codes.h` under `<prefix>/include/abyssal_engine/core/` and
+  `core/exceptions/*_exceptions.h` under `<prefix>/include/abyssal_engine/core/exceptions/`
 * `platform/glfw/src/api/platform_glfw.h` ->
   `<prefix>/include/abyssal_platform_glfw/platform_glfw.h`
 * libraries under `<prefix>/lib/`, pkg-config under `<prefix>/lib/pkgconfig/`
@@ -108,9 +108,10 @@ Source trees (headers beside sources):
 ```
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
-├── core/             engine_core, timing, threads_manager, return_codes + *_exceptions.h
-│                     (incl. engine_exceptions.h, graphics_description_exceptions.h, frame_exceptions.h,
-│                     gpu_resource_exceptions.h: aggregated last, in that order), engine_buffers (S4)
+├── core/             engine_core, timing, threads_manager, return_codes, engine_buffers (S4)
+│   ├── exceptions/   *_exceptions.h X-macro status tables (engine_exceptions.h,
+│   │                 graphics_description_exceptions.h, frame_exceptions.h,
+│   │                 gpu_resource_exceptions.h: aggregated last, in that order)
 │   └── frame/        engine_frame (frame state machine of the v10 primitives)
 ├── events/           event_queue (pending input)
 ├── memory/           allocator (host allocator hook + default), memory_accounting, arena (carves the central state)
@@ -299,7 +300,7 @@ User decision (2026-11-27, DESIGN-0003 A.6):
 3. Applications, developer-side tools and anything close to the application layer are written in
    **C++** from now on. Existing apps 00/01 stay as they are (no rewrite or migration): the rule
    governs new work.
-4. Public engine headers (`engine.h`, `core/return_codes.h`, `core/*_exceptions.h`) stay valid C
+4. Public engine headers (`engine.h`, `core/return_codes.h`, `core/exceptions/*_exceptions.h`) stay valid C
    usable from C++: declarations inside `#ifdef __cplusplus extern "C" { ... }` guards
    (checked by test 032).
 
@@ -327,4 +328,4 @@ SWAPCHAIN_PASS) may use the forced functions `engine_memory_alloc_infra` /
 `engine_memory_account_infra`; their callers are a whitelist in `check_frame_alloc.sh` (rule 4),
 and a new entry needs a revision of DESIGN-0003 (A.1). Budget checks, overrun reports and memory
 statistics never allocate (rule 3), so they may run on the frame path. New statuses are only
-appended at the end of the last exception table (`core/gpu_resource_exceptions.h`).
+appended at the end of the last exception table (`core/exceptions/gpu_resource_exceptions.h`).
