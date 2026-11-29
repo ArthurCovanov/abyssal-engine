@@ -72,6 +72,8 @@ typedef struct binding_set_entry
 	uint8_t updatable;                           /**< abyssal_engine_update_binding_set allowed. */
 	uint8_t refs_valid;                          /**< Every named resource was alive at validated_epoch. */
 	uint8_t in_ring_list;                        /**< Linked in the list of ring users. */
+	uint8_t names_render_target;                 /**< A named texture is a RENDER_TARGET (API v14): its readiness and
+	                                                  the targets of the pass are checked at bind. */
 	uint64_t validated_epoch;                    /**< Destroy epoch of the last liveness check. */
 	struct binding_set_entry* ring_next;         /**< Ring user list links. */
 	struct binding_set_entry* ring_prev;

@@ -33,6 +33,7 @@
 #include "core/engine_transient.h"
 #include "core/frame/engine_frame.h"
 #include "memory/arena.h"
+#include "rendering/description/pass_description.h"
 
 /** Upper bound of config.max_pending_events (keeps the central state size sane). */
 #define ENGINE_MAX_PENDING_EVENTS_LIMIT 65536u
@@ -398,6 +399,7 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 			// others and the ring) / partie GPU des ressources créées avant (binding sets en dernier)
 			engine_buffers_materialize_pending(engine);
 			engine_textures_materialize_pending(engine);
+			engine_textures_follow_swapchain(engine); // swapchain-sized targets: before the binding sets naming them
 			engine_transient_materialize(engine);
 			engine_bindings_materialize_pending(engine);
 			break;
@@ -436,6 +438,8 @@ abyssal_engine_status engine_process_events(abyssal_engine* engine,
 	}
 	// Surface events may have waited for the device / les événements de surface ont pu attendre le device
 	(void)engine_retire_after_idle(engine);
+	// A resize recreated the swapchain: swapchain-sized targets follow / les cibles suivent la swapchain
+	engine_textures_follow_swapchain(engine);
 	// A swapchain (infrastructure) may have started an overrun episode / une swapchain a pu dépasser
 	engine_memory_report_overruns(engine);
 	return first_error;
@@ -472,6 +476,8 @@ abyssal_engine_status engine_core_create_pipeline(abyssal_engine* engine, const 
 	if(RETURN_SUCCESS != (status = pipeline_store_add(&(engine->pipelines), desc, &slot)))
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	pipeline_entry* entry = pipeline_store_entry(&(engine->pipelines), slot);
+	// Targets it can draw into, compared with the pass at cmd_bind_pipeline (API v14) / cibles comparées au bind
+	entry->signature = pass_signature_of_pipeline(&(entry->desc.attachments));
 	// One shared set layout per distinct content (API v13) / un layout de set partagé par contenu distinct
 	if(RETURN_SUCCESS != (status = engine_bindings_acquire_pipeline_layouts(engine, entry)))
 	{

@@ -46,6 +46,8 @@ typedef struct pipeline_entry
 	                                                  desc.layout (one reference each, API v13; NULL beyond the count). */
 	retire_link retire;                          /**< Intrusive retire queue link: allocated with the
 	                                                  slot, so a destroy never allocates. */
+	uint64_t signature;                          /**< pass_signature_of_pipeline(desc.attachments): checked at
+	                                                  cmd_bind_pipeline against the pass (API v14). */
 	uint32_t slot;                               /**< Own slot index (found back from retire). */
 } pipeline_entry;
 

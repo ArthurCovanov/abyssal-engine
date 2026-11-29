@@ -319,6 +319,21 @@ static abyssal_engine_status resources_ready(const abyssal_engine* engine, const
 	return RETURN_SUCCESS;
 }
 
+/** 1 when storage names a RENDER_TARGET texture (API v14: checked at every bind). */
+static uint8_t storage_names_render_target(const abyssal_engine* engine, const binding_set_storage* storage)
+{
+	uint32_t i = 0;
+	uint32_t index = 0;
+	for(i = 0; i < storage->entry_count; i++)
+	{
+		const abyssal_engine_binding_set_entry* named = &(storage->entries[i]);
+		if(0u != named->texture.id && texture_store_find(&(engine->textures), named->texture, &index)
+		   && 0u != (texture_store_entry(&(engine->textures), index)->desc.usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET))
+			return 1u;
+	}
+	return 0u;
+}
+
 /** Write every descriptor of storage (resources ready) into backend, in stack batches. */
 static void write_descriptors(abyssal_engine* engine, const set_layout_key* key, const binding_set_storage* storage,
                               renderer_binding_set* backend)
@@ -500,6 +515,7 @@ abyssal_engine_status engine_core_create_binding_set(abyssal_engine* engine, con
 		release_layout(engine, layout);
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	}
+	binding_set_store_entry(&(engine->binding_sets), slot)->names_render_target = storage_names_render_target(engine, &storage);
 	// 4. descriptor set now, or with the device / descriptor set maintenant, ou avec le device
 	if(renderer_has_device(engine->renderer) && RETURN_SUCCESS != (status = materialize_set(engine, slot)))
 	{
@@ -541,6 +557,7 @@ abyssal_engine_status engine_core_update_binding_set(abyssal_engine* engine, aby
 		}
 		binding_set_store_free_storage(&(engine->binding_sets), &previous);
 		entry->validated_epoch = 0;
+		entry->names_render_target = storage_names_render_target(engine, &(entry->storage));
 		return RETURN_SUCCESS;
 	}
 	// READY: frames in flight keep the old descriptor set; a new one is written (creation path)
@@ -578,7 +595,30 @@ abyssal_engine_status engine_core_update_binding_set(abyssal_engine* engine, aby
 		binding_set_store_unlink_ring(&(engine->binding_sets), entry);
 	binding_set_store_free_storage(&(engine->binding_sets), &previous);
 	entry->validated_epoch = 0;
+	entry->names_render_target = storage_names_render_target(engine, &(entry->storage));
 	return RETURN_SUCCESS;
+}
+
+void engine_bindings_rewrite_render_targets(abyssal_engine* engine)
+{
+	binding_set_store* store = &(engine->binding_sets);
+	const uint32_t slots = resource_pool_slot_count(&(store->pool));
+	uint32_t slot = 0;
+	for(slot = 0; slot < slots; slot++)
+	{
+		if(!resource_pool_is_live(&(store->pool), slot))
+			continue;
+		binding_set_entry* entry = binding_set_store_entry(store, slot);
+		if(!entry->names_render_target || DEVICE_OBJECT_READY != entry->state)
+			continue;
+		// A target without image keeps the old descriptors: the bind refuses the set until it has one
+		// Une cible sans image garde les anciens descripteurs : le bind refuse le set jusque-là
+		if(RETURN_SUCCESS != resources_ready(engine, &(entry->storage)))
+			continue;
+		// The device is idle (swapchain recreation): rewritten in place / device inactif : réécrit sur place
+		write_descriptors(engine, &(entry->layout->key), &(entry->storage), binding_set_store_backend(store, slot));
+		entry->validated_epoch = 0;
+	}
 }
 
 abyssal_engine_status engine_core_destroy_binding_set(abyssal_engine* engine, abyssal_engine_binding_set set)

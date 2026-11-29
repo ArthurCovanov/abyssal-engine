@@ -39,6 +39,8 @@ extern "C"
 #define VULKAN_PIPELINE_CREATE_FAILURE        18  /**< vkCreateGraphicsPipelines failed. */
 #define VULKAN_PIPELINE_LAYOUT_LIMIT_FAILURE  24  /**< Layout above the descriptor limits of the GPU. */
 #define VULKAN_PIPELINE_VERTEX_LIMIT_FAILURE  25  /**< Vertex input above the vertex input limits of the GPU. */
+#define VULKAN_PIPELINE_ATTACHMENT_LIMIT_FAILURE 26 /**< Colour attachments above maxColorAttachments (API v14). */
+#define VULKAN_PIPELINE_PASS_FAILURE          27  /**< No compatible render pass (cache storage or creation failed). */
 
 /** Vulkan objects of one pipeline (all VK_NULL_HANDLE = not built). */
 typedef struct vulkan_graphics_pipeline

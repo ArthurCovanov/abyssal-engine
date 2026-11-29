@@ -97,4 +97,12 @@ void engine_bindings_commit_ring_users(abyssal_engine* engine, void* prepared);
 /** Teardown (device idle, retire queue flushed): leaked binding sets (WARNING each), pools, set layouts. */
 void engine_bindings_teardown(abyssal_engine* engine);
 
+/**
+ * Rewrite in place the descriptors of every READY binding set naming a render
+ * target texture whose resources all have their image (API v14). Called after
+ * swapchain-sized render targets were recreated: the device is idle, no
+ * command buffer uses the sets. Never allocates.
+ */
+void engine_bindings_rewrite_render_targets(abyssal_engine* engine);
+
 #endif /* _INC_ENGINE_BINDINGS_H_ */

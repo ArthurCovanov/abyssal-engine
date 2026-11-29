@@ -35,6 +35,7 @@
 #include "rendering/renderer.h"
 #include "rendering/vulkan/vulkan_graphics_pipeline.h"
 #include "rendering/vulkan/vulkan_gpu_memory.h"
+#include "rendering/vulkan/vulkan_rendering.h"
 
 /**
  * @brief   Dynamic array of C strings (count + owned pointers).
@@ -192,6 +193,10 @@ typedef struct
 	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
 	uint8_t frameRecreateAfterPresent; /**< Acquire returned SUBOPTIMAL: recreate after present. */
 	uint8_t framePassOpen;        /**< A render pass is open in frameCommandBuffer. */
+	uint8_t frameSwapchainWritten; /**< A pass of this frame wrote the acquired image (now in the present layout). */
+	vulkan_rendering_open_pass frameOpenPass; /**< Targets of the open application pass (API v14). */
+	vulkan_rendering_cache passCache; /**< Render passes + framebuffers of application passes and pipeline
+	                                       compatibility (device level, rendering/vulkan/vulkan_rendering.c). */
 	uint32_t frameImageIndex;     /**< Acquired swapchain image. */
 	VkCommandBuffer frameCommandBuffer; /**< Command buffer of the frame slot (recording). */
 

@@ -47,7 +47,12 @@ struct renderer_texture
 	VkFormat format;                 /**< Vulkan format of desc.format. */
 	uint32_t width, height;          /**< Level 0 extent. */
 	uint32_t mip_levels;             /**< Level count (>= 1). */
-	VkImageLayout layout;            /**< Layout of every level outside a frame head (UNDEFINED / SHADER_READ_ONLY_OPTIMAL). */
+	VkImageLayout layout;            /**< Layout of every level as recorded so far (UNDEFINED, SHADER_READ_ONLY_OPTIMAL, or
+	                                      COLOR / DEPTH_STENCIL_ATTACHMENT_OPTIMAL for render targets, API v14). */
+	VkImageAspectFlags aspect;       /**< COLOR, DEPTH, or DEPTH | STENCIL (D24_UNORM_S8_UINT). */
+	uint8_t render_target;           /**< ABYSSAL_TEXTURE_USAGE_RENDER_TARGET: written by passes. */
+	uint8_t sampled;                 /**< ABYSSAL_TEXTURE_USAGE_SAMPLED. */
+	uint8_t readable;                /**< Transfer source usage (render targets whose format allows it: test read-back). */
 	uint32_t texel_size;             /**< Bytes per texel (tight rows). */
 	uint8_t generate_mips;           /**< Levels > 0 blitted from level 0 (transfer source usage). */
 	uint8_t requires_dedicated;

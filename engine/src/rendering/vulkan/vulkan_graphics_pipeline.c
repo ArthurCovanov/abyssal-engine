@@ -29,6 +29,11 @@ static int limits_check(const VkPhysicalDeviceLimits* device_limits, const abyss
 {
 	pipeline_layout_limits layout_limits;
 	vertex_input_limits input_limits;
+	if(graphics_pipeline_color_attachment_count(&(desc->attachments)) > device_limits->maxColorAttachments)
+	{
+		fprintf(stderr, "colour attachments exceed maxColorAttachments of the GPU!\n");
+		return VULKAN_PIPELINE_ATTACHMENT_LIMIT_FAILURE;
+	}
 	vulkan_pipeline_layout_limits(device_limits, &layout_limits);
 	if(PIPELINE_LAYOUT_CHECK_OK != pipeline_layout_check_limits(&(desc->layout), &layout_limits))
 	{

@@ -56,6 +56,18 @@ void engine_textures_materialize_pending(abyssal_engine* engine);
  *  records for retirement with the frame serial. No allocation. */
 void engine_textures_record_uploads(abyssal_engine* engine);
 
+/**
+ * Swapchain-sized render targets (API v14) follow the swapchain extent: when it
+ * changed since their last build (or one waits for its first image), each
+ * gets a new image of the new size through the normal reservation (refused or
+ * failed: left without image, FAILED with the status, WARNING, retried at the
+ * next extent change), its old image released at once (the swapchain
+ * recreation waited for the device), and the binding sets naming them are
+ * rewritten. Steady state: two comparisons. Allocates only when the extent
+ * changed (creation-path exception of a swapchain recreation).
+ */
+void engine_textures_follow_swapchain(abyssal_engine* engine);
+
 /** Pending texture uploads (0 = nothing to record). */
 uint32_t engine_textures_pending_uploads(const abyssal_engine* engine);
 

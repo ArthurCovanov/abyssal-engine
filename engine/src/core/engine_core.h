@@ -88,6 +88,8 @@ typedef struct engine_frame
 	abyssal_engine_status error;          /**< First error of the frame (frame_end returns it). */
 	uint32_t skip_reason;                 /**< abyssal_engine_frame_skip. */
 	uint32_t passes;                      /**< Passes recorded. */
+	uint32_t swapchain_passes;            /**< Passes recorded on the swapchain image (API v14: offscreen passes do not
+	                                           bring it to the present layout). */
 	command_frame_counters commands;      /**< Commands and first command error. */
 	uint8_t surface_changed;              /**< A surface event or a swapchain recreation in this frame. */
 	uint8_t rendered;                     /**< The acquired image was submitted and presented. */

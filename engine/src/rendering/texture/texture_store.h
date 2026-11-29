@@ -51,6 +51,8 @@ typedef struct texture_entry
 	abyssal_engine_status failure;       /**< Status of the failed creation (FAILED). */
 	uint8_t state;                       /**< device_object_state. */
 	uint32_t pending_uploads;            /**< Uploads not recorded yet that target this texture. */
+	uint8_t swapchain_sized;             /**< ABYSSAL_TEXTURE_SIZE_SWAPCHAIN render target (API v14): desc width / height =
+	                                          the swapchain extent it was built for (0 x 0 before any swapchain). */
 	retire_link retire;                  /**< Intrusive retire queue link (allocated with the slot). */
 	uint32_t slot;                       /**< Own slot index. */
 } texture_entry;
@@ -87,6 +89,9 @@ typedef struct texture_store
 	texture_upload* uploads_tail;
 	uint32_t upload_count;         /**< Pending uploads. */
 	uint32_t pending_device;       /**< Textures in DEVICE_OBJECT_PENDING. */
+	uint32_t sized_width;          /**< Swapchain extent the swapchain-sized textures were last built for. */
+	uint32_t sized_height;
+	uint8_t sized_check;           /**< A swapchain-sized texture waits for its first image (engine_textures_follow_swapchain). */
 } texture_store;
 
 /** Empty store (no allocation): backend parts of texture_part_size bytes, staging parts of buffer_part_size. */

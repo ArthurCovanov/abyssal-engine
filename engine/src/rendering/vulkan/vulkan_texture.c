@@ -26,6 +26,7 @@
 #include "rendering/description/texture_description.h"
 #include "rendering/vulkan/vulkan_buffer.h"
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/vulkan/vulkan_rendering.h"
 #include "rendering/vulkan/vulkan_texture.h"
 
 /** Shader stages that may read a texture (vertex + fragment pipelines). */
@@ -82,6 +83,12 @@ static uint32_t feature_bits(VkFormatFeatureFlags flags)
 		bits |= TEXTURE_FEATURE_BLIT_DST;
 	if(0u != (flags & VK_FORMAT_FEATURE_TRANSFER_DST_BIT))
 		bits |= TEXTURE_FEATURE_TRANSFER_DST;
+	if(0u != (flags & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
+		bits |= TEXTURE_FEATURE_COLOR_ATTACHMENT;
+	if(0u != (flags & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+		bits |= TEXTURE_FEATURE_DEPTH_ATTACHMENT;
+	if(0u != (flags & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT))
+		bits |= TEXTURE_FEATURE_TRANSFER_SRC;
 	return bits;
 }
 
@@ -132,6 +139,12 @@ AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* textur
 	texture->texel_size = texture_format_texel_size(desc->format);
 	texture->generate_mips = (uint8_t)(desc->generate_mips && 1u < texture->mip_levels);
 	texture->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	texture->render_target = (uint8_t)(0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET));
+	texture->sampled = (uint8_t)(0u != (desc->usage & ABYSSAL_TEXTURE_USAGE_SAMPLED));
+	texture->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+	if(texture_format_is_depth(desc->format))
+		texture->aspect = (ABYSSAL_FORMAT_D24_UNORM_S8_UINT == desc->format) ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
+		                                                                       : VK_IMAGE_ASPECT_DEPTH_BIT;
 
 	memset(&info, 0, sizeof(info));
 	info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -147,6 +160,19 @@ AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* textur
 	info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	if(texture->generate_mips)
 		info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // each level blitted from the previous one / blit de niveau en niveau
+	if(texture->render_target)
+	{
+		// Written by passes only (API v14); readable back when the format allows it (tests)
+		// Écrite par les passes seulement ; relisible si le format le permet (tests)
+		const uint32_t features = r->vk.deviceCaps.texture.format_features[desc->format];
+		info.usage = (VK_IMAGE_ASPECT_COLOR_BIT == texture->aspect) ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+		                                                            : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		if(texture->sampled)
+			info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+		texture->readable = (uint8_t)(0u != (features & TEXTURE_FEATURE_TRANSFER_SRC));
+		if(texture->readable)
+			info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+	}
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE; // one graphics queue copies and samples / une seule file
 	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	if(VK_SUCCESS != vkCreateImage(r->vk.logicalDevice, &info, NULL, &(texture->image)))
@@ -207,7 +233,7 @@ AbyssalReturnInfo renderer_texture_bind_memory(renderer* r, renderer_texture* te
 	view.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
 	view.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
 	view.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-	view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	view.subresourceRange.aspectMask = texture->aspect;
 	view.subresourceRange.baseMipLevel = 0;
 	view.subresourceRange.levelCount = texture->mip_levels;
 	view.subresourceRange.baseArrayLayer = 0;
@@ -226,6 +252,8 @@ void renderer_release_texture(renderer* r, renderer_texture* texture)
 	// No wait: the engine releases it once its serial is complete / pas d'attente
 	if(VK_NULL_HANDLE != r->vk.logicalDevice)
 	{
+		// Cached framebuffers of its view first (render targets) / framebuffers de sa vue d'abord
+		vulkan_rendering_forget_view(&(r->vk.passCache), r->vk.logicalDevice, texture->view);
 		if(VK_NULL_HANDLE != texture->view)
 			vkDestroyImageView(r->vk.logicalDevice, texture->view, NULL);
 		if(VK_NULL_HANDLE != texture->image)
@@ -236,8 +264,9 @@ void renderer_release_texture(renderer* r, renderer_texture* texture)
 }
 
 /** One layout transition of levels [base, base + count) of image. */
-static void image_barrier(VkCommandBuffer cmd, VkImage image, uint32_t base, uint32_t count, VkImageLayout from, VkImageLayout to,
-                          VkAccessFlags src_access, VkAccessFlags dst_access, VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage)
+static void image_barrier_aspect(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, uint32_t base, uint32_t count,
+                                 VkImageLayout from, VkImageLayout to, VkAccessFlags src_access, VkAccessFlags dst_access,
+                                 VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage)
 {
 	VkImageMemoryBarrier barrier;
 	memset(&barrier, 0, sizeof(barrier));
@@ -249,12 +278,39 @@ static void image_barrier(VkCommandBuffer cmd, VkImage image, uint32_t base, uin
 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.image = image;
-	barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	barrier.subresourceRange.aspectMask = aspect;
 	barrier.subresourceRange.baseMipLevel = base;
 	barrier.subresourceRange.levelCount = count;
 	barrier.subresourceRange.baseArrayLayer = 0;
 	barrier.subresourceRange.layerCount = 1;
 	vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &barrier);
+}
+
+/** One layout transition of colour levels [base, base + count) of image. */
+static void image_barrier(VkCommandBuffer cmd, VkImage image, uint32_t base, uint32_t count, VkImageLayout from, VkImageLayout to,
+                          VkAccessFlags src_access, VkAccessFlags dst_access, VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage)
+{
+	image_barrier_aspect(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, base, count, from, to, src_access, dst_access, src_stage, dst_stage);
+}
+
+/** Stage and access of the last use of a texture in layout (source / destination scope of a barrier). */
+static void layout_scope(VkImageLayout layout, VkPipelineStageFlags* stage, VkAccessFlags* access)
+{
+	switch(layout)
+	{
+	case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+		*stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+		*access = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		break;
+	case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+		*stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		*access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		break;
+	default:
+		*stage = TEXTURE_SHADER_STAGES;
+		*access = VK_ACCESS_SHADER_READ_BIT;
+		break;
+	}
 }
 
 /** Size of level `level` along one axis, as a signed blit offset. */
@@ -335,12 +391,20 @@ void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, re
 
 void renderer_cmd_texture_initialize(renderer* r, renderer_texture* texture)
 {
+	VkImageLayout to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	VkPipelineStageFlags stage = 0;
+	VkAccessFlags access = 0;
 	if(VK_IMAGE_LAYOUT_UNDEFINED != texture->layout)
 		return;
-	image_barrier(r->vk.frameCommandBuffer, texture->image, 0, texture->mip_levels, VK_IMAGE_LAYOUT_UNDEFINED,
-	              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0u, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-	              TEXTURE_SHADER_STAGES);
-	texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	// Rest layout: shader read when sampled, else the attachment layout of a render target (API v14)
+	// Layout de repos : lecture shader si échantillonnée, sinon le layout d'attachement de la cible
+	if(texture->render_target && !texture->sampled)
+		to = (VK_IMAGE_ASPECT_COLOR_BIT == texture->aspect) ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+		                                                    : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+	layout_scope(to, &stage, &access);
+	image_barrier_aspect(r->vk.frameCommandBuffer, texture->image, texture->aspect, 0, texture->mip_levels, VK_IMAGE_LAYOUT_UNDEFINED,
+	                     to, 0u, access, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, stage);
+	texture->layout = to;
 }
 
 /* ------------------------------------------------------------------ */
@@ -438,11 +502,14 @@ static int read_level(renderer* r, const renderer_texture* texture, uint32_t lev
 	memset(&begin, 0, sizeof(begin));
 	begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 	begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	VkPipelineStageFlags stage = 0;
+	VkAccessFlags access = 0;
+	// Read from the layout it was left in (uploaded texture or render target) / depuis son layout courant
+	layout_scope(texture->layout, &stage, &access);
 	if(VK_SUCCESS == vkBeginCommandBuffer(cmd, &begin))
 	{
-		image_barrier(cmd, texture->image, level, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-		              VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT, TEXTURE_SHADER_STAGES | VK_PIPELINE_STAGE_TRANSFER_BIT,
-		              VK_PIPELINE_STAGE_TRANSFER_BIT);
+		image_barrier(cmd, texture->image, level, 1, texture->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		              access, VK_ACCESS_TRANSFER_READ_BIT, stage | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 		memset(&copy, 0, sizeof(copy));
 		copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		copy.imageSubresource.mipLevel = level;
@@ -451,8 +518,8 @@ static int read_level(renderer* r, const renderer_texture* texture, uint32_t lev
 		copy.imageExtent.height = texture_level_extent(texture->height, level);
 		copy.imageExtent.depth = 1;
 		vkCmdCopyImageToBuffer(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
-		image_barrier(cmd, texture->image, level, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-		              VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, TEXTURE_SHADER_STAGES);
+		image_barrier(cmd, texture->image, level, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->layout,
+		              VK_ACCESS_TRANSFER_READ_BIT, access, VK_PIPELINE_STAGE_TRANSFER_BIT, stage);
 		if(VK_SUCCESS == vkEndCommandBuffer(cmd))
 		{
 			memset(&submit, 0, sizeof(submit));
@@ -478,7 +545,10 @@ AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture
 	AbyssalReturnCode code = GRAPHICS_RENDER_EXCEPTION;
 	if(!r->deviceReady || vk->frameAcquired || vk->uploadRecording)
 		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
-	if(level >= texture->mip_levels || VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL != texture->layout
+	const int readable_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL == texture->layout
+	                            || (texture->readable && VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL == texture->layout);
+	if(level >= texture->mip_levels || !readable_layout || VK_IMAGE_ASPECT_COLOR_BIT != texture->aspect
+	   || (texture->render_target && !texture->readable)
 	   || size != (uint64_t)texture->texel_size * texture_level_extent(texture->width, level) * texture_level_extent(texture->height, level))
 		return CREATE_RETURN_INFO(INVALID_PARAMETER_EXCEPTION);
 	memset(&info, 0, sizeof(info));

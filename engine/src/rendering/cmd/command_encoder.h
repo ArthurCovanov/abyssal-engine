@@ -94,6 +94,14 @@ typedef struct command_bound_set
 	                                                retired: a destroy during the pass only defers it). */
 } command_bound_set;
 
+/** Targets of the open pass as the encoder checks them (API v14). */
+typedef struct command_pass
+{
+	uint64_t signature;                        /**< pass_signature_* of the targets (rendering/description/pass_description.h). */
+	const texture_entry* targets[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS + 1u]; /**< Render target textures of the pass. */
+	uint32_t target_count;                     /**< Entries of targets (the swapchain image is not listed). */
+} command_pass;
+
 /** The encoder of one pass (public opaque type abyssal_engine_cmd). */
 struct abyssal_engine_cmd
 {
@@ -119,13 +127,16 @@ struct abyssal_engine_cmd
 	abyssal_engine_status error;               /**< First error of the pass (RETURN_SUCCESS = none). */
 	uint8_t open;                              /**< Between pass_begin and pass_end. */
 	uint8_t pipeline_destroyed;                /**< The bound pipeline was destroyed during the pass. */
+	command_pass pass;                         /**< Targets of the open pass (signature, render target textures). */
 };
 
 /** Wire an encoder once (closed, nothing bound); resources is copied. */
 void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine, renderer* r, const command_resources* resources);
 
-/** Open it for a new pass of the frame whose counters are frame (nothing bound, no error). */
-void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame);
+/** Open it for a new pass of the frame whose counters are frame (nothing bound, no error) on the
+ *  targets described by pass (copied): a pipeline binds only when its signature equals
+ *  pass->signature, a binding set only when it names none of pass->targets. */
+void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame, const command_pass* pass);
 
 /** The pipeline whose backend part is `pipeline` was destroyed: when it is the
  *  bound one, it is unbound and the next push constants / draw of the pass

@@ -15,9 +15,11 @@
 #include <string.h>
 
 #include "core/engine_buffers.h"
+#include "core/engine_memory_control.h"
 #include "core/engine_textures.h"
 #include "core/engine_transient.h"
 #include "core/frame/engine_frame.h"
+#include "rendering/description/pass_description.h"
 
 /** Clear value of the default pass (NULL pass description): opaque black. */
 static const float k_default_clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -52,17 +54,108 @@ int engine_frame_allows_resources(const abyssal_engine* engine)
 	return ENGINE_FRAME_IDLE == engine->frame.phase || ENGINE_FRAME_UPDATING == engine->frame.phase;
 }
 
-/** S2 pass descriptions: NULL, or one CLEAR/KEEP colour target on the swapchain image, no depth. */
-static abyssal_engine_status pass_desc_check(const abyssal_engine_pass_desc* pass, const float** clear)
+/** Resolve one named target (texture handle, or { 0 } = the acquired swapchain image) for the pure checks. */
+static void resolve_target(const abyssal_engine* engine, abyssal_engine_texture handle, pass_target_info* info, const texture_entry** entry)
 {
-	*clear = k_default_clear;
-	if(NULL == pass)
+	const engine_frame* frame = &(engine->frame);
+	uint32_t slot = 0;
+	memset(info, 0, sizeof(*info));
+	*entry = NULL;
+	info->id = handle.id;
+	if(0u == handle.id)
+	{
+		info->swapchain = 1;
+		info->found = 1;
+		info->ready = 1;
+		info->format = ABYSSAL_FORMAT_SWAPCHAIN;
+		info->width = frame->acquired.width_px;
+		info->height = frame->acquired.height_px;
+		return;
+	}
+	if(!texture_store_find(&(engine->textures), handle, &slot))
+		return;
+	*entry = texture_store_entry(&(engine->textures), slot);
+	info->found = 1;
+	info->ready = (uint8_t)(DEVICE_OBJECT_READY == (*entry)->state);
+	info->unready_status = (DEVICE_OBJECT_FAILED == (*entry)->state) ? (*entry)->failure : RETURN_SUCCESS;
+	info->format = (*entry)->desc.format;
+	info->usage = (*entry)->desc.usage;
+	info->width = (*entry)->desc.width;
+	info->height = (*entry)->desc.height;
+}
+
+/** One renderer target from a description target (backend NULL = the swapchain image). */
+static void renderer_target(renderer_pass_target* out, renderer_texture* backend, abyssal_engine_load_op load,
+                            abyssal_engine_store_op store)
+{
+	memset(out, 0, sizeof(*out));
+	out->texture = backend;
+	out->load = load;
+	out->store = store;
+}
+
+/**
+ * Begin a pass on the targets of pass (API v14): pure checks, handle resolution, renderer pass on render
+ * targets and / or the swapchain image (or the swapchain pass for the default shape); *encoder_pass gets
+ * the signature and the render target textures. Nothing recorded on error.
+ */
+static abyssal_engine_status begin_targets(abyssal_engine* engine, const abyssal_engine_pass_desc* pass, command_pass* encoder_pass,
+                                           int* uses_swapchain)
+{
+	pass_target_info infos[PASS_MAX_TARGETS];
+	const texture_entry* entries[PASS_MAX_TARGETS];
+	renderer_pass_targets targets;
+	uint32_t i = 0;
+	memset(encoder_pass, 0, sizeof(*encoder_pass));
+	*uses_swapchain = 0;
+	if(NULL != pass)
+	{
+		const abyssal_engine_status status = pass_desc_check(pass);
+		if(RETURN_SUCCESS != status)
+			return status;
+	}
+	if(pass_desc_is_default(pass))
+	{
+		// The swapchain pass (infrastructure SWAPCHAIN_PASS, DESIGN-0003 A.1) / passe de la swapchain
+		renderer_pass_begin(engine->renderer, (NULL != pass) ? pass->colors[0].clear : k_default_clear);
+		encoder_pass->signature = pass_signature_default();
+		*uses_swapchain = 1;
 		return RETURN_SUCCESS;
-	if(NULL == pass->colors || 1u != pass->color_count || NULL != pass->depth)
-		return GRAPHICS_PASS_EXCEPTION;
-	if(0u != pass->colors[0].texture.id || ABYSSAL_LOAD_CLEAR != pass->colors[0].load || ABYSSAL_STORE_KEEP != pass->colors[0].store)
-		return GRAPHICS_PASS_EXCEPTION;
-	*clear = pass->colors[0].clear;
+	}
+	const uint32_t count = pass_target_count(pass);
+	for(i = 0; i < count; i++)
+		resolve_target(engine, (i < pass->color_count) ? pass->colors[i].texture : pass->depth->texture, &(infos[i]), &(entries[i]));
+	memset(&targets, 0, sizeof(targets));
+	abyssal_engine_status status = pass_targets_check(pass, infos, engine->caps.max_color_attachments, &(targets.width), &(targets.height));
+	if(RETURN_SUCCESS != status)
+		return status;
+	targets.color_count = pass->color_count;
+	for(i = 0; i < count; i++)
+	{
+		renderer_texture* backend = (NULL != entries[i]) ? texture_store_backend(&(engine->textures), entries[i]->slot) : NULL;
+		if(NULL != entries[i])
+			encoder_pass->targets[encoder_pass->target_count++] = entries[i];
+		else
+			*uses_swapchain = 1;
+		if(i < pass->color_count)
+		{
+			renderer_target(&(targets.colors[i]), backend, pass->colors[i].load, pass->colors[i].store);
+			memcpy(targets.colors[i].clear, pass->colors[i].clear, sizeof(targets.colors[i].clear));
+		}
+		else
+		{
+			renderer_target(&(targets.depth), backend, pass->depth->load, pass->depth->store);
+			targets.depth.clear_depth = pass->depth->clear_depth;
+			targets.depth.clear_stencil = pass->depth->clear_stencil;
+			targets.has_depth = 1;
+		}
+	}
+	encoder_pass->signature = pass_signature_of_targets(pass, infos);
+	// First use of a combination: backend objects created (HOST, refusable) / première utilisation : objets créés
+	(void)engine_memory_mark(engine);
+	const AbyssalReturnInfo info = renderer_pass_begin_targets(engine->renderer, &targets);
+	if(RETURN_SUCCESS != info.code)
+		return engine_fail(engine, info);
 	return RETURN_SUCCESS;
 }
 
@@ -160,6 +253,8 @@ abyssal_engine_status engine_frame_acquire(abyssal_engine* engine, abyssal_engin
 	}
 	AbyssalReturnInfo info = renderer_frame_acquire(engine->renderer, &result);
 	(void)engine_retire_after_idle(engine);
+	// Swapchain-sized render targets follow a recreation (device idle) / suivent une recréation
+	engine_textures_follow_swapchain(engine);
 	if(result.swapchain_recreated)
 		frame->surface_changed = 1;
 	switch(result.status)
@@ -203,17 +298,19 @@ abyssal_engine_status engine_frame_pass_begin(abyssal_engine_acquired_frame* acq
 {
 	abyssal_engine* engine = acquired->engine;
 	engine_frame* frame = &(engine->frame);
-	const float* clear = NULL;
+	command_pass encoder_pass;
+	int uses_swapchain = 0;
 	// A stale frame (ended), a skipped frame or a pass already open / frame périmée, ignorée ou passe ouverte
 	if(!acquired->live || &(frame->acquired) != acquired || ENGINE_FRAME_ACQUIRED != frame->phase)
 		return frame_refuse(engine, ENGINE_STATE_EXCEPTION);
-	abyssal_engine_status status = pass_desc_check(pass, &clear);
+	abyssal_engine_status status = begin_targets(engine, pass, &encoder_pass, &uses_swapchain);
 	if(RETURN_SUCCESS != status)
 		return frame_refuse(engine, status);
-	renderer_pass_begin(engine->renderer, clear);
 	frame->phase = ENGINE_FRAME_RECORDING;
 	frame->passes++;
-	command_encoder_open(&(engine->encoder), &(frame->commands));
+	if(uses_swapchain)
+		frame->swapchain_passes++;
+	command_encoder_open(&(engine->encoder), &(frame->commands), &encoder_pass);
 	*cmd = &(engine->encoder);
 	return RETURN_SUCCESS;
 }
@@ -253,19 +350,21 @@ static void frame_finish_gpu(abyssal_engine* engine, abyssal_engine_status* pass
 		return;
 	}
 	frame->acquired.live = 0;
-	// The acquired image must reach the present layout: default pass when none was recorded
-	// L'image acquise doit atteindre le layout de présentation : passe par défaut si aucune
-	if(0u == frame->passes)
+	// The acquired image must reach the present layout: default pass when no pass wrote it
+	// L'image acquise doit atteindre le layout de présentation : passe par défaut si aucune ne l'a écrite
+	if(0u == frame->swapchain_passes)
 	{
 		renderer_pass_begin(engine->renderer, k_default_clear);
 		renderer_pass_end(engine->renderer);
 		frame->passes++;
+		frame->swapchain_passes++;
 	}
 	AbyssalReturnInfo info = renderer_frame_end(engine->renderer, &result);
 	if(result.submitted)
 		frame_serial_submitted(&(engine->serials), result.slot);
 	// A recreation after present waited for the device / une recréation a attendu le device
 	(void)engine_retire_after_idle(engine);
+	engine_textures_follow_swapchain(engine);
 	if(result.swapchain_recreated)
 		frame->surface_changed = 1;
 	frame->rendered = result.rendered;

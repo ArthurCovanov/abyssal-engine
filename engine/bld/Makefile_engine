@@ -21,7 +21,7 @@ ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
                 $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o \
                 $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o $(ENGINE_ODIR)/vulkan_texture.o \
-                $(ENGINE_ODIR)/vulkan_binding.o
+                $(ENGINE_ODIR)/vulkan_binding.o $(ENGINE_ODIR)/vulkan_rendering.o
 # Backend-neutral graphics descriptions (pure validation, no Vulkan, no allocation)
 RENDERING_DESC_OBJS = $(ENGINE_ODIR)/shader_description.o $(ENGINE_ODIR)/pipeline_layout_description.o \
                       $(ENGINE_ODIR)/vertex_input_description.o $(ENGINE_ODIR)/pipeline_state_description.o \
@@ -296,6 +296,10 @@ $(ENGINE_ODIR)/vulkan_texture.o: $(SDIR)/rendering/vulkan/vulkan_texture.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_binding.o: $(SDIR)/rendering/vulkan/vulkan_binding.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+$(ENGINE_ODIR)/vulkan_rendering.o: $(SDIR)/rendering/vulkan/vulkan_rendering.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 

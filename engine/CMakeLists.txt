@@ -130,6 +130,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/vulkan/vulkan_buffer.c
 	src/rendering/vulkan/vulkan_texture.c
 	src/rendering/vulkan/vulkan_binding.c
+	src/rendering/vulkan/vulkan_rendering.c
 	src/rendering/description/shader_description.c
 	src/rendering/description/pipeline_layout_description.c
 	src/rendering/description/vertex_input_description.c

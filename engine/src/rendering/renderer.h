@@ -112,6 +112,10 @@ typedef struct renderer renderer;  /**< Defined in rendering/vulkan/vulkan_rende
  *  storage of renderer_pipeline_size() bytes owned by the engine, zeroed before registration. */
 typedef struct renderer_pipeline renderer_pipeline;
 
+/** Backend state of one texture (image + view + GPU allocation + current layout);
+ *  storage of renderer_texture_size() bytes owned by the engine, zeroed before prepare. */
+typedef struct renderer_texture renderer_texture;
+
 /** Backend part of a cached set layout (defined by the backend; see "Set layouts" below). */
 typedef struct renderer_set_layout renderer_set_layout;
 
@@ -292,8 +296,60 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
  *  successful acquire, never twice without renderer_pass_end. */
 void renderer_pass_begin(renderer* r, const float clear[4]);
 
-/** End the render pass opened by renderer_pass_begin. */
+/** One target of an application pass (API v14), resolved and checked by the engine. */
+typedef struct renderer_pass_target
+{
+	renderer_texture* texture;      /**< READY render target texture; NULL = the swapchain image of the acquired frame. */
+	abyssal_engine_load_op load;
+	abyssal_engine_store_op store;
+	float clear[4];                 /**< Colour clear value (load CLEAR). */
+	float clear_depth;              /**< Depth clear value (load CLEAR). */
+	uint32_t clear_stencil;         /**< Stencil clear value (depth formats with stencil). */
+} renderer_pass_target;
+
+/** Targets of an application pass: same size, valid usages and formats (checked by the engine). */
+typedef struct renderer_pass_targets
+{
+	renderer_pass_target colors[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS];
+	uint32_t color_count;
+	renderer_pass_target depth;     /**< Used when has_depth. */
+	uint8_t has_depth;
+	uint32_t width, height;         /**< Size of every target. */
+} renderer_pass_targets;
+
+/**
+ * Begin an application pass on targets (render target textures and / or the
+ * swapchain image), after a successful acquire, no pass open: barriers that
+ * move each render target to its attachment layout after the earlier passes
+ * that wrote or sampled it, render pass + framebuffer from the backend cache
+ * (created on the first use of a combination: HOST memory, the only
+ * allocation; then reused), begin, viewport and scissor = the whole target.
+ * The swapchain image ends in the present layout. Errors (nothing recorded):
+ * MEMORY_ALLOCATION_EXCEPTION (cache storage refused or failed),
+ * GRAPHICS_RENDER_EXCEPTION (render pass / framebuffer creation failed).
+ */
+AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_targets* targets);
+
+/** End the render pass opened by renderer_pass_begin or renderer_pass_begin_targets.
+ *  After an application pass, every SAMPLED colour render target moves to the
+ *  shader-read layout (a later pass may sample it). */
 void renderer_pass_end(renderer* r);
+
+/** Extent of the current swapchain: 1 and *width / *height when a swapchain
+ *  exists, 0 and 0x0 otherwise (no surface, minimized before any swapchain). */
+int renderer_swapchain_extent(const renderer* r, uint32_t* width, uint32_t* height);
+
+/** Counters of the pass cache of the backend (tests, diagnostics). */
+typedef struct renderer_pass_cache_counters
+{
+	uint32_t render_passes;         /**< Cached render passes alive (application passes + pipeline compatibility). */
+	uint32_t framebuffers;          /**< Cached framebuffers alive. */
+	uint64_t render_passes_created; /**< Render passes created since the device exists. */
+	uint64_t framebuffers_created;  /**< Framebuffers created since the device exists. */
+} renderer_pass_cache_counters;
+
+/** Fill counters (zero without device). */
+void renderer_get_pass_cache_counters(const renderer* r, renderer_pass_cache_counters* counters);
 
 /* Commands, already validated by the encoder (rendering/cmd/command_encoder.c) */
 void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline);
@@ -402,6 +458,7 @@ void renderer_cmd_draw_indexed(renderer* r, uint32_t index_count, uint32_t insta
 typedef struct renderer_device_caps
 {
 	texture_device_caps texture;    /**< maxImageDimension2D + format features per abyssal_engine_format. */
+	uint32_t max_color_attachments; /**< maxColorAttachments (>= 4, API v14). */
 	sampler_device_caps sampler;    /**< samplerAnisotropy (enabled only when supported) + its maximum. */
 	binding_device_limits binding;  /**< Uniform / storage buffer offset alignments and ranges. */
 } renderer_device_caps;
@@ -415,9 +472,7 @@ uint64_t renderer_buffer_copy_offset(const renderer_buffer* buffer, uint32_t cop
 
 /* ---- Textures (creation path, except the upload recording) ---- */
 
-/** Backend state of one texture (image + view + GPU allocation + current layout);
- *  storage of renderer_texture_size() bytes owned by the engine, zeroed before prepare. */
-typedef struct renderer_texture renderer_texture;
+/* renderer_texture: backend state of one texture, declared above ("Backend state of one texture"). */
 
 /** What renderer_texture_prepare creates (a description validated by the engine). */
 typedef struct renderer_texture_desc
@@ -431,7 +486,9 @@ typedef struct renderer_texture_desc
 
 size_t renderer_texture_size(void);
 
-/** Create the image without memory (optimal tiling, sampled + transfer usages)
+/** Create the image without memory (optimal tiling; sampled + transfer destination
+ *  usages for uploaded textures; colour or depth attachment usage, + sampled when
+ *  SAMPLED, + transfer source when the format allows it, for render targets)
  *  and report the size the driver requires (every level): the logical GPU size
  *  counted before allocating. Errors: ENGINE_STATE_EXCEPTION (no device),
  *  GPU_OUT_OF_MEMORY_EXCEPTION, GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION (format
@@ -446,7 +503,8 @@ AbyssalReturnInfo renderer_texture_prepare(renderer* r, renderer_texture* textur
 AbyssalReturnInfo renderer_texture_bind_memory(renderer* r, renderer_texture* texture);
 
 /** Destroy view, image and allocation (safe on a partly created or zeroed
- *  texture). The caller guarantees the GPU finished with it. No wait, no allocation. */
+ *  texture), and the cached framebuffers that use its view. The caller
+ *  guarantees the GPU finished with it. No wait, no allocation. */
 void renderer_release_texture(renderer* r, renderer_texture* texture);
 
 /** Record (frame head, outside any pass, in the command buffer of the acquired
@@ -458,9 +516,11 @@ void renderer_release_texture(renderer* r, renderer_texture* texture);
 void renderer_cmd_texture_upload(renderer* r, const renderer_buffer* staging, renderer_texture* texture,
                                  const abyssal_engine_texture_region* region, int regenerate_mips);
 
-/** Record the transition of a texture never written to the shader-read layout
- *  (contents undefined): a texture without initial data can be bound at once.
- *  No-op when the texture already left the initial layout. */
+/** Record the transition of a texture never written to its rest layout
+ *  (contents undefined): the shader-read layout for a SAMPLED texture (a
+ *  texture without initial data can be bound at once), the attachment layout
+ *  for a render target that is not sampled. No-op when the texture already
+ *  left the initial layout. */
 void renderer_cmd_texture_initialize(renderer* r, renderer_texture* texture);
 
 /* ---- Samplers ---- */
@@ -545,8 +605,9 @@ void renderer_cmd_bind_binding_set(renderer* r, const renderer_pipeline* pipelin
  *  pool creations fail as VK_ERROR_OUT_OF_DEVICE_MEMORY. */
 void renderer_test_fail_descriptor_pools(renderer* r, uint32_t count);
 
-/** TEST ONLY (white box): copy the texels of level `level` of a READY texture
- *  into out (size bytes = the tightly packed level), waiting for the device.
+/** TEST ONLY (white box): copy the texels of level `level` of a READY colour
+ *  texture (uploaded, or render target with the transfer source usage) into
+ *  out (size bytes = the tightly packed level), waiting for the device.
  *  Errors: ENGINE_STATE_EXCEPTION, INVALID_PARAMETER_EXCEPTION, GRAPHICS_RENDER_EXCEPTION. */
 AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture* texture, uint32_t level, void* out, uint64_t size);
 

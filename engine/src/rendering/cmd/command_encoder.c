@@ -61,8 +61,9 @@ void command_encoder_init(struct abyssal_engine_cmd* cmd, abyssal_engine* engine
 	cmd->open = 0;
 }
 
-void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame)
+void command_encoder_open(struct abyssal_engine_cmd* cmd, command_frame_counters* frame, const command_pass* pass)
 {
+	cmd->pass = *pass;
 	cmd->frame = frame;
 	cmd->pipeline = NULL;
 	cmd->pipeline_desc = NULL;
@@ -206,6 +207,13 @@ void command_encoder_bind_pipeline(struct abyssal_engine_cmd* cmd, abyssal_engin
 	if(!renderer_pipeline_is_built(backend))
 	{
 		command_encoder_fail(cmd, GRAPHICS_PIPELINE_UNBUILT_EXCEPTION);
+		return;
+	}
+	// Attachments of the pipeline = targets of the pass: two integers (DESIGN-0003 3.7)
+	// Attachments du pipeline = cibles de la passe : deux entiers
+	if(pipeline_store_entry(cmd->pipelines, slot)->signature != cmd->pass.signature)
+	{
+		command_encoder_fail(cmd, GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION);
 		return;
 	}
 	cmd->pipeline = backend;
@@ -524,6 +532,32 @@ static int resolve_dynamic_offsets(struct abyssal_engine_cmd* cmd, const binding
 	return 1;
 }
 
+/** Render target textures named by a binding set (alive: checked before): each with its image, none a target
+ *  of the open pass. RETURN_SUCCESS, GRAPHICS_RESOURCE_UNREADY_EXCEPTION or GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION. */
+static abyssal_engine_status render_targets_check(const struct abyssal_engine_cmd* cmd, const binding_set_entry* entry)
+{
+	uint32_t i = 0;
+	uint32_t t = 0;
+	uint32_t index = 0;
+	for(i = 0; i < entry->storage.entry_count; i++)
+	{
+		const abyssal_engine_binding_set_entry* named = &(entry->storage.entries[i]);
+		if(0u == named->texture.id || !texture_store_find(cmd->resources.textures, named->texture, &index))
+			continue;
+		const texture_entry* texture = texture_store_entry(cmd->resources.textures, index);
+		if(0u == (texture->desc.usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET))
+			continue;
+		if(DEVICE_OBJECT_READY != texture->state)
+			return GRAPHICS_RESOURCE_UNREADY_EXCEPTION; // e.g. swapchain-sized target refused at a resize
+		for(t = 0; t < cmd->pass.target_count; t++)
+		{
+			if(cmd->pass.targets[t] == texture)
+				return GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION;
+		}
+	}
+	return RETURN_SUCCESS;
+}
+
 void command_encoder_bind_binding_set(struct abyssal_engine_cmd* cmd, uint32_t set_index, abyssal_engine_binding_set set,
                                       uint32_t dynamic_offset_count, const uint32_t* dynamic_offsets)
 {
@@ -557,6 +591,17 @@ void command_encoder_bind_binding_set(struct abyssal_engine_cmd* cmd, uint32_t s
 	{
 		command_encoder_fail(cmd, RESOURCE_INVALID_HANDLE_EXCEPTION);
 		return;
+	}
+	// Render targets it samples: with their image, and not a target of this pass (API v14)
+	// Cibles de rendu échantillonnées : avec leur image, et pas une cible de cette passe
+	if(entry->names_render_target)
+	{
+		const abyssal_engine_status status = render_targets_check(cmd, entry);
+		if(RETURN_SUCCESS != status)
+		{
+			command_encoder_fail(cmd, status);
+			return;
+		}
 	}
 	// Same cached layout object = same content (the cache shares by content) / même objet = même contenu
 	if(entry->layout != pipeline->set_layouts[set_index])

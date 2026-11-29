@@ -24,6 +24,7 @@
 #include <stdlib.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "rendering/description/graphics_pipeline_description.h"
 #include "rendering/vulkan/vulkan_binding.h"
 #include "rendering/vulkan/vulkan_buffer.h"
 #include "rendering/vulkan/vulkan_texture.h"
@@ -1541,49 +1542,11 @@ static int createImageViews(VulkanDatas *vulkanDatas)
  */
 static int createRenderPass(VulkanDatas *vulkanDatas)
 {
-	VkAttachmentDescription colorAttachment = { };
-	colorAttachment.format = vulkanDatas->swapChainImageFormat;
-	colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-	colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-	colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-	colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-	colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-	VkAttachmentReference colorAttachmentRef = { };
-	colorAttachmentRef.attachment = 0;
-	colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-	VkSubpassDescription subpass = { };
-	subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-	subpass.colorAttachmentCount = 1;
-	subpass.pColorAttachments = &colorAttachmentRef;
-
-	VkSubpassDependency dependency = { };
-	dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-	dependency.dstSubpass = 0;
-	dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-	dependency.srcAccessMask = 0;
-	dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-	dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-	VkRenderPassCreateInfo renderPassInfo = { };
-	renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-	renderPassInfo.attachmentCount = 1;
-	renderPassInfo.pAttachments = &colorAttachment;
-	renderPassInfo.subpassCount = 1;
-	renderPassInfo.pSubpasses = &subpass;
-	renderPassInfo.dependencyCount = 1;
-	renderPassInfo.pDependencies = &dependency;
-
-	if(vkCreateRenderPass(vulkanDatas->logicalDevice, &renderPassInfo, NULL, &(vulkanDatas->renderPass)) != VK_SUCCESS)
-	{
-		fprintf(stderr, "failed to create render pass!\n");
-		return 15;
-	}
-	return 0;
+	// The classic render pass lives in rendering/vulkan/vulkan_rendering.c (DESIGN-0003 3.7)
+	// La render pass classique vit dans vulkan_rendering.c
+	return vulkan_rendering_create_swapchain_pass(vulkanDatas->logicalDevice, vulkanDatas->swapChainImageFormat, &(vulkanDatas->renderPass));
 }
+
 
 /* ------------------------------------------------------------------ */
 /* Graphics pipelines (EN / FR)                                       */
@@ -1605,6 +1568,8 @@ static AbyssalReturnCode stepFailureStatus(int code)
 		return GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION;
 	if(VULKAN_PIPELINE_VERTEX_LIMIT_FAILURE == code)
 		return GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION;
+	if(VULKAN_PIPELINE_ATTACHMENT_LIMIT_FAILURE == code)
+		return GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION;
 	return GRAPHICS_INIT_EXCEPTION;
 }
 
@@ -1637,8 +1602,30 @@ static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 		}
 		sets = shared;
 	}
-	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), vulkanDatas->renderPass,
-	                                       pipeline->desc, sets, &(pipeline->gpu));
+	// Built against a render pass compatible with its attachments (the swapchain pass for the default ones)
+	// Construit contre une render pass compatible avec ses attachments (la passe swapchain par défaut)
+	VkRenderPass pass = vulkanDatas->renderPass;
+	const abyssal_engine_pipeline_attachments_desc* attachments = &(pipeline->desc->attachments);
+	const uint32_t color_count = graphics_pipeline_color_attachment_count(attachments);
+	const int default_attachments = 1u == color_count && ABYSSAL_FORMAT_SWAPCHAIN == graphics_pipeline_color_format(attachments, 0)
+	                                && ABYSSAL_FORMAT_NONE == attachments->depth_format;
+	if(!default_attachments && color_count <= properties.limits.maxColorAttachments)
+	{
+		VkFormat colors[ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS];
+		int host_failure = 0;
+		for(i = 0; i < color_count && i < ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS; i++)
+		{
+			const abyssal_engine_format format = graphics_pipeline_color_format(attachments, i);
+			colors[i] = (ABYSSAL_FORMAT_SWAPCHAIN == format) ? vulkanDatas->swapChainImageFormat : vulkan_texture_format(format);
+		}
+		pass = vulkan_rendering_compatible_pass(&(vulkanDatas->passCache), vulkanDatas->logicalDevice, colors, color_count,
+		                                        (ABYSSAL_FORMAT_NONE == attachments->depth_format) ? VK_FORMAT_UNDEFINED
+		                                                                                            : vulkan_texture_format(attachments->depth_format),
+		                                        &host_failure);
+		if(VK_NULL_HANDLE == pass)
+			return VULKAN_PIPELINE_PASS_FAILURE;
+	}
+	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), pass, pipeline->desc, sets, &(pipeline->gpu));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1657,30 +1644,16 @@ static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
  */
 static int createFramebuffers(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->swapChainFramebuffers=(VkFramebuffer*)malloc((vulkanDatas->swapChainImageViewsCount)*sizeof(VkFramebuffer));
-	vulkanDatas->swapChainFramebuffersCount = vulkanDatas->swapChainImageViewsCount;
-
-	size_t i = 0;
-	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
+	vulkanDatas->swapChainFramebuffers = (VkFramebuffer*)calloc(vulkanDatas->swapChainImageViewsCount, sizeof(VkFramebuffer));
+	if(NULL == vulkanDatas->swapChainFramebuffers)
 	{
-		VkImageView attachments[] = { vulkanDatas->swapChainImageViews[i] };
-
-		VkFramebufferCreateInfo framebufferInfo = {};
-		framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-		framebufferInfo.renderPass = vulkanDatas->renderPass;
-		framebufferInfo.attachmentCount = 1;
-		framebufferInfo.pAttachments = attachments;
-		framebufferInfo.width = vulkanDatas->swapChainExtent.width;
-		framebufferInfo.height = vulkanDatas->swapChainExtent.height;
-		framebufferInfo.layers = 1;
-
-		if(vkCreateFramebuffer(vulkanDatas->logicalDevice, &framebufferInfo, NULL, &vulkanDatas->swapChainFramebuffers[i]) != VK_SUCCESS)
-		{
-			fprintf(stderr, "failed to create framebuffer!\n");
-			return 19;
-		}
+		fprintf(stderr, "failed to allocate the framebuffer array!\n");
+		return VULKAN_RENDERING_FRAMEBUFFER_FAILURE;
 	}
-	return 0;
+	vulkanDatas->swapChainFramebuffersCount = vulkanDatas->swapChainImageViewsCount;
+	return vulkan_rendering_create_swapchain_framebuffers(vulkanDatas->logicalDevice, vulkanDatas->renderPass, vulkanDatas->swapChainImageViews,
+	                                                      vulkanDatas->swapChainImageViewsCount, vulkanDatas->swapChainExtent,
+	                                                      vulkanDatas->swapChainFramebuffers);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1891,7 +1864,10 @@ static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_s
 		return;
 
 	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
-		vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
+	{
+		if(VK_NULL_HANDLE != vulkanDatas->swapChainFramebuffers[i])
+			vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
+	}
 	free(vulkanDatas->swapChainFramebuffers);
 	vulkanDatas->swapChainFramebuffers = NULL;
 	vulkanDatas->swapChainFramebuffersCount = 0;
@@ -1908,7 +1884,11 @@ static void destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_s
 	vulkanDatas->imagesInFlight = NULL;
 
 	for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
+	{
+		// Cached framebuffers of application passes on this image first / framebuffers en cache d'abord
+		vulkan_rendering_forget_view(&(vulkanDatas->passCache), vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i]);
 		vkDestroyImageView(vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i], NULL);
+	}
 	free(vulkanDatas->swapChainImageViews);
 	vulkanDatas->swapChainImageViews = NULL;
 	vulkanDatas->swapChainImageViewsCount = 0;
@@ -1947,6 +1927,8 @@ static void destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 
 		destroySwapchainLevelObjects(vulkanDatas, 1);
 		destroyRenderPassAndPipelines(vulkanDatas);
+		// Every pipeline built against a cached pass is destroyed above / pipelines détruits ci-dessus
+		vulkan_rendering_destroy(&(vulkanDatas->passCache), vulkanDatas->logicalDevice);
 
 		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 		{
@@ -2113,6 +2095,7 @@ static int createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceCaps.binding.min_storage_offset_alignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
 	vulkanDatas->deviceCaps.binding.max_uniform_range = deviceProperties.limits.maxUniformBufferRange;
 	vulkanDatas->deviceCaps.binding.max_storage_range = deviceProperties.limits.maxStorageBufferRange;
+	vulkanDatas->deviceCaps.max_color_attachments = deviceProperties.limits.maxColorAttachments;
 	vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
 	if(deviceProperties.limits.minStorageBufferOffsetAlignment > vulkanDatas->bufferCopyAlignment)
 		vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
@@ -2183,6 +2166,7 @@ void renderer_setup(renderer* r, const renderer_desc* desc)
 	r->vk.renderPassFormat = VK_FORMAT_UNDEFINED;
 	r->vk.engineMemory = desc->memory;
 	r->vk.tuning = desc->tuning;
+	vulkan_rendering_init(&(r->vk.passCache), desc->memory);
 }
 
 /** Insert a pipeline at the head of the registration list (no allocation). */
@@ -2696,6 +2680,8 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 
 	vk->frameAcquired = 1;
 	vk->framePassOpen = 0;
+	vk->frameSwapchainWritten = 0;
+	vk->frameOpenPass.open = 0;
 	vk->frameRecreateAfterPresent = (VK_SUBOPTIMAL_KHR == acquireResult) ? 1u : 0u;
 	vk->frameImageIndex = imageIndex;
 	vk->frameCommandBuffer = cmd;
@@ -2723,16 +2709,58 @@ void renderer_pass_begin(renderer* r, const float clear[4])
 	renderPassInfo.pClearValues = &clearColor;
 	vkCmdBeginRenderPass(vk->frameCommandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 	vk->framePassOpen = 1;
+	vk->frameSwapchainWritten = 1;
+	vk->frameOpenPass.open = 0;
 
 	// Whole target by default (dynamic states of every pipeline) / cible entière par défaut
 	renderer_cmd_set_viewport(r, 0.0f, 0.0f, (float)vk->swapChainExtent.width, (float)vk->swapChainExtent.height);
 	renderer_cmd_set_scissor(r, 0, 0, vk->swapChainExtent.width, vk->swapChainExtent.height);
 }
 
+AbyssalReturnInfo renderer_pass_begin_targets(renderer* r, const renderer_pass_targets* targets)
+{
+	VulkanDatas* vk = &(r->vk);
+	vulkan_rendering_frame frame;
+	frame.device = vk->logicalDevice;
+	frame.cmd = vk->frameCommandBuffer;
+	frame.swapchain_view = vk->swapChainImageViews[vk->frameImageIndex];
+	frame.swapchain_format = vk->swapChainImageFormat;
+	frame.swapchain_written = vk->frameSwapchainWritten;
+	// A new combination of targets creates its cached objects here (creation-path exception, HOST)
+	// Une nouvelle combinaison de cibles crée ses objets en cache ici (exception documentée)
+	const AbyssalReturnCode code = vulkan_rendering_begin(&(vk->passCache), &frame, targets, &(vk->frameOpenPass));
+	if(RETURN_SUCCESS != code)
+		return CREATE_RETURN_INFO(code);
+	vk->framePassOpen = 1;
+	if(vulkan_rendering_uses_swapchain(targets))
+		vk->frameSwapchainWritten = 1;
+	renderer_cmd_set_viewport(r, 0.0f, 0.0f, (float)targets->width, (float)targets->height);
+	renderer_cmd_set_scissor(r, 0, 0, targets->width, targets->height);
+	return CREATE_RETURN_INFO(RETURN_SUCCESS);
+}
+
 void renderer_pass_end(renderer* r)
 {
-	vkCmdEndRenderPass(r->vk.frameCommandBuffer);
+	// Application pass: sampled render targets to the shader-read layout / cibles échantillonnées en lecture shader
+	vulkan_rendering_end(r->vk.frameCommandBuffer, &(r->vk.frameOpenPass));
 	r->vk.framePassOpen = 0;
+}
+
+int renderer_swapchain_extent(const renderer* r, uint32_t* width, uint32_t* height)
+{
+	const int exists = r->swapchainReady && VK_NULL_HANDLE != r->vk.swapChain;
+	*width = exists ? r->vk.swapChainExtent.width : 0u;
+	*height = exists ? r->vk.swapChainExtent.height : 0u;
+	return exists;
+}
+
+void renderer_get_pass_cache_counters(const renderer* r, renderer_pass_cache_counters* counters)
+{
+	memset(counters, 0, sizeof(*counters));
+	counters->render_passes = r->vk.passCache.pass_count;
+	counters->framebuffers = r->vk.passCache.framebuffer_count;
+	counters->render_passes_created = r->vk.passCache.passes_created;
+	counters->framebuffers_created = r->vk.passCache.framebuffers_created;
 }
 
 void renderer_cmd_bind_pipeline(renderer* r, const renderer_pipeline* pipeline)

@@ -12,6 +12,7 @@
 #include <inttypes.h>
 #include <string.h>
 
+#include "core/engine_bindings.h"
 #include "core/engine_buffers.h"
 #include "core/engine_textures.h"
 #include "core/frame/engine_frame.h"
@@ -126,6 +127,8 @@ static void public_desc_of(const texture_entry* entry, abyssal_engine_texture_de
 	out->mip_levels = entry->desc.mip_levels;
 	out->usage = entry->desc.usage;
 	out->generate_mips = entry->desc.generate_mips;
+	// Device checks see the resolved size of a swapchain-sized target / taille résolue d'une cible à la taille swapchain
+	out->size_mode = ABYSSAL_TEXTURE_SIZE_FIXED;
 }
 
 /** Release the GPU bytes of a texture: image + memory when READY, else the estimate reserved without device. */
@@ -288,11 +291,22 @@ abyssal_engine_status engine_core_create_texture(abyssal_engine* engine, const a
 	memset(&whole, 0, sizeof(whole));
 	whole.width = desc->width;
 	whole.height = desc->height;
+	const int swapchain_sized = ABYSSAL_TEXTURE_SIZE_SWAPCHAIN == desc->size_mode;
+	// A swapchain-sized target takes the current swapchain extent (0 x 0 = none yet: image created with it)
+	// Une cible à la taille de la swapchain prend son étendue courante (0 x 0 = pas encore : créée avec elle)
+	if(swapchain_sized)
+		(void)renderer_swapchain_extent(engine->renderer, &(resolved.width), &(resolved.height));
 	// 2. slot + name copy (HOST) / emplacement + copie du nom
 	if(RETURN_SUCCESS != (status = texture_store_add(&(engine->textures), &resolved, desc->debug_name, &slot)))
 		return engine_fail(engine, CREATE_RETURN_INFO(status));
 	texture_entry* entry = texture_store_entry(&(engine->textures), slot);
-	if(renderer_has_device(engine->renderer))
+	entry->swapchain_sized = (uint8_t)swapchain_sized;
+	if(swapchain_sized && (0u == resolved.width || !renderer_has_device(engine->renderer)))
+	{
+		// No image and nothing counted until a swapchain exists / ni image ni octet compté avant une swapchain
+		engine->textures.sized_check = 1;
+	}
+	else if(renderer_has_device(engine->renderer))
 	{
 		// 3. image + memory now, then the initial data staged (or the layout initialization)
 		// image + mémoire maintenant, puis les données initiales (ou l'initialisation du layout)
@@ -359,6 +373,9 @@ abyssal_engine_status engine_core_update_texture(abyssal_engine* engine, abyssal
 	if(!texture_store_find(&(engine->textures), texture, &slot))
 		return RESOURCE_INVALID_HANDLE_EXCEPTION;
 	texture_entry* entry = texture_store_entry(&(engine->textures), slot);
+	// Render targets are written by passes only (API v14) / cibles écrites par les passes seulement
+	if(0u != (entry->desc.usage & ABYSSAL_TEXTURE_USAGE_RENDER_TARGET))
+		return GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION;
 	if(RETURN_SUCCESS != texture_region_resolve(entry->desc.width, entry->desc.height, entry->desc.mip_levels, region, &resolved))
 		return GRAPHICS_TEXTURE_EXCEPTION;
 	// Staged before the frame records / préparé avant l'enregistrement de la frame
@@ -457,7 +474,9 @@ void engine_textures_materialize_pending(abyssal_engine* engine)
 		if(!resource_pool_is_live(&(textures->pool), slot))
 			continue;
 		texture_entry* entry = texture_store_entry(textures, slot);
-		if(DEVICE_OBJECT_PENDING != entry->state)
+		// Swapchain-sized targets are built for the swapchain (engine_textures_follow_swapchain)
+		// Les cibles à la taille de la swapchain sont construites pour elle
+		if(DEVICE_OBJECT_PENDING != entry->state || entry->swapchain_sized)
 			continue;
 		abyssal_engine_status status = create_image(engine, slot);
 		if(RETURN_SUCCESS == status && RETURN_SUCCESS != (status = stage_pending_copies(engine, entry)))
@@ -496,6 +515,76 @@ void engine_textures_materialize_pending(abyssal_engine* engine)
 			engine_log(engine, ABYSSAL_LOG_ERROR, "sampler 0x%016" PRIx64 " (%s): creation on the device failed (%s), unusable until destroyed",
 			           sampler_store_handle(samplers, slot).id, name_of(entry->debug_name), abyssalReturnCodeToString(status));
 		}
+	}
+}
+
+/** (Re)build the image of swapchain-sized target `slot` for width x height (device idle). 1 when it changed. */
+static int resize_render_target(abyssal_engine* engine, uint32_t slot, uint32_t width, uint32_t height, int extent_changed)
+{
+	texture_store* textures = &(engine->textures);
+	texture_entry* entry = texture_store_entry(textures, slot);
+	if(DEVICE_OBJECT_READY == entry->state && entry->desc.width == width && entry->desc.height == height)
+		return 0;
+	// A refused / failed size is retried at the next recreation only / réessayé à la prochaine recréation seulement
+	if(DEVICE_OBJECT_FAILED == entry->state && !extent_changed)
+		return 0;
+	if(DEVICE_OBJECT_READY == entry->state)
+	{
+		// The swapchain recreation waited for the device: the old image is released now (DESIGN-0003 A.4)
+		// La recréation de la swapchain a attendu le device : l'ancienne image est libérée maintenant
+		release_gpu_part(engine, slot);
+	}
+	release_upload_chain(engine, texture_store_take_uploads_of(textures, entry));
+	texture_store_set_state(textures, entry, DEVICE_OBJECT_PENDING);
+	entry->desc.width = width;
+	entry->desc.height = height;
+	// Normal reservation, never forced: application targets are budgeted (DESIGN-0003 A.1)
+	// Réservation normale, jamais forcée : les cibles de l'application sont budgétées
+	abyssal_engine_status status = create_image(engine, slot);
+	if(RETURN_SUCCESS == status && RETURN_SUCCESS != (status = queue_initialize(engine, entry)))
+		release_gpu_part(engine, slot);
+	if(RETURN_SUCCESS != status)
+	{
+		note_device_failure(engine, status);
+		texture_store_set_state(textures, entry, DEVICE_OBJECT_FAILED);
+		entry->failure = status;
+		engine_log(engine, ABYSSAL_LOG_WARNING, "texture 0x%016" PRIx64 " (%s): swapchain-sized render target not resized to %ux%u (%s): "
+		           "no image until the next swapchain recreation", texture_store_handle(textures, slot).id, name_of(entry->debug_name),
+		           (unsigned int)width, (unsigned int)height, abyssalReturnCodeToString(status));
+		return 1;
+	}
+	entry->failure = RETURN_SUCCESS;
+	return 1;
+}
+
+void engine_textures_follow_swapchain(abyssal_engine* engine)
+{
+	texture_store* textures = &(engine->textures);
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t slot = 0;
+	int changed = 0;
+	if(!renderer_has_device(engine->renderer) || !renderer_swapchain_extent(engine->renderer, &width, &height))
+		return; // no swapchain: the targets keep their image / pas de swapchain : les cibles gardent leur image
+	const int extent_changed = width != textures->sized_width || height != textures->sized_height;
+	if(!extent_changed && !textures->sized_check)
+		return; // steady state: two comparisons / régime établi : deux comparaisons
+	if(!engine->caps_ready)
+		engine->caps_ready = (uint8_t)renderer_get_device_caps(engine->renderer, &(engine->caps));
+	textures->sized_width = width;
+	textures->sized_height = height;
+	textures->sized_check = 0;
+	const uint32_t slots = resource_pool_slot_count(&(textures->pool));
+	for(slot = 0; slot < slots; slot++)
+	{
+		if(resource_pool_is_live(&(textures->pool), slot) && texture_store_entry(textures, slot)->swapchain_sized)
+			changed |= resize_render_target(engine, slot, width, height, extent_changed);
+	}
+	if(changed)
+	{
+		// Binding sets naming them see the new views; cached liveness re-checked / nouvelles vues, vivacité revérifiée
+		engine->destroy_epoch++;
+		engine_bindings_rewrite_render_targets(engine);
 	}
 }
 
