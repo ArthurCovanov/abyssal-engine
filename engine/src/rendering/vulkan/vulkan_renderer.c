@@ -2732,6 +2732,8 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	   && VK_NULL_HANDLE != vk->imagesInFlight[imageIndex]
 	   && vk->imagesInFlight[imageIndex] != vk->inFlightFences[frame])
 	{
+		if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->imagesInFlight[imageIndex]))
+			vk->imageWaitsBlocked++;
 		VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
 		waitInfo = mapFenceWaitResult(waitResult, "imagesInFlight");
 		if(RETURN_SUCCESS != waitInfo.code)
@@ -3119,6 +3121,14 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	submitInfo.signalSemaphoreCount = 1;
 	submitInfo.pSignalSemaphores = signalSemaphores;
 
+	/* Overlap measurement: another slot's submit still running when this one is issued */
+	uint32_t pendingSlots = 0;
+	for(uint32_t slot = 0; slot < ABYSSAL_MAX_FRAMES_IN_FLIGHT; slot++)
+	{
+		if(slot != frame && VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[slot]))
+			pendingSlots++;
+	}
+
 	/* Reset only immediately before submit; on failure restore signalled. */
 	vkResetFences(vk->logicalDevice, 1, &vk->inFlightFences[frame]);
 	VkResult submitResult = vkQueueSubmit(vk->graphicsQueue, 1, &submitInfo, vk->inFlightFences[frame]);
@@ -3151,6 +3161,9 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 
 	result->rendered = 1;
 	result->submitted = 1;
+	vk->frameSubmits++;
+	if(0u < pendingSlots)
+		vk->overlappedSubmits++;
 	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
 
 	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || vk->frameRecreateAfterPresent)

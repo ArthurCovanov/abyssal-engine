@@ -192,6 +192,10 @@ typedef struct
 	uint32_t failDescriptorPools;     /**< TEST ONLY: next descriptor pool creations fail (renderer_test_fail_descriptor_pools). */
 	uint8_t uploadRecording;      /**< renderer_upload_begin .. renderer_upload_submit. */
 	uint64_t deviceIdleWaits; /**< vkDeviceWaitIdle calls (renderer_idle_count). */
+	/* Frame overlap measurement (white box, read by the GPU tests; no allocation, one fence poll per frame submit) */
+	uint64_t frameSubmits;        /**< Successful frame submits (renderer_frame_end). */
+	uint64_t overlappedSubmits;   /**< Frame submits issued while the submit of another slot was still running on the GPU. */
+	uint64_t imageWaitsBlocked;   /**< Swapchain image waits that found the awaited submit still running (CPU blocked). */
 
 	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */
 	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
