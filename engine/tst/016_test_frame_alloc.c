@@ -102,7 +102,6 @@ static void test_counter_sanity(int* failures)
 	__real_free(p); /* counting is off: not counted */
 }
 
-/** Headless engine: 1000 frames with input events in every frame => 0 allocations. */
 /* In-memory file source of the asset layer: the bytes of the two DATA assets. */
 static const unsigned char fa_file_a[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
 static const unsigned char fa_file_b[32] = {
@@ -183,7 +182,7 @@ static void fa_update_engine(void* user, abyssal_engine* engine, const abyssal_e
 	fa_asset_frame((fa_app*)user, engine);
 }
 
-/**
+/** Headless engine: 1000 frames with input events in every frame => 0 allocations.
  * mode 0: engine-driven (abyssal_engine_frame + config.app->update);
  * mode 1: application-driven (frame_begin / steps / frame_acquire / frame_end).
  */
