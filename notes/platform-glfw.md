@@ -176,3 +176,11 @@ Intention du runtime PC : fournir le **pont hôte minimal** pour Windows (GLFW +
 
 Actif : démonstration triangle Vulkan sur Windows (MSYS2 UCRT64).
 
+## Tests GPU sur plusieurs GPU
+
+- Les tests GPU de la plateforme (030, 040, 041, 042, 050, 052, 055, 056, 058) choisissent le GPU via `platform/glfw/tst/gpu_test_select.h` : variable d'environnement `ABYSSAL_TEST_GPU_ID=VVVV:DDDD` (ou `VVVV:DDDD/N`, vendorID:deviceID en hexadécimal, instance gpu_instance N facultative), sinon la première ligne du fichier `abyssal_test_gpu.txt` du répertoire de travail, sinon le défaut du moteur (premier périphérique adapté).
+- Le moteur affiche sur stdout `Using GPU: <nom> (<vendor>:<device> instance <N>)`, que les tests écrivent dans leur fichier `--log` : cette ligne indique le GPU réellement utilisé, car le moteur retombe sur le premier périphérique adapté si celui demandé est absent.
+- `platform/glfw/tst/run_gpu_set.sh <label> [VVVV:DDDD]`, lancé depuis `platform/glfw` après `./build_win.sh gpu_tests`, exécute chaque test GPU dans ses modes (normal, `--negative-control` ; 056 aussi `--negative-control --no-sync` ; 058 normal), écrit les logs dans `tst/out/gpuset_<label>/`, affiche un tableau `TEST | MODE | RESULT | RC | SECONDS | VALMSG | DEVICE`, sort avec le code 1 en cas d'échec et avertit si le GPU utilisé ne correspond pas à celui demandé.
+- Le test 058 calibre une charge limitée par le GPU (quads instanciés pleine fenêtre, doublés jusqu'à ce qu'une frame dépasse 25 ms) et vérifie qu'au moins la moitié des soumissions sont émises pendant que la frame précédente tourne encore sur le GPU, qu'aucune attente sur une image de swapchain ne bloque, et 0 message de validation (validation de synchronisation si disponible).
+- Sur ce PC : Intel(R) Graphics (`8086:7d67`, intégré) et NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU (`10de:2db8`, dédié) passent chacun l'ensemble, 17 sur 17.
+
