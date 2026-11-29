@@ -363,6 +363,13 @@ static void test_offscreen_then_swapchain(int* failures)
 	                                    ABYSSAL_TEXTURE_SIZE_FIXED, "scene", failures);
 	const texture_entry* entry = entry_of(&w, rt);
 	CHECK(NULL != entry && DEVICE_OBJECT_READY == entry->state, "render target READY at once (device exists)");
+	{
+		const unsigned char texel[4] = { 1, 2, 3, 4 };
+		const abyssal_engine_texture_region region = { 0, 0, 0, 1, 1 };
+		const uint32_t uploads = w.engine->textures.upload_count;
+		CHECK(GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION == abyssal_engine_update_texture(w.engine, rt, &region, texel)
+		      && uploads == w.engine->textures.upload_count, "update_texture on a render target refused, nothing queued");
+	}
 	CHECK(NULL != entry && gpu_resources(&w) - gpu_before == fake_gpu_texture_logical_size(&(entry->desc)) && 32u * 16u * 4u <= gpu_resources(&w) - gpu_before,
 	      "render target bytes counted in GPU (logical size of the fake driver)");
 	abyssal_engine_graphics_pipeline offscreen = make_pipeline(&w, &rgba8, 1, ABYSSAL_FORMAT_NONE, 0, failures);
@@ -641,8 +648,13 @@ static void test_swapchain_sized(int* failures)
 	abyssal_engine_sampler sampler = make_sampler(&w, failures);
 	abyssal_engine_binding_set set = make_sampling_set(&w, sampling, color, sampler, failures);
 
+	const uint32_t warnings_before = w.gpu->log_warnings;
+	const uint32_t errors_before = w.gpu->log_errors;
+	const uint32_t prepares_before = w.gpu->texture_prepare_calls;
 	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 48);
 	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_CREATED 64x48");
+	CHECK(warnings_before == w.gpu->log_warnings && errors_before == w.gpu->log_errors, "no warning / error: built for the swapchain only");
+	CHECK(prepares_before + 2u == w.gpu->texture_prepare_calls, "one image prepared per target (not first at 0x0 with the device)");
 	const texture_entry* ce = entry_of(&w, color);
 	const texture_entry* de = entry_of(&w, depth);
 	CHECK(NULL != ce && DEVICE_OBJECT_READY == ce->state && 64u == ce->desc.width && 48u == ce->desc.height, "colour target built at 64x48");
@@ -675,6 +687,14 @@ static void test_swapchain_sized(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL), "frame");
 
 	/* Resize: both targets follow, the binding set naming the colour target is rewritten */
+	/* A plain sampled texture and a set naming it: never rewritten by a resize */
+	abyssal_engine_texture plain = { 0 };
+	abyssal_engine_texture_desc pd = rt_desc(ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, ABYSSAL_TEXTURE_USAGE_SAMPLED, ABYSSAL_TEXTURE_SIZE_FIXED, "plain");
+	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &pd, &plain), "plain texture");
+	abyssal_engine_binding_set plain_set = make_sampling_set(&w, sampling, plain, sampler, failures);
+	(void)plain_set;
+	empty_frames(&w, 1);
+	const uint64_t plain_bytes = fake_gpu_texture_logical_size(&(entry_of(&w, plain)->desc));
 	const uint32_t writes_before = w.gpu->descriptor_writes;
 	ev = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 100, 50);
 	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_RESIZED 100x50");
@@ -683,9 +703,9 @@ static void test_swapchain_sized(int* failures)
 	de = entry_of(&w, depth);
 	CHECK(NULL != ce && DEVICE_OBJECT_READY == ce->state && 100u == ce->desc.width && 50u == ce->desc.height, "colour target rebuilt at 100x50");
 	CHECK(NULL != de && 100u == de->desc.width && 50u == de->desc.height, "depth target rebuilt at 100x50");
-	CHECK(NULL != ce && NULL != de && gpu_resources(&w) - gpu_before == fake_gpu_texture_logical_size(&(ce->desc)) + fake_gpu_texture_logical_size(&(de->desc)),
+	CHECK(NULL != ce && NULL != de && gpu_resources(&w) - gpu_before - plain_bytes == fake_gpu_texture_logical_size(&(ce->desc)) + fake_gpu_texture_logical_size(&(de->desc)),
 	      "GPU bytes follow the new size (old images released)");
-	CHECK(2u == w.gpu->textures_live, "two images live after the resize (old ones released)");
+	CHECK(3u == w.gpu->textures_live, "three images live after the resize (two targets + the plain texture; old ones released)");
 	CHECK(writes_before + 1u == w.gpu->descriptor_writes, "the binding set naming the colour target was rewritten once");
 	frame = begin_frame(&w);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &scene, &cmd) && 100u == w.gpu->last_target_width && 50u == w.gpu->last_target_height,
