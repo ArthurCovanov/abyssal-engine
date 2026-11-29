@@ -146,6 +146,22 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 	// Allocateur hôte par défaut : create alloue via malloc, hors comptage
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "create headless engine (outside counting)");
+	/* S7: render targets exist during the counted frames (a fixed one and a swapchain-sized one waiting for a
+	 * swapchain): the per-frame follow-up of swapchain-sized targets allocates nothing */
+	abyssal_engine_texture targets[2] = { { 0 }, { 0 } };
+	for(uint32_t t = 0; t < 2u; t++)
+	{
+		abyssal_engine_texture_desc td;
+		memset(&td, 0, sizeof(td));
+		td.format = ABYSSAL_FORMAT_RGBA8_UNORM;
+		td.width = (0u == t) ? 32u : 0u;
+		td.height = (0u == t) ? 32u : 0u;
+		td.mip_levels = 1;
+		td.usage = ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED;
+		td.size_mode = (0u == t) ? ABYSSAL_TEXTURE_SIZE_FIXED : ABYSSAL_TEXTURE_SIZE_SWAPCHAIN;
+		CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(engine, &td, &(targets[t])) && 0u != targets[t].id,
+		      "render target created before the counted frames");
+	}
 
 	malloc_before = g_malloc_calls;
 	calloc_before = g_calloc_calls;
@@ -199,6 +215,8 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 	}
 	g_counting = 0;
 	app_steps = app.updates;
+	for(uint32_t t = 0; t < 2u; t++)
+		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, targets[t]), "render target destroyed after the counted frames");
 
 	CHECK(RETURN_SUCCESS == failed_status, "all 1000 frames succeed");
 	CHECK(total_steps > 0 && stepping_frames > 0, "frames actually run simulation steps");
