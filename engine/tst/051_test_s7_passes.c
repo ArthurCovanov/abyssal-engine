@@ -853,6 +853,117 @@ static void test_failure_injection(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* 5. Render targets are budgeted (no exemption, swapchain-sized too)  */
+/* ------------------------------------------------------------------ */
+
+/** Whole GPU category (application resources + swapchain images): what the GPU budget compares. */
+static uint64_t gpu_total(const world* w)
+{
+	return account(w, MEMORY_CATEGORY_GPU)->current;
+}
+
+static void test_render_target_budget(int* failures)
+{
+	world w;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_frame_stats stats;
+	abyssal_engine_memory_failure failure;
+	const abyssal_engine_format rgba8 = ABYSSAL_FORMAT_RGBA8_UNORM;
+
+	/* 1. Fixed render target at the exact budget boundary */
+	world_open(&w, 1, failures);
+	const uint64_t base = gpu_resources(&w);
+	const uint64_t total = gpu_total(&w);
+	abyssal_engine_texture probe = make_rt(&w, rgba8, 32, 32, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_FIXED, "budget-fixed", failures);
+	const texture_entry* probe_entry = entry_of(&w, probe);
+	const uint64_t size = gpu_resources(&w) - base;
+	CHECK(NULL != probe_entry && size == fake_gpu_texture_logical_size(&(probe_entry->desc)) && 32u * 32u * 4u <= size,
+	      "32x32 RGBA8 render target counted at its logical size");
+	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, probe), "destroy the probe render target");
+	empty_frames(&w, 4);
+	CHECK(base == gpu_resources(&w) && 0u == w.gpu->textures_live, "probe retired: GPU bytes and textures_live back to the start");
+
+	/* The GPU budget compares the whole GPU category, swapchain images included (total = current) */
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, total + size - 1u), "GPU budget one byte under the target");
+	const uint32_t live_before = w.gpu->textures_live;
+	abyssal_engine_texture_desc fixed = rt_desc(rgba8, 32, 32, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_FIXED, "budget-fixed");
+	abyssal_engine_texture refused = { 0 };
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w.engine, &fixed, &refused) && 0u == refused.id,
+	      "render target one byte over the GPU budget refused, handle {0}");
+	CHECK(base == gpu_resources(&w) && live_before == w.gpu->textures_live, "refusal leaves GPU bytes and textures_live unchanged");
+	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure), "last memory failure readable");
+	CHECK(ABYSSAL_MEMORY_FAILURE_BUDGET == failure.reason && ABYSSAL_MEMORY_GPU == failure.category, "failure: GPU budget refusal");
+	CHECK(size == failure.requested && total + size - 1u == failure.budget && total == failure.used && 0 == failure.infra_over_budget,
+	      "failure: requested = L, used = GPU total, budget = the ceiling set, not infrastructure alone");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, total + size), "GPU budget exactly the target");
+	abyssal_engine_texture fits = make_rt(&w, rgba8, 32, 32, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_FIXED, "budget-fixed", failures);
+	CHECK(base + size == gpu_resources(&w) && total + size == gpu_total(&w) && live_before + 1u == w.gpu->textures_live,
+	      "creation at the boundary succeeds and counts L");
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, fits), "boundary render target has its image");
+	world_close(&w, failures);
+
+	/* 2. Swapchain-sized target refused at a resize: no room to grow */
+	world_open(&w, 1, failures); /* 64x64 surface */
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0), "GPU budget unlimited");
+	const uint64_t before_screen = gpu_resources(&w);
+	abyssal_engine_texture screen = make_rt(&w, rgba8, 0, 0, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET, ABYSSAL_TEXTURE_SIZE_SWAPCHAIN, "budget-screen", failures);
+	const texture_entry* screen_entry = entry_of(&w, screen);
+	CHECK(NULL != screen_entry && DEVICE_OBJECT_READY == screen_entry->state && 64u == screen_entry->desc.width && 64u == screen_entry->desc.height,
+	      "swapchain-sized render target READY at 64x64");
+	const uint64_t screen_bytes = gpu_resources(&w) - before_screen;
+	CHECK(NULL != screen_entry && screen_bytes == fake_gpu_texture_logical_size(&(screen_entry->desc)), "64x64 target counted at its logical size");
+	const uint64_t with_screen = gpu_resources(&w);
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, gpu_total(&w)), "GPU budget = current GPU total (no room to grow)");
+	const uint32_t warnings_before = w.gpu->log_warnings;
+	abyssal_engine_event resize = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 128, 128);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &resize, 1), "SURFACE_RESIZED 128x128");
+	empty_frames(&w, 1);
+	/* Two WARNING lines: the swapchain (forced infrastructure) starts an overrun episode, and the render target
+	 * is not resized (left without image); both once, not per frame */
+	CHECK(warnings_before + 2u == w.gpu->log_warnings, "two WARNING lines: infrastructure overrun episode + target not resized");
+	empty_frames(&w, 3);
+	CHECK(warnings_before + 2u == w.gpu->log_warnings, "no further WARNING on the following frames");
+	screen_entry = entry_of(&w, screen);
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_texture_status(w.engine, screen), "resize refused: texture status MEMORY_BUDGET_EXCEEDED_EXCEPTION");
+	CHECK(NULL != screen_entry && DEVICE_OBJECT_FAILED == screen_entry->state, "resize refused: entry DEVICE_OBJECT_FAILED");
+	CHECK(with_screen - screen_bytes == gpu_resources(&w), "old 64x64 image released (GPU bytes lower by its size)");
+
+	abyssal_engine_color_target screen_color = color_target(screen, ABYSSAL_LOAD_CLEAR, ABYSSAL_STORE_KEEP, 0, 0, 0, 1);
+	abyssal_engine_pass_desc screen_pass = { &screen_color, 1, NULL };
+	abyssal_engine_acquired_frame* frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired");
+	cmd = (abyssal_engine_cmd*)1;
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_pass_begin(frame, &screen_pass, &cmd) && NULL == cmd,
+	      "pass naming the refused target returns MEMORY_BUDGET_EXCEEDED_EXCEPTION, no encoder");
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.passes && 1u == stats.rendered,
+	      "frame_end returns the refusal; default pass only, presented");
+
+	/* 3. Recovery: budget lifted, resize accepted */
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0), "GPU budget unlimited again");
+	resize = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 96, 96);
+	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &resize, 1), "SURFACE_RESIZED 96x96");
+	empty_frames(&w, 1);
+	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(w.engine, screen), "recovery: texture status RETURN_SUCCESS");
+	screen_entry = entry_of(&w, screen);
+	CHECK(NULL != screen_entry && DEVICE_OBJECT_READY == screen_entry->state && 96u == screen_entry->desc.width && 96u == screen_entry->desc.height,
+	      "recovery: render target READY at 96x96");
+	CHECK(NULL != screen_entry && gpu_resources(&w) - before_screen == fake_gpu_texture_logical_size(&(screen_entry->desc)),
+	      "recovery: GPU bytes are the 96x96 image alone");
+	frame = begin_frame(&w);
+	cmd = NULL;
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &screen_pass, &cmd) && NULL != cmd, "pass on the recovered target");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "recovered pass_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "recovered frame presented");
+	CHECK(96u == w.gpu->last_target_width && 96u == w.gpu->last_target_height, "renderer got the 96x96 target");
+	const unsigned char black[4] = { 0x00, 0x00, 0x00, 0xFF }; /* the pass clears to (0, 0, 0, 1) */
+	CHECK(texels_equal(&w, screen, 96, 96, black), "every texel of the recovered target holds the clear colour");
+	world_close(&w, failures);
+	printf("  ok render target budget (fixed boundary, swapchain-sized refusal and recovery)\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -866,6 +977,7 @@ int main(void)
 	test_mrt_and_depth(failures);
 	test_swapchain_sized(failures);
 	test_failure_injection(failures);
+	test_render_target_budget(failures);
 	(void)g_alloc_calls;
 	if(0 != failure_count)
 	{
