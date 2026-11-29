@@ -464,7 +464,7 @@ static void test_placeholder(int* failures)
 	const void* placeholder;
 	fixture_prepare(&f);
 	f.fake.fail_decode_path = "x.fake";
-	f.config.cpu_budget_bytes = 100;
+	f.config.cache_max_cpu_bytes = 100;
 	f.fake.cpu_bytes = 80;
 	CHECK(fixture_start(&f), "start");
 	placeholder = f.fake.placeholder;
@@ -967,7 +967,7 @@ static void test_budget_exceeded_by_in_use(int* failures)
 	resource_handle x, y, z, p;
 	resource_stats stats;
 	fixture_prepare(&f);
-	f.config.cpu_budget_bytes = 100;
+	f.config.cache_max_cpu_bytes = 100;
 	f.config.cache_ttl_ns = 1000000;
 	f.fake.cpu_bytes = 80;
 	CHECK(fixture_start(&f), "start");
@@ -1006,7 +1006,7 @@ static void test_permanent_entries(int* failures)
 	resource_stats stats;
 	uint32_t reads;
 	fixture_prepare(&f);
-	f.config.cpu_budget_bytes = 100;
+	f.config.cache_max_cpu_bytes = 100;
 	f.config.cache_ttl_ns = 0;
 	f.fake.cpu_bytes = 80;
 	f.fake.fail_decode_path = "y.fake";

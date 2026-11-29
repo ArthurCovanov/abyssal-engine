@@ -11,8 +11,10 @@
  *          every function must be called from the thread that owns the
  *          manager. No engine.h change, not installed, not app-visible.
  *
- *          Memory: one slot table + path index allocated at init (capacity
- *          fixed), payloads through the injectable allocator. Handles are
+ *          Memory: the slot table grows on demand by chunks (slots never
+ *          move) and the path index is rebuilt at double size before it is
+ *          half full; nothing is preallocated for a capacity (max_resources
+ *          is a maximum). Payloads through the injectable allocator. Handles are
  *          {index, generation}; {0,0} is never valid and a handle kept after
  *          its slot was recycled is rejected (RESOURCE_INVALID_HANDLE_EXCEPTION).
  *          Handles do not record their manager: giving a handle to another
@@ -78,12 +80,12 @@ typedef struct resource_manager_config
 	resource_allocator allocator;      /**< alloc NULL = malloc/free. */
 	resource_log_fn log;               /**< NULL = silent. / NULL = muet. */
 	void* log_user;                    /**< User pointer of log. */
-	uint32_t max_resources;            /**< Slot count (0 = 1024). / Nombre de slots. */
-	uint32_t max_assets;               /**< Registry capacity (0 = 1024). / Capacité du registre. */
+	uint32_t max_resources;            /**< Maximum slot count, slots created on demand (0 = RES_MAX_CAPACITY). / Nombre max de slots. */
+	uint32_t max_assets;               /**< Maximum registry entries, created on demand (0 = the registry maximum). / Entrées max du registre. */
 	asset_registry_mode mode;          /**< DEV (auto-declare) or PROD. */
 	uint64_t cache_ttl_ns;             /**< Unreferenced LOADED entries live this long, counted from the last update() before the release. / Durée de vie en cache, depuis le dernier update() avant la libération. */
-	size_t cpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
-	size_t gpu_budget_bytes;           /**< 0 = unlimited. / 0 = illimité. */
+	size_t cache_max_cpu_bytes;        /**< Cache threshold on CPU bytes (eviction, never a refusal); 0 = unlimited. / Seuil du cache ; 0 = illimité. */
+	size_t cache_max_gpu_bytes;        /**< Cache threshold on GPU bytes (eviction, never a refusal); 0 = unlimited. / Seuil du cache ; 0 = illimité. */
 	uint32_t max_loads_per_update;     /**< Requests processed per update (0 = 8). / Requêtes traitées par update. */
 	uint32_t max_unloads_per_update;   /**< Unloads per update (0 = 16). / Déchargements par update. */
 	int dependency_failure_fails_parent; /**< 0: degraded parent (default), 1: parent FAILED. */
@@ -130,7 +132,7 @@ int resource_handle_equal(resource_handle a, resource_handle b);
 /** 1 if h is not {.., 0} (says nothing about staleness). / 1 si la génération est non nulle. */
 int resource_handle_is_set(resource_handle h);
 
-/** Defaults: 1024 slots/assets, DEV, ttl 0, unlimited budgets, malloc. / Valeurs par défaut. */
+/** Defaults: slots and assets on demand (no maximum below the hard limits), DEV, ttl 0, no cache threshold, malloc. / Valeurs par défaut. */
 void resource_manager_config_init(resource_manager_config* config);
 
 /**
@@ -331,6 +333,34 @@ void resource_manager_update(resource_manager* manager, uint64_t now_ns);
  * @return  Number of entries unloaded. / Nombre d'entrées déchargées.
  */
 size_t resource_unload_unused(resource_manager* manager);
+
+/**
+ * @brief   Oldest cached entry (unreferenced, LOADED, non-permanent: the next
+ *          one the cache would evict), or the invalid handle when the cache
+ *          is empty. No allocation.
+ *
+ * @par Français
+ *          Entrée la plus ancienne du cache (la prochaine évincée), ou le
+ *          handle invalide si le cache est vide.
+ */
+resource_handle resource_cache_oldest(const resource_manager* manager);
+
+/**
+ * @brief   Unload one cached entry now (as the cache eviction does: payload
+ *          destroyed, dependency references dropped, slot freed; the handle
+ *          becomes stale).
+ *
+ * @par Français
+ *          Décharge immédiatement une entrée du cache.
+ *
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION,
+ *          INVALID_PARAMETER_EXCEPTION (the entry is not in the cache: referenced,
+ *          permanent, loading or failed).
+ */
+AbyssalReturnCode resource_unload(resource_manager* manager, resource_handle handle);
+
+/** Memory reported by the loader for a LOADED entry (0 / 0 otherwise or for an invalid handle). / Mémoire déclarée par le loader. */
+void resource_memory_of(const resource_manager* manager, resource_handle handle, size_t* cpu_bytes, size_t* gpu_bytes);
 
 /** Fill stats (zeroed for a NULL manager). / Remplit stats. */
 void resource_manager_stats(const resource_manager* manager, resource_stats* stats);

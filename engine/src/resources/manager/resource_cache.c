@@ -27,7 +27,7 @@
 
 void resource_list_push_back(resource_manager* manager, resource_list* list, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	entry->link_prev = list->tail;
 	entry->link_next = RES_INDEX_NONE;
 	if(RES_INDEX_NONE == list->tail)
@@ -36,7 +36,7 @@ void resource_list_push_back(resource_manager* manager, resource_list* list, uin
 	}
 	else
 	{
-		manager->entries[list->tail].link_next = index;
+		resource_manager_slot(manager, list->tail)->link_next = index;
 	}
 	list->tail = index;
 	list->count++;
@@ -44,14 +44,14 @@ void resource_list_push_back(resource_manager* manager, resource_list* list, uin
 
 void resource_list_remove(resource_manager* manager, resource_list* list, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	if(RES_INDEX_NONE == entry->link_prev)
 	{
 		list->head = entry->link_next;
 	}
 	else
 	{
-		manager->entries[entry->link_prev].link_next = entry->link_next;
+		resource_manager_slot(manager, entry->link_prev)->link_next = entry->link_next;
 	}
 	if(RES_INDEX_NONE == entry->link_next)
 	{
@@ -59,7 +59,7 @@ void resource_list_remove(resource_manager* manager, resource_list* list, uint32
 	}
 	else
 	{
-		manager->entries[entry->link_next].link_prev = entry->link_prev;
+		resource_manager_slot(manager, entry->link_next)->link_prev = entry->link_prev;
 	}
 	entry->link_prev = RES_INDEX_NONE;
 	entry->link_next = RES_INDEX_NONE;
@@ -81,13 +81,13 @@ static int cache_dimension_evictable(size_t budget, size_t total, size_t unused)
  */
 static int cache_over_budget(const resource_manager* manager)
 {
-	return (cache_dimension_evictable(manager->cpu_budget_bytes, manager->cpu_bytes, manager->unused_cpu_bytes)
-		|| cache_dimension_evictable(manager->gpu_budget_bytes, manager->gpu_bytes, manager->unused_gpu_bytes)) ? 1 : 0;
+	return (cache_dimension_evictable(manager->cache_max_cpu_bytes, manager->cpu_bytes, manager->unused_cpu_bytes)
+		|| cache_dimension_evictable(manager->cache_max_gpu_bytes, manager->gpu_bytes, manager->unused_gpu_bytes)) ? 1 : 0;
 }
 
 static void cache_lru_add(resource_manager* manager, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	entry->in_lru = 1;
 	resource_list_push_back(manager, &manager->lru, index);
 	manager->unused_cpu_bytes += entry->cpu_bytes;
@@ -96,7 +96,7 @@ static void cache_lru_add(resource_manager* manager, uint32_t index)
 
 void resource_cache_lru_remove(resource_manager* manager, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	if(!entry->in_lru)
 	{
 		return;
@@ -110,7 +110,7 @@ void resource_cache_lru_remove(resource_manager* manager, uint32_t index)
 /** Destroy the payload (if any), drop dependencies and free the slot. */
 void resource_cache_entry_destroy(resource_manager* manager, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	resource_cache_lru_remove(manager, index);
 	if(RES_STAGE_QUEUED == entry->stage)
 	{
@@ -137,7 +137,7 @@ void resource_cache_entry_destroy(resource_manager* manager, uint32_t index)
 /** refcount reached 0: LOADED -> cache, FAILED / not processed -> freed, permanent -> kept. */
 void resource_cache_ref_dropped(resource_manager* manager, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	if(entry->permanent || RES_STAGE_RUNNING == entry->stage)
 	{
 		return;
@@ -156,7 +156,7 @@ void resource_cache_evict(resource_manager* manager, uint64_t now_ns)
 	uint32_t unloads = 0;
 	while(unloads < manager->max_unloads_per_update && RES_INDEX_NONE != manager->lru.head)
 	{
-		const resource_entry* oldest = &manager->entries[manager->lru.head];
+		const resource_entry* oldest = resource_manager_slot(manager, manager->lru.head);
 		int expired = (now_ns >= oldest->last_release_ns && now_ns - oldest->last_release_ns >= manager->cache_ttl_ns);
 		if(!expired && !cache_over_budget(manager))
 		{
@@ -166,6 +166,52 @@ void resource_cache_evict(resource_manager* manager, uint64_t now_ns)
 			expired ? "cache ttl expired" : "memory budget");
 		resource_cache_entry_destroy(manager, manager->lru.head);
 		unloads++;
+	}
+}
+
+resource_handle resource_cache_oldest(const resource_manager* manager)
+{
+	resource_handle handle = resource_handle_invalid();
+	if(NULL != manager && RES_INDEX_NONE != manager->lru.head)
+	{
+		handle.index = manager->lru.head;
+		handle.generation = resource_manager_slot(manager, manager->lru.head)->generation;
+	}
+	return handle;
+}
+
+AbyssalReturnCode resource_unload(resource_manager* manager, resource_handle handle)
+{
+	resource_entry* entry;
+	if(NULL == manager)
+	{
+		return NULL_POINTER_EXCEPTION;
+	}
+	entry = resource_manager_entry(manager, handle);
+	if(NULL == entry)
+	{
+		return RESOURCE_INVALID_HANDLE_EXCEPTION;
+	}
+	if(!entry->in_lru)
+	{
+		return INVALID_PARAMETER_EXCEPTION;
+	}
+	resource_manager_log(manager, RES_LOG_DEBUG, "resource '%s' unloaded (requested)", entry->path);
+	resource_cache_entry_destroy(manager, handle.index);
+	return RETURN_SUCCESS;
+}
+
+void resource_memory_of(const resource_manager* manager, resource_handle handle, size_t* cpu_bytes, size_t* gpu_bytes)
+{
+	const resource_entry* entry = resource_manager_entry(manager, handle);
+	const int loaded = (NULL != entry && RES_LOADED == entry->state);
+	if(NULL != cpu_bytes)
+	{
+		*cpu_bytes = loaded ? entry->cpu_bytes : 0u;
+	}
+	if(NULL != gpu_bytes)
+	{
+		*gpu_bytes = loaded ? entry->gpu_bytes : 0u;
 	}
 }
 

@@ -74,7 +74,7 @@ void resource_deps_release(resource_manager* manager, resource_entry* entry)
 static AbyssalReturnCode deps_add_edge(resource_manager* manager, uint32_t parent_index, resource_type type,
 	const char* path, uint32_t depth, AbyssalReturnCode* child_error)
 {
-	resource_entry* parent = &manager->entries[parent_index];
+	resource_entry* parent = resource_manager_slot(manager, parent_index);
 	resource_entry* child;
 	resource_handle handle;
 	AbyssalReturnCode code;
@@ -89,7 +89,7 @@ static AbyssalReturnCode deps_add_edge(resource_manager* manager, uint32_t paren
 	{
 		return code;
 	}
-	child = &manager->entries[handle.index];
+	child = resource_manager_slot(manager, handle.index);
 	for(i = 0; i < parent->dep_count; i++)
 	{
 		if(resource_handle_equal(parent->deps[i], handle))
@@ -110,7 +110,7 @@ static AbyssalReturnCode deps_add_edge(resource_manager* manager, uint32_t paren
 void resource_deps_resolve(resource_manager* manager, uint32_t index, const resource_dep_list* reported, uint32_t depth,
 	AbyssalReturnCode* cycle_code, AbyssalReturnCode* dep_code, char* failed_path, size_t failed_cap)
 {
-	const resource_entry* entry = &manager->entries[index];
+	const resource_entry* entry = resource_manager_slot(manager, index);
 	const asset_info* info;
 	AbyssalReturnCode code;
 	AbyssalReturnCode child_error = RETURN_SUCCESS;

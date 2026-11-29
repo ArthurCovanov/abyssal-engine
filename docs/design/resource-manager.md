@@ -169,7 +169,7 @@ creates a slot).
 `abyssal_resource_manager_config`: `fs`, `loaders` registered after create, `gpu`/`audio` backends
 (may be NULL: headless), `allocator` (NULL = malloc/free), `log` sink (reuses the engine log signature),
 `max_resources` (default 1024), `worker_count` (0 = synchronous, see §5), `cache_ttl_ns`,
-`cpu_budget_bytes`/`gpu_budget_bytes` (0 = unlimited), `mode` (DEV|PROD), `allow_undeclared`
+`cache_max_cpu_bytes`/`cache_max_gpu_bytes` (0 = unlimited), `mode` (DEV|PROD), `allow_undeclared`
 (default 1 in DEV, 0 in PROD), `manifest_path`, `root_dir`, `fallback_on_failure`.
 
 ## 4. Public interfaces (proposal)

@@ -2,11 +2,14 @@
  * @file    resource_manager.c
  * @brief   INTERNAL: resource manager core (synchronous mode, Phase 2).
  *
- * @details One allocation holds the manager, the fixed slot table and the
- *          path index (open addressing, linear probing, backward-shift
- *          deletion; values are slot index + 1). Slots never move, so a
- *          handle {index, generation} stays checkable for the manager's
- *          whole life. Free slots form a singly linked list; pending
+ * @details One allocation holds the manager and its dependency lists; the
+ *          slot table grows on demand by chunks of RES_CHUNK_SLOTS entries
+ *          (directory doubled when full) up to max_resources, and the path
+ *          index (open addressing, linear probing, backward-shift deletion;
+ *          values are slot index + 1) is rebuilt at double size before it is
+ *          half full. Nothing is preallocated for a capacity. Slots never
+ *          move, so a handle {index, generation} stays checkable for the
+ *          manager's whole life. Free slots form a singly linked list; pending
  *          requests (queue) and unreferenced LOADED entries (LRU, oldest
  *          release first) share one intrusive doubly linked link pair, an
  *          entry being in at most one of the two lists (lists, unload and
@@ -123,7 +126,7 @@ static resource_handle manager_handle(const resource_manager* manager, uint32_t 
 {
 	resource_handle handle;
 	handle.index = index;
-	handle.generation = manager->entries[index].generation;
+	handle.generation = resource_manager_slot(manager, index)->generation;
 	return handle;
 }
 
@@ -131,11 +134,11 @@ static resource_handle manager_handle(const resource_manager* manager, uint32_t 
 resource_entry* resource_manager_entry(const resource_manager* manager, resource_handle handle)
 {
 	resource_entry* entry;
-	if(NULL == manager || 0u == handle.generation || handle.index >= manager->capacity)
+	if(NULL == manager || 0u == handle.generation || handle.index >= manager->slot_count)
 	{
 		return NULL;
 	}
-	entry = &manager->entries[handle.index];
+	entry = resource_manager_slot(manager, handle.index);
 	if(!entry->in_use || entry->generation != handle.generation)
 	{
 		return NULL;
@@ -162,7 +165,7 @@ static uint32_t index_find(const resource_manager* manager, const char* path)
 	while(0u != manager->path_index[slot])
 	{
 		uint32_t index = manager->path_index[slot] - 1u;
-		if(0 == strcmp(manager->entries[index].path, path))
+		if(0 == strcmp(resource_manager_slot(manager, index)->path, path))
 		{
 			return index;
 		}
@@ -173,7 +176,7 @@ static uint32_t index_find(const resource_manager* manager, const char* path)
 
 static void index_insert(resource_manager* manager, uint32_t index)
 {
-	uint32_t slot = manager->entries[index].path_hash & manager->index_mask;
+	uint32_t slot = resource_manager_slot(manager, index)->path_hash & manager->index_mask;
 	while(0u != manager->path_index[slot])
 	{
 		slot = (slot + 1u) & manager->index_mask;
@@ -185,7 +188,7 @@ static void index_insert(resource_manager* manager, uint32_t index)
 static void index_remove(resource_manager* manager, uint32_t index)
 {
 	uint32_t mask = manager->index_mask;
-	uint32_t slot = manager->entries[index].path_hash & mask;
+	uint32_t slot = resource_manager_slot(manager, index)->path_hash & mask;
 	uint32_t next;
 	while(manager->path_index[slot] != index + 1u)
 	{
@@ -200,7 +203,7 @@ static void index_remove(resource_manager* manager, uint32_t index)
 	while(0u != manager->path_index[next])
 	{
 		uint32_t value = manager->path_index[next];
-		uint32_t home = manager->entries[value - 1u].path_hash & mask;
+		uint32_t home = resource_manager_slot(manager, value - 1u)->path_hash & mask;
 		if(((next - home) & mask) >= ((next - slot) & mask))
 		{
 			manager->path_index[slot] = value;
@@ -225,15 +228,112 @@ static void manager_slot_clear(resource_entry* entry, uint32_t generation)
 	entry->state = RES_UNLOADED;
 }
 
-static uint32_t manager_slot_alloc(resource_manager* manager)
+/** Rebuild the path index at index_size slots (power of two): every live entry is re-inserted. */
+static AbyssalReturnCode manager_index_resize(resource_manager* manager, uint32_t index_size)
+{
+	uint32_t* grown = (uint32_t*)manager->allocator.alloc(manager->allocator.user, sizeof(uint32_t) * (size_t)index_size);
+	uint32_t* old = manager->path_index;
+	uint32_t i;
+	if(NULL == grown)
+	{
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	memset(grown, 0, sizeof(uint32_t) * (size_t)index_size);
+	manager->path_index = grown;
+	manager->index_mask = index_size - 1u;
+	for(i = 0; i < manager->slot_count; i++)
+	{
+		if(resource_manager_slot(manager, i)->in_use)
+		{
+			index_insert(manager, i);
+		}
+	}
+	manager->allocator.release(manager->allocator.user, old);
+	return RETURN_SUCCESS;
+}
+
+/**
+ * Add one chunk of free slots (fewer when max_slots is reached): index first
+ * (kept at most half full), then the directory, then the chunk. A failure
+ * leaves the table as it was (a larger index or directory is harmless).
+ */
+static AbyssalReturnCode manager_grow(resource_manager* manager)
+{
+	uint32_t add, index_size, i;
+	resource_entry* chunk;
+	AbyssalReturnCode code;
+	if(manager->slot_count >= manager->max_slots)
+	{
+		return RESOURCE_TABLE_FULL_EXCEPTION;
+	}
+	add = manager->max_slots - manager->slot_count;
+	if(add > RES_CHUNK_SLOTS)
+	{
+		add = RES_CHUNK_SLOTS;
+	}
+	index_size = manager->index_mask + 1u;
+	while(index_size < 2u * (manager->slot_count + add))
+	{
+		index_size <<= 1;
+	}
+	if(index_size != manager->index_mask + 1u)
+	{
+		code = manager_index_resize(manager, index_size);
+		if(RETURN_SUCCESS != code)
+		{
+			return code;
+		}
+	}
+	if(manager->chunk_count == manager->chunk_capacity)
+	{
+		uint32_t capacity = (0u == manager->chunk_capacity) ? 4u : manager->chunk_capacity * 2u;
+		resource_entry** directory = (resource_entry**)manager->allocator.alloc(manager->allocator.user,
+			sizeof(resource_entry*) * (size_t)capacity);
+		if(NULL == directory)
+		{
+			return MEMORY_ALLOCATION_EXCEPTION;
+		}
+		if(0u < manager->chunk_count)
+		{
+			memcpy(directory, manager->chunks, sizeof(resource_entry*) * (size_t)manager->chunk_count);
+		}
+		manager->allocator.release(manager->allocator.user, manager->chunks);
+		manager->chunks = directory;
+		manager->chunk_capacity = capacity;
+	}
+	chunk = (resource_entry*)manager->allocator.alloc(manager->allocator.user, sizeof(resource_entry) * (size_t)add);
+	if(NULL == chunk)
+	{
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	manager->chunks[manager->chunk_count++] = chunk;
+	// The free list is empty here: the new slots become it, in index order / la liste libre est vide ici
+	for(i = 0; i < add; i++)
+	{
+		manager_slot_clear(&chunk[i], 1u);
+		chunk[i].free_next = (i + 1u < add) ? manager->slot_count + i + 1u : RES_INDEX_NONE;
+	}
+	manager->free_head = manager->slot_count;
+	manager->slot_count += add;
+	return RETURN_SUCCESS;
+}
+
+/** A free slot (the table grows when none is left), or RES_INDEX_NONE with *code set. */
+static uint32_t manager_slot_alloc(resource_manager* manager, AbyssalReturnCode* code)
 {
 	uint32_t index = manager->free_head;
 	resource_entry* entry;
+	*code = RETURN_SUCCESS;
 	if(RES_INDEX_NONE == index)
 	{
-		return RES_INDEX_NONE;
+		*code = manager_grow(manager);
+		if(RETURN_SUCCESS != *code)
+		{
+			return RES_INDEX_NONE;
+		}
+		index = manager->free_head;
 	}
-	entry = &manager->entries[index];
+	entry = resource_manager_slot(manager, index);
 	manager->free_head = entry->free_next;
 	manager_slot_clear(entry, entry->generation);
 	entry->in_use = 1;
@@ -242,7 +342,7 @@ static uint32_t manager_slot_alloc(resource_manager* manager)
 
 void resource_manager_slot_free(resource_manager* manager, uint32_t index)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	uint32_t generation = entry->generation + 1u;
 	index_remove(manager, index);
 	manager_slot_clear(entry, (0u == generation) ? 1u : generation);
@@ -306,7 +406,7 @@ static void manager_discard_cpu(resource_manager* manager, resource_loader_slot*
 /** Run the whole pipeline of one queued entry (dependencies included). */
 static void manager_process(resource_manager* manager, uint32_t index, uint32_t depth)
 {
-	resource_entry* entry = &manager->entries[index];
+	resource_entry* entry = resource_manager_slot(manager, index);
 	resource_loader_slot* slot;
 	resource_loader_ctx ctx;
 	resource_dep_list* reported;
@@ -462,7 +562,7 @@ AbyssalReturnCode resource_manager_request_entry(resource_manager* manager, reso
 	index = index_find(manager, info->path);
 	if(RES_INDEX_NONE != index)
 	{
-		entry = &manager->entries[index];
+		entry = resource_manager_slot(manager, index);
 		if((flags & RES_FLAG_DEPENDENCY) && RES_STAGE_RUNNING == entry->stage)
 		{
 			resource_manager_set_error(manager, RESOURCE_DEPENDENCY_CYCLE_EXCEPTION, RES_LOG_ERROR,
@@ -492,14 +592,21 @@ AbyssalReturnCode resource_manager_request_entry(resource_manager* manager, reso
 		}
 		return RETURN_SUCCESS;
 	}
-	index = manager_slot_alloc(manager);
+	index = manager_slot_alloc(manager, &code);
 	if(RES_INDEX_NONE == index)
 	{
-		resource_manager_set_error(manager, RESOURCE_TABLE_FULL_EXCEPTION, RES_LOG_ERROR, "request '%s': %u slots in use",
-			info->path, (unsigned)manager->capacity);
-		return RESOURCE_TABLE_FULL_EXCEPTION;
+		if(RESOURCE_TABLE_FULL_EXCEPTION == code)
+		{
+			resource_manager_set_error(manager, code, RES_LOG_ERROR, "request '%s': %u slots in use", info->path,
+				(unsigned)manager->slot_count);
+		}
+		else
+		{
+			resource_manager_set_error(manager, code, RES_LOG_ERROR, "request '%s': slot table growth failed", info->path);
+		}
+		return code;
 	}
-	entry = &manager->entries[index];
+	entry = resource_manager_slot(manager, index);
 	entry->type = info->type;
 	entry->id = info->id;
 	entry->loader = loader;
@@ -588,8 +695,8 @@ void resource_manager_config_init(resource_manager_config* config)
 		return;
 	}
 	memset(config, 0, sizeof(*config));
-	config->max_resources = RES_DEFAULT_CAPACITY;
-	config->max_assets = RES_DEFAULT_CAPACITY;
+	config->max_resources = 0; // grow on demand up to RES_MAX_CAPACITY / croissance à la demande
+	config->max_assets = 0;
 	config->mode = ASSET_MODE_DEV;
 	config->max_loads_per_update = RES_DEFAULT_LOADS_PER_UPDATE;
 	config->max_unloads_per_update = RES_DEFAULT_UNLOADS_PER_UPDATE;
@@ -600,8 +707,8 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	resource_manager* manager;
 	resource_allocator allocator;
 	asset_registry_config registry_config;
-	uint32_t capacity, index_size = 1, i;
-	size_t head_size, table_size, index_bytes, dep_bytes, total;
+	uint32_t max_slots;
+	size_t head_size, dep_bytes, total;
 	unsigned char* block;
 	AbyssalReturnCode code;
 	if(NULL == config || NULL == out)
@@ -613,8 +720,8 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	{
 		return NULL_POINTER_EXCEPTION;
 	}
-	capacity = (0u == config->max_resources) ? RES_DEFAULT_CAPACITY : config->max_resources;
-	if(capacity > RES_MAX_CAPACITY)
+	max_slots = (0u == config->max_resources) ? RES_MAX_CAPACITY : config->max_resources;
+	if(max_slots > RES_MAX_CAPACITY)
 	{
 		return INVALID_PARAMETER_EXCEPTION;
 	}
@@ -625,15 +732,9 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 		allocator.release = manager_default_release;
 		allocator.user = NULL;
 	}
-	while(index_size < capacity * 2u)
-	{
-		index_size <<= 1;
-	}
 	head_size = manager_align(sizeof(resource_manager));
-	table_size = manager_align(sizeof(resource_entry) * capacity);
-	index_bytes = manager_align(sizeof(uint32_t) * index_size);
 	dep_bytes = manager_align(sizeof(resource_dep_list) * RES_DEP_LIST_COUNT);
-	total = head_size + table_size + index_bytes + dep_bytes;
+	total = head_size + dep_bytes;
 	block = (unsigned char*)allocator.alloc(allocator.user, total);
 	if(NULL == block)
 	{
@@ -645,16 +746,22 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	manager->log = config->log;
 	manager->log_user = config->log_user;
 	manager->fs = config->fs;
-	manager->capacity = capacity;
-	manager->index_mask = index_size - 1u;
-	manager->entries = (resource_entry*)(block + head_size);
-	manager->path_index = (uint32_t*)(block + head_size + table_size);
-	manager->dep_lists = (resource_dep_list*)(block + head_size + table_size + index_bytes);
+	manager->max_slots = max_slots;
+	manager->dep_lists = (resource_dep_list*)(block + head_size);
+	manager->path_index = (uint32_t*)allocator.alloc(allocator.user, sizeof(uint32_t) * RES_INDEX_INITIAL);
+	if(NULL == manager->path_index)
+	{
+		allocator.release(allocator.user, block);
+		return MEMORY_ALLOCATION_EXCEPTION;
+	}
+	memset(manager->path_index, 0, sizeof(uint32_t) * RES_INDEX_INITIAL);
+	manager->index_mask = RES_INDEX_INITIAL - 1u;
+	manager->free_head = RES_INDEX_NONE; // first slots created by the first request / créés à la première requête
 	manager->queue.head = manager->queue.tail = RES_INDEX_NONE;
 	manager->lru.head = manager->lru.tail = RES_INDEX_NONE;
 	manager->cache_ttl_ns = config->cache_ttl_ns;
-	manager->cpu_budget_bytes = config->cpu_budget_bytes;
-	manager->gpu_budget_bytes = config->gpu_budget_bytes;
+	manager->cache_max_cpu_bytes = config->cache_max_cpu_bytes;
+	manager->cache_max_gpu_bytes = config->cache_max_gpu_bytes;
 	manager->max_loads_per_update = (0u == config->max_loads_per_update)
 		? RES_DEFAULT_LOADS_PER_UPDATE : config->max_loads_per_update;
 	manager->max_unloads_per_update = (0u == config->max_unloads_per_update)
@@ -662,12 +769,6 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	manager->dependency_failure_fails_parent = config->dependency_failure_fails_parent;
 	manager->last_error = CREATE_RETURN_INFO(RETURN_SUCCESS);
 	resource_placeholders_init(&manager->placeholders);
-	for(i = 0; i < capacity; i++)
-	{
-		manager_slot_clear(&manager->entries[i], 1u);
-		manager->entries[i].free_next = (i + 1u < capacity) ? i + 1u : RES_INDEX_NONE;
-	}
-	manager->free_head = 0;
 
 	asset_registry_config_init(&registry_config);
 	registry_config.capacity = config->max_assets;
@@ -678,6 +779,7 @@ AbyssalReturnCode resource_manager_init(const resource_manager_config* config, r
 	code = asset_registry_create(&registry_config, &manager->registry);
 	if(RETURN_SUCCESS != code)
 	{
+		allocator.release(allocator.user, manager->path_index);
 		allocator.release(allocator.user, block);
 		return code;
 	}
@@ -694,9 +796,9 @@ void resource_manager_shutdown(resource_manager* manager)
 	{
 		return;
 	}
-	for(i = 0; i < manager->capacity; i++)
+	for(i = 0; i < manager->slot_count; i++)
 	{
-		const resource_entry* entry = &manager->entries[i];
+		const resource_entry* entry = resource_manager_slot(manager, i);
 		uint32_t external;
 		if(!entry->in_use)
 		{
@@ -710,9 +812,9 @@ void resource_manager_shutdown(resource_manager* manager)
 				entry->path, (unsigned)external);
 		}
 	}
-	for(i = 0; i < manager->capacity; i++)
+	for(i = 0; i < manager->slot_count; i++)
 	{
-		resource_entry* entry = &manager->entries[i];
+		resource_entry* entry = resource_manager_slot(manager, i);
 		if(!entry->in_use)
 		{
 			continue;
@@ -742,6 +844,12 @@ void resource_manager_shutdown(resource_manager* manager)
 		(unsigned)destroyed, (unsigned)leaked);
 	asset_registry_destroy(manager->registry);
 	allocator = manager->allocator;
+	for(i = 0; i < manager->chunk_count; i++)
+	{
+		allocator.release(allocator.user, manager->chunks[i]);
+	}
+	allocator.release(allocator.user, manager->chunks);
+	allocator.release(allocator.user, manager->path_index);
 	allocator.release(allocator.user, manager);
 }
 
@@ -1084,9 +1192,9 @@ void resource_manager_stats(const resource_manager* manager, resource_stats* sta
 	{
 		return;
 	}
-	for(i = 0; i < manager->capacity; i++)
+	for(i = 0; i < manager->slot_count; i++)
 	{
-		const resource_entry* entry = &manager->entries[i];
+		const resource_entry* entry = resource_manager_slot(manager, i);
 		if(!entry->in_use)
 		{
 			continue;

@@ -32,8 +32,11 @@
 
 /** "No slot" marker of the intrusive lists. / Marqueur "aucun slot" des listes intrusives. */
 #define RES_INDEX_NONE 0xFFFFFFFFu
-/** Default slot count. / Nombre de slots par défaut. */
-#define RES_DEFAULT_CAPACITY 1024u
+/** Slots per chunk of the slot table: the table grows by whole chunks on demand and a slot never
+ *  moves once created (entry pointers stay valid). / Slots par bloc : la table grandit par blocs. */
+#define RES_CHUNK_SLOTS 32u
+/** Initial size of the path index (power of two); doubled before it is half full. / Taille initiale de l'index. */
+#define RES_INDEX_INITIAL 64u
 /** Hard slot limit. / Limite dure de slots. */
 #define RES_MAX_CAPACITY (1u << 20)
 /** Defaults of the per-update work bounds. / Bornes par défaut du travail par update. */
@@ -133,10 +136,13 @@ struct resource_manager
 	void* log_user;
 	file_system fs;
 	asset_registry* registry;
-	uint32_t capacity;
-	uint32_t index_mask;
-	resource_entry* entries;
-	uint32_t* path_index;
+	uint32_t max_slots;        /**< Hard maximum of slots (config max_resources, 0 = RES_MAX_CAPACITY). */
+	uint32_t slot_count;       /**< Slots created so far (grown by RES_CHUNK_SLOTS, capped at max_slots). */
+	resource_entry** chunks;   /**< Chunk directory: chunk c holds slots c * RES_CHUNK_SLOTS ... */
+	uint32_t chunk_count;      /**< Chunks allocated. */
+	uint32_t chunk_capacity;   /**< Entries of the directory. */
+	uint32_t index_mask;       /**< Path index size - 1 (power of two, >= 2 x slot_count). */
+	uint32_t* path_index;      /**< Values = slot index + 1, 0 = empty (separate allocation). */
 	resource_dep_list* dep_lists; /**< RES_DEP_LIST_COUNT lists, one per processing depth. */
 	uint32_t free_head;
 	resource_list queue;
@@ -146,8 +152,8 @@ struct resource_manager
 	resource_placeholder_table placeholders;
 	uint64_t now_ns;
 	uint64_t cache_ttl_ns;
-	size_t cpu_budget_bytes;
-	size_t gpu_budget_bytes;
+	size_t cache_max_cpu_bytes;
+	size_t cache_max_gpu_bytes;
 	size_t cpu_bytes;
 	size_t gpu_bytes;
 	size_t unused_cpu_bytes;   /**< Part of cpu_bytes held by LRU entries (kept by the LRU helpers). */
@@ -167,6 +173,12 @@ struct resource_manager
 /* ------------------------------------------------------------------ */
 /* resource_manager.c                                                  */
 /* ------------------------------------------------------------------ */
+
+/** Entry of slot index (< slot_count). Slots live in chunks and never move. / Entrée du slot index. */
+static inline resource_entry* resource_manager_slot(const resource_manager* manager, uint32_t index)
+{
+	return &(manager->chunks[index / RES_CHUNK_SLOTS][index % RES_CHUNK_SLOTS]);
+}
 
 /** Log through the injected sink (printf format). / Journalise via le puits injecté. */
 void resource_manager_log(const resource_manager* manager, resource_log_level level, const char* format, ...);

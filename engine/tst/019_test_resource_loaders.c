@@ -237,7 +237,15 @@ static int fixture_open_limits(loader_fixture* f, const resource_loader_limits* 
 	{
 		return 0;
 	}
-	return RETURN_SUCCESS == resource_register_builtin_loaders(f->rm, &f->limits);
+	if(RETURN_SUCCESS != resource_register_builtin_loaders(f->rm, &f->limits))
+	{
+		return 0;
+	}
+	/* Slots and registry entries are created on demand (S8): one throw-away request of a missing
+	 * file creates the first chunks, so the allocation counts of the tests see only the loaders. */
+	resource_release(f->rm, resource_request(f->rm, RES_DATA, "warm-up.bin", RES_SYNC));
+	test_log_init(&f->log);
+	return 1;
 }
 
 static int fixture_open(loader_fixture* f, uint32_t image_max, size_t audio_max)
