@@ -413,6 +413,59 @@ static VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoE
 	return initVkDebugReportCallbackCreateInfoEXT();
 }
 
+/** The one feature settings.debug = ABYSSAL_ENGINE_DEBUG_SYNC enables / la fonctionnalité activée. */
+static const VkValidationFeatureEnableEXT k_syncValidation[1] = { VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT };
+
+/**
+ * @brief	1 when the Khronos validation layer provides VK_EXT_validation_features.
+ *
+ * @par Français
+ *		1 quand la couche de validation Khronos fournit VK_EXT_validation_features.
+ */
+static int validationLayerHasFeatures(void)
+{
+	uint32_t count = 0;
+	uint32_t i = 0;
+	int found = 0;
+	if(VK_SUCCESS != vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &count, NULL) || 0u == count)
+		return 0;
+	VkExtensionProperties* properties = (VkExtensionProperties*)calloc(count, sizeof(VkExtensionProperties));
+	if(NULL == properties)
+		return 0;
+	if(VK_SUCCESS == vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &count, properties))
+	{
+		for(i = 0; i < count; i++)
+			found |= (0 == strcmp(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME, properties[i].extensionName));
+	}
+	free(properties);
+	return found;
+}
+
+/**
+ * @brief	Request the synchronization validation of the layer (settings.debug =
+ *		ABYSSAL_ENGINE_DEBUG_SYNC): VK_EXT_validation_features + a
+ *		VkValidationFeaturesEXT chained to the instance create info. A layer
+ *		without the extension is a warning (core validation only).
+ *
+ * @par Français
+ *		Demande la validation de synchronisation de la couche ; sans
+ *		l'extension, avertissement (validation de base seulement).
+ */
+static void requestSyncValidation(VulkanDatas *vulkanDatas)
+{
+	if(!validationLayerHasFeatures())
+	{
+		fprintf(stderr, "Warning: debug=2 but the validation layer has no VK_EXT_validation_features: no synchronization validation.\n");
+		return;
+	}
+	pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+	memset(&(vulkanDatas->validationFeatures), 0, sizeof(vulkanDatas->validationFeatures));
+	vulkanDatas->validationFeatures.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+	vulkanDatas->validationFeatures.enabledValidationFeatureCount = 1;
+	vulkanDatas->validationFeatures.pEnabledValidationFeatures = k_syncValidation;
+	vulkanDatas->syncValidation = true;
+}
+
 /**
  * @brief	Populate extension/layer lists and instance-related create infos.
  *
@@ -429,7 +482,7 @@ static VkDebugReportCallbackCreateInfoEXT createVkDebugReportCallbackCreateInfoE
  *
  * @param[in,out]	vulkanDatas	Vulkan state to initialize.
  * @param[in]	host	Host table (extension names), may be NULL (no extension).
- * @param[in]	debug	settings.debug.
+ * @param[in]	debug	settings.debug (ABYSSAL_ENGINE_DEBUG_SYNC: + synchronization validation).
  * @param[in]	apiVersion	Negotiated instance version.
  */
 static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion)
@@ -441,6 +494,7 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
 			pushInStringArray(&(vulkanDatas->createInfoExtensions), host->vk_instance_extensions[i]);
 	}
 	vulkanDatas->enableValidationLayers = false;
+	vulkanDatas->syncValidation = false;
 	if(debug)
 	{
 		pushInStringArray(&(vulkanDatas->validationLayers), "VK_LAYER_KHRONOS_validation");
@@ -448,6 +502,8 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
 		{
 			vulkanDatas->enableValidationLayers = true;
 			pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_DEBUG_REPORT_EXTENSION_NAME);
+			if(debug >= ABYSSAL_ENGINE_DEBUG_SYNC)
+				requestSyncValidation(vulkanDatas);
 		}
 		else
 		{
@@ -459,6 +515,8 @@ static void _initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host
 	initStringArray(&(vulkanDatas->deviceExtensions), &getRequiredDeviceExtensions);
 	vulkanDatas->applicationInfo = createVkApplicationInfo(apiVersion);
 	vulkanDatas->instanceCreateInfo = createVkInstanceCreateInfo(vulkanDatas);
+	if(vulkanDatas->syncValidation)
+		vulkanDatas->instanceCreateInfo.pNext = &(vulkanDatas->validationFeatures); // lives as long as vulkanDatas
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
 }
 

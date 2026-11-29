@@ -135,6 +135,8 @@ typedef struct
 	uint32_t pickedPhysicalDevice; /**< Index of chosen GPU / Indice du GPU choisi. */
 	GpuSelection gpuSelection; /**< Requested GPU (config/CLI) / GPU demandé (config/CLI). */
 	bool enableValidationLayers; /**< settings.debug and the layer is installed / settings.debug et couche installée. */
+	bool syncValidation; /**< settings.debug = ABYSSAL_ENGINE_DEBUG_SYNC and the layer has VK_EXT_validation_features / validation de synchronisation active. */
+	VkValidationFeaturesEXT validationFeatures; /**< Chained to instanceCreateInfo when syncValidation / chaîné au create info d'instance. */
 	renderer_pipeline* pipelines;     /**< First registered pipeline (intrusive list) / premier pipeline enregistré. */
 	uint8_t pipelineFailurePending;   /**< A pipeline has a build_failure not reported yet / échec non signalé. */
 

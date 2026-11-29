@@ -152,7 +152,10 @@ extern "C"
  *  TEXTURE, MESH, SHADER, AUDIO, DATA; engine raw texture / mesh file headers;
  *  cached assets evicted first when the CONTROLLED policy refuses a
  *  creation); new status ASSET_UNSUPPORTED_EXCEPTION (additive: v14 sources
- *  compile unchanged). */
+ *  compile unchanged). Review fixes, still 15 (additive): status
+ *  GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION (anisotropy without the device
+ *  feature, was GRAPHICS_SAMPLER_EXCEPTION), settings.debug =
+ *  ABYSSAL_ENGINE_DEBUG_SYNC. */
 #define ABYSSAL_ENGINE_API_VERSION 15
 
 /* ------------------------------------------------------------------ */
@@ -194,10 +197,19 @@ typedef struct abyssal_engine_cmd abyssal_engine_cmd;
  * Filled by the host (PC runtime: INI file + command line, defaults < INI < CLI).
  * The engine copies the strings into its own memory at create time.
  */
+
+/** settings.debug value that also enables the synchronization validation of
+ *  VK_LAYER_KHRONOS_validation (VK_EXT_validation_features, hazards between
+ *  commands and submissions reported as SYNC-HAZARD-* messages). Much slower:
+ *  tests and investigations only. A layer without the extension gives a
+ *  warning and core validation only. */
+#define ABYSSAL_ENGINE_DEBUG_SYNC 2
+
 typedef struct abyssal_engine_settings
 {
 	char* version;                 /**< [app] version, display only. */
-	int debug;                     /**< [app] debug: Vulkan validation layers + debug report. */
+	int debug;                     /**< [app] debug: 0 off; 1 Vulkan validation layers + debug report;
+	                                    ABYSSAL_ENGINE_DEBUG_SYNC (2) also the synchronization validation. */
 
 	char* gpu;                     /**< [graphics] gpu name, used when !has_gpu_id. */
 	int has_gpu_id;                /**< gpu_vendor_id/gpu_device_id are set. */
@@ -1787,7 +1799,8 @@ typedef enum abyssal_engine_address_mode
  * 2 (the maxSamplerLodBias every device supports). On the device: an
  * anisotropy above 1 needs the samplerAnisotropy feature (enabled only when
  * the GPU has it) and is clamped to its maxSamplerAnisotropy; without the
- * feature it is GRAPHICS_SAMPLER_EXCEPTION.
+ * feature it is GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION (the description itself
+ * is valid).
  */
 typedef struct abyssal_engine_sampler_desc
 {
@@ -1809,6 +1822,9 @@ typedef struct abyssal_engine_sampler_desc
  * the buffers: slot, Vulkan object now or with the device; HOST memory only,
  * no GPU memory is counted for a sampler). Errors: NULL_POINTER_EXCEPTION,
  * ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION, GRAPHICS_SAMPLER_EXCEPTION,
+ * GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION (max_anisotropy above 1 on a device
+ * without samplerAnisotropy: checked here when the device exists, else when
+ * it is created, then returned by abyssal_engine_sampler_status),
  * MEMORY_BUDGET_EXCEEDED_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION,
  * GPU_OUT_OF_MEMORY_EXCEPTION. On error *out is { 0 } and nothing is kept.
  */
