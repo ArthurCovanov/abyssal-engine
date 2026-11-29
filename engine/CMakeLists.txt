@@ -590,6 +590,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_retire_queue_tests COMMAND abyssal_engine_retire_queue_tests)
 	endif()
 
+	# --- Submit serials 057: per-image swapchain wait decision (pure) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/057_test_submit_serials.c")
+		add_executable(abyssal_engine_submit_serials_tests
+			tst/057_test_submit_serials.c
+			src/rendering/sync/submit_serials.c)
+		target_include_directories(abyssal_engine_submit_serials_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_submit_serials_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_submit_serials_tests COMMAND abyssal_engine_submit_serials_tests)
+	endif()
+
 	# --- GPU memory allocator 037: pure logic on a simulated backend (no Vulkan, no GPU) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/037_test_gpu_alloc.c")
 		add_executable(abyssal_engine_gpu_alloc_tests
