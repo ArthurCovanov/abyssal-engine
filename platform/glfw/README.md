@@ -11,7 +11,7 @@ dependency.
 ./build_win.sh                 # lib + demo shaders + bin/main.exe
 ./build_win.sh unit_tests
 make smoke                     # needs display + GPU; after demo build
-./build_win.sh gpu_tests       # GPU tests 030, 040, 041, 042, 050 (exit 77 = skipped without GPU)
+./build_win.sh gpu_tests       # GPU tests 030, 040, 041, 042, 050, 052, 055 (exit 77 = skipped without GPU)
 ```
 
 ## SPIR-V (demo)
@@ -41,6 +41,10 @@ a tight GPU budget refusing a buffer while the quad keeps rendering), not by the
 `demo/shaders/textured.vert` / `textured.frag` (set 0: binding 0 = per-draw uniform block from the
 transient ring, binding 1 = combined image sampler) are used by `tst/050_test_gpu_textures.c`
 (engine API v13), not by the demo.
+
+GPU test `tst/055_test_gpu_assets.c` (S8, engine API v15): shaders, a mesh and textures loaded by path through the file source, drawn and read back, budget eviction on the device, destroy in flight, leak listing. A normal run expects 0 validation messages. `--negative-control` needs `VK_LAYER_KHRONOS_validation` (exit 77 without it) and expects the validation layer to report a texture evicted while in flight. Its asset files are written in `tst/out/` under make (gitignored) and in the build directory under CTest.
+
+The asset layer (engine API v15) reads its files through the PC file source `abyssal_platform_glfw_file_source(&source)` (`src/api/platform_glfw.h`, `src/resources/file_loader.c`): its read callback is `abyssal_platform_glfw_read_file`, with paths relative to the current directory (the game directory under `run_app`); an empty file is EMPTY_DATAS_EXCEPTION. `abyssal_platform_glfw_run_app` installs it in `config.assets.source` itself; a host that creates the engine on its own fills `config.assets.source` with it. The application loads its textures, meshes, shaders (SPIR-V), audio and data by path with `abyssal_engine_load_asset` (see [engine/README.md, Assets (API v15)](../../engine/README.md#assets-api-v15)).
 
 Entry points: `abyssal_platform_glfw_run_app(argc, argv, &desc, &app)` (whole executable in
 engine-driven mode: CLI, `--help`, `--list-gpus`, chdir `<game>/`, settings, window, engine

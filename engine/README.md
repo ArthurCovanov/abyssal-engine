@@ -8,7 +8,7 @@ headless/determinism, GLFW-free gate): [docs/architecture.md](../docs/architectu
 The engine is a passive library (`libabyssal_engine`) driven frame by frame by a
 host. The PC host is `platform/glfw`; an Android host is not in this tree. The engine
 has no window, no main loop, no engine thread, no clock, no platform dependency and
-**no file IO**. The host passes a monotonic `now_ns`, a batch of normalized events,
+**no file IO** of its own (asset files come through the host's file source, `config.assets`, API v15). The host passes a monotonic `now_ns`, a batch of normalized events,
 and the application's callbacks or calls (API version 10: the engine has **no simulation
 and draws nothing by itself**). The app owns its simulation, its shader **code** and
 describes **graphics pipelines** (shaders, **pipeline layout**, **vertex input**,
@@ -21,13 +21,13 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/exceptions/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **14** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md); since v14 render targets and application-defined passes, see [Render targets and passes (API v14)](#render-targets-and-passes-api-v14)).
+`ABYSSAL_ENGINE_API_VERSION` is **15** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md); since v14 render targets and application-defined passes, see [Render targets and passes (API v14)](#render-targets-and-passes-api-v14); since v15 the asset layer, see [Assets (API v15)](#assets-api-v15)).
 
 | Function | Purpose |
 |---|---|
 | `abyssal_engine_config_init(config)` | Zeroes the config and sets `api_version`. A 0 in `sim_step_ns`, `max_steps_per_frame` or `max_pending_events` means the default (16 666 667 ns, 5, 256). `app` NULL (application-driven); `allocator` all zero (engine default allocator: C library, aligned). |
 | `abyssal_engine_create(host, config, out)` | Validates, then ONE allocation from `config.allocator` (the central state). No Vulkan call, **no file IO**. Copies the settings strings and `config.app` (by value). Then calls `app->init` (it typically creates the application's pipelines); if init fails, create fails, nothing is kept and `shutdown` is not called. Allocator failure → `MEMORY_ALLOCATION_EXCEPTION`; allocator with one callback only → `INVALID_PARAMETER_EXCEPTION`. |
-| `abyssal_engine_destroy(engine)` | Calls `app->shutdown`, destroys the pipelines, buffers, binding sets, textures and samplers still alive (one leak WARNING each, with the debug name), releases the GPU objects (GPU allocator before the device) then every host allocation, the central state last. Call it while the native window still exists. |
+| `abyssal_engine_destroy(engine)` | Calls `app->shutdown`, destroys the pipelines, buffers, binding sets, textures and samplers still alive (one leak WARNING each, with the debug name), then the assets (cached ones, and the still referenced ones listed by one WARNING each), releases the GPU objects (GPU allocator before the device) then every host allocation, the central state last. Call it while the native window still exists. |
 | `abyssal_engine_create_graphics_pipeline(engine, desc, out)` | Validates (shaders → layout → vertex input → attachments → states), takes a pool slot and copies `desc` at its exact size; builds it at once when a swapchain exists (else with the next one); 64-bit handle (generation << 32 \| slot). Refused during an acquired frame. |
 | `abyssal_engine_destroy_graphics_pipeline(engine, handle)` / `_graphics_pipeline_status` | Destroy, deferred: handle invalid at once, Vulkan objects + copy + slot released once the GPU finished the frames that may use it (no device wait, no allocation, allowed in a pass; contract §8.13) / status of a pipeline (`GRAPHICS_SHADER_EXCEPTION`-family after a failed deferred build). Stale handle → `GRAPHICS_PIPELINE_HANDLE_EXCEPTION`. |
 | `abyssal_engine_handle_events(engine, events, n)` | Surface / quit / input events outside a frame (no step, no rendering). |
@@ -50,6 +50,9 @@ The public API is `engine/src/api/engine.h`, installed as
 | `abyssal_engine_list_gpus(gpus, capacity, count)` | Enumerates the Vulkan physical devices (plain instance, no surface). |
 | `abyssal_engine_version()` | Library version string, `"1.0.0"`. |
 | `abyssal_engine_get_memory_stats` / `_reset_memory_peaks` / `_set_memory_budget` / `_set_memory_total_budget` / `_last_memory_failure` / `_add_memory_reclaimer` / `_remove_memory_reclaimer` | API v12 memory policy (`config.memory`): logical bytes per category (HOST, GPU, STAGING, AUDIO) with peaks, `pending_release`, infrastructure part and refusal counters, physical device memory apart; budgets changed at run time (never frees); detail of the last refusal; reclaimer callbacks asked to release memory before a refusal is final. Contract §8.15. |
+|| `abyssal_engine_load_asset(engine, type, path, out)` / `_retain_asset` / `_release_asset` | API v15 asset layer (`config.assets`): load a file of the host file source by path as a TEXTURE, MESH, SHADER, AUDIO or DATA asset; the same path is the same asset (one more reference, no second read); synchronous, refused inside an acquired frame. See [Assets (API v15)](#assets-api-v15). |
+|| `abyssal_engine_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes` | API v15 typed accessors on a held asset (no allocation). |
+|| `abyssal_engine_get_asset_stats` / `_unload_unused_assets` / `_set_asset_cache_limit` | API v15 asset statistics, eviction of every cached (unreferenced) asset, cache limit changed at run time. |
 
 Removed in API v10: `config.graphics_pipeline`, `abyssal_engine_render`, `abyssal_engine_state_hash`,
 `abyssal_engine_render_extract_size` and the render extracts; the engine pushes no constant and
@@ -176,6 +179,26 @@ Rename in API v14 (source compatible): the attachment format type is `abyssal_en
 (also the texture format) and its zero value `ABYSSAL_FORMAT_SWAPCHAIN`; `abyssal_engine_color_format`
 and `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` remain as deprecated aliases (`ABYSSAL_COLOR_FORMAT_COUNT` is gone).
 
+## Assets (API v15)
+
+The asset layer turns files of the host file source into engine resources. It sits above the resource lifecycle: a load reads the file, decodes it on the CPU and creates its resources with the same internal calls as the public API (`create_texture` with initial data, `create_buffer`), so validation, budgets, refusals, deferred destruction and statistics apply unchanged.
+
+Source: `src/core/engine_assets.{c,h}` (one asset layer per engine instance, no globals; a client of the resource manager, registry and loaders in `src/resources/`), `src/resources/assets/asset_formats.{c,h}` (raw file formats), `src/resources/assets/asset_codecs.c` (PC build: libpng, vorbisfile) and `src/resources/assets/asset_codecs_none.c` (Android and the fake-renderer frame tests).
+
+- Source: `config.assets.source` with `read` and `release` set together (else INVALID_PARAMETER_EXCEPTION). The asset layer is created by `abyssal_engine_create` only when `read` is set. Without a source, `abyssal_engine_load_asset` returns ENGINE_STATE_EXCEPTION and the statistics are all zero.
+- Types (`abyssal_engine_asset_type`): TEXTURE (the raw ATEX file in any sampled colour format, or PNG on the PC build, which gives RGBA8_SRGB with a full mip chain), MESH (the raw AMSH file: vertex buffer and optional index buffer), SHADER (SPIR-V checked by the existing loader, kept in host memory, 4-byte aligned), AUDIO (Ogg decoded to 16-bit PCM, PC build only), DATA (the raw bytes). PNG and Ogg are ASSET_UNSUPPORTED_EXCEPTION on builds without their codec, and so is any content not recognised for its type.
+- Raw formats: `abyssal_engine_texture_file_header` (magic "ATEX") and `abyssal_engine_mesh_file_header` (magic "AMSH"), 32 bytes, little-endian, version 1. They are parsed byte by byte, with exact size and index range checks, on every platform.
+- Key and references: the key is the path (non empty, at most 255 bytes, no "..", relative to the source root). `load_asset` and `retain_asset` add one reference, `release_asset` removes one. The same path returns the same asset without a second read. After its last release the asset is cached: its resources stay alive and a later load of that path reuses them.
+- Cache: `config.assets.cache_max_bytes` (default 64 MiB; ABYSSAL_MEMORY_UNLIMITED = no limit; 0 = evict at once) bounds the CPU and GPU bytes of the cached assets together; the oldest released assets are evicted first. `abyssal_engine_set_asset_cache_limit` changes the limit, `abyssal_engine_unload_unused_assets` evicts every cached asset.
+- Budgets: under the CONTROLLED policy, step 1 of the refusal sequence evicts cached assets (oldest first) until the refused category or total has the missing bytes, then the application reclaimers run; the same eviction happens when `abyssal_engine_set_memory_budget` lowers a budget below its use. Referenced assets and application resources (render targets included) are never evicted. The FREE policy never evicts for budgets.
+- Ownership: the textures and buffers of an asset belong to it; `abyssal_engine_destroy_texture` / `_destroy_buffer` on them is ENGINE_STATE_EXCEPTION.
+- Memory: bookkeeping and CPU payloads go through the host allocator (16-byte header: size, category, magic "ABLK"), in category HOST, and AUDIO for the PCM. Nothing is preallocated: the resource manager slot table grows by chunks of 32 slots and the asset registry grows on demand.
+- Frame path: the accessors and `get_asset_stats` allocate nothing. `load_asset` is refused inside an acquired frame (ENGINE_STATE_EXCEPTION): load between frames or before the first one. Before the device exists, textures and buffers keep their CPU copy until the first surface, as for `create_*`.
+- Thread: the engine thread only, like every `abyssal_engine_*` call. The file source callbacks run on that thread, synchronously, inside `load_asset`.
+- Leaks: assets still referenced at `abyssal_engine_destroy` are listed, one WARNING each ("asset layer: resource '<path>' still referenced at shutdown (<n> reference(s))"), then destroyed with the cached ones.
+- Platforms: PC `abyssal_platform_glfw_file_source` (paths relative to the current directory, the game directory under `run_app`; see [platform/glfw/README.md](../platform/glfw/README.md)). Android `android_assets_file_source` (APK assets/, installed by the Android bridge; the Android host is a separate repository).
+- Known limits (S8): loads are synchronous (no asynchronous or streamed loading); no mesh format besides the raw AMSH (no glTF / OBJ); PNG and Ogg only on the PC build; audio assets are decoded but nothing plays them (no audio backend in the frame API yet); no hot reload; the cache limit counts CPU and GPU bytes together.
+
 ## Usage (PC host)
 
 Engine-driven (the application gives callbacks; the platform owns the OS loop):
@@ -267,11 +290,12 @@ libraries it lists, next to the executable or in `PATH`.
 - `make -C engine unit_tests` runs the gpu selection and API tests, then `check_glfw_free`
   (and related plain C tests / `check_frame_alloc` as wired by the Makefile), including
   037 (GPU allocator on a simulated backend) and 038 (buffers on the fake renderer).
+  The S8 tests are in it too: 053 (asset formats, pure) and 054 (assets on the fake renderer with the real PNG / Ogg codecs). 054 reads its Ogg fixture from `res/audio/sounds`, so run it from `engine/`.
 - `make -C engine check_glfw_free` runs the GLFW-free gate on the static library.
 - CMake: `cmake -S engine -B build && ctest --test-dir build` (tests `abyssal_engine_unit_tests`,
   `abyssal_engine_api_tests`, `abyssal_engine_glfw_free`, frame-alloc check when registered), and
   the S7 tests 049 (pure pass descriptions and pipeline / pass signatures) and 051 (S7 passes on the
-  fake renderer) when registered.
+  fake renderer) when registered, and the S8 tests 053 (`abyssal_engine_asset_formats_tests`) and 054 (`abyssal_engine_assets_tests`, working directory `engine/`) when registered.
 
 ## Graphe des dépendances internes
 
