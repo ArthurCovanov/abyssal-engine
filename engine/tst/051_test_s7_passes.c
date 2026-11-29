@@ -699,6 +699,158 @@ static void test_swapchain_sized(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
+/* 5. Failure injection: render targets and new pass combinations      */
+/* ------------------------------------------------------------------ */
+
+/** Creation of the 16x16 RGBA8 render target of the failure cases (RENDER_TARGET | SAMPLED). */
+static abyssal_engine_status create_inject_rt(world* w, abyssal_engine_texture* out)
+{
+	abyssal_engine_texture_desc d = rt_desc(ABYSSAL_FORMAT_RGBA8_UNORM, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+	                                        ABYSSAL_TEXTURE_SIZE_FIXED, "inject");
+	memset(out, 0, sizeof(*out));
+	return abyssal_engine_create_texture(w->engine, &d, out);
+}
+
+/** Host allocation refused at every position of render target creation, then the same creation succeeds. */
+static void test_host_alloc_sweep_rt_create(int* failures, int* failed_runs, unsigned long* final_n)
+{
+	*failed_runs = 0;
+	*final_n = 0;
+	for(unsigned long n = 1; n <= 50 && 0 == *final_n; n++)
+	{
+		world w;
+		abyssal_engine_texture t;
+		world_open(&w, 1, failures);
+		const uint64_t gpu_before = gpu_resources(&w);
+		const uint32_t live_before = w.gpu->textures_live;
+		w.allocator.fail_at = w.allocator.calls + n;
+		const abyssal_engine_status status = create_inject_rt(&w, &t);
+		w.allocator.fail_at = 0;
+		if(RETURN_SUCCESS == status)
+		{
+			const texture_entry* entry = entry_of(&w, t);
+			*final_n = n;
+			CHECK(0u != t.id && NULL != entry, "sweep: render target created at the final N");
+			CHECK(live_before + 1u == w.gpu->textures_live, "sweep: one texture live at the final N");
+			CHECK(NULL != entry && gpu_before + fake_gpu_texture_logical_size(&(entry->desc)) == gpu_resources(&w),
+			      "sweep: GPU bytes counted at the final N");
+		}
+		else
+		{
+			abyssal_engine_texture again;
+			(*failed_runs)++;
+			CHECK(MEMORY_ALLOCATION_EXCEPTION == status && 0u == t.id, "sweep: host refusal gives MEMORY_ALLOCATION_EXCEPTION, handle {0}");
+			CHECK(live_before == w.gpu->textures_live, "sweep: refused creation leaves no texture live");
+			CHECK(gpu_before == gpu_resources(&w), "sweep: refused creation leaves GPU bytes unchanged");
+			CHECK(RETURN_SUCCESS == create_inject_rt(&w, &again) && 0u != again.id, "sweep: same description created after the refusal");
+			CHECK(live_before + 1u == w.gpu->textures_live, "sweep: one texture live after the retry");
+		}
+		world_close(&w, failures);
+	}
+}
+
+/** Host allocation refused for the pass cache of a new combination: nothing recorded, the next frame works. */
+static void test_host_alloc_pass_cache(int* failures)
+{
+	world w;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_frame_stats stats;
+	world_open(&w, 1, failures);
+	abyssal_engine_texture rt = make_rt(&w, ABYSSAL_FORMAT_RGBA8_UNORM, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+	                                    ABYSSAL_TEXTURE_SIZE_FIXED, "inject", failures);
+	abyssal_engine_color_target c = color_target(rt, ABYSSAL_LOAD_CLEAR, ABYSSAL_STORE_KEEP, 1.0f, 0.0f, 0.0f, 1.0f);
+	abyssal_engine_pass_desc pass = { &c, 1, NULL };
+
+	abyssal_engine_acquired_frame* frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired");
+	const uint32_t combinations_before = w.gpu->pass_combinations;
+	w.allocator.fail_at = w.allocator.calls + 1;
+	const abyssal_engine_status status = abyssal_engine_pass_begin(frame, &pass, &cmd);
+	w.allocator.fail_at = 0;
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == status && NULL == cmd, "new combination: host refusal gives MEMORY_ALLOCATION_EXCEPTION, cmd NULL");
+	CHECK(combinations_before == w.gpu->pass_combinations, "new combination: no combination cached");
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns MEMORY_ALLOCATION_EXCEPTION");
+
+	/* Next frame: the same pass succeeds and caches its combination once */
+	frame = begin_frame(&w);
+	CHECK(NULL != frame, "next frame acquired");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "same pass_begin succeeds on the next frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
+	CHECK(combinations_before + 1u == w.gpu->pass_combinations, "one combination added by the successful pass");
+	const unsigned char red[4] = { 0xFF, 0x00, 0x00, 0xFF };
+	CHECK(texels_equal(&w, rt, 16, 16, red), "clear colour written by the pass after the refusal");
+	world_close(&w, failures);
+}
+
+/** Backend refusal of a new combination (fail_pass_begins): status and stats of the frame, next frame works. */
+static void test_backend_pass_refusal(int* failures)
+{
+	world w;
+	abyssal_engine_cmd* cmd = NULL;
+	abyssal_engine_frame_stats stats;
+	world_open(&w, 1, failures);
+	abyssal_engine_texture rt = make_rt(&w, ABYSSAL_FORMAT_RGBA8_UNORM, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+	                                    ABYSSAL_TEXTURE_SIZE_FIXED, "inject", failures);
+	abyssal_engine_color_target c = color_target(rt, ABYSSAL_LOAD_CLEAR, ABYSSAL_STORE_KEEP, 0.0f, 0.0f, 1.0f, 1.0f);
+	abyssal_engine_pass_desc pass = { &c, 1, NULL };
+
+	abyssal_engine_acquired_frame* frame = begin_frame(&w);
+	CHECK(NULL != frame, "frame acquired");
+	w.gpu->fail_pass_begins = 1;
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL == cmd, "backend refusal: GPU_OUT_OF_MEMORY_EXCEPTION, cmd NULL");
+	CHECK(0u == w.gpu->fail_pass_begins, "backend refusal consumed by the pass_begin");
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns GPU_OUT_OF_MEMORY_EXCEPTION");
+	CHECK(1u == stats.passes && 1u == stats.rendered, "frame stats: default pass only, frame presented");
+
+	frame = begin_frame(&w);
+	CHECK(NULL != frame, "next frame acquired");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "next frame: same pass_begin succeeds");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
+	world_close(&w, failures);
+}
+
+/** Backend refusal of a render target creation (texture prepare or bind): nothing counted, retry works. */
+static void test_backend_texture_refusal(int* failures)
+{
+	for(int bind_stage = 0; bind_stage < 2; bind_stage++)
+	{
+		world w;
+		abyssal_engine_texture t;
+		world_open(&w, 1, failures);
+		const uint64_t gpu_before = gpu_resources(&w);
+		const uint32_t live_before = w.gpu->textures_live;
+		if(0 == bind_stage)
+			w.gpu->fail_texture_prepares = 1;
+		else
+			w.gpu->fail_texture_binds = 1;
+		const abyssal_engine_status status = create_inject_rt(&w, &t);
+		CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == status && 0u == t.id, bind_stage ? "bind refused: GPU_OUT_OF_MEMORY_EXCEPTION, handle {0}"
+		                                                                       : "prepare refused: GPU_OUT_OF_MEMORY_EXCEPTION, handle {0}");
+		CHECK(gpu_before == gpu_resources(&w), "refused texture: GPU bytes unchanged");
+		CHECK(live_before == w.gpu->textures_live, "refused texture: no texture live");
+		(void)make_rt(&w, ABYSSAL_FORMAT_RGBA8_UNORM, 16, 16, ABYSSAL_TEXTURE_USAGE_RENDER_TARGET | ABYSSAL_TEXTURE_USAGE_SAMPLED,
+		              ABYSSAL_TEXTURE_SIZE_FIXED, "inject", failures);
+		CHECK(live_before + 1u == w.gpu->textures_live, "retry: one texture live");
+		world_close(&w, failures);
+	}
+}
+
+/** Failure injection: host and backend refusals of render target creation and of a new pass combination. */
+static void test_failure_injection(int* failures)
+{
+	int failed_runs = 0;
+	unsigned long final_n = 0;
+	test_host_alloc_sweep_rt_create(failures, &failed_runs, &final_n);
+	CHECK(0ul != final_n && 1ul < final_n && (unsigned long)failed_runs + 1ul == final_n, "sweep: refused runs then one successful N");
+	test_host_alloc_pass_cache(failures);
+	test_backend_pass_refusal(failures);
+	test_backend_texture_refusal(failures);
+	printf("  ok failure injection: %d refused host allocation run(s) before the successful N=%lu\n", failed_runs, final_n);
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -711,6 +863,7 @@ int main(void)
 	test_pipeline_pass_compatibility(failures);
 	test_mrt_and_depth(failures);
 	test_swapchain_sized(failures);
+	test_failure_injection(failures);
 	(void)g_alloc_calls;
 	if(0 != failure_count)
 	{
