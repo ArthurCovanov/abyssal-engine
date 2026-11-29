@@ -11,7 +11,7 @@ document can start, configure and query the engine. The optional library form
 > **Français (résumé)** : contrat entre le moteur et les outils externes
 > (lanceur) : INI, ligne de commande, `--list-gpus`, priorité
 > *défauts < fichier < CLI*. La démo PC est `abyssal_platform_glfw_run_app`. En
-> bibliothèque (section 8) : API version 10, moteur sans jeu (pas de simulation
+> bibliothèque (section 8) : API version 14, moteur sans jeu (pas de simulation
 > ni de dessin intégré) ; primitives de frame (`frame_begin` / `frame_acquire` /
 > passes / `frame_end`), encodeur de commandes, mode piloté par l'engine
 > (`abyssal_engine_frame` + callbacks `config.app`) construit sur les mêmes
@@ -207,7 +207,7 @@ input**, **pipeline states**, colour **attachments**) with
 `abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
 fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **13**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **14**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -230,7 +230,10 @@ total), the memory statistics, the budget setters, the last-failure detail, the 
 `frame_stats.over_budget_mask`; **13** (S6, §8.16) added textures, samplers, binding sets (set
 layout cache, extensible descriptor pools), the transient uniform ring, `cmd_bind_binding_set`
 with dynamic offsets, `cmd_transient_alloc` / `cmd_transient_uniform` and the UNIFORM / STORAGE
-buffer usages. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13.
+buffer usages; **14** (S7, §8.17) added render targets (colour and depth textures written by a pass
+and sampled by a later one), application passes with their targets, and the render target
+size modes. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13,
+v13 with v14.
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -246,7 +249,7 @@ buffer usages. All are additive: v10 sources compile unchanged with v11, v11 wit
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (12). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (14). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `app` | `const abyssal_engine_app*` (§8.12): application callbacks for the engine-driven mode (`init` inside create, `update` per fixed step, `render` per rendered frame, `shutdown` inside destroy), copied by value; NULL = application-driven mode only. |
 | `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
@@ -629,11 +632,13 @@ API v8 groups everything a graphics pipeline is built from in **one** descriptio
 | `state` | `abyssal_engine_pipeline_state_desc` (§8.8) | default states |
 | `attachments` | `abyssal_engine_pipeline_attachments_desc { color_formats, color_attachment_count }` | one `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` colour attachment |
 
-`attachments` is the render-pass compatibility information. Today the swapchain image
-is the only render target, so the only format is `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`
+`attachments` is the render-pass compatibility information. Text of API v8: the swapchain
+image was the only render target, so the only format was `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`
 (= whatever surface format the engine picked, 0) and at most
 `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (1) colour attachment; no depth/stencil
-attachment, 1 sample. Rules (→ `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`):
+attachment, 1 sample. (API v14: see 8.17. Render target textures, a depth attachment and up
+to 8 colour attachments are now accepted; `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` is an alias of
+`ABYSSAL_FORMAT_SWAPCHAIN`.) Rules (→ `GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`):
 `color_formats` not NULL when the count is > 0, count <= 1, known format.
 
 **One validation order for every pipeline** (`rendering/description/graphics_pipeline_description.c`),
@@ -711,7 +716,9 @@ wait and reported as leaks (one `ABYSSAL_LOG_WARNING` line per handle).
 **Lifetimes and rebuilds** (evaluated for Phase 5, see `rendering/renderer.h`):
 
 * the render pass depends only on the swapchain format; every pipeline is compatible
-  with it (`ABYSSAL_COLOR_FORMAT_SWAPCHAIN`). A swapchain rebuilt with the **same**
+  with it (`ABYSSAL_COLOR_FORMAT_SWAPCHAIN`). (API v14: see 8.17. Application passes use
+  their own render passes, cached by the backend, and pipelines are matched to a pass by
+  signature.) A swapchain rebuilt with the **same**
   format (resize, surface destroyed/created, `--surface-cycle`) keeps the render pass
   and every pipeline: nothing to rebuild;
 * swapchain **format change**: every pipeline (drawn and run-time), then the render
@@ -1409,3 +1416,112 @@ budget refusals, misaligned offset, destroy in flight, updatable set rewritten a
 `reserve_transient` with frames in flight, leak report, measurement, validation negative
 control). The engine tests are mutation-checked (S6 core files: `engine_textures.c`,
 `engine_bindings.c`, `engine_transient.c`).
+
+### 8.17 Render targets and application passes (S7, API v14)
+
+> **Français** : une passe est une liste de cibles (couleur, profondeur) suivie de ses
+> commandes. Une cible peut être la swapchain ou une texture render target, écrite puis
+> échantillonnée par une passe suivante, sans graphe de rendu. Les cibles dont la taille suit
+> la fenêtre sont recréées par le moteur ; les autres sont détruites et recréées par
+> l'application. La compatibilité pipeline / passe est comparée par une signature entière.
+
+API **v14**, additive (v13 sources compile unchanged). Descriptions and rules are in `engine.h`
+(`abyssal_engine_pass_desc`, `abyssal_engine_color_target`, `abyssal_engine_depth_target`,
+`abyssal_engine_format`); the pass lifecycle is §8.12.
+
+**Passes and targets** (`abyssal_engine_pass_desc { colors, color_count, depth }`):
+
+* NULL description = the swapchain image cleared to opaque black (as before).
+* A colour target `{ 0 }` is the swapchain image (at most one, stored with STORE_KEEP); any
+  other colour target is a RENDER_TARGET texture of a colour format. The depth target is a
+  RENDER_TARGET texture of a depth format.
+* Load CLEAR / KEEP / DONT_CARE; store KEEP / DONT_CARE. All targets have the same size.
+* At most `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (8, structural) colour targets. The GPU
+  `maxColorAttachments` is checked at `pass_begin` (`GRAPHICS_PASS_EXCEPTION`) and when a
+  pipeline is built (`GRAPHICS_PIPELINE_ATTACHMENT_EXCEPTION`).
+* `frame_end` adds the black default pass when no pass of the frame wrote the swapchain image.
+
+**Render target textures** (`abyssal_engine_create_texture`):
+
+* Usage `ABYSSAL_TEXTURE_USAGE_RENDER_TARGET`, plus `SAMPLED` for colour targets. One mip
+  level, no initial data, `abyssal_engine_update_texture` refused
+  (`GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION`).
+* Depth formats `D32_FLOAT`, `D24_UNORM_S8_UINT`, `D16_UNORM` are render-target only: they
+  cannot be sampled in v14. The stencil is cleared with the depth; there is no stencil state.
+* The format is checked on the device (colour or depth attachment feature).
+
+**Size modes:**
+
+| Size | Rule |
+|---|---|
+| `ABYSSAL_TEXTURE_SIZE_SWAPCHAIN` (width = height = 0) | Built when a swapchain exists. When the swapchain is recreated with another extent, the engine rebuilds it (`engine_textures_follow_swapchain`, `core/engine_textures.c`): the device is idle, the old image is released at once, and binding sets naming the target are rewritten in place. Steady-state cost: two comparisons. |
+| Fixed size | Not followed: the application destroys and recreates it. |
+
+* Memory of a swapchain-sized target is a NORMAL reservation (budgeted, never forced; DESIGN-0003
+  A.1, no exemption for application targets).
+* If it is refused or fails, the target is left without image: state FAILED with the status,
+  one WARNING. `abyssal_engine_texture_status` returns the status; a pass naming it is refused
+  with that status; a binding set naming it cannot be bound (`GRAPHICS_RESOURCE_UNREADY_EXCEPTION`).
+  The engine retries at the next extent change.
+* There is no `abyssal_engine_resize_texture`: swapchain-sized targets follow the swapchain
+  automatically, fixed targets are recreated by the application.
+
+**Synchronisation** (no render graph):
+
+* The backend tracks the current layout of each target image at record time.
+* `pass_begin` moves each render target to its attachment layout with one
+  `vkCmdPipelineBarrier` from its last use (shader read or attachment write). The contents are
+  discarded unless the load op is LOAD_KEEP.
+* `pass_end` moves every SAMPLED colour target to SHADER_READ_ONLY_OPTIMAL for the later passes.
+  Unsampled targets stay in their attachment layout.
+* A binding set naming a target of the open pass cannot be bound in that pass
+  (`GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION`).
+* Swapchain target with LOAD_KEEP: the content is kept only when an earlier pass of the same
+  frame wrote it; otherwise it is undefined.
+
+**Pipeline / pass compatibility:**
+
+* A 64-bit signature is computed from the pipeline attachments at creation and from the pass
+  targets at `pass_begin` (`rendering/description/pass_description.c`, pure). It packs the colour
+  count (4 bits), the depth format (5 bits), the sample count (7 bits) and 5 bits per colour
+  format.
+* `cmd_bind_pipeline` compares the two integers and refuses a mismatch with
+  `GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION`. That error is the first error of the pass (rule of
+  §8.12): `pass_end` and `frame_end` return it.
+* `ABYSSAL_FORMAT_SWAPCHAIN` in a pipeline matches only the swapchain image, never a render
+  target of the same Vulkan format.
+
+**Backend** (`rendering/vulkan/vulkan_rendering.{h,c}`): the only file that knows the classic
+`VkRenderPass` (DESIGN-0003 3.7). It owns:
+
+* the swapchain pass (infrastructure `SWAPCHAIN_PASS`);
+* a cache of render passes, keyed by formats, load / store ops and initial / final layouts;
+* a cache of framebuffers, keyed by render pass, views and extent;
+* the compatible render passes used by pipelines (formats only: Vulkan compatibility ignores
+  load / store ops and layouts);
+* the barriers.
+
+The cache storage comes from the engine host allocator (HOST category, normal refusable
+reservation). A pass whose allocation is refused returns `MEMORY_BUDGET_EXCEEDED_EXCEPTION` or
+`MEMORY_ALLOCATION_EXCEPTION` from `pass_begin`, and nothing is recorded. The render pass and
+framebuffer of a combination of targets are created on its FIRST use (documented creation-path
+exception of `pass_begin`, like a swapchain recreation) and reused afterwards without
+allocation. A framebuffer is destroyed with the views it uses (texture release through the
+retire queue, or swapchain teardown). Everything is destroyed with the device. A switch to
+dynamic rendering would replace this file only.
+
+**Destruction:** `abyssal_engine_destroy_texture` goes through the S3 retire queue like every
+texture (§8.13): the handle is stale at once, the image and the cached framebuffers are released
+when the serial completes, with no device wait.
+
+**Statuses** (appended at the end of `core/exceptions/gpu_resource_exceptions.h`):
+`GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION`, `GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION`.
+
+**Formats and aliases (source compatible):** `abyssal_engine_format` types the texture and
+pipeline attachment formats (`depth_format` added to the attachments description).
+`abyssal_engine_color_format` and `ABYSSAL_COLOR_FORMAT_SWAPCHAIN` remain as deprecated aliases
+of `abyssal_engine_format` and `ABYSSAL_FORMAT_SWAPCHAIN`.
+
+**Tests:** engine 049 (pure pass descriptions, target rules, signatures), 051 (S7 on the fake
+renderer), 033 (zero-allocation gate, both modes), 016 (frames with render targets alive),
+`tst/check_frame_alloc.sh` rule 6; platform GPU test 052 (`platform` GPU suite).
