@@ -21,7 +21,7 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/exceptions/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **13** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md)).
+`ABYSSAL_ENGINE_API_VERSION` is **14** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md); since v14 render targets and application-defined passes, see [Render targets and passes (API v14)](#render-targets-and-passes-api-v14)).
 
 | Function | Purpose |
 |---|---|
@@ -114,6 +114,67 @@ destroy and OUT_OF_DATE/SUBOPTIMAL recreation paths.
 
 **Install:** headers + libraries + pkg-config only. No `share/abyssal_engine` data; install
 removes a stale tree if present. The engine does not ship or compile shaders.
+
+## Render targets and passes (API v14)
+
+A pass is its targets plus the commands recorded in it: `abyssal_engine_pass_begin(frame, pass, &cmd)`
+takes an `abyssal_engine_pass_desc` (`colors`, `color_count`, `depth`). There is no render pass,
+subpass, layout or framebuffer concept in the API. A NULL description is the swapchain image cleared
+to opaque black. Passes run in call order, one open at a time; `frame_end` adds the black clear pass
+when the frame recorded none on the swapchain image.
+
+- Colour targets (`abyssal_engine_color_target`): `texture` `{ 0 }` is the swapchain image of the
+  frame, any other value a RENDER_TARGET texture of a colour format. Each has `load` and `store`
+  (`abyssal_engine_load_op`: CLEAR with `clear[4]`, KEEP, DONT_CARE; `abyssal_engine_store_op`: KEEP,
+  DONT_CARE). The swapchain target must be stored with KEEP, and a pass has at most one of them.
+- Several colour targets: up to `ABYSSAL_ENGINE_MAX_COLOR_ATTACHMENTS` (8), and no more than the GPU
+  `maxColorAttachments` (checked by pass_begin). Fragment outputs are locations 0.. in array order.
+- Depth target (`abyssal_engine_depth_target`, `depth` NULL = none): a RENDER_TARGET texture of a
+  depth format, with `load`, `store`, `clear_depth` in [0, 1] and `clear_stencil` for CLEAR.
+- Every target of a pass has the same size (the swapchain extent when it is one of them), and each
+  texture is named once. A pass needs at least one target. Invalid passes are refused with
+  GRAPHICS_PASS_EXCEPTION or the status of the target (see below).
+
+Render target textures (`abyssal_engine_texture_desc`):
+
+- Usage `ABYSSAL_TEXTURE_USAGE_RENDER_TARGET`, optionally with `ABYSSAL_TEXTURE_USAGE_SAMPLED`.
+  Depth formats (`ABYSSAL_FORMAT_D32_FLOAT`, `D24_UNORM_S8_UINT`, `D16_UNORM`) are render target only:
+  sampling them is GRAPHICS_TEXTURE_UNSUPPORTED_EXCEPTION.
+- One mip level, `generate_mips` 0, no `initial_data`, no `abyssal_engine_update_texture`. Their
+  contents are written by passes only.
+- `size_mode` `ABYSSAL_TEXTURE_SIZE_SWAPCHAIN` (width = height = 0) follows the swapchain extent. The
+  engine recreates it when the swapchain is recreated with another extent (device idle; binding sets
+  naming it are rewritten; contents undefined afterwards). Its memory is reserved like any creation,
+  never forced: when it is refused (MEMORY_BUDGET_EXCEEDED_EXCEPTION) or fails, the texture is left
+  without image until the next swapchain recreation. `abyssal_engine_texture_status` returns the
+  status, a pass naming it is refused with it, and a binding set naming it cannot be bound
+  (GRAPHICS_RESOURCE_UNREADY_EXCEPTION). The application may free memory and recreate it.
+
+Sampling a target in a later pass: with SAMPLED, a colour render target is read through a binding
+set in a later pass. The engine moves each target to its attachment layout before the pass and to
+the shader-read layout at `pass_end`. A binding set naming a target of the open pass cannot be bound
+in that pass (GRAPHICS_PASS_TARGET_SAMPLED_EXCEPTION).
+
+Pipelines and passes: `attachments` of a graphics pipeline (`abyssal_engine_pipeline_attachments_desc`:
+`color_formats`, `color_attachment_count`, `depth_format`) gives the targets it renders to. All zero
+is one swapchain colour attachment and no depth. A pipeline can be bound only in a pass whose targets
+have exactly these formats, in this order, with the same depth format (or none) and one sample;
+otherwise `abyssal_engine_cmd_bind_pipeline` is refused with GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION. A
+depth test needs a depth format in the pipeline attachments.
+
+Errors: the first error of a pass is kept, the following commands of that pass have no effect, and
+`abyssal_engine_pass_end` returns it. `abyssal_engine_frame_end` returns the first error of the frame
+(also in the frame stats `command_error`).
+
+Backend: `rendering/vulkan/vulkan_rendering.c` keeps a cache of render passes and framebuffers for
+application passes (`vulkan_rendering.h`). The first use of a combination of targets creates its
+render pass and framebuffer in HOST memory (refusable like any creation; a failed creation is
+GRAPHICS_RENDER_EXCEPTION). Later frames reuse them without allocation, and the framebuffers that use
+a released view are destroyed with it.
+
+Breaking change of API v14: `abyssal_engine_color_format` is renamed `abyssal_engine_format` and
+`ABYSSAL_COLOR_FORMAT_SWAPCHAIN` is renamed `ABYSSAL_FORMAT_SWAPCHAIN`. Sources that name the old
+ones must be updated; `pipeline_attachments_desc.color_formats` changes type accordingly.
 
 ## Usage (PC host)
 
@@ -208,7 +269,9 @@ libraries it lists, next to the executable or in `PATH`.
   037 (GPU allocator on a simulated backend) and 038 (buffers on the fake renderer).
 - `make -C engine check_glfw_free` runs the GLFW-free gate on the static library.
 - CMake: `cmake -S engine -B build && ctest --test-dir build` (tests `abyssal_engine_unit_tests`,
-  `abyssal_engine_api_tests`, `abyssal_engine_glfw_free`, frame-alloc check when registered).
+  `abyssal_engine_api_tests`, `abyssal_engine_glfw_free`, frame-alloc check when registered), and
+  the S7 tests 049 (pure pass descriptions and pipeline / pass signatures) and 051 (S7 passes on the
+  fake renderer) when registered.
 
 ## Graphe des dépendances internes
 
