@@ -631,6 +631,161 @@ static void test_contract_errors(int* failures)
 	world_close(&w, failures);
 }
 
+/* ------------------------------------------------------------------ */
+/* 3. References, reuse, cache limit, eviction, unload                 */
+/* ------------------------------------------------------------------ */
+
+/** Config tweak: the asset cache limit set by the application at create. */
+static void tweak_cache_limit_12345(abyssal_engine_config* config, fake_gpu* gpu)
+{
+	(void)gpu;
+	config->assets.cache_max_bytes = 12345u;
+}
+
+/** Load a raw texture asset and fetch its texture handle. */
+static abyssal_engine_status load_texture_asset(world* w, const char* path, abyssal_engine_asset* asset, abyssal_engine_texture* texture)
+{
+	abyssal_engine_status status = abyssal_engine_load_asset(w->engine, ABYSSAL_ASSET_TEXTURE, path, asset);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return abyssal_engine_asset_texture(w->engine, *asset, texture);
+}
+
+static void test_references_and_cache(int* failures)
+{
+	world w;
+	world w2;
+	world w3;
+	unsigned char files[5][32u + 8u * 8u * 4u];
+	const char* paths[5] = { "c/0.atex", "c/1.atex", "c/2.atex", "c/3.atex", "c/4.atex" };
+	abyssal_engine_asset asset[5];
+	abyssal_engine_texture tex[5];
+	abyssal_engine_asset_stats s;
+	abyssal_engine_asset_stats s0;
+	abyssal_engine_texture t = { 0 };
+	uint32_t count = 0;
+	uint32_t reads = 0;
+	uint32_t live = 0;
+	uint64_t bytes_one = 0; /* B: cached bytes of one 8x8 texture asset */
+	uint64_t id0 = 0;       /* id of c/0 from the first load */
+	uint64_t evictions = 0;
+	size_t size = 0;
+	int i = 0;
+
+	memset(asset, 0, sizeof(asset));
+	memset(tex, 0, sizeof(tex));
+	world_open(&w, 1, failures);
+	for(i = 0; i < 5; i++)
+	{
+		size = make_atex_rgba8(files[i], sizeof(files[i]), 8, 8, 1);
+		CHECK(sizeof(files[i]) == size, "8x8 raw texture file built");
+		mem_add(&(w.files), paths[i], files[i], size);
+	}
+	CHECK(0u == w.gpu->textures_live, "no texture before the first load");
+
+	// 1. retain / release counting, last release caches the asset
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[0], &asset[0], &tex[0]) && 0u != asset[0].id && 0u != tex[0].id,
+	      "c/0 loaded with its texture");
+	id0 = asset[0].id;
+	CHECK(1u == w.gpu->textures_live && 1u == w.files.reads, "one texture, one read");
+	CHECK(RETURN_SUCCESS == abyssal_engine_retain_asset(w.engine, asset[0]), "retain: 2 references");
+	CHECK(RETURN_SUCCESS == abyssal_engine_retain_asset(w.engine, asset[0]), "retain: 3 references");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[0]), "release 1 of 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[0]), "release 2 of 3");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[0]), "release 3 of 3 (last)");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_release_asset(w.engine, asset[0]), "4th release refused");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_retain_asset(w.engine, asset[0]), "retain after the last release refused");
+	s = asset_stats(&w);
+	CHECK(0u == s.referenced && 1u == s.cached && 0u < s.cached_bytes, "last release: cached, not referenced");
+	bytes_one = s.cached_bytes;
+	CHECK(NULL != texture_entry_of(&w, tex[0]) && 1u == w.gpu->textures_live, "cached texture kept alive on the GPU");
+
+	// 2. cache reuse: same handle, no read, same GPU texture
+	reads = w.files.reads;
+	live = w.gpu->textures_live;
+	s0 = s;
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[0], &asset[0], &t) && id0 == asset[0].id, "c/0 reloaded: same id");
+	CHECK(tex[0].id == t.id && NULL != texture_entry_of(&w, t), "reloaded asset keeps the same texture");
+	CHECK(reads == w.files.reads, "reuse: no read");
+	CHECK(live == w.gpu->textures_live, "reuse: no GPU texture created");
+	s = asset_stats(&w);
+	CHECK(s0.reuses + 1u == s.reuses && 0u == s.cached && 1u == s.referenced && 0u == s.cached_bytes, "reuse: stats");
+
+	// 3. cache limit by bytes: the two most recently released stay
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_asset_cache_limit(w.engine, 2u * bytes_one), "cache limit 2 x B");
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[1], &asset[1], &tex[1]), "c/1 loaded");
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[2], &asset[2], &tex[2]), "c/2 loaded");
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[3], &asset[3], &tex[3]), "c/3 loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[0]), "release c/0");
+	s = asset_stats(&w);
+	CHECK(1u == s.cached && bytes_one == s.cached_bytes && 0u == s.evictions, "c/0 cached alone");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[1]), "release c/1");
+	s = asset_stats(&w);
+	CHECK(2u == s.cached && 2u * bytes_one == s.cached_bytes && 0u == s.evictions, "c/0 and c/1 cached (2 x B)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[2]), "release c/2");
+	s = asset_stats(&w);
+	CHECK(2u == s.cached && 2u * bytes_one == s.cached_bytes && 1u == s.evictions, "c/0 evicted (oldest)");
+	CHECK(NULL == texture_entry_of(&w, tex[0]), "evicted c/0 texture handle is stale");
+	CHECK(NULL != texture_entry_of(&w, tex[1]) && NULL != texture_entry_of(&w, tex[2]), "c/1 and c/2 textures still alive");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[3]), "release c/3");
+	s = asset_stats(&w);
+	CHECK(0u == s.referenced && 2u == s.cached && 2u * bytes_one == s.cached_bytes && 2u == s.evictions, "c/1 evicted: c/2 and c/3 cached");
+	CHECK(NULL == texture_entry_of(&w, tex[1]), "evicted c/1 texture handle is stale");
+	CHECK(NULL != texture_entry_of(&w, tex[2]) && NULL != texture_entry_of(&w, tex[3]), "c/2 and c/3 textures still alive");
+
+	// Evicted c/0 reads the file again (new handle); cached c/3 is reused without a read
+	reads = w.files.reads;
+	s0 = s;
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[0], &asset[0], &t) && 0u != asset[0].id && id0 != asset[0].id,
+	      "evicted c/0 loaded again: new id");
+	CHECK(reads + 1u == w.files.reads && s0.loads + 1u == asset_stats(&w).loads, "evicted c/0 read once more");
+	reads = w.files.reads;
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[3], &asset[3], &t) && tex[3].id == t.id, "cached c/3 reloaded: same texture");
+	CHECK(reads == w.files.reads, "cached c/3 reloaded without read");
+	s = asset_stats(&w);
+	CHECK(s0.reuses + 1u == s.reuses && 1u == s.cached && bytes_one == s.cached_bytes && 2u == s.evictions,
+	      "c/3 reuse: stats (c/2 still cached)");
+
+	// 4. evicted textures are destroyed deferred: after the frames, live = referenced + cached
+	empty_frames(&w, 4);
+	CHECK(2u == s.referenced && 1u == s.cached, "live: c/0 and c/3 referenced, c/2 cached");
+	CHECK(3u == w.gpu->textures_live, "after 4 frames: 3 live textures (2 referenced + 1 cached)");
+	CHECK(NULL == texture_entry_of(&w, tex[0]) && NULL == texture_entry_of(&w, tex[1]), "evicted textures stay stale");
+
+	// 5. unlimited cache, release everything, unload_unused_assets
+	evictions = asset_stats(&w).evictions;
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_asset_cache_limit(w.engine, ABYSSAL_MEMORY_UNLIMITED), "cache limit unlimited");
+	s = asset_stats(&w);
+	CHECK(ABYSSAL_MEMORY_UNLIMITED == s.cache_max_bytes, "stats: unlimited limit");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[0]), "release c/0 (unlimited)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[3]), "release c/3 (unlimited)");
+	s = asset_stats(&w);
+	CHECK(0u == s.referenced && 3u == s.cached && 3u * bytes_one == s.cached_bytes && evictions == s.evictions,
+	      "unlimited: c/0, c/2, c/3 cached, nothing evicted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_unload_unused_assets(w.engine, &count) && 3u == count, "unload_unused: 3 assets");
+	s = asset_stats(&w);
+	CHECK(0u == s.cached && 0u == s.cached_bytes && evictions + 3u == s.evictions, "unload_unused: cache empty, 3 evictions");
+	CHECK(RETURN_SUCCESS == abyssal_engine_unload_unused_assets(w.engine, &count) && 0u == count, "second unload_unused: 0");
+	empty_frames(&w, 4);
+	CHECK(0u == w.gpu->textures_live, "after unload and 4 frames: no texture left");
+	CHECK(RETURN_SUCCESS == load_texture_asset(&w, paths[4], &asset[4], &tex[4]), "c/4 loaded");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, asset[4]), "release c/4");
+	s = asset_stats(&w);
+	CHECK(1u == s.cached && bytes_one == s.cached_bytes, "c/4 cached (B)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_unload_unused_assets(w.engine, NULL), "unload_unused with NULL count");
+	s = asset_stats(&w);
+	CHECK(0u == s.cached && 0u == s.cached_bytes, "NULL count: cache emptied");
+	world_close(&w, failures);
+
+	// 6. default cache limit and tweak of the configuration
+	world_open(&w2, 0, failures);
+	CHECK(64u * 1024u * 1024u == asset_stats(&w2).cache_max_bytes, "default cache limit 64 MiB");
+	world_close(&w2, failures);
+	world_open_tweaked(&w3, 0, tweak_cache_limit_12345, failures);
+	CHECK(12345u == asset_stats(&w3).cache_max_bytes, "config cache_max_bytes = 12345 reported");
+	world_close(&w3, failures);
+}
+
 int main(void)
 {
 	int failures_count = 0;
@@ -639,6 +794,8 @@ int main(void)
 	fprintf(stderr, "  ok textures: raw and PNG, deduplication by path, ownership\n");
 	test_contract_errors(failures);
 	fprintf(stderr, "  ok contract errors\n");
+	test_references_and_cache(failures);
+	fprintf(stderr, "  ok references, cache limit, eviction, deferred destruction, unload, default limit\n");
 	(void)g_alloc_calls;
 	(void)read_fixture; /* helpers used by the scenario functions below / helpers des scénarios */
 	(void)make_amsh;
