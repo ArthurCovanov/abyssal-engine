@@ -162,6 +162,22 @@ static void test_new_swapchain(int* failures)
 	CHECK(2u == submit_serials_pending(&serials), "new swapchain: pending unchanged by the query");
 }
 
+/* Defensive branch: a serial that is no longer the last of any slot needs no wait even when completed lags
+ * (its slot was reused, which only happens after its fence was waited). State built directly. */
+static void test_superseded_without_completion(int* failures)
+{
+	submit_serials serials;
+	submit_serials_init(&serials);
+	serials.submitted = 4u;
+	serials.slot[0] = 3u;
+	serials.slot[1] = 4u;
+	serials.completed = 0u;
+	CHECK(SUBMIT_SERIALS_NO_WAIT == submit_serials_image_wait(&serials, 1u), "superseded serial 1 (completed lagging): no wait");
+	CHECK(SUBMIT_SERIALS_NO_WAIT == submit_serials_image_wait(&serials, 2u), "superseded serial 2 (completed lagging): no wait");
+	CHECK(0u == submit_serials_image_wait(&serials, 3u), "serial 3, last of slot 0: wait slot 0");
+	CHECK(1u == submit_serials_image_wait(&serials, 4u), "serial 4, last of slot 1: wait slot 1");
+}
+
 int main(void)
 {
 	int failures = 0;
@@ -173,6 +189,7 @@ int main(void)
 	test_device_idle(&failures);
 	test_completed_monotonic(&failures);
 	test_new_swapchain(&failures);
+	test_superseded_without_completion(&failures);
 	if(0 != failures)
 	{
 		fprintf(stderr, "057_test_submit_serials: %d failure(s)\n", failures);
