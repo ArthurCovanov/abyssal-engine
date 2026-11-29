@@ -93,6 +93,8 @@
 /** Frames before the resize, frames after it. */
 #define FRAMES_BEFORE_RESIZE 200u
 #define FRAMES_AFTER_RESIZE 150u
+/** Full-window quads of the swapchain pass per frame: makes the GPU slower than the CPU (frames really overlap). */
+#define HEAVY_INSTANCES 3000u
 /** Opaque black (tint 0, alpha 1). */
 #define BLACK 0xFF000000u
 
@@ -363,6 +365,17 @@ static void draw_ring(abyssal_engine_cmd* cmd, abyssal_engine_binding_set set, f
 		abyssal_engine_cmd_draw(cmd, 6, 1, 0, 0);
 }
 
+/** GPU load of the swapchain pass only (never read back): the same full-window quad drawn HEAVY_INSTANCES times,
+ *  so the GPU is slower than the CPU and the next frame is recorded and submitted while this one runs. */
+static void draw_heavy(abyssal_engine_cmd* cmd, abyssal_engine_binding_set set)
+{
+	const float block[8] = { 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+	uint32_t offset = 0;
+	abyssal_engine_cmd_transient_uniform(cmd, BLOCK_SIZE, block, &offset);
+	abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 1, &offset);
+	abyssal_engine_cmd_draw(cmd, 6, HEAVY_INSTANCES, 0, 0);
+}
+
 /** One colour pass on target (+ optional depth) cleared to clear (RGBA bytes little endian). */
 static abyssal_engine_status pass_begin(abyssal_engine_acquired_frame* acquired, abyssal_engine_texture target, abyssal_engine_texture depth,
                                         uint32_t clear, abyssal_engine_cmd** cmd)
@@ -469,6 +482,7 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 		if(RETURN_SUCCESS == status)
 		{
 			bind_geometry(t, cmd, t->swap_pipeline);
+			draw_heavy(cmd, t->s_set);
 			draw_ring(cmd, t->a_set, -0.5f, -0.5f, 0.5f, 1);
 			draw_ring(cmd, t->p_set[k], 0.5f, -0.5f, 0.5f, 1);
 			draw_ring(cmd, t->s_set, 0.0f, 0.5f, 0.5f, 0);
@@ -640,6 +654,8 @@ static void scenario_sync(gpu_test* t, int* failures)
 	fprintf(stderr, "overlap: submits %" PRIu64 ", issued while the previous frame ran %" PRIu64 ", blocking image waits %" PRIu64 "\n",
 	        r->vk.frameSubmits - submits_before, r->vk.overlappedSubmits - overlapped_before, r->vk.imageWaitsBlocked - blocked_before);
 	CHECK(FRAMES_BEFORE_RESIZE == rendered && idle_before == renderer_idle_count(r), "every frame rendered, no device wait (frames overlap)");
+	CHECK(2u * (r->vk.overlappedSubmits - overlapped_before) >= r->vk.frameSubmits - submits_before,
+	      "at least half of the submits issued while the previous frame ran (the layer checks overlapping frames)");
 	CHECK(0u == t->frame_errors && 0u == t->update_errors, "no frame or update error");
 	check_contents(t, "before the resize", failures);
 
