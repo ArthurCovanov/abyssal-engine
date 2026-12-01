@@ -1,0 +1,14 @@
+# Graphify ignore rules for platform/glfw
+# Build directories
+bin/
+bld/
+obj/
+
+# Build artifacts
+*.exe
+*.a
+*.o
+
+# Generated shaders
+demo/shaders/
+res/shaders/

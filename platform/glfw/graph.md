@@ -22,3 +22,5 @@ Le moteur (`engine/`) est une dépendance externe (limite d'interface).
 | `demo/` | `main.c`, `shaders/*` | Démonstration triangle | `src/api/` | shaders compilés (`.spv`, générés) |
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
+
+**Graphe actuel** : 510 nœuds · 1269 arêtes · 16 communautés (généré le 2026-12-01 depuis le commit `445aa19f`). Construit avec `graphify extract --code-only` ; répertoires de build (`bin/`, `bld/`, `obj/`, `demo/shaders/`, `res/shaders/`) et bibliothèques externes (GLFW, Vulkan, OpenAL, inih) exclus. Rafraîchir avec `graphify update .` après des changements de code.
