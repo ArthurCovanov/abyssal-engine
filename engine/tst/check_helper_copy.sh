@@ -14,10 +14,13 @@ if [ ! -f "$copy" ]; then
 	echo "check_helper_copy: SKIP no launcher checkout at $launcher_dir (set ABYSSAL_LAUNCHER_DIR)"
 	exit 0
 fi
-if diff -u <(tr -d '\r' <"$canonical") <(tr -d '\r' <"$copy") >/dev/null; then
+# Plain bash + coreutils + awk: MSYS2 does not ship diff/cmp by default (diffutils)
+if [ "$(tr -d '\r' <"$canonical")" = "$(tr -d '\r' <"$copy")" ]; then
 	echo "check_helper_copy: OK launcher/bld/msys2_env.sh is identical to engine/bld/msys2_env.sh"
 	exit 0
 fi
 echo "check_helper_copy: FAIL $copy differs from $canonical (copy the canonical engine file):" >&2
-diff -u <(tr -d '\r' <"$canonical") <(tr -d '\r' <"$copy") | head -n 40 >&2
+awk '{ sub(/\r$/, "") } FNR == NR { a[FNR] = $0; n = FNR; next }
+	{ m = FNR; if (!(FNR in a) || a[FNR] != $0) { printf "  first difference at line %d:\n  engine:   %s\n  launcher: %s\n", FNR, a[FNR], $0; d = 1; exit } }
+	END { if (!d && n != m) printf "  lengths differ: engine %d lines, launcher %d lines\n", n, m }' "$canonical" "$copy" >&2
 exit 1
