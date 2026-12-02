@@ -137,11 +137,11 @@ typedef struct abyssal_engine_cmd abyssal_engine_cmd;
 
 typedef struct abyssal_engine_settings
 {
-	char* version;                 /**< [app] version, display only. */
+	const char* version;           /**< [app] version, display only. */
 	int debug;                     /**< [app] debug: 0 off; 1 Vulkan validation layers + debug report;
 	                                    ABYSSAL_ENGINE_DEBUG_SYNC (2) also the synchronization validation. */
 
-	char* gpu;                     /**< [graphics] gpu name, used when !has_gpu_id. */
+	const char* gpu;               /**< [graphics] gpu name, used when !has_gpu_id. */
 	int has_gpu_id;                /**< gpu_vendor_id/gpu_device_id are set. */
 	uint32_t gpu_vendor_id;        /**< [graphics] gpu_id vendor. */
 	uint32_t gpu_device_id;        /**< [graphics] gpu_id device. */

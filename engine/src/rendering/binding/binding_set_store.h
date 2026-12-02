@@ -152,7 +152,7 @@ void binding_set_store_remove(binding_set_store* store, uint32_t index);
 
 /** New zeroed retiree record (HOST). @return NULL on failure. */
 binding_set_retiree* binding_set_store_new_retiree(binding_set_store* store);
-renderer_binding_set* binding_set_store_retiree_backend(const binding_set_store* store, const binding_set_retiree* retiree);
+renderer_binding_set* binding_set_store_retiree_backend(const binding_set_store* store, binding_set_retiree* retiree);
 binding_set_retiree* binding_set_store_retiree_of_link(retire_link* link);
 void binding_set_store_free_retiree(binding_set_store* store, binding_set_retiree* retiree);
 

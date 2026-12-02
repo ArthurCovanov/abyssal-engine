@@ -136,7 +136,7 @@ void buffer_store_remove(buffer_store* store, uint32_t index);
 /** New zeroed upload record (HOST). @return NULL on allocation failure. */
 buffer_upload* buffer_store_new_upload(buffer_store* store);
 /** Backend part (staging renderer_buffer) of a record. */
-renderer_buffer* buffer_store_upload_backend(const buffer_store* store, const buffer_upload* upload);
+renderer_buffer* buffer_store_upload_backend(const buffer_store* store, buffer_upload* upload);
 /** Release a record (its staging buffer released by the caller first). Never allocates. */
 void buffer_store_free_upload(buffer_store* store, buffer_upload* upload);
 buffer_upload* buffer_store_upload_of_link(retire_link* link);

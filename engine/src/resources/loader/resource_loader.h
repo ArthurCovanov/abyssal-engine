@@ -307,7 +307,7 @@ void resource_loader_data(resource_loader* out);
  *          charge utile garde les octets. Placeholder : blob vide marqué
  *          is_placeholder (pas de police embarquée).
  */
-void resource_loader_font(resource_loader* out, const resource_loader_limits* limits);
+void resource_loader_font(resource_loader* out, resource_loader_limits* limits);
 
 /**
  * @brief   Fill out with the built-in RES_IMAGE loader (loader/png/loader_image.c,
@@ -329,7 +329,7 @@ void resource_loader_font(resource_loader* out, const resource_loader_limits* li
  *          dépassée -> RESOURCE_DECODE_EXCEPTION. Placeholder :
  *          damier 8x8 magenta / noir.
  */
-void resource_loader_image(resource_loader* out, const resource_loader_limits* limits);
+void resource_loader_image(resource_loader* out, resource_loader_limits* limits);
 
 /**
  * @brief   Fill out with the built-in RES_AUDIO loader (loader/ogg/loader_audio.c,
@@ -351,7 +351,7 @@ void resource_loader_image(resource_loader* out, const resource_loader_limits* l
  *          seulement. Taille bornée par limits->audio_max_bytes. Placeholder :
  *          une trame de silence, mono, 44100 Hz.
  */
-void resource_loader_audio(resource_loader* out, const resource_loader_limits* limits);
+void resource_loader_audio(resource_loader* out, resource_loader_limits* limits);
 
 /**
  * @brief   Fill out with the built-in RES_SHADER loader (loader/shader/loader_shader.c,

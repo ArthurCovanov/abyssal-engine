@@ -38,7 +38,7 @@
  *
  * @note    ov_clear closes the FILE opened for ov_open; do not fclose again.
  */
-int load_ogg(const char *filename, ALuint *buffer)
+static int load_ogg(const char *filename, ALuint *buffer)
 {
 	FILE *file = fopen(filename, "rb");
 	if (!file)
@@ -74,9 +74,10 @@ int load_ogg(const char *filename, ALuint *buffer)
 		return 0;
 	}
 
-	// Lire les données PCM
+	/* PCM accumulate: sizes are non-negative (ov_read < 0 already fails).
+	 * Accumulate as size_t so realloc/memcpy stay unsigned. / tailles non négatives */
 	char pcm[4096];
-	long totalSize = 0;
+	size_t totalSize = 0;
 	int bitStream;
 	long bytesRead;
 	char *data = NULL;
@@ -87,19 +88,42 @@ int load_ogg(const char *filename, ALuint *buffer)
 		if (bytesRead < 0)
 		{
 			fprintf(stderr, "Erreur de lecture dans le fichier OGG\n");
+			free(data);
 			ov_clear(&vorbisFile);
 			fclose(file);
 			return 0;
 		}
 
-		data = realloc(data, totalSize + bytesRead);
-		memcpy(data + totalSize, pcm, bytesRead);
-		totalSize += bytesRead;
+		{
+			const size_t chunk = (size_t)bytesRead; /* bytesRead >= 0 here / octets lus >= 0 */
+			char *grown = realloc(data, totalSize + chunk);
+			if (NULL == grown && (totalSize + chunk) > 0)
+			{
+				fprintf(stderr, "Erreur : allocation PCM OGG\n");
+				free(data);
+				ov_clear(&vorbisFile);
+				fclose(file);
+				return 0;
+			}
+			data = grown;
+			memcpy(data + totalSize, pcm, chunk);
+			totalSize += chunk;
+		}
 	} while (bytesRead > 0);
+
+	/* rate is samples/s from Vorbis (positive, fits ALsizei on this platform).
+	 * totalSize is the PCM byte count (fits ALsizei for demo clips). */
+	if (rate < 0 || rate > (long)0x7fffffff || totalSize > (size_t)0x7fffffff)
+	{
+		fprintf(stderr, "Erreur : taille/rate OGG hors limites OpenAL\n");
+		free(data);
+		ov_clear(&vorbisFile);
+		return 0;
+	}
 
 	// Charger dans le buffer OpenAL
 	alGenBuffers(1, buffer);
-	alBufferData(*buffer, format, data, totalSize, rate);
+	alBufferData(*buffer, format, data, (ALsizei)totalSize, (ALsizei)rate);
 
 	// Nettoyage
 	free(data);
@@ -147,7 +171,17 @@ int playSword()
 	// Jouer le son
 	ALuint source;
 	alGenSources(1, &source);
-	alSourcei(source, AL_BUFFER, buffer);
+	/* alSourcei(AL_BUFFER) takes ALint; OpenAL buffer names from alGenBuffers are
+	 * small positive ALuint values (well below INT_MAX). / noms de buffer positifs */
+	if (buffer > (ALuint)0x7fffffff)
+	{
+		fprintf(stderr, "Erreur : nom de buffer OpenAL hors plage ALint\n");
+		alDeleteBuffers(1, &buffer);
+		alcDestroyContext(context);
+		alcCloseDevice(device);
+		return 1;
+	}
+	alSourcei(source, AL_BUFFER, (ALint)buffer);
 	alSourcePlay(source);
 
 	printf("Lecture en cours...\n");
@@ -183,9 +217,9 @@ int playSword()
  * @note    Called from abyssalEnginePreInitialize with a NULL datas pointer
  *          today — real init must tolerate or stop that.
  */
-AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
+static AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by AudioEngineFunction / signature imposée */
 
 	printf("Initialize AbyssalAudioEngine\n");
 
@@ -203,9 +237,9 @@ AbyssalReturnInfo abyssalAudioEngineInitialize(AbyssalAudioDatas* datas)
  *
  * @note    Symbol is abyssalAudioEngineeRun (double 'e' in "Enginee").
  */
-AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
+static AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by AudioEngineFunction / signature imposée */
 
 	//printf("Run AbyssalAudioEngine\n");
 
@@ -221,9 +255,9 @@ AbyssalReturnInfo abyssalAudioEngineeRun(AbyssalAudioDatas* datas)
  * @param[in,out] datas  Audio datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
+static AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by AudioEngineFunction / signature imposée */
 
 	printf("Shutdown AbyssalAudioEngine\n");
 
@@ -239,9 +273,9 @@ AbyssalReturnInfo abyssalAudioEngineShutdown(AbyssalAudioDatas* datas)
  * @param[in,out] datas  Audio datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalAudioEngineClean(AbyssalAudioDatas* datas)
+static AbyssalReturnInfo abyssalAudioEngineClean(AbyssalAudioDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by AudioEngineFunction / signature imposée */
 
 	printf("Clean AbyssalAudioEngine\n");
 

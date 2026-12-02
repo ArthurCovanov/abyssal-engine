@@ -171,7 +171,9 @@ static void initVkInstanceCreateInfoExtensions(VkInstanceCreateInfo *instanceCre
 
 
 
-	instanceCreateInfo->enabledExtensionCount = vulkanDatas->createInfoExtensions.count;
+	if (vulkanDatas->createInfoExtensions.count < 0)
+		return;
+	instanceCreateInfo->enabledExtensionCount = (uint32_t)vulkanDatas->createInfoExtensions.count;
 	instanceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->createInfoExtensions.strings;
 }
 
@@ -189,7 +191,9 @@ static void initVkInstanceCreateInfoValidationLayers(VkInstanceCreateInfo *insta
 	if(NULL == vulkanDatas || NULL == vulkanDatas->validationLayers.strings || 0 == vulkanDatas->validationLayers.count)
 		return;
 
-	instanceCreateInfo->enabledLayerCount = vulkanDatas->validationLayers.count;
+	if (vulkanDatas->validationLayers.count < 0)
+		return;
+	instanceCreateInfo->enabledLayerCount = (uint32_t)vulkanDatas->validationLayers.count;
 	instanceCreateInfo->ppEnabledLayerNames = (const char * const*)vulkanDatas->validationLayers.strings;
 }
 

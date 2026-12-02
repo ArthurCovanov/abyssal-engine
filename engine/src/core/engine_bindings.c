@@ -80,8 +80,9 @@ void engine_bindings_release_pipeline_layouts(abyssal_engine* engine, pipeline_e
 /* Descriptor pools (extensible list)                                  */
 /* ------------------------------------------------------------------ */
 
-static renderer_descriptor_pool* pool_backend(const abyssal_engine* engine, const descriptor_pool_record* record)
+static renderer_descriptor_pool* pool_backend(const abyssal_engine* engine, descriptor_pool_record* record)
 {
+	/* record is mutable: backend lives in the same allocation and is written by the renderer. */
 	return (renderer_descriptor_pool*)((unsigned char*)record + engine->descriptor_pools.backend_offset);
 }
 
