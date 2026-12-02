@@ -42,4 +42,4 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-> **Source** : `engine/graphify-out/GRAPH_REPORT.md` (généré le 2026-12-01, commit `e6df7ee`). Vérifié contre le rapport graphify.
+> **Source** : `engine/graphify-out/GRAPH_REPORT.md` (généré le 2026-12-01, commit `e6df7ee`, maintenant obsolète par rapport à HEAD `347ed83` ; le graphe doit être régénéré avec `graphify update` dès que l'outil est disponible).

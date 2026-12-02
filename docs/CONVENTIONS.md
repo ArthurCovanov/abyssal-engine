@@ -75,7 +75,7 @@ Every C module uses the same short names:
 | Dir        | Content |
 |------------|---------|
 | `src/`     | sources **and their headers** (each `.h` next to its `.c`), one sub-folder per responsibility; `src/` is the only include root (`-I src`), includes are written `"<area>/<file>.h"`; `src/main.c` only for an executable entry point |
-| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–054; platform/glfw 010–055), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
+| `tst/`     | tests: plain C tests `0NN_test_<subject>.c` with NN >= 10 (engine 011–059; platform/glfw 010–058), built by `unit_tests` and registered in `ctest`; Catch2 suite tests `00N_test_<subject>.cpp` with N < 10 (engine 000-006); scratch output in `tst/out/` (ignored) |
 | `bld/`     | Makefile fragments `Makefile_<section>` (apps may have `Makefile_shaders`; the engine no longer has one) |
 | `res/`     | runtime resources; `etc/` runtime configuration (`config.ini`). App/demo `res/shaders/*.spv` are **generated**, not tracked |
 | `obj/` `bin/` `lib/` | build outputs (ignored, except tracked runtime DLLs in `lib/dll/`) |

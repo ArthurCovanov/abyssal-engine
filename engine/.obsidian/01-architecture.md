@@ -43,7 +43,7 @@ Il n'y a pas de `host.read_file` : l'engine ne fait aucun file IO. L'hôte charg
 | `src/memory/` | `allocator.{h,c}`, `memory_accounting.{h,c}`, `arena.{h,c}` | Point d'unique allocation de l'hôte, comptage par catégorie (HOST/GPU/STAGING/AUDIO), arène linéaire. |
 | `src/resources/core/` | `resource_pool.{h,c}`, `retire_queue.{h,c}` | Pool de slots à ids 64 bits ; file de retrait différée (S3). |
 | `src/rendering/` | `renderer.h`, `description/`, `pipeline/pipeline_store.{h,c}` (S2), `cmd/command_encoder.{h,c}` (S2), `buffer/buffer_store.{h,c}` (S4), `gpu_memory/gpu_alloc.{h,c}` (S4) | Frontière renderer, validations pures, magasin de pipelines, encodeur de commandes, table de buffers, allocateur GPU propre. |
-| `rendering/vulkan/` | `vulkan_renderer.c`, `vulkan_gpu_memory.{h,c}`, `vulkan_buffer.{h,c}`, `vulkan_*.c` | Seul backend Vulkan : instance, device, surface, swapchain, rendu, allocateur GPU, `VkBuffer` par type. |
+| \`rendering/vulkan/\` | \`vulkan_renderer.c\` (état + points d'entrée cycle de vie) + \`renderer/\` (\`renderer_instance.c\`, \`renderer_device.c\`, \`renderer_swapchain.c\`, \`renderer_frame.c\`, \`renderer_pipelines.c\`, \`renderer_commands.c\`, \`renderer_internal.h\`) | Seul backend Vulkan : instance, device, surface, swapchain, rendu, allocateur GPU, \`VkBuffer\` par type. |
 | hors frame path | `audio/`, `core/threads_manager.{h,c}`, `resources/` | Compilés dans la bibliothèque, non appelés par `abyssal_engine_frame` (v0). |
 
 ## Dépendances interdites / garanties
@@ -69,6 +69,6 @@ Les étapes **S5** (contrôle mémoire, budgets et refus), **S6** (textures, sam
 - [[09-points-entree-host]] — points d'entrée host
 - [[10-graphes]] — graphe graphify engine
 - `docs/architecture.md` — architecture complète vérifiée contre les sources
-- `engine/src/api/engine.h` — en-tête public (API v11)
+- `engine/src/api/engine.h` — en-tête public (API v15)
 
 > **Source** : `docs/architecture.md` (§1, §2), `README.md`, `engine/src/api/engine.h`. Vérifié contre les sources.

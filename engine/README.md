@@ -8,7 +8,10 @@ headless/determinism, GLFW-free gate): [docs/architecture.md](../docs/architectu
 The engine is a passive library (`libabyssal_engine`) driven frame by frame by a
 host. The PC host is `platform/glfw`; an Android host is not in this tree. The engine
 has no window, no main loop, no engine thread, no clock, no platform dependency and
-**no file IO** of its own (asset files come through the host's file source, `config.assets`, API v15). The host passes a monotonic `now_ns`, a batch of normalized events,
+**no file IO** of its own (asset files come through the host's file source, `config.assets`, API v15).
+**Vulkan version:** the Vulkan backend targets Vulkan 1.1 as a minimum (instance
+`apiVersion = min(loader, 1.1)`; the device uses the Vulkan 1.1 core only). No Vulkan 1.3
+features are required. The host passes a monotonic `now_ns`, a batch of normalized events,
 and the application's callbacks or calls (API version 10: the engine has **no simulation
 and draws nothing by itself**). The app owns its simulation, its shader **code** and
 describes **graphics pipelines** (shaders, **pipeline layout**, **vertex input**,
