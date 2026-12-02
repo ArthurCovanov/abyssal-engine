@@ -59,3 +59,9 @@ platform/glfw/etc/
 **/.obsidian/workspace.json
 **/.obsidian/workspace-mobile.json
 **/.obsidian/cache
+
+# Doxygen generated output (never committed, see AGENTS.md section 7)
+engine/docs/doxygen/html/
+engine/docs/doxygen/*.log
+platform/glfw/docs/doxygen/html/
+platform/glfw/docs/doxygen/*.log
