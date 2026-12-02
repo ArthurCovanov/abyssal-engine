@@ -40,6 +40,7 @@
 #include <time.h>
 
 #include "rendering/vulkan/vulkan_renderer.h"
+#include "059_test_shaders.h"
 #include "core/engine_tuning.h"
 #include "memory/allocator.h"
 
@@ -143,13 +144,23 @@ WRAP_DEVICE_DESTROY(vkDestroyFence, VkFence)
 WRAP_DEVICE_DESTROY(vkDestroyCommandPool, VkCommandPool)
 WRAP_DEVICE_DESTROY(vkDestroyPipeline, VkPipeline)
 WRAP_DEVICE_DESTROY(vkDestroyPipelineLayout, VkPipelineLayout)
-WRAP_DEVICE_DESTROY(vkDestroyPipelineCache, VkPipelineCache)
 WRAP_DEVICE_DESTROY(vkDestroyBuffer, VkBuffer)
 WRAP_DEVICE_DESTROY(vkDestroyShaderModule, VkShaderModule)
 WRAP_DEVICE_DESTROY(vkDestroyDescriptorSetLayout, VkDescriptorSetLayout)
 WRAP_DEVICE_DESTROY(vkDestroyDescriptorPool, VkDescriptorPool)
 WRAP_DEVICE_DESTROY(vkDestroySampler, VkSampler)
 WRAP_DEVICE_DESTROY(vkFreeMemory, VkDeviceMemory)
+
+static unsigned long g_vk_cache_destroys = 0; /* vkDestroyPipelineCache calls while counting */
+
+void __real_vkDestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyPipelineCache(VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks* allocator)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	g_vk_cache_destroys += (unsigned long)g_vk_counting;
+	__real_vkDestroyPipelineCache(device, cache, allocator);
+}
 
 void __real_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator);
 void __wrap_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator);
@@ -589,7 +600,86 @@ static void frame_faults(test_window* window, int debug)
 }
 
 /* ------------------------------------------------------------------ */
-/* Part C: teardown of a LOST renderer on a hung GPU (Mission 0007)    */
+/* Part C: pipeline cache (Mission 0007)                               */
+/* ------------------------------------------------------------------ */
+
+/** Frames that draw a triangle with pipeline (dynamic viewport and scissor). 1 when every frame rendered. */
+static int run_pipeline_frames(harness* h, const renderer_pipeline* pipeline, int count)
+{
+	renderer_acquire_result acquired;
+	renderer_frame_result ended;
+	uint32_t signalled = 0;
+	const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	int ok = 1;
+	int i = 0;
+	for(i = 0; i < count; i++)
+	{
+		window_pump();
+		memset(&ended, 0, sizeof(ended));
+		ok &= (RETURN_SUCCESS == renderer_frame_wait(h->r, &signalled).code);
+		ok &= (RETURN_SUCCESS == renderer_frame_acquire(h->r, &acquired).code && RENDERER_ACQUIRED == acquired.status);
+		if(RENDERER_ACQUIRED != acquired.status)
+			continue;
+		renderer_pass_begin(h->r, clear);
+		renderer_cmd_bind_pipeline(h->r, pipeline);
+		renderer_cmd_set_viewport(h->r, 0.0f, 0.0f, 320.0f, 240.0f);
+		renderer_cmd_set_scissor(h->r, 0, 0, 320u, 240u);
+		renderer_cmd_draw(h->r, 3u, 1u, 0u, 0u);
+		renderer_pass_end(h->r);
+		ok &= (RETURN_SUCCESS == renderer_frame_end(h->r, &ended).code && ended.rendered);
+	}
+	return ok;
+}
+
+/**
+ * One VkPipelineCache per device, given to every pipeline build; a failure to create it degrades to no cache
+ * (VK_NULL_HANDLE, one stderr line, pipelineCacheFailures + 1) and the pipelines still build and draw. The
+ * cache is destroyed with the device (counted by the --wrap interposer).
+ */
+static void pipeline_cache(test_window* window, int debug, int fail_cache)
+{
+	harness h;
+	abyssal_engine_shader_desc shaders[2];
+	abyssal_engine_graphics_pipeline_desc desc;
+	memset(shaders, 0, sizeof(shaders));
+	memset(&desc, 0, sizeof(desc));
+	shaders[0].stage = ABYSSAL_SHADER_STAGE_VERTEX;
+	shaders[0].code = k_059_vert_spv;
+	shaders[0].size_bytes = sizeof(k_059_vert_spv);
+	shaders[0].entry_point = "main";
+	shaders[1].stage = ABYSSAL_SHADER_STAGE_FRAGMENT;
+	shaders[1].code = k_059_frag_spv;
+	shaders[1].size_bytes = sizeof(k_059_frag_spv);
+	shaders[1].entry_point = "main";
+	desc.shaders = shaders;
+	desc.shader_count = 2u;
+	renderer_pipeline* pipeline = (renderer_pipeline*)__real_calloc(1, renderer_pipeline_size());
+	harness_setup(&h, window, debug);
+	if(fail_cache)
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_PIPELINE_CACHE, 1u);
+	const int ready = RETURN_SUCCESS == renderer_init(h.r).code && RETURN_SUCCESS == renderer_create_resources(h.r, 320u, 240u).code;
+	const int cache_state = fail_cache ? (VK_NULL_HANDLE == h.r->vk.pipelineCache && 1u == h.r->vk.pipelineCacheFailures)
+	                                   : (VK_NULL_HANDLE != h.r->vk.pipelineCache && 0u == h.r->vk.pipelineCacheFailures);
+	const int built = ready && RETURN_SUCCESS == renderer_add_pipeline(h.r, pipeline, &desc, 1u, NULL).code
+	                  && renderer_pipeline_is_built(pipeline);
+	const int drawn = built && run_pipeline_frames(&h, pipeline, 3);
+	if(built)
+	{
+		renderer_wait_idle(h.r);
+		renderer_unregister_pipeline(h.r, pipeline);
+		renderer_release_pipeline(h.r, pipeline);
+	}
+	g_vk_counting = 1; g_vk_cache_destroys = 0;
+	harness_teardown(&h);
+	g_vk_counting = 0;
+	__real_free(pipeline);
+	CHECK(ready && cache_state && built && drawn && (fail_cache ? 0u : 1u) == g_vk_cache_destroys,
+	      fail_cache ? "pipeline cache creation failure: no cache (VK_NULL_HANDLE, counted), the pipeline still builds and draws"
+	                 : "pipeline cache created with the device, used by the pipeline build, frames draw, destroyed at teardown");
+}
+
+/* ------------------------------------------------------------------ */
+/* Part D: teardown of a LOST renderer on a hung GPU (Mission 0007)    */
 /* ------------------------------------------------------------------ */
 
 /**
@@ -729,6 +819,8 @@ int main(int argc, char** argv)
 	}
 	(void)sweep_setup(&window, 2, 0, "renderer_init with synchronization validation (debug 2)");
 	frame_faults(&window, 1);
+	pipeline_cache(&window, 1, 0);
+	pipeline_cache(&window, 1, 1);
 	// Last: each case uses its own window (an abandoned swapchain keeps its window in use)
 	lost_teardown(1, "LOST teardown on a hung GPU (buffer released after the LOST)");
 	lost_teardown(0, "LOST teardown on a hung GPU (buffer left to the teardown)");
