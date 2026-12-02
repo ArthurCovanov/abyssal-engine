@@ -130,7 +130,7 @@ void texture_store_remove(texture_store* store, uint32_t index);
  *  on allocation failure (nothing kept). */
 texture_upload* texture_store_new_upload(texture_store* store, texture_entry* target, texture_upload_kind kind, size_t cpu_size);
 /** Backend part (staging renderer_buffer) of a record. */
-renderer_buffer* texture_store_upload_backend(const texture_store* store, const texture_upload* upload);
+renderer_buffer* texture_store_upload_backend(const texture_store* store, texture_upload* upload);
 /** Release the CPU copy of a record (no-op without one). */
 void texture_store_free_upload_cpu(texture_store* store, texture_upload* upload);
 /** Release a record and its CPU copy (its staging buffer released by the caller first). Never allocates. */

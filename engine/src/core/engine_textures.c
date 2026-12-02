@@ -70,7 +70,7 @@ static abyssal_engine_status stage_bytes(abyssal_engine* engine, texture_upload*
 
 /** Queue a staged copy of data into region of a READY texture (regenerate: mip chain after it). Nothing queued on failure. */
 static abyssal_engine_status queue_copy(abyssal_engine* engine, texture_entry* entry, const abyssal_engine_texture_region* region,
-                                        const void* data, int regenerate)
+                                        const void* data, uint32_t regenerate)
 {
 	texture_upload* upload = texture_store_new_upload(&(engine->textures), entry, TEXTURE_UPLOAD_COPY, 0u);
 	if(NULL == upload)
@@ -100,7 +100,7 @@ static abyssal_engine_status queue_initialize(abyssal_engine* engine, texture_en
 
 /** Keep a copy of data for region of a texture without device (applied with its creation). */
 static abyssal_engine_status queue_cpu_copy(abyssal_engine* engine, texture_entry* entry, const abyssal_engine_texture_region* region,
-                                            const void* data, int regenerate)
+                                            const void* data, uint32_t regenerate)
 {
 	const uint64_t size = texture_region_bytes(entry->desc.format, region->width, region->height);
 	texture_upload* upload = texture_store_new_upload(&(engine->textures), entry, TEXTURE_UPLOAD_COPY, (size_t)size);
@@ -381,7 +381,7 @@ abyssal_engine_status engine_core_update_texture(abyssal_engine* engine, abyssal
 	// Staged before the frame records / préparé avant l'enregistrement de la frame
 	if(!engine_frame_allows_resources(engine))
 		return ENGINE_STATE_EXCEPTION;
-	const int regenerate = entry->desc.generate_mips && 0u == resolved.mip_level;
+	const uint32_t regenerate = (0u != entry->desc.generate_mips && 0u == resolved.mip_level) ? 1u : 0u;
 	switch(entry->state)
 	{
 	case DEVICE_OBJECT_PENDING:

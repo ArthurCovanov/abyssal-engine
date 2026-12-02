@@ -28,9 +28,9 @@
  * @param[in,out] datas  Threads datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalThreadsManagerInitialize(AbyssalThreadsDatas* datas)
+static AbyssalReturnInfo abyssalThreadsManagerInitialize(AbyssalThreadsDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by ThreadsManagerFunction / signature imposée */
 
 	printf("Initialize AbyssalThreadsManager\n");
 
@@ -46,9 +46,9 @@ AbyssalReturnInfo abyssalThreadsManagerInitialize(AbyssalThreadsDatas* datas)
  * @param[in,out] datas  Threads datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalThreadsManagerRun(AbyssalThreadsDatas* datas)
+static AbyssalReturnInfo abyssalThreadsManagerRun(AbyssalThreadsDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by ThreadsManagerFunction / signature imposée */
 
 	printf("Run AbyssalThreadsManager\n");
 
@@ -64,9 +64,9 @@ AbyssalReturnInfo abyssalThreadsManagerRun(AbyssalThreadsDatas* datas)
  * @param[in,out] datas  Threads datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalThreadsManagerShutdown(AbyssalThreadsDatas* datas)
+static AbyssalReturnInfo abyssalThreadsManagerShutdown(AbyssalThreadsDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by ThreadsManagerFunction / signature imposée */
 
 	printf("Shutdown AbyssalThreadsManager\n");
 
@@ -82,9 +82,9 @@ AbyssalReturnInfo abyssalThreadsManagerShutdown(AbyssalThreadsDatas* datas)
  * @param[in,out] datas  Threads datas (unused).
  * @return  RETURN_SUCCESS.
  */
-AbyssalReturnInfo abyssalThreadsManagerClean(AbyssalThreadsDatas* datas)
+static AbyssalReturnInfo abyssalThreadsManagerClean(AbyssalThreadsDatas* datas)
 {
-	//AbyssalReturnInfo returnInfo;
+	(void)datas; /* lifecycle stub signature imposed by ThreadsManagerFunction / signature imposée */
 
 	printf("Clean AbyssalThreadsManager\n");
 

@@ -11,6 +11,7 @@
  * @note    Abyssal Engine
  */
 #include "rendering/vulkan/renderer/renderer_internal.h"
+#include <stdint.h>
 
 /* The VkSurfaceKHR is created by the host callback (abyssal_engine_host.vk_create_surface). */
 
@@ -74,7 +75,8 @@ static void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice dev
  */
 static QueueFamilyIndices findRequiredQueueFamilyIndicesFromDevice(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
-	QueueFamilyIndices indices = {-1, -1};
+	/* Unset family sentinel is all-bits-one (UINT32_MAX), matching isCompleteQueueFamilyIndices. / sentinelle non fixée */
+	QueueFamilyIndices indices = { UINT32_MAX, UINT32_MAX };
 	uint32_t queueFamilyPropertiesCount;
 	VkQueueFamilyProperties* queueFamilyProperties;
 	vkuGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyPropertiesCount, &queueFamilyProperties);
@@ -366,7 +368,7 @@ static bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
  */
 static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->pickedPhysicalDevice = -1;
+	vulkanDatas->pickedPhysicalDevice = UINT32_MAX; /* no pick yet / pas encore choisi */
 	vulkanDatas->physicalDevices = NULL;
 	vulkanDatas->physicalDevicesCount = 0;
 	// Enumerated here with a checked allocation (vkuGetPhysicalDevices of vulkan_utils does not check
@@ -533,7 +535,10 @@ static void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCr
 	if(NULL == vulkanDatas || NULL == vulkanDatas->deviceExtensions.strings || 0 == vulkanDatas->deviceExtensions.count)
 		return;
 
-	deviceCreateInfo->enabledExtensionCount = vulkanDatas->deviceExtensions.count;
+	/* StringArray.count is non-negative int; Vulkan wants uint32_t. / count >= 0 */
+	if (vulkanDatas->deviceExtensions.count < 0)
+		return;
+	deviceCreateInfo->enabledExtensionCount = (uint32_t)vulkanDatas->deviceExtensions.count;
 	deviceCreateInfo->ppEnabledExtensionNames = (const char * const*)vulkanDatas->deviceExtensions.strings;
 }
 

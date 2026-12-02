@@ -160,7 +160,7 @@ texture_upload* texture_store_new_upload(texture_store* store, texture_entry* ta
 	return upload;
 }
 
-renderer_buffer* texture_store_upload_backend(const texture_store* store, const texture_upload* upload)
+renderer_buffer* texture_store_upload_backend(const texture_store* store, texture_upload* upload)
 {
 	return (renderer_buffer*)((unsigned char*)upload + store->upload_backend_offset);
 }

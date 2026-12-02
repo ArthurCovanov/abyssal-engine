@@ -43,6 +43,12 @@ void* __real_calloc(size_t count, size_t size);
 void* __real_realloc(void* ptr, size_t size);
 void __real_free(void* ptr);
 
+
+/* Prototypes for ld --wrap interposers (must stay external). / Prototypes des interposeurs --wrap */
+void* __wrap_malloc(size_t size);
+void* __wrap_calloc(size_t count, size_t size);
+void* __wrap_realloc(void* ptr, size_t size);
+void __wrap_free(void* ptr);
 void* __wrap_malloc(size_t size)
 {
 	if(g_counting)
@@ -240,7 +246,7 @@ static void empty_frames(world* w, uint32_t n)
 static void pregrow_pools(world* w)
 {
 	abyssal_engine_texture t = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre", ABYSSAL_TEXTURE_SIZE_FIXED};
 	(void)abyssal_engine_create_texture(w->engine, &td, &t);
 	(void)abyssal_engine_destroy_texture(w->engine, t);
 	empty_frames(w, 3);
@@ -272,7 +278,7 @@ static void test_texture_lifecycle(int* failures)
 	for(size_t i = 0; i < sizeof(tex_data); i++)
 		tex_data[i] = (unsigned char)(i * 7);
 	abyssal_engine_texture tex = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, tex_data, "tex-pre" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, tex_data, "tex-pre", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex) && 0u != tex.id, "create texture before device");
 	/* Estimate reserved without device: 8x8 + 4x4 + 2x2 + 1x1 texels of 4 bytes (340), not padded */
 	CHECK(account(&w, MEMORY_CATEGORY_GPU)->current - gpu_base == 340u, "GPU holds the 340-byte estimate before device");
@@ -314,7 +320,7 @@ static void test_texture_lifecycle(int* failures)
 	/* Scenario 2: Texture after device without data */
 	world_open(&w, 1, failures); /* with surface */
 	abyssal_engine_texture tex2 = { 0 };
-	abyssal_engine_texture_desc td2 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "tex-post" };
+	abyssal_engine_texture_desc td2 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "tex-post", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td2, &tex2), "create texture after device without data");
 	lifecycle_frame(&w, failures);
 	CHECK(1u == w.gpu->texture_initializes, "texture initialized on GPU");
@@ -376,7 +382,7 @@ static void test_texture_lifecycle(int* failures)
 
 static void bsd_init(world* w, abyssal_engine_binding_set_desc* bsd, abyssal_engine_binding_set_entry* entries, abyssal_engine_texture* out_tex, abyssal_engine_sampler* out_samp)
 {
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "bs-tex" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "bs-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	(void)abyssal_engine_create_texture(w->engine, &td, out_tex);
 	abyssal_engine_sampler_desc sd = { 0 };
 	sd.debug_name = "bs-samp";
@@ -431,7 +437,7 @@ static void test_texture_paths(int* failures)
 	world_open(&w, 1, failures);
 	pregrow_pools(&w);
 	abyssal_engine_texture tex = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, NULL, "paths" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, ABYSSAL_TEXTURE_MIP_FULL_CHAIN, ABYSSAL_TEXTURE_USAGE_SAMPLED, 1, NULL, "paths", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "mipmapped texture without data");
 	empty_frames(&w, 1);
 	CHECK(1u == w.gpu->texture_initializes, "no data: layout initialized once");
@@ -496,7 +502,7 @@ static void test_texture_paths(int* failures)
 	/* 5. Staging failure at device arrival: the texture fails, nothing kept */
 	world_open(&w, 0, failures);
 	abyssal_engine_texture pending = { 0 };
-	abyssal_engine_texture_desc pd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "pending" };
+	abyssal_engine_texture_desc pd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "pending", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &pd, &pending), "texture with data before the device");
 	w.gpu->fail_buffer_prepares = 1;
 	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
@@ -514,7 +520,7 @@ static void test_texture_paths(int* failures)
 	/* 6. A texture without data created before the device gets its layout initialization with the device */
 	world_open(&w, 0, failures);
 	abyssal_engine_texture blank = { 0 };
-	abyssal_engine_texture_desc bd = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "blank" };
+	abyssal_engine_texture_desc bd = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "blank", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &bd, &blank), "texture without data before the device");
 	ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 64, 64);
 	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "device arrives");
@@ -526,7 +532,7 @@ static void test_texture_paths(int* failures)
 	/* 7. Destroy of the engine with an upload never recorded: released by the teardown (balance checked by world_close) */
 	world_open(&w, 1, failures);
 	abyssal_engine_texture queued = { 0 };
-	abyssal_engine_texture_desc qd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "queued" };
+	abyssal_engine_texture_desc qd = { ABYSSAL_FORMAT_RGBA8_UNORM, 8, 8, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, texels, "queued", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &qd, &queued), "texture with an upload queued, never recorded");
 	world_close(&w, failures);
 	printf("  ok texture paths (mip regeneration, refused updates, dropped uploads, liveness at bind, staging failure at arrival)\n");
@@ -578,7 +584,7 @@ static void test_device_arrival_failures(int* failures)
 	unsigned char tex_data[4 * 4 * 4];
 	memset(tex_data, 0x3C, sizeof(tex_data));
 	abyssal_engine_texture t = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, tex_data, "dev-tex" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, tex_data, "dev-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &t) && 0u != t.id, "create texture T before device");
 	abyssal_engine_sampler s = { 0 };
 	abyssal_engine_sampler_desc sd = { 0 };
@@ -660,7 +666,7 @@ static void test_device_arrival_failures(int* failures)
 	world_open(&w3, 0, failures);
 	const uint64_t gpu_before = account(&w3, MEMORY_CATEGORY_GPU)->current;
 	abyssal_engine_texture t3 = { 0 };
-	abyssal_engine_texture_desc td3 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre-tex" };
+	abyssal_engine_texture_desc td3 = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "pre-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w3.engine, &td3, &t3) && 0u != t3.id, "create texture before device (destroy test)");
 	abyssal_engine_sampler s3 = { 0 };
 	abyssal_engine_sampler_desc sd3 = { 0 };
@@ -677,7 +683,7 @@ static void test_device_arrival_failures(int* failures)
 
 	/* GPU budget before the device: a live texture first (budget 0 would mean no ceiling), then budget = current use */
 	abyssal_engine_texture k = { 0 };
-	abyssal_engine_texture_desc tdk = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "budget-tex" };
+	abyssal_engine_texture_desc tdk = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "budget-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w3.engine, &tdk, &k) && 0u != k.id, "create texture K before device");
 	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats before budget");
 	const uint64_t gpu_used = stats.category[ABYSSAL_MEMORY_GPU].current;
@@ -685,7 +691,7 @@ static void test_device_arrival_failures(int* failures)
 	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE], "texture K live before the budget refusal");
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w3.engine, ABYSSAL_MEMORY_GPU, gpu_used), "GPU budget set to the current use");
 	abyssal_engine_texture over = { 0 };
-	abyssal_engine_texture_desc tdo = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "over-tex" };
+	abyssal_engine_texture_desc tdo = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "over-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w3.engine, &tdo, &over) && 0u == over.id, "create texture over GPU budget before device refused");
 	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats after budget refusal");
 	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE] && gpu_used == stats.category[ABYSSAL_MEMORY_GPU].current, "live textures and GPU use unchanged by the refusal");
@@ -699,7 +705,7 @@ static void test_failure_injection(int* failures)
 	world w;
 	world_open(&w, 1, failures);
 	pregrow_pools(&w);
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inject" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inject", ABYSSAL_TEXTURE_SIZE_FIXED};
 	abyssal_engine_sampler_desc sd;
 	memset(&sd, 0, sizeof(sd));
 
@@ -816,7 +822,7 @@ static void test_budget_refusal(int* failures)
 	abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, stats.category[ABYSSAL_MEMORY_GPU].current);
 
 	abyssal_engine_texture t = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 32, 32, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 32, 32, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL, ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w.engine, &td, &t) && 0u == t.id, "create texture over budget refused");
 	CHECK(0u == w.gpu->textures_prepared, "no texture prepared in backend on budget refusal");
 
@@ -1452,7 +1458,7 @@ static void test_binding_set_create_refusals(int* failures)
 
 	/* 5a. binding 1 names a destroyed texture */
 	abyssal_engine_texture dead_tex = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "s6-dead-tex" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "s6-dead-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &dead_tex) && 0u != dead_tex.id, "destroyed-texture case: texture created");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w.engine, dead_tex), "destroyed-texture case: texture destroyed");
 	abyssal_engine_binding_set_entry dead_tex_entries[2];
@@ -1644,7 +1650,7 @@ static void test_update_binding_set(int* failures)
 
 	/* Textures A and B, one sampler, binding 0 = ring, binding 1 = texture A + sampler */
 	abyssal_engine_texture tex_a = { 0 }, tex_b = { 0 }, tex_c = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "upd-a" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "upd-a", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex_a), "update: texture A created");
 	td.debug_name = "upd-b";
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex_b), "update: texture B created");
@@ -2588,7 +2594,7 @@ static void test_destroy_in_flight(int* failures)
 	world_open(&w, 1, failures);
 
 	abyssal_engine_texture tex = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, NULL, ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "create texture for in-flight destroy");
 
 	frame_begin(&w);
@@ -2607,7 +2613,7 @@ static void test_destroy_in_flight(int* failures)
 	const uint32_t samplers_before = w.gpu->samplers_live;
 
 	abyssal_engine_texture bs_tex = { 0 };
-	abyssal_engine_texture_desc bs_td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inflight-bs-tex" };
+	abyssal_engine_texture_desc bs_td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "inflight-bs-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &bs_td, &bs_tex) && 0u != bs_tex.id, "create texture for the binding set");
 	abyssal_engine_sampler samp = { 0 };
 	abyssal_engine_sampler_desc sd = { 0 };
@@ -2715,7 +2721,7 @@ static void test_leak_report(int* failures)
 	world_open(&w, 1, failures);
 
 	abyssal_engine_texture tex = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "leaky-tex" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "leaky-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex) && 0u != tex.id, "leaky texture created");
 
 	abyssal_engine_sampler sam = { 0 };
@@ -2765,7 +2771,7 @@ static void test_host_allocation_failure_sweep(int* failures)
 	unsigned long k = 1;
 	for(; k <= 64 && !texture_ok; k++)
 	{
-		abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, data, "sweep-tex" };
+		abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, data, "sweep-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 		abyssal_engine_texture t = { 99 };
 		const long blocks = w.allocator.live_blocks;
 		const uint32_t prepared = w.gpu->textures_prepared;
@@ -2793,7 +2799,7 @@ static void test_host_allocation_failure_sweep(int* failures)
 	/* Binding set: warm up once (set layout cache, descriptor pool), then sweep */
 	abyssal_engine_texture tex = { 0 };
 	abyssal_engine_sampler samp = { 0 };
-	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "sweep-bs-tex" };
+	abyssal_engine_texture_desc td = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "sweep-bs-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	abyssal_engine_sampler_desc sd = { 0 };
 	sd.debug_name = "sweep-bs-samp";
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w.engine, &td, &tex), "sweep binding set: texture created");

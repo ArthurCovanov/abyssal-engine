@@ -229,7 +229,7 @@ static void test_desc_copy(int* failures)
 	abyssal_engine_pipeline_state_desc state = { ABYSSAL_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, { ABYSSAL_POLYGON_MODE_FILL, ABYSSAL_CULL_MODE_BACK, ABYSSAL_FRONT_FACE_CLOCKWISE, 0 }, { 0, 0, ABYSSAL_COMPARE_OP_LESS }, &blend, 1, { 1 } };
 
 	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
-	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
+	abyssal_engine_pipeline_attachments_desc att = { .color_formats = &fmt, .color_attachment_count = 1, .depth_format = ABYSSAL_FORMAT_NONE };
 
 	abyssal_engine_graphics_pipeline_desc desc = { shaders, 2, layout, vi, state, att };
 

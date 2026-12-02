@@ -172,7 +172,7 @@ buffer_upload* buffer_store_new_upload(buffer_store* store)
 	return upload;
 }
 
-renderer_buffer* buffer_store_upload_backend(const buffer_store* store, const buffer_upload* upload)
+renderer_buffer* buffer_store_upload_backend(const buffer_store* store, buffer_upload* upload)
 {
 	return (renderer_buffer*)((unsigned char*)upload + store->upload_backend_offset);
 }

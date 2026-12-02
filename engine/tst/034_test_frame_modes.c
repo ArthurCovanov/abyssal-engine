@@ -325,7 +325,7 @@ static void test_modes_equivalent(int* failures)
 	/* Negative control: inputs given to every step must change the result */
 	uint32_t wrong_diff = 0;
 	for(f = 0; f < FRAMES; f++)
-		wrong_diff += (a->app_hash[f] != wrong->app_hash[f]) + (a->gpu_hash[f] != wrong->gpu_hash[f]);
+		wrong_diff += (uint32_t)(a->app_hash[f] != wrong->app_hash[f]) + (uint32_t)(a->gpu_hash[f] != wrong->gpu_hash[f]);
 	printf("  negative control (inputs on every step): %u differing frame hashes\n", wrong_diff);
 	CHECK(0u < wrong_diff && a->final_state != wrong->final_state, "the comparison detects a wrong loop");
 	free(script);

@@ -21,7 +21,7 @@
 _Static_assert(sizeof(resource_loader_limits) <= RES_LOADER_USER_COPY_MAX, "limits fit the loader slot copy");
 
 /** Fill out with the loader at index (0..5); 0 when index is past the end. */
-static int builtin_loader_at(uint32_t index, const resource_loader_limits* limits, resource_loader* out)
+static int builtin_loader_at(uint32_t index, resource_loader_limits* limits, resource_loader* out)
 {
 	switch(index)
 	{
@@ -52,11 +52,21 @@ AbyssalReturnCode resource_register_builtin_loaders(resource_manager* manager, c
 {
 	resource_loader loader;
 	uint32_t index = 0;
+	/* Mutable copy so loader constructors can store limits as void* user without
+	 * dropping const; register_loader memcpy's user_size bytes before return.
+	 * / copie mutable : user void* sans jeter le const ; memcpy à l'enregistrement */
+	resource_loader_limits limits_mut;
+	resource_loader_limits* limits_user = NULL;
 	if(NULL == manager)
 	{
 		return NULL_POINTER_EXCEPTION;
 	}
-	while(builtin_loader_at(index, limits, &loader))
+	if(NULL != limits)
+	{
+		limits_mut = *limits;
+		limits_user = &limits_mut;
+	}
+	while(builtin_loader_at(index, limits_user, &loader))
 	{
 		AbyssalReturnCode code = resource_manager_register_loader(manager, &loader);
 		if(RETURN_SUCCESS != code)

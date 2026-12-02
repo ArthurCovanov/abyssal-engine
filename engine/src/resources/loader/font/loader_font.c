@@ -265,7 +265,7 @@ static AbyssalReturnCode loader_font_placeholder(void* user, resource_loader_ctx
 	return loader_font_build(ctx, NULL, 0, NULL, payload_out);
 }
 
-void resource_loader_font(resource_loader* out, const resource_loader_limits* limits)
+void resource_loader_font(resource_loader* out, resource_loader_limits* limits)
 {
 	if(NULL == out)
 	{
@@ -274,7 +274,7 @@ void resource_loader_font(resource_loader* out, const resource_loader_limits* li
 	memset(out, 0, sizeof(*out));
 	out->type = RES_FONT;
 	out->name = "font";
-	out->user = (void*)limits;
+	out->user = limits;
 	out->user_size = (NULL != limits) ? sizeof(*limits) : 0u; /* copied by the manager at registration */
 	out->decode = loader_font_decode;
 	out->destroy_cpu = loader_font_destroy;

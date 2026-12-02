@@ -368,7 +368,7 @@ static AbyssalReturnCode loader_audio_placeholder(void* user, resource_loader_ct
 	return RETURN_SUCCESS;
 }
 
-void resource_loader_audio(resource_loader* out, const resource_loader_limits* limits)
+void resource_loader_audio(resource_loader* out, resource_loader_limits* limits)
 {
 	if(NULL == out)
 	{
@@ -377,7 +377,7 @@ void resource_loader_audio(resource_loader* out, const resource_loader_limits* l
 	memset(out, 0, sizeof(*out));
 	out->type = RES_AUDIO;
 	out->name = "audio";
-	out->user = (void*)limits;
+	out->user = limits;
 	out->user_size = (NULL != limits) ? sizeof(*limits) : 0u; /* copied by the manager at registration */
 	out->decode = loader_audio_decode;
 	out->destroy_cpu = loader_audio_destroy;

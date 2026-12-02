@@ -240,7 +240,7 @@ binding_set_retiree* binding_set_store_new_retiree(binding_set_store* store)
 	return retiree;
 }
 
-renderer_binding_set* binding_set_store_retiree_backend(const binding_set_store* store, const binding_set_retiree* retiree)
+renderer_binding_set* binding_set_store_retiree_backend(const binding_set_store* store, binding_set_retiree* retiree)
 {
 	return (renderer_binding_set*)((unsigned char*)retiree + store->retiree_backend_offset);
 }

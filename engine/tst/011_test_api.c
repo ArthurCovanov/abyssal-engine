@@ -196,9 +196,11 @@ static void test_state_size(int* failures)
 	CHECK(0 == state_query(NULL).size, "state size: NULL -> 0");
 
 	abyssal_engine_config_init(&config);
-	config.settings.version = "1";
+	char version_short[] = "1";
+	config.settings.version = version_short;
 	size_t small = state_query(&config).size;
-	config.settings.version = "a much longer version string, copied into the central state";
+	char version_long[] = "a much longer version string, copied into the central state";
+	config.settings.version = version_long;
 	size_t large = state_query(&config).size;
 	CHECK(large > small, "state size grows with settings strings");
 	printf("  ok central state size (%zu bytes)\n", req.size);
@@ -216,7 +218,8 @@ static void test_host_allocator(int* failures)
 
 	/* a) one allocation, the central state, at the measured size and default alignment */
 	abyssal_engine_config_init(&config);
-	config.settings.version = "2.0";
+	char version_two[] = "2.0";
+	config.settings.version = version_two;
 	const size_t expected = state_query(&config).size;
 	use_counting_allocator(&config, &allocator);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine, "create on the counting allocator");
@@ -1356,7 +1359,7 @@ static void test_graphics_pipeline_api(int* failures)
 	state.color_blend_attachment_count = 1;
 
 	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
-	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
+	abyssal_engine_pipeline_attachments_desc att = { .color_formats = &fmt, .color_attachment_count = 1, .depth_format = ABYSSAL_FORMAT_NONE };
 
 	uint32_t words[15];
 	memcpy(words, k_spv, sizeof(words));
