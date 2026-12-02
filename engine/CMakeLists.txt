@@ -20,38 +20,36 @@ endif()
 option(ABYSSAL_ENGINE_BUILD_TESTS "Build the engine unit/API tests" ON)
 
 # Prefix where libs/c_utils, libs/vulkan_utils, inih and sqlite are installed
-# by their Makefiles (make install). Same paths as build_win.sh.
-if(WIN32)
-	if(NOT ABYSSAL_LOCAL_PREFIX AND DEFINED ENV{ABYSSAL_LOCAL_PREFIX})
-		set(ABYSSAL_LOCAL_PREFIX "$ENV{ABYSSAL_LOCAL_PREFIX}")
+# by their Makefiles (make install). Same prefix as build_win.sh. Never a
+# machine-specific literal: -DABYSSAL_LOCAL_PREFIX=<dir> or the environment
+# variable ABYSSAL_LOCAL_PREFIX override it; otherwise it is derived from the
+# MSYS2 environment (`cygpath -m /usr/local`, or <msys root>/usr/local next to
+# the compiler <msys root>/<env>/bin/gcc), else the toolchain's
+# CMAKE_INSTALL_PREFIX (Linux: /usr/local).
+set(_abyssal_default_prefix "")
+if(DEFINED ENV{ABYSSAL_LOCAL_PREFIX})
+	set(_abyssal_default_prefix "$ENV{ABYSSAL_LOCAL_PREFIX}")
+elseif(WIN32)
+	find_program(ABYSSAL_CYGPATH_EXECUTABLE NAMES cygpath)
+	if(ABYSSAL_CYGPATH_EXECUTABLE)
+		execute_process(COMMAND "${ABYSSAL_CYGPATH_EXECUTABLE}" -m /usr/local
+			OUTPUT_VARIABLE _abyssal_cygpath_local
+			OUTPUT_STRIP_TRAILING_WHITESPACE
+			ERROR_QUIET)
+		if(_abyssal_cygpath_local AND EXISTS "${_abyssal_cygpath_local}")
+			set(_abyssal_default_prefix "${_abyssal_cygpath_local}")
+		endif()
 	endif()
-	if(NOT ABYSSAL_LOCAL_PREFIX)
-		find_program(CYGPATH_EXECUTABLE NAMES cygpath)
-		if(CYGPATH_EXECUTABLE)
-			execute_process(COMMAND ${CYGPATH_EXECUTABLE} -m /usr/local
-				OUTPUT_VARIABLE _cyg_local
-				OUTPUT_STRIP_TRAILING_WHITESPACE
-				ERROR_QUIET)
-			if(_cyg_local)
-				set(_abyssal_default_prefix "${_cyg_local}")
-			endif()
+	if(NOT _abyssal_default_prefix)
+		get_filename_component(_abyssal_compiler_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+		get_filename_component(_abyssal_msys_root "${_abyssal_compiler_bin}/../.." ABSOLUTE)
+		if(EXISTS "${_abyssal_msys_root}/usr/local")
+			set(_abyssal_default_prefix "${_abyssal_msys_root}/usr/local")
 		endif()
-		if(NOT _abyssal_default_prefix AND CMAKE_C_COMPILER)
-			get_filename_component(_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
-			get_filename_component(_compiler_parent "${_compiler_dir}" DIRECTORY)
-			get_filename_component(_compiler_grandparent "${_compiler_parent}" DIRECTORY)
-			if(EXISTS "${_compiler_grandparent}/usr/local")
-				set(_abyssal_default_prefix "${_compiler_grandparent}/usr/local")
-			endif()
-		endif()
-		if(NOT _abyssal_default_prefix)
-			set(_abyssal_default_prefix "C:/msys64/usr/local")
-		endif()
-	else()
-		set(_abyssal_default_prefix "${ABYSSAL_LOCAL_PREFIX}")
 	endif()
-else()
-	set(_abyssal_default_prefix "/usr/local")
+endif()
+if(NOT _abyssal_default_prefix)
+	set(_abyssal_default_prefix "${CMAKE_INSTALL_PREFIX}")
 endif()
 set(ABYSSAL_LOCAL_PREFIX "${_abyssal_default_prefix}" CACHE PATH
 	"Install prefix of c_utils, vulkan_utils, inih and sqlite")

@@ -70,9 +70,7 @@ if [ -n "${LIB_A}" ]; then
 		if [ -z "${NM_BIN}" ] && command -v nm >/dev/null 2>&1; then
 			NM_BIN=$(command -v nm)
 		fi
-		if [ -z "${NM_BIN}" ] && [ -x /c/msys64/ucrt64/bin/nm ]; then
-			NM_BIN=/c/msys64/ucrt64/bin/nm
-		elif [ -z "${NM_BIN}" ] && [ -x /ucrt64/bin/nm ]; then
+		if [ -z "${NM_BIN}" ] && [ -x /ucrt64/bin/nm ]; then
 			NM_BIN=/ucrt64/bin/nm
 		fi
 		NM_BIN=${NM_BIN:-nm}

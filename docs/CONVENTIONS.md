@@ -33,7 +33,7 @@ AbyssalEngine/                    workspace root (NOT a git repo)
 External dependencies: system libraries (GLFW, Vulkan, OpenAL, cairo...) come
 from MSYS2 through pkg-config; catch2, inih and sqlite live in the workspace
 `third_party/` and are consumed **installed** (`make install` in each
-third_party directory, derived install prefix (e.g., derived from MSYS2 or compiler location), or `make third-party` at the
+third_party directory, into the MSYS2 `/usr/local` prefix, or `make third-party` at the
 workspace root). No repository vendors a copy of them (no `enc/`, `e_libs/`).
 Android uses the NDK headers (Vulkan) and Gradle prefab packages.
 **glslangValidator** (MSYS2 package `mingw-w64-ucrt-x86_64-glslang`) is required
@@ -218,7 +218,9 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 - `abyssal_engine` never includes or links GLFW (checked by
   `tst/check_glfw_free.sh`); `platform/glfw` does.
 - Locally installed libraries are found under `ABYSSAL_LOCAL_PREFIX`
-  (default derived from MSYS2/compiler location), the same prefix as `build_win.sh` / `make install`.
+  (default derived, never a literal: env `ABYSSAL_LOCAL_PREFIX`, else `cygpath -m /usr/local`, else
+  `<msys root>/usr/local` next to the compiler, else `CMAKE_INSTALL_PREFIX`), the same prefix as
+  `build_win.sh` / `make install`.
 
 ```
 (cd engine && ./build_win.sh && ./build_win.sh unit_tests && ./build_win.sh install)
