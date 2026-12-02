@@ -1298,7 +1298,9 @@ pipelines (diagnostics, never a quota). AUDIO counts the decoded PCM of audio as
     **caller accounting error** (double free, wrong category, or size mismatch); callers of
     `engine_memory_free` / `engine_memory_unaccount_infra` are covered by the accounting guard.
     Public exposure of the anomaly pair in `abyssal_engine_memory_stats` is deferred (additive
-    API bump); fields remain internal until then (028 tests them directly).
+    API bump); fields remain internal until then (028 tests them directly). The retire queue
+    `pending_bytes` follow the same rule with their own counters
+    (`pending_underflow_count` / `pending_underflow_bytes`; 035 tests them directly).
 
 **Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
 `VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets

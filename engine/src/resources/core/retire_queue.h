@@ -77,6 +77,12 @@ typedef struct retire_queue
 	uint64_t released;                          /**< Entries handed to their handler since init. */
 	uint64_t pending_bytes[MEMORY_CATEGORY_COUNT]; /**< Sum of the queued links' bytes per category
 	                                                    (pending_release of the memory statistics). */
+	uint64_t pending_underflow_count;            /**< Times release subtracted more than pending_bytes
+	                                                 (saturated at 0; same class as over_release_count).
+	                                                 / Fois où le retrait a soustrait plus que pending. */
+	uint64_t pending_underflow_bytes;            /**< Sum of excess bytes discarded by pending saturation
+	                                                 (never wraps pending_bytes below 0).
+	                                                 / Octets d'excès jetés par saturation pending. */
 	retire_handler handlers[RETIRE_KIND_COUNT]; /**< Per kind; NULL = entry released without callback. */
 	void* context;                              /**< First argument of every handler. */
 } retire_queue;

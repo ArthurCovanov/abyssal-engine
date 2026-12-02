@@ -11,6 +11,7 @@
  */
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include "resources/core/retire_queue.h"
 
@@ -22,6 +23,8 @@ void retire_queue_init(retire_queue* queue, void* context)
 	queue->count = 0;
 	queue->pushed = 0;
 	queue->released = 0;
+	queue->pending_underflow_count = 0;
+	queue->pending_underflow_bytes = 0;
 	for(kind = 0; kind < (uint32_t)MEMORY_CATEGORY_COUNT; kind++)
 		queue->pending_bytes[kind] = 0;
 	for(kind = 0; kind < (uint32_t)RETIRE_KIND_COUNT; kind++)
@@ -75,7 +78,17 @@ static void release_head(retire_queue* queue)
 	link->queued = 0u;
 	/* Saturate: never unsigned-wrap pending_bytes (same class as memory_release). */
 	if(link->bytes > queue->pending_bytes[link->category])
+	{
+		const uint64_t excess = link->bytes - queue->pending_bytes[link->category];
 		queue->pending_bytes[link->category] = 0;
+		queue->pending_underflow_count++;
+		queue->pending_underflow_bytes += excess;
+#ifdef DEBUG
+		fprintf(stderr,
+		        "retire_queue: pending underflow on category %u (have less than %llu, excess %llu); saturating at 0\n",
+		        (unsigned)link->category, (unsigned long long)link->bytes, (unsigned long long)excess);
+#endif
+	}
 	else
 		queue->pending_bytes[link->category] -= link->bytes;
 	link->bytes = 0;
