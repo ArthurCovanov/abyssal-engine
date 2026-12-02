@@ -758,7 +758,22 @@ effective version min(instance, device `apiVersion`) is below 1.1 is never selec
 the frame returns `GRAPHICS_VULKAN_VERSION_EXCEPTION`. Patch numbers never matter. The engine asks for
 1.1 even when the loader and the GPU offer more: a higher version is requested only by
 the step that adds a code path needing it. Android declares the same minimum in its
-manifest (`android.hardware.vulkan.version` `0x00401000`).
+manifest (`android.hardware.vulkan.version` `0x00401000`). Verified again in Mission 0005
+(`renderer_instance.c` `vkr_negotiateInstanceVersion`, `renderer_device.c` `isDeviceSuitable` /
+`pickPhysicalDevice`): no 1.2/1.3 entry point or structure is used; the earlier "1.3 hard-coded" report
+was wrong.
+
+**Frame-path error policy (Mission 0005, no API change).** Decision note:
+`docs/design/frame-error-policy.md`. Every Vulkan wait of the frame path is bounded (engine tuning:
+fence waits 2 s, acquire 2 s). A frame that cannot be recorded or submitted after its image was
+acquired is skipped: the image is released (empty batch consuming the acquire semaphore + swapchain
+recreation), nothing is presented, the frame returns `GRAPHICS_RENDER_EXCEPTION`. An acquire or slot
+fence timeout skips the frame with `GRAPHICS_RENDER_EXCEPTION` (acquire timeouts never count as GPU
+failures). `VK_ERROR_DEVICE_LOST` from any call, or 3 consecutive frame failures (record, submit,
+present, fence timeout), make the renderer **LOST**: from then on every frame returns
+`GRAPHICS_DEVICE_LOST_EXCEPTION` at once, without waiting; the host destroys the engine (safe) and
+creates a new one, or exits. Completion (deferred destructions, submit serials) only advances on a
+`VK_SUCCESS` wait.
 
 ### 8.11 Host allocator (API v9)
 
@@ -902,7 +917,8 @@ unchanged): `ENGINE_THREAD_EXCEPTION`, `GRAPHICS_COMMAND_EXCEPTION`,
 (directories `api core core/frame events memory resources/core rendering/description
 rendering/pipeline rendering/cmd rendering/buffer rendering/gpu_memory`, the Vulkan buffer and
 GPU memory backend files, and the bodies of the per-frame backend functions of
-`vulkan_renderer.c`, buffer commands / uploads / buffer release included since S4; swapchain
+`vulkan_renderer.c` and `renderer/renderer_{frame,commands,pipelines}.c` (split in Mission 0005),
+buffer commands / uploads / buffer release included since S4; swapchain
 recreation is the documented exception; member calls such as `backend.free(...)` are hooks,
 not the C library); runtime gates: test 016 (headless, both modes), test 033 (rendered frames
 with passes on a fake renderer, both modes) and test 038 (DYNAMIC updates, binds and indexed
@@ -1190,7 +1206,7 @@ allocations are never refused; they are always counted (`infra_current`, `infra_
 |---|---|
 | `CORE_STATE` | HOST: the central state of `abyssal_engine_create` (`state_size`), in `engine_core_create`. |
 | `FRAME_CONTEXT` | Nothing (0 bytes): command pools, command buffers, fences and semaphores are Vulkan objects. No caller. |
-| `SWAPCHAIN` | GPU, ESTIMATED: width x height x texel size x images, at swapchain creation (`accountSwapchainImages` in `vulkan_renderer.c`). |
+| `SWAPCHAIN` | GPU, ESTIMATED: width x height x texel size x images, at swapchain creation (`accountSwapchainImages` in `rendering/vulkan/renderer/renderer_swapchain.c`). |
 | `SWAPCHAIN_PASS` | Nothing (0 bytes): render pass and framebuffers. No caller. |
 
 **Overrun reporting.** When a forced allocation (or a lowered budget) makes a category or the
@@ -1208,8 +1224,11 @@ The forced functions are `engine_memory_alloc_infra` and `engine_memory_account_
 rule 4: a new caller fails the gate.
 
 Deviation from the A.1 table, recorded: the per-image arrays of the Vulkan renderer (image
-views, framebuffers, semaphores, fences) stay C library allocations (`malloc` / `calloc` in
-`vulkan_renderer.c`) and are not counted. Application resources get no exemption: a buffer as
+views, framebuffers, semaphores, fences) and the setup lists (extension / layer names, queue
+create infos, enumerations) stay C library allocations (`malloc` / `calloc` in
+`rendering/vulkan/renderer/*.c`) and are not counted. Since Mission 0005 every one of them is
+checked: a failure returns `GRAPHICS_INIT_EXCEPTION` (or the step's status) with a full rollback,
+proven by the allocation sweep of `engine/tst/059_test_vulkan_faults.c`. Application resources get no exemption: a buffer as
 large as a render target is refusable.
 
 **Statistics.** Per category: `current` (including `pending_release` and `infra_current`),

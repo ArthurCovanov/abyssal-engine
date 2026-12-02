@@ -128,7 +128,7 @@ engine/src/
 │   ├── binding/      set_layout_cache (set layouts shared by content), binding_set_store, descriptor_pool_plan
 │   │                 (pool capacity arithmetic), transient_ring (ring arithmetic)
 │   ├── gpu_memory/   gpu_alloc (engine GPU memory allocator, pure, behind the gpu_memory_backend seam)
-│   ├── vulkan/       vulkan_renderer (frame, pipeline slots), vulkan_rendering (the only classic VkRenderPass code: swapchain pass, pass and framebuffer cache, barriers), vulkan_graphics_pipeline
+│   ├── vulkan/       vulkan_renderer (state + lifecycle; renderer/: instance, device, swapchain, pipelines, frame, commands), vulkan_rendering (the only classic VkRenderPass code: swapchain pass, pass and framebuffer cache, barriers), vulkan_graphics_pipeline
 │   │                 (the single build path of a pipeline), vulkan_shader (modules + stages),
 │   │                 vulkan_pipeline_layout (set layouts + pipeline layout), vulkan_vertex_input
 │   │                 (pure translation of the vertex input state), vulkan_pipeline_state (pure
@@ -293,6 +293,20 @@ grep -rnwE goto
 ```
 
 (over the scanned first-party trees; must be empty outside design drafts / third_party). Method note in the same audit also records `grep -rnw goto` as the initial scan form. There is no separate committed shell script solely for this gate; the keyword form is the documented check.
+
+### Compiler warnings and opt-in instrumentation (Mission 0005)
+
+Engine code and engine tests build with **0 warnings** under
+`-Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wformat=2 -Wundef -Wvla -Wpointer-arith
+-Wcast-qual -Wwrite-strings` (+ `-Wstrict-prototypes -Wmissing-prototypes` for C), the same list in
+`engine/Makefile` (`WARN_COMMON`, `WARN_C`), `engine/CMakeLists.txt` (`ABYSSAL_ENGINE_WARNINGS`) and
+`platform/android/CMakeLists.txt` (engine target). Fix a warning at its cause: no blind cast, no
+`#pragma` suppression. `WERROR=1` (Makefile) / `-DABYSSAL_WERROR=ON` (CMake) make them errors: the
+Quality Gate builds that way. Installed libraries are included with `-isystem` (`build_win.sh`) so
+their headers stay outside the set. Opt-in instrumentation, only the configurations verified on
+MSYS2 UCRT64 (`docs/design/sanitizers.md`): `SANITIZE=ubsan` / `-DABYSSAL_SANITIZE=ubsan` (UBSan in
+trap mode, Debug) and `SANITIZE=hardening` / `-DABYSSAL_SANITIZE=hardening` (fortify + stack
+protector + CET, Release).
 
 ## 8. Languages
 
