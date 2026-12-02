@@ -183,6 +183,24 @@ install(TARGETS abyssal_engine
 install(FILES src/api/engine.h
 	DESTINATION include/abyssal_engine)
 install(FILES
+	src/api/engine/core.h
+	src/api/engine/pipeline_types.h
+	src/api/engine/memory_types.h
+	src/api/engine/events.h
+	src/api/engine/config.h
+	src/api/engine/frame_types.h
+	src/api/engine/lifecycle.h
+	src/api/engine/pipelines.h
+	src/api/engine/buffers.h
+	src/api/engine/textures.h
+	src/api/engine/binding_sets.h
+	src/api/engine/memory.h
+	src/api/engine/frame_commands.h
+	src/api/engine/assets.h
+	src/api/engine/frame_loop.h
+	src/api/engine/utilities.h
+	DESTINATION include/abyssal_engine/engine)
+install(FILES
 	src/core/return_codes.h
 	DESTINATION include/abyssal_engine/core)
 install(FILES

@@ -74,9 +74,9 @@ else
 	LIB_IMPLIB  = $(LDIR)/$(LIBNAME).dll.a
 endif
 LIB_OBJS    = $(ENGINE_OBJS)
-# Public header: src/api/engine.h -> <prefix>/include/abyssal_engine/engine.h
-# plus core/return_codes.h under include/abyssal_engine/core/ and core/exceptions/*_exceptions.h under include/abyssal_engine/core/exceptions/
+# Public umbrella and domain headers, preserving their relative layout.
 PUBLIC_HEADER = $(IDIR)/api/engine.h
+API_DOMAIN_HEADERS = $(wildcard $(IDIR)/api/engine/*.h)
 CORE_PUBLIC_HEADERS = $(IDIR)/core/return_codes.h
 EXCEPTION_PUBLIC_HEADERS = $(wildcard $(IDIR)/core/exceptions/*_exceptions.h)
 
@@ -130,6 +130,7 @@ rebuild:   clean build
 install:   lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/exceptions
+	mkdir -p $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/engine
 	mkdir -p $(DESTDIR)$(PREFIX)/$(PKGDIR)
 	cp $(LIB_STATIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 	cp $(LIB_DYNAMIC) $(DESTDIR)$(PREFIX)/$(LIBDIR)
@@ -137,6 +138,7 @@ ifneq ($(UNAME_S), Linux)
 	cp $(LIB_IMPLIB) $(DESTDIR)$(PREFIX)/$(LIBDIR)
 endif
 	cp $(PUBLIC_HEADER) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/engine.h
+	cp $(API_DOMAIN_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/engine/
 	cp $(CORE_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/
 	cp $(EXCEPTION_PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/core/exceptions/
 	rm -f $(DESTDIR)$(PREFIX)/$(INCDIR)/$(LIB_TARGET)/abyssal_engine_api.h
