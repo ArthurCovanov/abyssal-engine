@@ -18,18 +18,18 @@ WARN_COMMON := -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wformat=2 
                -Wpointer-arith -Wcast-qual -Wwrite-strings
 WARN_C      := -Wstrict-prototypes -Wmissing-prototypes
 ifeq ($(WERROR),1)
-	WARN_COMMON += -Werror
+  WARN_COMMON += -Werror
 endif
 # Opt-in sanitizers / hardening, only the configurations verified on MSYS2 UCRT64
 # (docs/design/sanitizers.md): SANITIZE=ubsan (trap mode, no runtime library, MODE=debug)
 # or SANITIZE=hardening (use MODE=release: _FORTIFY_SOURCE needs optimisation).
 SANITIZE ?=
 ifeq ($(SANITIZE),ubsan)
-	SAN_FLAGS := -fsanitize=undefined -fsanitize-trap=all -fno-sanitize-recover=all
+  SAN_FLAGS := -fsanitize=undefined -fsanitize-trap=all -fno-sanitize-recover=all
 else ifeq ($(SANITIZE),hardening)
-	SAN_FLAGS := -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fcf-protection
+  SAN_FLAGS := -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fcf-protection
 else ifneq ($(SANITIZE),)
-	$(error SANITIZE=$(SANITIZE) is not a verified configuration: use ubsan or hardening)
+  $(error SANITIZE=$(SANITIZE) is not a verified configuration: use ubsan or hardening)
 endif
 CFLAGS   = $(CFLAGS_COMMON) $(WARN_COMMON) $(WARN_C) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS)
 CPPFLAGS = $(CFLAGS_COMMON) $(WARN_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS) -std=c++14
