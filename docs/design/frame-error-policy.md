@@ -132,8 +132,14 @@ that ended with an abandoned device and swapchain still alive sometimes stalled 
 (once ending with exit code 127), after many device lifecycles in the same process; a short process with the
 same leak ended normally, and destroying the swapchain (or the window) before the exit always avoided it. Test
 059 therefore releases the abandoned objects itself after its checks. This is the accepted price of not
-calling into a hung device; a host that must never stall at exit can call `abyssal_engine_destroy`, destroy its
-window, then terminate.
+calling into a hung device. The mitigation (destroying the swapchain or the window before exit) was observed on
+one Intel device only, intermittently, and with a device that was not really hung. It is NOT a guarantee: the
+engine discards the abandoned surface, swapchain, device and instance handles without returning them, so the
+host cannot `vkDestroy*` them, and destroying the window does not destroy the leaked `VkDevice` or
+`VkSwapchainKHR` (it also breaks the usual surface-before-window order). A host that must never stall at exit
+should, after `abyssal_engine_destroy`, terminate the process without waiting on the graphics driver (for
+example an immediate process exit). Follow-up, not done: hand the abandoned handles back to the host, or offer a
+best-effort destroy that the host explicitly accepts may block.
 
 Pipeline cache (Mission 0007): one `VkPipelineCache` per device, in memory, given to every
 `vkCreateGraphicsPipelines`; destroyed with the device (left to the driver when abandoned). Its creation failure

@@ -688,7 +688,8 @@ static void pipeline_cache(test_window* window, int debug, int fail_cache)
  * no hang, and every host allocation released (malloc balance and engine accounting back to 0). A GPU buffer
  * allocated before the LOST goes through the same path as the engine teardown. Each run uses its own window. The
  * GPU is not really hung: after the checks the test destroys the abandoned swapchain, device, surface and instance
- * itself (what the process exit does for a real host).
+ * itself so the gate cannot hang at process exit (see docs/design/frame-error-policy.md: this is a test-only
+ * mitigation observed on one Intel device, not a statement of what a real host should do).
  */
 static void lost_teardown(int release_buffer, const char* name)
 {

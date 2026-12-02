@@ -787,7 +787,8 @@ are intentionally left to the driver: the process exit or a device reset reclaim
 is still released through `config.allocator`. A LOST engine refuses a new surface (`SURFACE_CREATED` returns
 `GRAPHICS_DEVICE_LOST_EXCEPTION`). Host rule: destroy the engine, destroy the native window (an abandoned swapchain
 keeps it in use), then exit or create a new engine on a new window. Observed on Windows/Intel: a process ending
-with an abandoned device and swapchain may stall in its termination; see `docs/design/frame-error-policy.md`.
+with an abandoned device and swapchain may stall in its termination, and destroying the window does not remove
+that risk (the leaked handles are not returned to the host); see `docs/design/frame-error-policy.md`.
 The graphics pipelines are built with one in-memory `VkPipelineCache` per device (no persistence; a creation
 failure degrades to no cache, never to a pipeline failure).
 
