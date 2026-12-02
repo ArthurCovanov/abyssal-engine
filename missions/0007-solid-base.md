@@ -32,5 +32,5 @@ Engine repo: `engine/**`, `docs/**`, `missions/0007-*.state.md`, `platform/glfw/
 ## Constraints
 CONVENTIONS.md and engine-contract.md (no goto, no mutable globals, single allocation point, English logs, no host code in engine/src). No push, no history rewrite, no merge into `agent/claude/base-solid-1` (Opus returns branches and commits; claude integrates). No new third-party dependency. Small commits (`fix:`, `feat:`, `build:`, `test:`, `docs:`), moves separate from logic. Parallel sub-agents on distinct files only (items 1, 2 and 5 all touch renderer or API files: serialize them or split carefully; 3, 4 and 6 are independent).
 
-## Budget and escalation
-Token budget 400k for the Dev Leader tree; max 2 correction cycles per task. If Opus fails or exceeds the budget: report to claude with what passed the gate (claude may relay once to dev-leader-astra via mission-resume). Ask the advisor Vulkan questions only after verifying them in source yourself. The reviewer follows after the gate passes.
+## Escalation
+Token budget removed by the user (no token limit); max 2 correction cycles per task still applies. If Opus fails: report to claude with what passed the gate (claude may relay once to dev-leader-astra via mission-resume). Ask the advisor Vulkan questions only after verifying them in source yourself. The reviewer follows after the gate passes.
