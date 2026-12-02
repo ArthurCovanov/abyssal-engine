@@ -101,9 +101,11 @@ static void check_balanced(const test_allocator* allocator, int* failures, const
 /** Renderer contract stand-in: word 0 = key pointer, word 1 = number of calls (zeroed by the pool). */
 void renderer_set_layout_init(renderer_set_layout* layout, const set_layout_key* key)
 {
-	void** words = (void**)layout;
-	words[0] = (void*)key;
-	words[1] = (void*)((uintptr_t)words[1] + 1u);
+	/* Mock layout storage: word0 = const key pointer, word1 = call counter.
+	 * Layout is opaque bytes owned by the test; no const is discarded from key. */
+	struct { const void* key_ptr; uintptr_t calls; } *words = (void*)layout;
+	words->key_ptr = key;
+	words->calls += 1u;
 }
 
 /* ------------------------------------------------------------------ */

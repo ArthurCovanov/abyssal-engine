@@ -126,10 +126,10 @@ int main()
 	}
 
 	/* C++ lambda without capture converted to abyssal_engine_memory_reclaimer */
-	abyssal_engine_memory_reclaimer my_reclaimer = [](void* user, abyssal_engine* engine, const abyssal_engine_memory_failure* need)
+	abyssal_engine_memory_reclaimer my_reclaimer = [](void* user, abyssal_engine* eng, const abyssal_engine_memory_failure* need)
 	{
 		(void)user;
-		(void)engine;
+		(void)eng;
 		(void)need;
 		/* no-op reclaimer: does not release any memory */
 	};

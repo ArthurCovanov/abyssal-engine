@@ -52,6 +52,12 @@ void* __real_calloc(size_t count, size_t size);
 void* __real_realloc(void* ptr, size_t size);
 void __real_free(void* ptr);
 
+
+/* Prototypes for ld --wrap interposers (must stay external). / Prototypes des interposeurs --wrap */
+void* __wrap_malloc(size_t size);
+void* __wrap_calloc(size_t count, size_t size);
+void* __wrap_realloc(void* ptr, size_t size);
+void __wrap_free(void* ptr);
 void* __wrap_malloc(size_t size)
 {
 	if(g_counting)

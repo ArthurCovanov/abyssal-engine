@@ -1356,7 +1356,7 @@ static void test_graphics_pipeline_api(int* failures)
 	state.color_blend_attachment_count = 1;
 
 	abyssal_engine_format fmt = ABYSSAL_FORMAT_SWAPCHAIN;
-	abyssal_engine_pipeline_attachments_desc att = { &fmt, 1 };
+	abyssal_engine_pipeline_attachments_desc att = { .color_formats = &fmt, .color_attachment_count = 1, .depth_format = ABYSSAL_FORMAT_NONE };
 
 	uint32_t words[15];
 	memcpy(words, k_spv, sizeof(words));
