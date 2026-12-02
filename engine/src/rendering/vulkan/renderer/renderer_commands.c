@@ -127,6 +127,17 @@ void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_cou
 	}
 }
 
+void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count)
+{
+	r->vk.testFaultPoint = (uint32_t)point;
+	r->vk.testFaultCount = (RENDERER_FAULT_NONE == point) ? 0u : count;
+}
+
+int renderer_is_lost(const renderer* r)
+{
+	return r->vk.deviceLost;
+}
+
 void renderer_test_fail_gpu_allocations(renderer* r, uint32_t count)
 {
 	r->vk.gpuMemory.fail_next = count;
@@ -181,6 +192,11 @@ AbyssalReturnInfo renderer_upload_begin(renderer* r)
 	VkCommandBufferBeginInfo beginInfo = { 0 };
 	if(!r->deviceReady || vk->frameAcquired || vk->uploadRecording)
 		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	if(vk->deviceLost)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+	// The slot fence was not confirmed: its command buffer may be in flight / fence non confirmée
+	if(!vk->slotReady)
+		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	// The fence of this slot was waited by renderer_frame_wait / fence du créneau attendue
 	VkCommandBuffer cmd = vk->frameSlotCommandBuffers[vk->currentFrame];
 	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -221,15 +237,16 @@ AbyssalReturnInfo renderer_upload_submit(renderer* r, renderer_frame_result* res
 	if(VK_SUCCESS != submitResult)
 	{
 		if(0 != vkr_recreateInFlightFenceSignaled(vk, frame))
-			return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
+			return vkr_markLost(vk, "the upload fence could not be recreated after a failed submit");
 		if(VK_ERROR_DEVICE_LOST == submitResult)
-			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+			return vkr_markLost(vk, "vkQueueSubmit (uploads) returned VK_ERROR_DEVICE_LOST");
 		fprintf(stderr, "failed to submit the upload command buffer!\n");
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
 	(void)submit_serials_submit(&(vk->submitSerials), frame);
 	result->submitted = 1;
 	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
+	vk->slotReady = 0; // the next slot's fence is waited by the next renderer_frame_wait
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 

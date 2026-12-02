@@ -199,6 +199,15 @@ typedef struct
 	uint64_t overlappedSubmits;   /**< Frame submits issued while the submit of another slot was still running on the GPU. */
 	uint64_t imageWaitsBlocked;   /**< Swapchain image waits that found the awaited submit still running (CPU blocked). */
 
+	/* Frame-path error policy (Mission 0005, docs/design/frame-error-policy.md) */
+	uint8_t deviceLost;           /**< Sticky LOST state (DEVICE_LOST, or renderer_lost_failures consecutive frame
+	                                   failures): every later frame call returns GRAPHICS_DEVICE_LOST_EXCEPTION at once. */
+	uint8_t slotReady;            /**< The fence of currentFrame is confirmed signalled (device creation or a
+	                                   VK_SUCCESS wait): only then may its command buffer be reset and recorded. */
+	uint32_t consecutiveFailures; /**< Frame failures since the last successful present. */
+	uint32_t testFaultPoint;      /**< TEST ONLY: armed renderer_test_fault (renderer_test_inject_fault). */
+	uint32_t testFaultCount;      /**< TEST ONLY: remaining injections at testFaultPoint. */
+
 	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */
 	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
 	uint8_t frameRecreateAfterPresent; /**< Acquire returned SUBOPTIMAL: recreate after present. */
@@ -237,5 +246,35 @@ struct renderer
 	uint8_t deviceReady;     /**< Physical/logical device, pool, sync objects alive. */
 	uint8_t swapchainReady;  /**< Surface + swapchain-level objects alive. */
 };
+
+/**
+ * @brief   TEST ONLY: fault points of the frame path (renderer_test_inject_fault).
+ *
+ * @details Each point replaces the result of one Vulkan call by an error (the
+ *          call itself is skipped, except PRESENT where the image is really
+ *          presented and only the result is replaced). Used by
+ *          tst/059_test_vulkan_faults.c to exercise the error policy on a
+ *          real device.
+ * @par Français
+ *          TEST : points d'injection de fautes du chemin de frame.
+ */
+typedef enum renderer_test_fault
+{
+	RENDERER_FAULT_NONE = 0,
+	RENDERER_FAULT_FENCE_TIMEOUT,      /**< vkWaitForFences of renderer_frame_wait -> VK_TIMEOUT. */
+	RENDERER_FAULT_ACQUIRE_TIMEOUT,    /**< vkAcquireNextImageKHR -> VK_TIMEOUT. */
+	RENDERER_FAULT_BEGIN,              /**< vkBeginCommandBuffer (after a successful acquire) -> OUT_OF_HOST_MEMORY. */
+	RENDERER_FAULT_END,                /**< vkEndCommandBuffer -> OUT_OF_HOST_MEMORY. */
+	RENDERER_FAULT_SUBMIT,             /**< vkQueueSubmit of the frame -> OUT_OF_DEVICE_MEMORY. */
+	RENDERER_FAULT_SUBMIT_DEVICE_LOST, /**< vkQueueSubmit of the frame -> DEVICE_LOST. */
+	RENDERER_FAULT_PRESENT,            /**< vkQueuePresentKHR result -> OUT_OF_HOST_MEMORY (image presented). */
+	RENDERER_FAULT_IDLE_DEVICE_LOST    /**< vkDeviceWaitIdle -> DEVICE_LOST. */
+} renderer_test_fault;
+
+/** TEST ONLY: the next count calls at point fail (0: disarm). / TEST : injecte count fautes. */
+void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count);
+
+/** 1 when the renderer is LOST (sticky; the host must shut the engine down). / 1 si le renderer est perdu. */
+int renderer_is_lost(const renderer* r);
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */

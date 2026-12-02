@@ -34,4 +34,8 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->descriptor_pools_empty_kept = 1u;
 
 	tuning->asset_cache_max_bytes = 64ull * 1024ull * 1024ull;
+
+	tuning->frame_wait_timeout_ns = 2000000000ull;
+	tuning->acquire_timeout_ns = 2000000000ull;
+	tuning->renderer_lost_failures = 3u;
 }

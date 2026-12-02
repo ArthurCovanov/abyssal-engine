@@ -68,6 +68,14 @@ typedef struct engine_tuning
 	                                             is 0 (start: 64 MiB; a starting value, never structural). */
 	uint32_t descriptor_pools_empty_kept;   /**< Empty descriptor pools kept for reuse (start: 1); the others are
 	                                             destroyed when their last set is retired. */
+	/* Frame-path error policy (Mission 0005, docs/design/frame-error-policy.md): no infinite wait */
+	uint64_t frame_wait_timeout_ns;         /**< Bound of every fence wait of the frame path (start: 2 s): a slot or
+	                                             image fence not signalled in time skips the frame (failure counted). */
+	uint64_t acquire_timeout_ns;            /**< Bound of vkAcquireNextImageKHR (start: 2 s): no image in time skips the
+	                                             frame (not counted: an occluded window is not a GPU failure). */
+	uint32_t renderer_lost_failures;        /**< Consecutive frame failures (record, submit, present, fence timeout)
+	                                             that make the renderer LOST (start: 3, minimum 1); DEVICE_LOST does
+	                                             it at once. */
 } engine_tuning;
 
 /** Fill tuning with the initial values. / Valeurs initiales. */

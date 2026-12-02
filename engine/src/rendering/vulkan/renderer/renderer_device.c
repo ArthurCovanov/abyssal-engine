@@ -41,13 +41,23 @@ static bool isCompleteQueueFamilyIndices(QueueFamilyIndices queueFamilyIndices)
  *
  * @param[in]	device	Physical device.
  * @param[out]	queueFamilyPropertiesCount	Receives count.
- * @param[out]	queueFamilyProperties	Receives owned array (caller frees).
+ * @param[out]	queueFamilyProperties	Receives owned array (caller frees); NULL and count 0
+ *		when there is no family or the host allocation failed.
  */
 static void vkuGetPhysicalDeviceQueueFamilyProperties(const VkPhysicalDevice device, uint32_t* queueFamilyPropertiesCount, VkQueueFamilyProperties** queueFamilyProperties)
 {
+	*queueFamilyProperties = NULL;
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, NULL);
-
-	*queueFamilyProperties = (VkQueueFamilyProperties*) malloc((*queueFamilyPropertiesCount) * sizeof(VkQueueFamilyProperties));
+	if(0u == *queueFamilyPropertiesCount)
+		return;
+	*queueFamilyProperties = (VkQueueFamilyProperties*) calloc(*queueFamilyPropertiesCount, sizeof(VkQueueFamilyProperties));
+	if(NULL == *queueFamilyProperties)
+	{
+		// Out of host memory: no family (the caller sees incomplete indices) / aucune famille
+		fprintf(stderr, "out of host memory while listing the queue families!\n");
+		*queueFamilyPropertiesCount = 0;
+		return;
+	}
 	vkGetPhysicalDeviceQueueFamilyProperties(device, queueFamilyPropertiesCount, *queueFamilyProperties);
 }
 
@@ -176,10 +186,22 @@ static VkResult vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(const VkPhysicalDevi
 	if(result != VK_SUCCESS)
 		return result;
 
-	*surfaceFormats = (VkSurfaceFormatKHR*) malloc((*surfaceFormatsCount) * sizeof(VkSurfaceFormatKHR));
+	*surfaceFormats = NULL;
+	if(0u == *surfaceFormatsCount)
+		return VK_SUCCESS;
+	*surfaceFormats = (VkSurfaceFormatKHR*) calloc(*surfaceFormatsCount, sizeof(VkSurfaceFormatKHR));
+	if(NULL == *surfaceFormats)
+	{
+		*surfaceFormatsCount = 0;
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
 	result = vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, surfaceFormatsCount, *surfaceFormats);
 	if(result != VK_SUCCESS)
+	{
 		free(*surfaceFormats);
+		*surfaceFormats = NULL;
+		*surfaceFormatsCount = 0;
+	}
 	return result;
 }
 
@@ -203,10 +225,22 @@ static VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysica
 	if(result != VK_SUCCESS)
 		return result;
 
-	*presentModes = (VkPresentModeKHR*) malloc((*presentModesCount) * sizeof(VkPresentModeKHR));
+	*presentModes = NULL;
+	if(0u == *presentModesCount)
+		return VK_SUCCESS;
+	*presentModes = (VkPresentModeKHR*) calloc(*presentModesCount, sizeof(VkPresentModeKHR));
+	if(NULL == *presentModes)
+	{
+		*presentModesCount = 0;
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
 	result = vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, presentModesCount, *presentModes);
 	if(result != VK_SUCCESS)
+	{
 		free(*presentModes);
+		*presentModes = NULL;
+		*presentModesCount = 0;
+	}
 	return result;
 }
 
@@ -216,8 +250,6 @@ static VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysica
  * @par Français
  *		Interroge capacités, formats et modes de présentation pour un device.
  *
- * @warning On enumerate failure still returns partially filled struct (//TO CHANGE).
- *
  * @param[in]	device	Physical device.
  * @param[in]	vulkanDatas	Provides surface.
  *
@@ -226,22 +258,26 @@ static VkResult vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(const VkPhysica
 SwapChainSupportDetails vkr_initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas)
 {
 	SwapChainSupportDetails swapChainSupportDetails;
+	// Zeroed first: on any failure the arrays are NULL with count 0 (callers test the counts)
+	// Mis à zéro d'abord : en cas d'échec, tableaux NULL et compte 0
+	memset(&swapChainSupportDetails, 0, sizeof(swapChainSupportDetails));
 
-	vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, vulkanDatas->surface, &swapChainSupportDetails.capabilities);
-
+	if(VK_SUCCESS != vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, vulkanDatas->surface, &swapChainSupportDetails.capabilities))
+	{
+		fprintf(stderr, "failed to query the surface capabilities!\n");
+		return swapChainSupportDetails;
+	}
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfaceFormatsKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.surfaceFormatsCount), &(swapChainSupportDetails.surfaceFormats)))
 	{
-		fprintf(stderr, "failed to enumerate physical device surface formats!");
-		return swapChainSupportDetails; //TO CHANGE
+		fprintf(stderr, "failed to enumerate physical device surface formats!\n");
+		return swapChainSupportDetails;
 	}
-
-
 	if(VK_SUCCESS != vkuEnumeratePhysicalDeviceSurfacePresentModesKHR(device, vulkanDatas->surface, &(swapChainSupportDetails.presentModesCount), &(swapChainSupportDetails.presentModes)))
 	{
-		fprintf(stderr, "failed to enumerate physical device surface present modes!");
-		return swapChainSupportDetails; //TO CHANGE
+		fprintf(stderr, "failed to enumerate physical device surface present modes!\n");
+		vkr_destroySwapChainSupportDetails(&swapChainSupportDetails);
+		memset(&swapChainSupportDetails, 0, sizeof(swapChainSupportDetails));
 	}
-
 	return swapChainSupportDetails;
 }
 
@@ -485,49 +521,6 @@ static void initVkDeviceCreateInfoEnabledExtensions(VkDeviceCreateInfo *deviceCr
 
 
 /**
- * @brief	Append newValue to a unique uint32_t set (malloc/realloc).
- *
- * @par Français
- *		Ajoute newValue à un ensemble unique de uint32_t (malloc/realloc).
- *
- * @warning Condition `newValue == *array[i]` parses as `*(array[i])` not `(*array)[i]`.
- *
- * @param[in,out]	array	Pointer to array pointer (may be uninitialized on first insert).
- * @param[in,out]	currentArraySize	In/out element count.
- * @param[in]	newValue	Value to insert if absent.
- *
- * @return	Possibly reallocated array pointer.
- */
-static uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint32_t newValue)
-{
-	uint32_t* result = NULL;
-	if(NULL == array || NULL == *array || 0 == *currentArraySize)
-	{
-		*currentArraySize = 0;
-		result = (uint32_t*)malloc(((*currentArraySize)+1)*sizeof(uint32_t));
-		result[*currentArraySize] = newValue;
-		(*currentArraySize) = (*currentArraySize)+1;
-	}
-	else
-	{
-		result = *array;
-		uint32_t i = 0;
-		for(i= 0; i < *currentArraySize; i++)
-		{
-			if(newValue == *array[i])
-				break;
-		}
-		if(i >= *currentArraySize)
-		{
-			result = (uint32_t*)realloc(*array, ((*currentArraySize)+1)*sizeof(uint32_t));
-			result[*currentArraySize] = newValue;
-			(*currentArraySize) = (*currentArraySize)+1;
-		}
-	}
-	return result;
-}
-
-/**
  * @brief	Build unique queue create-infos for graphics and presentation families.
  *
  * @par Français
@@ -540,23 +533,26 @@ static uint32_t* pushBackSet(uint32_t** array, uint32_t* currentArraySize, uint3
 static DeviceQueueCreateInfoArray createRequiredDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	QueueFamilyIndices queueFamilyIndices = vulkanDatas->queueFamilyIndices;
-
 	DeviceQueueCreateInfoArray requiredDeviceQueueCreateInfoArray = {};
-
-	uint32_t* queueFamilyIndexSet = NULL;
-	queueFamilyIndexSet = pushBackSet(&queueFamilyIndexSet, &(requiredDeviceQueueCreateInfoArray.count), queueFamilyIndices.graphicsFamily);
-	queueFamilyIndexSet = pushBackSet(&queueFamilyIndexSet, &(requiredDeviceQueueCreateInfoArray.count), queueFamilyIndices.presentationFamily);
+	// At most two distinct families (graphics, presentation): fixed set, no temporary allocation
+	// (replaces pushBackSet, whose `*array[i]` test read past the set for a third element)
+	// Au plus deux familles distinctes : ensemble fixe, sans allocation temporaire
+	uint32_t queueFamilyIndexSet[2];
+	uint32_t count = 0;
+	queueFamilyIndexSet[count++] = queueFamilyIndices.graphicsFamily;
+	if(queueFamilyIndices.presentationFamily != queueFamilyIndices.graphicsFamily)
+		queueFamilyIndexSet[count++] = queueFamilyIndices.presentationFamily;
 
 	vulkanDatas->queuePriority = 1.0f;
-	requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos = (VkDeviceQueueCreateInfo*)malloc(requiredDeviceQueueCreateInfoArray.count*sizeof(VkDeviceQueueCreateInfo));
+	requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos = (VkDeviceQueueCreateInfo*)calloc(count, sizeof(VkDeviceQueueCreateInfo));
+	if(NULL == requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos)
+		return requiredDeviceQueueCreateInfoArray; // count 0: the caller fails the step / compte 0 : échec
+	requiredDeviceQueueCreateInfoArray.count = count;
 	uint32_t i=0;
-	for(i=0; i < requiredDeviceQueueCreateInfoArray.count; i++)
+	for(i=0; i < count; i++)
 	{
 		requiredDeviceQueueCreateInfoArray.deviceQueueCreateInfos[i] = initVkDeviceQueueCreateInfo(queueFamilyIndexSet[i], 1, &vulkanDatas->queuePriority);
 	}
-	free(queueFamilyIndexSet);
-
-
 	return requiredDeviceQueueCreateInfoArray;
 }
 
@@ -609,10 +605,20 @@ static VkDeviceCreateInfo createVkDeviceCreateInfo(VulkanDatas *vulkanDatas)
  *
  * @param[in,out]	vulkanDatas	Uses pickedPhysicalDevice; fills queue data.
  */
-static void initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
+static int initDeviceQueueCreateInfoArray(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->queueFamilyIndices = findRequiredQueueFamilyIndicesFromDevice((vulkanDatas->physicalDevices)[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
+	// The picked device had both families: incomplete here means the host allocation failed
+	// Le device choisi avait les deux familles : incomplet ici = allocation hôte en échec
+	if(!isCompleteQueueFamilyIndices(vulkanDatas->queueFamilyIndices))
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	vulkanDatas->deviceQueueCreateInfoArray = createRequiredDeviceQueueCreateInfoArray(vulkanDatas);
+	if(0u == vulkanDatas->deviceQueueCreateInfoArray.count)
+	{
+		fprintf(stderr, "out of host memory for the queue create infos!\n");
+		return RENDERER_HOST_ALLOCATION_FAILURE;
+	}
+	return 0;
 }
 
 /**
@@ -726,16 +732,34 @@ static int allocateFrameSlotCommandBuffers(VulkanDatas *vulkanDatas)
  * @brief	The ONLY full device wait of the backend: swapchain recreation,
  *		surface loss and teardown. Counted for renderer_idle_count.
  *
+ * @details	Completion only advances on a confirmed VK_SUCCESS (Mission 0005,
+ *		frame error policy (g)): then every submit is finished, the idle
+ *		count grows (the engine retires its deferred destructions) and the
+ *		submit serials are all complete. DEVICE_LOST makes the renderer LOST;
+ *		any other failure leaves the completion state untouched.
+ *
  * @par Français
- *		Seule attente complète du device (recréation de swapchain, perte de
- *		surface, démontage), comptée.
+ *		Seule attente complète du device, comptée seulement si elle réussit ;
+ *		DEVICE_LOST rend le renderer perdu.
+ *
+ * @return	The vkDeviceWaitIdle result.
  */
-void vkr_waitDeviceIdle(VulkanDatas *vulkanDatas)
+VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas)
 {
-	vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+	VkResult result = vkr_takeFault(vulkanDatas, RENDERER_FAULT_IDLE_DEVICE_LOST) ? VK_ERROR_DEVICE_LOST
+	                                                                             : vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+	if(VK_SUCCESS != result)
+	{
+		if(VK_ERROR_DEVICE_LOST == result)
+			(void)vkr_markLost(vulkanDatas, "vkDeviceWaitIdle returned VK_ERROR_DEVICE_LOST");
+		else
+			fprintf(stderr, "vkDeviceWaitIdle failed (%d): completion not advanced.\n", (int)result);
+		return result;
+	}
 	vulkanDatas->deviceIdleWaits++;
 	// Every submit is finished: no image needs a wait / toutes les soumissions sont terminées
 	submit_serials_device_idle(&(vulkanDatas->submitSerials));
+	return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -767,6 +791,7 @@ static int createDeviceSyncObjects(VulkanDatas *vulkanDatas)
 		}
 	}
 	vulkanDatas->currentFrame = 0;
+	vulkanDatas->slotReady = 1; // fences created signalled / fences créées signalées
 	// New fences: nothing submitted yet / nouvelles fences : rien de soumis
 	submit_serials_init(&(vulkanDatas->submitSerials));
 	return 0;
@@ -839,7 +864,8 @@ int vkr_createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 	int code = 0;
 	if(0 != (code = pickPhysicalDevice(vulkanDatas)))
 		return code;
-	initDeviceQueueCreateInfoArray(vulkanDatas);
+	if(0 != (code = initDeviceQueueCreateInfoArray(vulkanDatas)))
+		return code;
 	initDeviceCreateInfo(vulkanDatas);
 	if(0 != (code = createLogicalDeviceWithQueues(vulkanDatas)))
 		return code;

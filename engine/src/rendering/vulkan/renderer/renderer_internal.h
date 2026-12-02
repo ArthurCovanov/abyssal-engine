@@ -68,7 +68,7 @@ typedef struct
 /* renderer_instance.c */
 int vkr_createInstance(VulkanDatas *vulkanDatas);
 uint32_t vkr_negotiateInstanceVersion(void);
-void vkr_initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion);
+int vkr_initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion);
 void vkr_DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator);
 int vkr_setupDebugCallback(VulkanDatas* vulkanDatas);
 void vkr_destroyVulkanDatas(VulkanDatas *vulkanDatas);
@@ -76,7 +76,7 @@ void vkr_destroyVulkanDatas(VulkanDatas *vulkanDatas);
 /* renderer_device.c */
 SwapChainSupportDetails vkr_initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas);
 void vkr_destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails);
-void vkr_waitDeviceIdle(VulkanDatas *vulkanDatas);
+VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas);
 void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas);
 int vkr_createDeviceLevelObjects(VulkanDatas *vulkanDatas);
 int vkr_verifyPresentSupport(VulkanDatas *vulkanDatas);
@@ -94,5 +94,9 @@ int vkr_ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas);
 
 /* renderer_frame.c */
 int vkr_recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t frame);
+/* Frame-path error policy (docs/design/frame-error-policy.md) */
+int vkr_takeFault(VulkanDatas *vulkanDatas, renderer_test_fault point);
+AbyssalReturnInfo vkr_markLost(VulkanDatas *vulkanDatas, const char *why);
+AbyssalReturnInfo vkr_noteFailure(VulkanDatas *vulkanDatas, AbyssalReturnCode code);
 
 #endif /* ABYSSAL_VULKAN_RENDERER_INTERNAL_H */
