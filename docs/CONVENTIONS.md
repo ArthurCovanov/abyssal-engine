@@ -62,9 +62,11 @@ and generated `graphify-out/**` (documentalist scope). Recommended setting, per 
 `git config core.autocrlf false` (local config, never the global one): the attributes already decide,
 and `false` keeps the eight repos consistent (some had `true`, some `false`) and avoids the "LF will be
 replaced by CRLF" warnings on any path a future `.gitattributes` edit forgets. Check a repo with `git ls-files --eol`:
-`i/crlf` must only appear on `-text` paths. After pulling the normalization commits into an old
-checkout, a file still CRLF on disk shows as modified with an empty `git diff`: `git add -u` (stages
-nothing) clears it.
+`i/crlf` must only appear on `-text` paths, and `w/crlf` only on `.bat`/`.cmd` and `-text` paths. An
+old checkout keeps CRLF on disk for files the normalization did not rewrite (a CRLF shell script then
+breaks bash): first prove the file has no content change (`git diff --ignore-cr-at-eol --exit-code`
+returns 0), then delete it and `git checkout -- <file>` to rewrite it with LF. `git add -u` only hides
+the noise from `git status` and leaves CRLF on disk.
 
 ## 3. Module directory names
 
