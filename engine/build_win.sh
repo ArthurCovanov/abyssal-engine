@@ -9,8 +9,10 @@
 MSYSTEM_PREFIX="${MSYSTEM_PREFIX:-/ucrt64}"
 export PATH="$MSYSTEM_PREFIX/bin:/usr/bin:$PATH" MSYSTEM="${MSYSTEM:-UCRT64}"
 unset TMPDIR
-U="${ABYSSAL_LOCAL_PREFIX:-$(cygpath -m /usr/local)}"
-T="$(cygpath -m /tmp)"
+# Native path when cygpath exists (MSYS2/Cygwin); the POSIX path as-is elsewhere (Linux, other shells)
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+U="${ABYSSAL_LOCAL_PREFIX:-$(native_path /usr/local)}"
+T="$(native_path "${TMPDIR:-/tmp}")"
 exec make "$@" TMP="$T" TEMP="$T" PKGCMD="pkg-config" PREFIX="$U" PC_PREFIX=/usr/local \
   PKGCCFLAGS_LOCAL="-isystem $U/include/c_utils -isystem $U/include/vulkan_utils" \
   PKGCCFLAGS_THIRD_PARTY="-isystem $U/include -isystem $U/include/sqlite -isystem $U/include/inih" \
