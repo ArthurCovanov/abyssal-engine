@@ -138,10 +138,22 @@ static VkResult vkuEnumerateSwapchainImagesKHR(const VkDevice device, VkSwapchai
 	if(result != VK_SUCCESS)
 		return result;
 
-	*swapchainImage = (VkImage*) malloc((*swapchainImageCount) * sizeof(VkImage));
+	*swapchainImage = NULL;
+	if(0u == *swapchainImageCount)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	*swapchainImage = (VkImage*) calloc(*swapchainImageCount, sizeof(VkImage));
+	if(NULL == *swapchainImage)
+	{
+		*swapchainImageCount = 0;
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
 	result = vkGetSwapchainImagesKHR(device, swapchain, swapchainImageCount, *swapchainImage);
 	if(result != VK_SUCCESS)
+	{
 		free(*swapchainImage);
+		*swapchainImage = NULL;
+		*swapchainImageCount = 0;
+	}
 	return result;
 }
 
@@ -197,6 +209,15 @@ static VkSwapchainCreateInfoKHR initVkSwapchainCreateInfoKHR(VkSurfaceKHR surfac
 static VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulkanDatas)// VkSurfaceKHR surface, VkSurfaceFormatKHR surfaceFormat, VkPresentModeKHR presentMode, VkExtent2D extent, uint32_t imageCount, VkSurfaceTransformFlagBitsKHR currentTransform)
 {
 	SwapChainSupportDetails swapChainSupportDetails = vkr_initSwapChainSupportDetails(vulkanDatas->physicalDevices[vulkanDatas->pickedPhysicalDevice], vulkanDatas);
+	if(0u == swapChainSupportDetails.surfaceFormatsCount || 0u == swapChainSupportDetails.presentModesCount)
+	{
+		// Query failed (host memory or surface): sType stays 0, the caller fails the step
+		// Requête en échec : sType reste 0, l'appelant fait échouer l'étape
+		VkSwapchainCreateInfoKHR failed;
+		memset(&failed, 0, sizeof(failed));
+		vkr_destroySwapChainSupportDetails(&swapChainSupportDetails);
+		return failed;
+	}
 
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupportDetails.surfaceFormats, swapChainSupportDetails.surfaceFormatsCount);
 	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupportDetails.presentModes, swapChainSupportDetails.presentModesCount);
@@ -244,9 +265,11 @@ static VkSwapchainCreateInfoKHR createVkSwapchainCreateInfoKHR(VulkanDatas *vulk
  *
  * @param[in,out]	vulkanDatas	Receives swapchainCreateInfo.
  */
-static void initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
+static int initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->swapchainCreateInfo =  createVkSwapchainCreateInfoKHR(vulkanDatas);
+	// sType 0: the surface support query failed (host memory or surface) / requête de support en échec
+	return (VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR == vulkanDatas->swapchainCreateInfo.sType) ? 0 : 12;
 }
 
 /**
@@ -319,7 +342,15 @@ static int createSwapChain(VulkanDatas *vulkanDatas)
  */
 static int createImageViews(VulkanDatas *vulkanDatas)
 {
-	vulkanDatas->swapChainImageViews = (VkImageView*)malloc((vulkanDatas->swapChainImagesCount)*sizeof(VkImageView));
+	// Zeroed array and count set first: a partial failure is released by vkr_destroySwapchainLevelObjects
+	// Tableau à zéro et compte fixé d'abord : un échec partiel est libéré par la destruction
+	vulkanDatas->swapChainImageViews = (VkImageView*)calloc(vulkanDatas->swapChainImagesCount, sizeof(VkImageView));
+	if(NULL == vulkanDatas->swapChainImageViews)
+	{
+		fprintf(stderr, "out of host memory for the swapchain image views!\n");
+		return RENDERER_HOST_ALLOCATION_FAILURE;
+	}
+	vulkanDatas->swapChainImageViewsCount = vulkanDatas->swapChainImagesCount;
 
 	uint32_t i = 0;
 	for(i = 0; i < vulkanDatas->swapChainImagesCount; i++)
@@ -342,10 +373,10 @@ static int createImageViews(VulkanDatas *vulkanDatas)
 		if(vkCreateImageView(vulkanDatas->logicalDevice, &createInfo, NULL, &((vulkanDatas->swapChainImageViews)[i])) != VK_SUCCESS)
 		{
 			fprintf(stderr, "failed to create image views!\n");
+			vulkanDatas->swapChainImageViews[i] = VK_NULL_HANDLE;
 			return 14;
 		}
 	}
-	vulkanDatas->swapChainImageViewsCount = vulkanDatas->swapChainImagesCount;
 	return 0;
 }
 
@@ -511,6 +542,8 @@ void vkr_destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swap
 
 	for(i = 0; i < vulkanDatas->swapChainImageViewsCount; i++)
 	{
+		if(VK_NULL_HANDLE == vulkanDatas->swapChainImageViews[i])
+			continue; // partial creation / création partielle
 		// Cached framebuffers of application passes on this image first / framebuffers en cache d'abord
 		vulkan_rendering_forget_view(&(vulkanDatas->passCache), vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i]);
 		vkDestroyImageView(vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i], NULL);
@@ -555,7 +588,11 @@ int vkr_createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 		vkr_destroySwapchainLevelObjects(vulkanDatas, 0);
 	vulkanDatas->swapChain = oldSwapchain;
 
-	initSwapchainCreateInfo(vulkanDatas);
+	if(0 != (code = initSwapchainCreateInfo(vulkanDatas)))
+	{
+		fprintf(stderr, "failed to query the swapchain support of the surface!\n");
+		return code;
+	}
 	if(0 == vulkanDatas->swapchainCreateInfo.imageExtent.width || 0 == vulkanDatas->swapchainCreateInfo.imageExtent.height)
 	{
 		// Minimized (zero extent): a swapchain cannot exist; defer until a non-zero resize

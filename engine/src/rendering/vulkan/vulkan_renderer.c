@@ -63,7 +63,14 @@ AbyssalReturnInfo renderer_init(renderer* r)
 	const uint32_t apiVersion = vkr_negotiateInstanceVersion();
 	if(0 == apiVersion)
 		return CREATE_RETURN_INFO(GRAPHICS_VULKAN_VERSION_EXCEPTION);
-	vkr_initVulkanDatas(&(r->vk), r->desc.host, r->desc.debug, apiVersion);
+	// Host allocation failures roll back the partial lists (no leak, nothing created yet)
+	// Échec d'allocation hôte : listes partielles libérées, rien n'est encore créé
+	if(0 != vkr_initVulkanDatas(&(r->vk), r->desc.host, r->desc.debug, apiVersion))
+	{
+		fprintf(stderr, "Vulkan initialisation failed: out of host memory.\n");
+		vkr_destroyVulkanDatas(&(r->vk));
+		return CREATE_RETURN_INFO(GRAPHICS_INIT_EXCEPTION);
+	}
 	if(0 != vkr_createInstance(&(r->vk)))
 	{
 		vkr_destroyVulkanDatas(&(r->vk));

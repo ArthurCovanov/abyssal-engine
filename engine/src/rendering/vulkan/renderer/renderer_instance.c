@@ -29,34 +29,43 @@
  */
 static bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
 {
-	uint32_t layerCount;
-	vkEnumerateInstanceLayerProperties(&layerCount, NULL);
-
-	uint32_t layerPropertiesCount;
-	VkLayerProperties *layerProperties;
-	vkuGetInstanceLayerProperties(&layerPropertiesCount, &layerProperties);
-
+	uint32_t layerPropertiesCount = 0;
+	VkLayerProperties *layerProperties = NULL;
+	bool supported = true;
 	int i = 0;
 	uint32_t j = 0;
-	for(i = 0; i < vulkanDatas->validationLayers.count; i++)
-	{
-		bool layerFound = false;
-		for(j = 0; j < layerPropertiesCount; j++)
-		{
-			if(strcmp(vulkanDatas->validationLayers.strings[i], layerProperties[j].layerName) == 0)
-			{
-				layerFound = true;
-				break;
-			}
-		}
 
-		if(!layerFound)
-		{
-			return false;
-		}
+	// Every result checked (Mission-0004 A5): a failed or incomplete enumeration means "not available"
+	// Chaque résultat vérifié : une énumération en échec ou incomplète vaut « indisponible »
+	if(VK_SUCCESS != vkEnumerateInstanceLayerProperties(&layerPropertiesCount, NULL))
+	{
+		fprintf(stderr, "vkEnumerateInstanceLayerProperties failed: validation layers treated as missing.\n");
+		return false;
+	}
+	if(0u == layerPropertiesCount)
+		return 0 == vulkanDatas->validationLayers.count;
+	layerProperties = (VkLayerProperties*)calloc(layerPropertiesCount, sizeof(VkLayerProperties));
+	if(NULL == layerProperties)
+	{
+		fprintf(stderr, "out of host memory while listing the Vulkan layers: validation layers treated as missing.\n");
+		return false;
+	}
+	if(VK_SUCCESS != vkEnumerateInstanceLayerProperties(&layerPropertiesCount, layerProperties))
+	{
+		fprintf(stderr, "vkEnumerateInstanceLayerProperties failed: validation layers treated as missing.\n");
+		free(layerProperties);
+		return false;
 	}
 
-	return true;
+	for(i = 0; supported && i < vulkanDatas->validationLayers.count; i++)
+	{
+		bool layerFound = false;
+		for(j = 0; j < layerPropertiesCount && !layerFound; j++)
+			layerFound = (0 == strcmp(vulkanDatas->validationLayers.strings[i], layerProperties[j].layerName));
+		supported = layerFound;
+	}
+	free(layerProperties);
+	return supported;
 }
 
 /**
@@ -81,69 +90,31 @@ int vkr_createInstance(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Allocate required device extension names (swapchain).
- *
- * @par Français
- *		Alloue les noms d'extensions de périphérique requis (swapchain).
- *
- * @note Local variable is misnamed requiredValidationLayers.
- *
- * @return	Owned NULL-terminated char** containing VK_KHR_swapchain.
- */
-static char** getRequiredDeviceExtensions()
-{
-	char** requiredValidationLayers = (char**)malloc(2*sizeof(char*));
-	requiredValidationLayers[0] = (char*)malloc(sizeof(VK_KHR_SWAPCHAIN_EXTENSION_NAME)*sizeof(char));
-	strcpy(requiredValidationLayers[0], VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-	requiredValidationLayers[1] = NULL;
-	return requiredValidationLayers;
-}
-
-/**
- * @brief	Free a NULL-terminated owned string array from the getRequired* helpers.
- *
- * @par Français
- *		Libère un tableau de chaînes possédé terminé par NULL des helpers getRequired*.
- *
- * @param[in]	requiredValidationLayers	Array to free; NULL is a no-op.
- */
-static void freeRequiredStringArray(char** requiredValidationLayers)
-{
-	if(NULL == requiredValidationLayers)
-		return;
-
-	int i=0;
-	for(i=0; NULL != requiredValidationLayers[i]; i++)
-	{
-		free(requiredValidationLayers[i]);
-	}
-	free(requiredValidationLayers);
-}
-
-/**
  * @brief	Append a copy of string to a StringArray (grows with realloc).
  *
  * @par Français
  *		Ajoute une copie de string à un StringArray (croît via realloc).
  *
- * @param[in,out]	stringArray	Target array.
+ * @param[in,out]	stringArray	Target array (unchanged on failure).
  * @param[in]	string	NUL-terminated string to copy.
+ *
+ * @return	0 on success; RENDERER_HOST_ALLOCATION_FAILURE when a host allocation failed.
  */
-static void pushInStringArray(StringArray* stringArray, const char* string)
+static int pushInStringArray(StringArray* stringArray, const char* string)
 {
 	char** grown = NULL;
 	char* copy = NULL;
 	size_t stringLength = 0;
 
 	if(NULL == stringArray || NULL == string)
-		return;
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 
 	stringLength = strlen(string);
 	copy = (char*)malloc((stringLength + 1) * sizeof(char));
 	if(NULL == copy)
 	{
 		fprintf(stderr, "pushInStringArray: malloc failed for string copy\n");
-		return;
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	}
 	strcpy(copy, string);
 	copy[stringLength] = '\0';
@@ -153,11 +124,12 @@ static void pushInStringArray(StringArray* stringArray, const char* string)
 	{
 		fprintf(stderr, "pushInStringArray: realloc failed\n");
 		free(copy);
-		return;
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	}
 	stringArray->strings = grown;
 	stringArray->strings[stringArray->count] = copy;
 	stringArray->count++;
+	return 0;
 }
 
 /**
@@ -179,37 +151,6 @@ static void freeStringArray(StringArray* stringArray)
 	}
 	free(stringArray->strings);
 	stringArray->count = 0;
-}
-
-
-
-/**
- * @brief	Fill a StringArray from a getRequired*-style callback then free it.
- *
- * @par Français
- *		Remplit un StringArray depuis un callback style getRequired* puis le libère.
- *
- * @param[out]	stringArray	Destination array (starts empty).
- * @param[in]	callback	Returns owned NULL-terminated char**.
- */
-static void initStringArray(StringArray* stringArray, char** (*callback)())
-{
-	if(NULL == stringArray || NULL == callback)
-		return;
-	char** requiredDeviceExtensions = (*callback)();
-	if(NULL == requiredDeviceExtensions)
-	{
-		stringArray->count=0;
-		stringArray->strings=NULL;
-		return;
-	}
-
-	int i=0;
-	for(i=0; NULL != requiredDeviceExtensions[i]; i++)
-	{
-		pushInStringArray(stringArray, requiredDeviceExtensions[i]);
-	}
-	freeRequiredStringArray(requiredDeviceExtensions);
 }
 
 
@@ -434,14 +375,15 @@ static int validationLayerHasExtension(const char* name)
  *		des accès shader si VK_EXT_layer_settings) ; sans l'extension,
  *		avertissement (validation de base seulement).
  */
-static void requestSyncValidation(VulkanDatas *vulkanDatas)
+static int requestSyncValidation(VulkanDatas *vulkanDatas)
 {
 	if(!validationLayerHasExtension(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME))
 	{
 		fprintf(stderr, "Warning: debug=2 but the validation layer has no VK_EXT_validation_features: no synchronization validation.\n");
-		return;
+		return 0;
 	}
-	pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+	if(0 != pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME))
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	memset(&(vulkanDatas->validationFeatures), 0, sizeof(vulkanDatas->validationFeatures));
 	vulkanDatas->validationFeatures.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
 	vulkanDatas->validationFeatures.enabledValidationFeatureCount = 1;
@@ -450,15 +392,17 @@ static void requestSyncValidation(VulkanDatas *vulkanDatas)
 	if(!validationLayerHasExtension(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
 	{
 		fprintf(stderr, "Warning: debug=2 but the validation layer has no VK_EXT_layer_settings: shader descriptor accesses not validated.\n");
-		return;
+		return 0;
 	}
-	pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+	if(0 != pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	memset(&(vulkanDatas->layerSettings), 0, sizeof(vulkanDatas->layerSettings));
 	vulkanDatas->layerSettings.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT;
 	vulkanDatas->layerSettings.settingCount = 1;
 	vulkanDatas->layerSettings.pSettings = k_syncSettings;
 	vulkanDatas->validationFeatures.pNext = &(vulkanDatas->layerSettings);
 	vulkanDatas->syncShaderAccesses = true;
+	return 0;
 }
 
 /**
@@ -479,27 +423,37 @@ static void requestSyncValidation(VulkanDatas *vulkanDatas)
  * @param[in]	host	Host table (extension names), may be NULL (no extension).
  * @param[in]	debug	settings.debug (ABYSSAL_ENGINE_DEBUG_SYNC: + synchronization validation).
  * @param[in]	apiVersion	Negotiated instance version.
+ *
+ * @return	0 on success; RENDERER_HOST_ALLOCATION_FAILURE (lists partially filled: release
+ *		them with vkr_destroyVulkanDatas).
  */
-void vkr_initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion)
+int vkr_initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *host, int debug, uint32_t apiVersion)
 {
 	uint32_t i = 0;
+	// Every list append is checked: on failure the caller releases the partial lists (vkr_destroyVulkanDatas)
+	// Chaque ajout est vérifié : en cas d'échec l'appelant libère les listes partielles
 	if(NULL != host && NULL != host->vk_instance_extensions)
 	{
 		for(i = 0; i < host->vk_instance_extension_count; i++)
-			pushInStringArray(&(vulkanDatas->createInfoExtensions), host->vk_instance_extensions[i]);
+		{
+			if(0 != pushInStringArray(&(vulkanDatas->createInfoExtensions), host->vk_instance_extensions[i]))
+				return RENDERER_HOST_ALLOCATION_FAILURE;
+		}
 	}
 	vulkanDatas->enableValidationLayers = false;
 	vulkanDatas->syncValidation = false;
 	vulkanDatas->syncShaderAccesses = false;
 	if(debug)
 	{
-		pushInStringArray(&(vulkanDatas->validationLayers), "VK_LAYER_KHRONOS_validation");
+		if(0 != pushInStringArray(&(vulkanDatas->validationLayers), "VK_LAYER_KHRONOS_validation"))
+			return RENDERER_HOST_ALLOCATION_FAILURE;
 		if(checkValidationLayerSupport(vulkanDatas))
 		{
 			vulkanDatas->enableValidationLayers = true;
-			pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_DEBUG_REPORT_EXTENSION_NAME);
-			if(debug >= ABYSSAL_ENGINE_DEBUG_SYNC)
-				requestSyncValidation(vulkanDatas);
+			if(0 != pushInStringArray(&(vulkanDatas->createInfoExtensions), VK_EXT_DEBUG_REPORT_EXTENSION_NAME))
+				return RENDERER_HOST_ALLOCATION_FAILURE;
+			if(debug >= ABYSSAL_ENGINE_DEBUG_SYNC && 0 != requestSyncValidation(vulkanDatas))
+				return RENDERER_HOST_ALLOCATION_FAILURE;
 		}
 		else
 		{
@@ -508,12 +462,15 @@ void vkr_initVulkanDatas(VulkanDatas *vulkanDatas, const abyssal_engine_host *ho
 			vulkanDatas->validationLayers.strings = NULL;
 		}
 	}
-	initStringArray(&(vulkanDatas->deviceExtensions), &getRequiredDeviceExtensions);
+	// The only required device extension (no temporary array) / seule extension de device requise
+	if(0 != pushInStringArray(&(vulkanDatas->deviceExtensions), VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+		return RENDERER_HOST_ALLOCATION_FAILURE;
 	vulkanDatas->applicationInfo = createVkApplicationInfo(apiVersion);
 	vulkanDatas->instanceCreateInfo = createVkInstanceCreateInfo(vulkanDatas);
 	if(vulkanDatas->syncValidation)
 		vulkanDatas->instanceCreateInfo.pNext = &(vulkanDatas->validationFeatures); // lives as long as vulkanDatas
 	vulkanDatas->debugReportCallbackCreateInfo = createVkDebugReportCallbackCreateInfoEXT();
+	return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -557,6 +514,11 @@ int vkr_setupDebugCallback(VulkanDatas* vulkanDatas)
 	if(!vulkanDatas->enableValidationLayers)
 		return 0;
 	vulkanDatas->debugReportCallback = (VkDebugReportCallbackEXT*)malloc(sizeof(VkDebugReportCallbackEXT));
+	if(NULL == vulkanDatas->debugReportCallback)
+	{
+		fprintf(stderr, "out of host memory for the debug callback handle!\n");
+		return RENDERER_HOST_ALLOCATION_FAILURE;
+	}
 
 	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
 	{
