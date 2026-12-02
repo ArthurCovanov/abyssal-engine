@@ -73,7 +73,11 @@ static void release_head(retire_queue* queue)
 	queue->released++;
 	link->next = NULL;
 	link->queued = 0u;
-	queue->pending_bytes[link->category] -= link->bytes;
+	/* Saturate: never unsigned-wrap pending_bytes (same class as memory_release). */
+	if(link->bytes > queue->pending_bytes[link->category])
+		queue->pending_bytes[link->category] = 0;
+	else
+		queue->pending_bytes[link->category] -= link->bytes;
 	link->bytes = 0;
 	const uint32_t kind = link->kind;
 	if(kind < (uint32_t)RETIRE_KIND_COUNT && NULL != queue->handlers[kind])

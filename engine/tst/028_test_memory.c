@@ -150,6 +150,82 @@ static void test_accounting_counters(int* failures)
 	printf("  ok accounting counters\n");
 }
 
+/**
+ * Over-release must not underflow unsigned counters (would wrap to huge "in use").
+ * Saturate at 0, count anomalies; later normal accounting stays correct.
+ */
+static void test_accounting_over_release(int* failures)
+{
+	memory_accounting acc;
+	memory_accounting_init(&acc);
+	CHECK(0u == acc.over_release_count && 0u == acc.over_release_bytes, "init: no over-release anomaly");
+
+	/* Release on an empty category */
+	memory_release(&acc, MEMORY_CATEGORY_HOST, 40u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_HOST].current, "empty release: current stays 0 (no wrap)");
+	CHECK(1u == acc.over_release_count && 40u == acc.over_release_bytes, "empty release: one anomaly of 40 bytes");
+
+	/* Over-release of more than in use */
+	memory_reserve(&acc, MEMORY_CATEGORY_HOST, 100u);
+	memory_commit(&acc, MEMORY_CATEGORY_HOST, 100u, 100u);
+	CHECK(100u == acc.category[MEMORY_CATEGORY_HOST].current, "commit 100 before over-release");
+	memory_release(&acc, MEMORY_CATEGORY_HOST, 250u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_HOST].current, "over-release 250 of 100: current saturates at 0");
+	CHECK(2u == acc.over_release_count && 190u == acc.over_release_bytes, "over-release: anomaly +150 excess (40+150)");
+
+	/* Double release of the same logical block */
+	memory_reserve(&acc, MEMORY_CATEGORY_GPU, 64u);
+	memory_commit(&acc, MEMORY_CATEGORY_GPU, 64u, 64u);
+	memory_release(&acc, MEMORY_CATEGORY_GPU, 64u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_GPU].current && 2u == acc.over_release_count,
+	      "first GPU release: current 0, anomalies unchanged");
+	memory_release(&acc, MEMORY_CATEGORY_GPU, 64u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_GPU].current, "double release: still 0");
+	CHECK(3u == acc.over_release_count && 254u == acc.over_release_bytes, "double release: anomaly +64");
+
+	/* Wrong category: free HOST-sized block against GPU that holds nothing */
+	memory_reserve(&acc, MEMORY_CATEGORY_HOST, 80u);
+	memory_commit(&acc, MEMORY_CATEGORY_HOST, 80u, 80u);
+	memory_release(&acc, MEMORY_CATEGORY_GPU, 80u);
+	CHECK(80u == acc.category[MEMORY_CATEGORY_HOST].current, "wrong category: HOST still holds 80");
+	CHECK(0u == acc.category[MEMORY_CATEGORY_GPU].current, "wrong category: GPU stays 0");
+	CHECK(4u == acc.over_release_count && 334u == acc.over_release_bytes, "wrong category: anomaly +80");
+
+	/* Forced infra over-release (engine_memory_unaccount_infra path) */
+	CHECK(1 == memory_reserve_forced(&acc, MEMORY_CATEGORY_STAGING, 50u, ENGINE_INFRA_SWAPCHAIN), "forced reserve");
+	memory_commit_forced(&acc, MEMORY_CATEGORY_STAGING, 50u, 50u, ENGINE_INFRA_SWAPCHAIN);
+	CHECK(50u == acc.category[MEMORY_CATEGORY_STAGING].current
+	      && 50u == acc.category[MEMORY_CATEGORY_STAGING].infra_current, "forced commit 50");
+	memory_release_forced(&acc, MEMORY_CATEGORY_STAGING, 90u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_STAGING].current
+	      && 0u == acc.category[MEMORY_CATEGORY_STAGING].infra_current, "forced over-release: both saturate at 0");
+	/* infra excess 40 + current excess 40 = two anomaly events */
+	CHECK(6u == acc.over_release_count && 414u == acc.over_release_bytes,
+	      "forced over-release: infra and current each count excess 40");
+
+	/* Cancel / commit pending over-subtraction */
+	memory_cancel(&acc, MEMORY_CATEGORY_AUDIO, 7u);
+	CHECK(0u == acc.category[MEMORY_CATEGORY_AUDIO].pending, "cancel on empty pending: saturates at 0");
+	CHECK(7u == acc.over_release_count && 421u == acc.over_release_bytes, "cancel excess 7 accumulated");
+
+	/* Later normal accounting stays correct after anomalies */
+	const uint64_t anomalies = acc.over_release_count;
+	const uint64_t anomaly_bytes = acc.over_release_bytes;
+	memory_reserve(&acc, MEMORY_CATEGORY_HOST, 20u);
+	memory_commit(&acc, MEMORY_CATEGORY_HOST, 20u, 20u);
+	CHECK(100u == acc.category[MEMORY_CATEGORY_HOST].current, "normal commit after anomalies: 80+20");
+	memory_release(&acc, MEMORY_CATEGORY_HOST, 30u);
+	CHECK(70u == acc.category[MEMORY_CATEGORY_HOST].current, "normal release after anomalies: 100-30");
+	CHECK(anomalies == acc.over_release_count && anomaly_bytes == acc.over_release_bytes,
+	      "normal path does not raise anomaly counters");
+	CHECK(0u == acc.category[MEMORY_CATEGORY_GPU].current
+	      && 0u == acc.category[MEMORY_CATEGORY_STAGING].current
+	      && 0u == acc.category[MEMORY_CATEGORY_AUDIO].current,
+	      "other categories remain consistent after over-release cases");
+
+	printf("  ok accounting over-release (saturate + anomaly)\n");
+}
+
 static void test_memory_init(int* failures)
 {
 	engine_memory memory;
@@ -287,6 +363,7 @@ int main(void)
 
 	printf("Abyssal Engine memory accounting and allocator tests\n");
 	test_accounting_counters(failures);
+	test_accounting_over_release(failures);
 	test_memory_init(failures);
 	test_alloc_free_counted(failures);
 	test_default_allocator(failures);
