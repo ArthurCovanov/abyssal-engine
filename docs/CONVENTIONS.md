@@ -52,6 +52,20 @@ One repo per component (no monorepo). `launcher/` and `platform/android/` are
 in this repo's `.gitignore`. Run git commands inside the directory of the repo
 you change. Branches: `agent/<profile>/<topic>`; never work on `main`/`master`.
 
+**Line endings (all eight workspace repos, Mission 0006).** Own text files are UTF-8 with **LF in
+the repository and in the working tree**; `.bat`/`.cmd` are CRLF in the working tree (cmd.exe), LF in
+the index; binaries (`dll`, `so`, `a`, `exe`, `spv`, `png`, `ogg`, `otf`, `ttf`, `mo`, `jar`,
+`keystore`...) are `binary`. Each repo's `.gitattributes` enforces it (`* text=auto eol=lf` + explicit
+lists), so `core.autocrlf` no longer changes what is checked out for these files. Exceptions, stored
+exactly as committed (`-text`): vendored third-party trees (`enc/**`, `src/e_libs/**` in the libs/apps)
+and generated `graphify-out/**` (documentalist scope). Recommended setting, per clone:
+`git config core.autocrlf false` (local config, never the global one): the attributes already decide,
+and `false` keeps the eight repos consistent (some had `true`, some `false`) and avoids the "LF will be
+replaced by CRLF" warnings on any path a future `.gitattributes` edit forgets. Check a repo with `git ls-files --eol`:
+`i/crlf` must only appear on `-text` paths. After pulling the normalization commits into an old
+checkout, a file still CRLF on disk shows as modified with an empty `git diff`: `git add -u` (stages
+nothing) clears it.
+
 ## 3. Module directory names
 
 Every C module uses the same short names:
@@ -245,7 +259,7 @@ Lanes, in order, stopping at the first failure:
 |---|---|
 | `cmake-debug` / `cmake-release` | `cmake -DCMAKE_BUILD_TYPE=Debug` / `Release`, `-DABYSSAL_WERROR=ON`, full build + `ctest -V` |
 | `make-debug` / `make-release` | engine `clean clean_all_tests`, then `MODE=debug` / `release`, `WERROR=1`, lib + `unit_tests` |
-| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` |
+| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` + `tst/check_helper_copy.sh` (launcher copy of `msys2_env.sh`; SKIP without a launcher checkout) |
 | `ubsan` (`GATE_UBSAN=1`) | CMake Debug `-DABYSSAL_SANITIZE=ubsan` (trap mode) + ctest |
 | `cmake-hardening` / `make-hardening` (`GATE_HARDENING=1`) | CMake Release `-DABYSSAL_SANITIZE=hardening` + ctest; Makefile `MODE=release SANITIZE=hardening WERROR=1` lib + `unit_tests` |
 
@@ -271,9 +285,12 @@ CMake Release is `-O3 -DNDEBUG`, Makefile `MODE=release` is `-O2 -DNDEBUG`. The 
 `obj/` between modes: `clean` before switching mode (the gate does). `unit_tests` also runs
 `check_glfw_free` and `check_frame_alloc`.
 
-**Windows shells (MSYS2 UCRT64 only).** `engine/build_win.sh`, `engine/tst/run_gate.sh` and
-`launcher/build_win.sh` source `engine/bld/msys2_env.sh` (the launcher keeps a verbatim copy in
-`launcher/bld/`). Git for Windows' bash has its own `cygpath` but no UCRT64 toolchain nor MSYS2
+**Windows shells (MSYS2 UCRT64 only).** `engine/build_win.sh`, `engine/tst/run_gate.sh`,
+`platform/glfw/build_win.sh`, `platform/glfw/tst/run_gpu_set.sh` and `launcher/build_win.sh` source
+`engine/bld/msys2_env.sh`. The launcher is an independent repository that must build alone, so it keeps
+a verbatim copy in `launcher/bld/` instead of reaching into the engine tree; the gate `checks` lane
+(`engine/tst/check_helper_copy.sh`, launcher found at `<engine repo>/launcher` or `ABYSSAL_LAUNCHER_DIR`)
+fails when the two copies differ: edit the engine file, then copy it. Git for Windows' bash has its own `cygpath` but no UCRT64 toolchain nor MSYS2
 `/usr/local`: a build started there used to go on silently and miss `vulkan_utils.h`. Now:
 
 - genuine MSYS2 UCRT64 shell (`MSYSTEM=UCRT64`, `MSYSTEM_PREFIX` set, `/usr/bin/pacman` present,
