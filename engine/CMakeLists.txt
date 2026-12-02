@@ -87,7 +87,7 @@ abyssal_import_local_lib(vulkan_utils vulkan_utils)
 abyssal_import_local_lib(sqlite       sqlite)
 abyssal_import_local_lib(inih         inih)
 # vulkan_utils needs c_utils and the C++ runtime (it contains C++ code)
-set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARIES abyssal::c_utils stdc++)
+set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARIES abyssal::c_utils stdc++ PkgConfig::ABYSSAL_VULKAN)
 
 # ---------------------------------------------------------------------------
 # Common compile flags (mirror CFLAGS_COMMON / CFLAGS_DEBUG / CFLAGS_RELEASE)
@@ -342,6 +342,22 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		set_target_properties(abyssal_engine_frame_alloc_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_frame_alloc_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_frame_alloc_tests COMMAND abyssal_engine_frame_alloc_tests)
+	endif()
+	# Vulkan backend error paths on a real device (059, Mission 0005): setup OOM sweep (same malloc
+	# wrappers as 016) + frame-path fault injection; Win32 surface, skipped (77) without a device
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/059_test_vulkan_faults.c")
+		add_executable(abyssal_engine_vulkan_faults_tests tst/059_test_vulkan_faults.c)
+		target_include_directories(abyssal_engine_vulkan_faults_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/api")
+		target_link_libraries(abyssal_engine_vulkan_faults_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_VULKAN)
+		target_link_options(abyssal_engine_vulkan_faults_tests PRIVATE
+			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		set_target_properties(abyssal_engine_vulkan_faults_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_vulkan_faults_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_vulkan_faults_tests COMMAND abyssal_engine_vulkan_faults_tests
+			--log "${CMAKE_CURRENT_BINARY_DIR}/059_test_vulkan_faults.log")
+		set_tests_properties(abyssal_engine_vulkan_faults_tests PROPERTIES
+			SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 600)
 	endif()
 	# --- end B3 block ---
 
