@@ -19,10 +19,10 @@
 
 set -u
 
-# The exes load the MSYS2 UCRT64 DLLs (e.g. libvorbisfile-3.dll) from PATH, as build_win.sh sets it.
-if [ -d /c/msys64/ucrt64/bin ]; then
-	export PATH=/c/msys64/ucrt64/bin:$PATH
-fi
+# The exes load the MSYS2 UCRT64 DLLs (e.g. libvorbisfile-3.dll) from PATH, as build_win.sh sets it:
+# engine/bld/msys2_env.sh puts $MSYSTEM_PREFIX/bin first, or re-executes this script in MSYS2 UCRT64
+# from Git Bash (cwd and ABYSSAL_* kept). Linux: unchanged.
+. "$(dirname "$0")/../../../engine/bld/msys2_env.sh" && msys2_enter "$0" "$@" || exit 2
 
 TDIR=bin
 TIMEOUT_S=300

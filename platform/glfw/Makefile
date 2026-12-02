@@ -123,9 +123,9 @@ clean: clean_tests clean_platform clean_demo
 	rm -f $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
 	rm -rf res/shaders
 
+# The demo loads the MSYS2 toolchain DLLs from PATH: $MSYSTEM_PREFIX/bin first when make runs in MSYS2
 smoke:
-	@export PATH=/c/msys64/ucrt64/bin:$$PATH \
-	&& bash tst/smoke_pc.sh bin/main.exe
+	@PATH="$${MSYSTEM_PREFIX:+$$MSYSTEM_PREFIX/bin:}$$PATH" bash tst/smoke_pc.sh bin/main.exe
 
 install: lib
 	mkdir -p $(DESTDIR)$(PREFIX)/$(LIBDIR)
