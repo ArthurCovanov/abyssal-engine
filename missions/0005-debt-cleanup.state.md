@@ -109,3 +109,32 @@ OK, check_frame_alloc OK. `ABYSSAL_SANITIZE=ubsan`: ctest 61/61; Makefile `SANIT
 - libs/vulkan_utils getters do not check malloc; stale objects in `libs/*/obj` from another machine.
 - tst 016 fails in Release (-O3) ("malloc while counting is counted"): pre-existing, found by the sanitizer study.
 - Commit 34c192e does not build alone (its header change landed in ab5b002); the branch tip is green.
+
+## Review correction cycle 1 (reviewer: CHANGES REQUIRED on e71717a)
+
+Branch `agent/dev-leader-opus/review-fixes-1` from e71717a (worktree `.worktrees/opus-fixes1`); launcher repo branch
+`agent/dev-leader-opus/review-fixes-1` from 17f9a8f (worktree `.worktrees/opus-fixes1-launcher`). Scope kept off tst/016*
+(parallel Opus run on `agent/dev-leader-opus/test016-fix`). Every reviewer claim was confirmed in the source before fixing.
+
+| Fix | Result | Commits |
+|---|---|---|
+| 1 [High] unbounded idle after a timeout | `vkr_waitDeviceIdle` is bounded (fence wait of every slot + release fence, then `vkDeviceWaitIdle` only on confirmed completion); timeout = hung GPU = LOST; every frame-path idle checked (OUT_OF_DATE acquire, recreate, surface loss, resize); release of an acquired image not confirmed in time = LOST, nothing destroyed; fault points IMAGE_FENCE_TIMEOUT and IDLE_TIMEOUT | 59d2c56 |
+| 2 [High] old swapchain leak / undefined handle | new handle in a local, stored only on success; old swapchain destroyed after any create attempt (retired even on failure); new swapchain destroyed on enumeration failure; failed recreation leaves no swapchain and is retried at the next acquire, counted (LOST on 3rd); acquire timeouts limited (`renderer_lost_acquire_timeouts`, 15); fault points SWAPCHAIN_CREATE / SWAPCHAIN_IMAGES | 59d2c56 |
+| 3 [Medium] present errors not queued | OUT_OF_DATE/SUBOPTIMAL/SURFACE_LOST treated as queued; other errors: bounded idle then swapchain + per-image semaphores rebuilt (or LOST); submit bookkeeping completed before present; the PRESENT fault now skips the real call | 59d2c56 |
+| 4 [Low] injector in production | injector and fault checks only with `ABYSSAL_TEST_HOOKS` (059 links the 4 renderer sources rebuilt with it, CMake object library + Makefile rule); production `nm`: `renderer_test_inject_fault` and `vkr_takeFault` gone, + `vkr_frameWaitTimeout`. `vkr_*` not hidden: impossible across TUs of a static archive without a partial link (ld -r + objcopy), not cheap | 59d2c56 |
+| 5 [Low] cygpath without check | `native_path` helper (cygpath when available, POSIX path otherwise) in engine and launcher build_win.sh | c5e8189; launcher 8c4c1da |
+| 6 [Low] retire queue silent saturation | `pending_underflow_count/bytes` + DEBUG line, test in 035, contract sentence (dev-junior-grok; dev-junior-gemini did not respond: rate limit) | dfa4afc, 4038e7d, 6c29c4c (merge 4925432) |
+| tests | 059: 13 new scenarios, see `docs/design/frame-error-policy.md` § Tests | bdf4b5c |
+
+Negative check (real run): with the pre-R1 present handling restored temporarily, 059 failed the hung-GPU present
+case and the layer reported 5 messages (in-use framebuffer, semaphore, swapchain destroyed); restored afterwards.
+
+Gate (gate script, WERROR on, VK_ADD_LAYER_PATH set): CMake build 0 warnings; ctest **61/61 passed, 0 skipped**
+(059 4.64 s, 26 checks ok, 0 validation messages); Makefile `WERROR=1` build + `unit_tests` OK, 0 warnings ("All
+Vulkan fault tests passed", "035_test_retire_queue: OK"); check_glfw_free OK; check_frame_alloc OK; UBSan
+(`-DABYSSAL_SANITIZE=ubsan -DABYSSAL_WERROR=ON`) build OK, ctest 61/61.
+
+Advisor (Vulkan) on fixes 1-3: 2, 3, 4, 5, 6 valid. Residual risks accepted and documented in the policy note:
+`vkDeviceWaitIdle` after fence confirmation is unbounded for the presentation engine itself (no 1.1 core
+alternative; follow-up `VK_EXT_swapchain_maintenance1`); shutdown of a timeout-LOST renderer destroys objects
+that may still be in use (follow-up: leak device + instance instead).
