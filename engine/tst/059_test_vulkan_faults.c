@@ -5,8 +5,13 @@
  *          renderer_init + renderer_create_resources fails once, full
  *          rollback, no leak) and the frame-path error policy driven by
  *          renderer_test_inject_fault (bounded waits, acquired image
- *          released, sticky LOST state, no hang), with the Khronos
- *          validation layer counting the messages when it is installed.
+ *          released, sticky LOST state, no hang), the teardown of a LOST
+ *          renderer (device idle: destroyed normally; hung GPU: device
+ *          abandoned, zero Vulkan destroy / free / wait call, host memory
+ *          back to zero; Mission 0007), with the Khronos validation layer
+ *          counting the messages when it is installed. Also linked with
+ *          -Wl,--wrap for the Vulkan destroy / free / wait entry points
+ *          (counted while g_vk_counting is set).
  *
  * @details Windows only (a bare Win32 window gives the surface: the engine
  *          library stays GLFW-free); exit code 77 (skipped) elsewhere or
@@ -106,6 +111,109 @@ void __wrap_free(void* ptr)
 	if(g_tracking && NULL != ptr)
 		g_live--;
 	__real_free(ptr);
+}
+
+/* ------------------------------------------------------------------ */
+/* Vulkan destroy / free / wait wrappers (test-only globals)           */
+/* ------------------------------------------------------------------ */
+
+/* Linked with -Wl,--wrap for every Vulkan destroy, free and wait entry point the engine calls (bld/Makefile_tests,
+   CMakeLists.txt): counts the calls made while g_vk_counting is set, then forwards them. The debug-report
+   callback is destroyed through vkGetInstanceProcAddr: lookups of "vkDestroy*" names are counted too. */
+static int g_vk_counting = 0;
+static unsigned long g_vk_destroys = 0; /* destroy / free calls (and vkDestroy* lookups) while counting */
+static unsigned long g_vk_waits = 0;    /* vkWaitForFences / vkDeviceWaitIdle calls while counting */
+
+#define WRAP_DEVICE_DESTROY(name, type) \
+	void __real_##name(VkDevice device, type object, const VkAllocationCallbacks* allocator); \
+	void __wrap_##name(VkDevice device, type object, const VkAllocationCallbacks* allocator); \
+	void __wrap_##name(VkDevice device, type object, const VkAllocationCallbacks* allocator) \
+	{ \
+		g_vk_destroys += (unsigned long)g_vk_counting; \
+		__real_##name(device, object, allocator); \
+	}
+
+WRAP_DEVICE_DESTROY(vkDestroySwapchainKHR, VkSwapchainKHR)
+WRAP_DEVICE_DESTROY(vkDestroyImageView, VkImageView)
+WRAP_DEVICE_DESTROY(vkDestroyImage, VkImage)
+WRAP_DEVICE_DESTROY(vkDestroyFramebuffer, VkFramebuffer)
+WRAP_DEVICE_DESTROY(vkDestroyRenderPass, VkRenderPass)
+WRAP_DEVICE_DESTROY(vkDestroySemaphore, VkSemaphore)
+WRAP_DEVICE_DESTROY(vkDestroyFence, VkFence)
+WRAP_DEVICE_DESTROY(vkDestroyCommandPool, VkCommandPool)
+WRAP_DEVICE_DESTROY(vkDestroyPipeline, VkPipeline)
+WRAP_DEVICE_DESTROY(vkDestroyPipelineLayout, VkPipelineLayout)
+WRAP_DEVICE_DESTROY(vkDestroyPipelineCache, VkPipelineCache)
+WRAP_DEVICE_DESTROY(vkDestroyBuffer, VkBuffer)
+WRAP_DEVICE_DESTROY(vkDestroyShaderModule, VkShaderModule)
+WRAP_DEVICE_DESTROY(vkDestroyDescriptorSetLayout, VkDescriptorSetLayout)
+WRAP_DEVICE_DESTROY(vkDestroyDescriptorPool, VkDescriptorPool)
+WRAP_DEVICE_DESTROY(vkDestroySampler, VkSampler)
+WRAP_DEVICE_DESTROY(vkFreeMemory, VkDeviceMemory)
+
+void __real_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	__real_vkDestroyDevice(device, allocator);
+}
+
+void __real_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	__real_vkDestroyInstance(instance, allocator);
+}
+
+void __real_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* allocator);
+void __wrap_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* allocator)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	__real_vkDestroySurfaceKHR(instance, surface, allocator);
+}
+
+VkResult __real_vkFreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet* sets);
+VkResult __wrap_vkFreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet* sets);
+VkResult __wrap_vkFreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t count, const VkDescriptorSet* sets)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	return __real_vkFreeDescriptorSets(device, pool, count, sets);
+}
+
+void __real_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t count, const VkCommandBuffer* buffers);
+void __wrap_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t count, const VkCommandBuffer* buffers);
+void __wrap_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t count, const VkCommandBuffer* buffers)
+{
+	g_vk_destroys += (unsigned long)g_vk_counting;
+	__real_vkFreeCommandBuffers(device, pool, count, buffers);
+}
+
+VkResult __real_vkWaitForFences(VkDevice device, uint32_t count, const VkFence* fences, VkBool32 all, uint64_t timeout);
+VkResult __wrap_vkWaitForFences(VkDevice device, uint32_t count, const VkFence* fences, VkBool32 all, uint64_t timeout);
+VkResult __wrap_vkWaitForFences(VkDevice device, uint32_t count, const VkFence* fences, VkBool32 all, uint64_t timeout)
+{
+	g_vk_waits += (unsigned long)g_vk_counting;
+	return __real_vkWaitForFences(device, count, fences, all, timeout);
+}
+
+VkResult __real_vkDeviceWaitIdle(VkDevice device);
+VkResult __wrap_vkDeviceWaitIdle(VkDevice device);
+VkResult __wrap_vkDeviceWaitIdle(VkDevice device)
+{
+	g_vk_waits += (unsigned long)g_vk_counting;
+	return __real_vkDeviceWaitIdle(device);
+}
+
+PFN_vkVoidFunction __real_vkGetInstanceProcAddr(VkInstance instance, const char* name);
+PFN_vkVoidFunction __wrap_vkGetInstanceProcAddr(VkInstance instance, const char* name);
+PFN_vkVoidFunction __wrap_vkGetInstanceProcAddr(VkInstance instance, const char* name)
+{
+	if(g_vk_counting && NULL != name && 0 == strncmp(name, "vkDestroy", 9))
+		g_vk_destroys++;
+	return __real_vkGetInstanceProcAddr(instance, name);
 }
 
 #if defined(_WIN32)
@@ -384,8 +492,11 @@ static void frame_faults(test_window* window, int debug)
 	for(i = 0; i < 20; i++)
 		lost_frames += (GRAPHICS_DEVICE_LOST_EXCEPTION == run_frame(&h, &acquired, &ended) && RENDERER_SKIP_ERROR == acquired.status);
 	CHECK(20 == lost_frames && (now_seconds() - start) < 0.5, "LOST is sticky: 20 later frames return DEVICE_LOST at once (no wait)");
+	// LOST on a working GPU: the bounded idle of the teardown succeeds, every object is destroyed normally
+	g_vk_counting = 1; g_vk_destroys = 0;
 	harness_teardown(&h);
-	CHECK(1, "shutdown of a LOST renderer returns");
+	g_vk_counting = 0;
+	CHECK(0u < g_vk_destroys, "shutdown of a LOST renderer whose device is idle: Vulkan objects destroyed normally");
 
 	// Hung GPU: an acquired image that cannot be released within the bound makes the renderer LOST at once,
 	// without any unbounded wait; later frames return at once; shutdown returns
@@ -477,6 +588,93 @@ static void frame_faults(test_window* window, int debug)
 	harness_teardown(&h);
 }
 
+/* ------------------------------------------------------------------ */
+/* Part C: teardown of a LOST renderer on a hung GPU (Mission 0007)    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * LOST by a hung GPU (image fence + idle timeouts), then a teardown whose bounded idle times out too: the device
+ * is abandoned. From then on: no Vulkan destroy / free call (counted by the --wrap interposers), no device wait,
+ * no hang, and every host allocation released (malloc balance and engine accounting back to 0). A GPU buffer
+ * allocated before the LOST goes through the same path as the engine teardown. Each run uses its own window. The
+ * GPU is not really hung: after the checks the test destroys the abandoned swapchain, device, surface and instance
+ * itself (what the process exit does for a real host).
+ */
+static void lost_teardown(int release_buffer, const char* name)
+{
+	test_window window;
+	harness h;
+	renderer_acquire_result acquired;
+	renderer_frame_result ended;
+	if(!window_open(&window))
+	{
+		fprintf(stderr, "  FAIL no window for the LOST teardown case\n");
+		g_failures++;
+		return;
+	}
+	harness_setup(&h, &window, 0); // no validation layer: the cleanup below destroys a device with children
+	g_tracking = 1; g_calls = 0; g_fail_at = 0; g_live = 0;
+	renderer_buffer* buffer = (renderer_buffer*)__real_calloc(1, renderer_buffer_size());
+	renderer_buffer_desc desc;
+	uint64_t logical = 0;
+	memset(&desc, 0, sizeof(desc));
+	desc.size = 65536u;
+	desc.usage = ABYSSAL_BUFFER_USAGE_VERTEX;
+	desc.kind = RENDERER_BUFFER_STATIC;
+	int ready = RETURN_SUCCESS == renderer_init(h.r).code && RETURN_SUCCESS == renderer_create_resources(h.r, 320u, 240u).code
+	            && RETURN_SUCCESS == renderer_buffer_prepare(h.r, buffer, &desc, &logical).code
+	            && RETURN_SUCCESS == renderer_buffer_bind_memory(h.r, buffer).code && run_clean_frames(&h, 2);
+	if(!ready)
+	{
+		fprintf(stderr, "  FAIL renderer setup for the LOST teardown case\n");
+		g_failures++;
+	}
+	else
+	{
+		// Hung GPU: LOST at once (as k_hung above)
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_IMAGE_FENCE_TIMEOUT, 1u);
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_IDLE_TIMEOUT, 1u);
+		(void)run_frame(&h, &acquired, &ended);
+		// The GPU stays hung: the bounded idle of the teardown times out as well
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_IDLE_TIMEOUT, 1u);
+		const int lost = renderer_is_lost(h.r);
+		// Handles of the abandoned objects: released by the test after the checks (stands for the process exit)
+		const VkInstance instance = h.r->vk.instance;
+		const VkDevice device = h.r->vk.logicalDevice;
+		const VkSurfaceKHR surface = h.r->vk.surface;
+		const VkSwapchainKHR swapchain = h.r->vk.swapChain;
+		g_vk_counting = 1; g_vk_destroys = 0; g_vk_waits = 0;
+		const double start = now_seconds();
+		renderer_wait_idle(h.r);              // the engine teardown order: idle, releases, shutdown
+		if(release_buffer)
+			renderer_release_buffer(h.r, buffer);
+		renderer_shutdown(h.r);
+		const double seconds = now_seconds() - start;
+		g_vk_counting = 0;
+		const uint64_t accounted = memory_total_current(&(h.memory.accounting));
+		char message[512];
+		snprintf(message, sizeof(message), "%s: LOST %d, %lu Vulkan destroy/free call(s), %lu device wait(s), %.3f s, "
+		         "host blocks %ld, engine accounting %llu bytes", name, lost, g_vk_destroys, g_vk_waits, seconds, g_live,
+		         (unsigned long long)accounted);
+		CHECK(lost && 0u == g_vk_destroys && 0u == g_vk_waits && seconds < 0.5 && 0 == g_live && 0u == accounted, message);
+		// The device is not really hung here: the test releases what the engine left to the driver. Ending the
+		// process with them alive stalled its termination for minutes on the Intel driver (exit code 127 once).
+		// The children of the device go with it (no validation layer in this case).
+		(void)vkDeviceWaitIdle(device);
+		vkDestroySwapchainKHR(device, swapchain, NULL);
+		vkDestroyDevice(device, NULL);
+		vkDestroySurfaceKHR(instance, surface, NULL);
+		vkDestroyInstance(instance, NULL);
+	}
+	g_tracking = 0;
+	if(!ready)
+		renderer_shutdown(h.r);
+	__real_free(buffer);
+	__real_free(h.r);
+	h.r = NULL;
+	DestroyWindow(window.hwnd);
+}
+
 /** Validation messages written by the engine debug callback in the captured stdout. */
 static int count_validation_messages(const char* path)
 {
@@ -531,6 +729,9 @@ int main(int argc, char** argv)
 	}
 	(void)sweep_setup(&window, 2, 0, "renderer_init with synchronization validation (debug 2)");
 	frame_faults(&window, 1);
+	// Last: each case uses its own window (an abandoned swapchain keeps its window in use)
+	lost_teardown(1, "LOST teardown on a hung GPU (buffer released after the LOST)");
+	lost_teardown(0, "LOST teardown on a hung GPU (buffer left to the teardown)");
 	fflush(stdout);
 	(void)freopen("NUL", "w", stdout);
 

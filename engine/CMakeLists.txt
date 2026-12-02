@@ -396,6 +396,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/api")
 		target_link_libraries(abyssal_engine_vulkan_faults_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_VULKAN)
 		abyssal_engine_wrap_allocator(abyssal_engine_vulkan_faults_tests tst/059_test_vulkan_faults.c)
+		# Counts the Vulkan destroy / free / wait calls (teardown of a LOST renderer, Mission 0007)
+		target_link_options(abyssal_engine_vulkan_faults_tests PRIVATE
+			"-Wl,--wrap=vkDestroyInstance,--wrap=vkDestroyDevice,--wrap=vkDestroySurfaceKHR,--wrap=vkDestroySwapchainKHR,--wrap=vkDestroyImageView,--wrap=vkDestroyImage,--wrap=vkDestroyFramebuffer,--wrap=vkDestroyRenderPass,--wrap=vkDestroySemaphore,--wrap=vkDestroyFence,--wrap=vkDestroyCommandPool,--wrap=vkDestroyPipeline,--wrap=vkDestroyPipelineLayout,--wrap=vkDestroyPipelineCache,--wrap=vkDestroyBuffer,--wrap=vkDestroyShaderModule,--wrap=vkDestroyDescriptorSetLayout,--wrap=vkDestroyDescriptorPool,--wrap=vkDestroySampler,--wrap=vkFreeMemory,--wrap=vkFreeDescriptorSets,--wrap=vkFreeCommandBuffers,--wrap=vkWaitForFences,--wrap=vkDeviceWaitIdle,--wrap=vkGetInstanceProcAddr")
 		set_target_properties(abyssal_engine_vulkan_faults_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_vulkan_faults_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_vulkan_faults_tests COMMAND abyssal_engine_vulkan_faults_tests
