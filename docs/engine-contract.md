@@ -1265,6 +1265,21 @@ pipelines (diagnostics, never a quota). AUDIO counts the decoded PCM of audio as
     once a frame is acquired, so no command of the current frame is recorded yet and the device
     wait of step 3 makes every queued destruction safe to release (039 rescues a creation in the
     update phase).
+13. **Over-release saturation (Mission-0005 item 6).** `memory_release` / `memory_release_forced`
+    (and the same pattern on `memory_cancel` / commit pending, and retire-queue `pending_bytes`)
+    must not unsigned-underflow: subtracting more than held would wrap to a huge "in use" value
+    and break budgets/stats. Chosen policy: **saturate the counter at 0**, increment internal
+    anomaly counters `memory_accounting.over_release_count` (events) and `over_release_bytes`
+    (sum of excess), and in **DEBUG** builds print **one stderr line** per event. **Never abort**
+    the process from the engine. Options considered: (a) saturate + anomaly + DEBUG log
+    [chosen: keeps counters well-defined, observable, no host API break, no process death];
+    (b) return a status to callers [rejected: every release path is currently `void`, would force
+    API churn through allocator/buffers/textures/swapchain]; (c) hard assert in debug [rejected:
+    engine must not abort the process]. Root-cause class at the pure layer is indistinguishable
+    **caller accounting error** (double free, wrong category, or size mismatch); callers of
+    `engine_memory_free` / `engine_memory_unaccount_infra` are covered by the accounting guard.
+    Public exposure of the anomaly pair in `abyssal_engine_memory_stats` is deferred (additive
+    API bump); fields remain internal until then (028 tests them directly).
 
 **Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
 `VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets
