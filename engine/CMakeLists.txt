@@ -92,8 +92,30 @@ set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARI
 # ---------------------------------------------------------------------------
 # Common compile flags (mirror CFLAGS_COMMON / CFLAGS_DEBUG / CFLAGS_RELEASE)
 # ---------------------------------------------------------------------------
-set(ABYSSAL_ENGINE_C_FLAGS -Wall -fmessage-length=0
+# Warning set (Mission 0005, same list as the Makefile WARN_COMMON / WARN_C): engine code and tests
+# build with 0 warnings. -DABYSSAL_WERROR=ON turns them into errors (on in the Quality Gate).
+option(ABYSSAL_WERROR "Treat engine warnings as errors" OFF)
+set(ABYSSAL_ENGINE_WARNINGS -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wformat=2 -Wundef -Wvla
+	-Wpointer-arith -Wcast-qual -Wwrite-strings
+	$<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes> $<$<COMPILE_LANGUAGE:C>:-Wmissing-prototypes>)
+if(ABYSSAL_WERROR)
+	list(APPEND ABYSSAL_ENGINE_WARNINGS -Werror)
+endif()
+set(ABYSSAL_ENGINE_C_FLAGS ${ABYSSAL_ENGINE_WARNINGS} -fmessage-length=0
 	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
+
+# Opt-in sanitizers / hardening, only the configurations verified on MSYS2 UCRT64
+# (docs/design/sanitizers.md): ubsan (trap mode, no runtime library, Debug) or hardening
+# (use a Release build: _FORTIFY_SOURCE needs optimisation). Applies to every target of engine/.
+set(ABYSSAL_SANITIZE "" CACHE STRING "Opt-in instrumentation: '' | ubsan | hardening")
+if(ABYSSAL_SANITIZE STREQUAL "ubsan")
+	add_compile_options(-fsanitize=undefined -fsanitize-trap=all -fno-sanitize-recover=all)
+	add_link_options(-fsanitize=undefined -fsanitize-trap=all)
+elseif(ABYSSAL_SANITIZE STREQUAL "hardening")
+	add_compile_options(-D_FORTIFY_SOURCE=2 -fstack-protector-strong -fcf-protection)
+elseif(NOT ABYSSAL_SANITIZE STREQUAL "")
+	message(FATAL_ERROR "ABYSSAL_SANITIZE=${ABYSSAL_SANITIZE} is not a verified configuration (ubsan | hardening)")
+endif()
 
 # ---------------------------------------------------------------------------
 # Resource manager sources (RESOURCES_CORE_OBJS / RESOURCES_LOADER_OBJS of bld/Makefile_engine).

@@ -8,11 +8,31 @@ CAR = ar
 
 
 MODE ?= debug
-CFLAGS_COMMON  := -m64 -Wall -fmessage-length=0
+CFLAGS_COMMON  := -m64 -fmessage-length=0
 CFLAGS_DEBUG   := -O0 -DDEBUG -g -fno-omit-frame-pointer
 CFLAGS_RELEASE := -O2 -DNDEBUG
-CFLAGS   = $(CFLAGS_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z))
-CPPFLAGS = $(CFLAGS) -std=c++14
+# Warning set (Mission 0005): engine code and tests build with 0 warnings. Same list in
+# CMakeLists.txt (ABYSSAL_ENGINE_WARNINGS) and platform/android/CMakeLists.txt.
+# WERROR=1 turns them into errors (on in the Quality Gate).
+WARN_COMMON := -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wformat=2 -Wundef -Wvla \
+               -Wpointer-arith -Wcast-qual -Wwrite-strings
+WARN_C      := -Wstrict-prototypes -Wmissing-prototypes
+ifeq ($(WERROR),1)
+	WARN_COMMON += -Werror
+endif
+# Opt-in sanitizers / hardening, only the configurations verified on MSYS2 UCRT64
+# (docs/design/sanitizers.md): SANITIZE=ubsan (trap mode, no runtime library, MODE=debug)
+# or SANITIZE=hardening (use MODE=release: _FORTIFY_SOURCE needs optimisation).
+SANITIZE ?=
+ifeq ($(SANITIZE),ubsan)
+	SAN_FLAGS := -fsanitize=undefined -fsanitize-trap=all -fno-sanitize-recover=all
+else ifeq ($(SANITIZE),hardening)
+	SAN_FLAGS := -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fcf-protection
+else ifneq ($(SANITIZE),)
+	$(error SANITIZE=$(SANITIZE) is not a verified configuration: use ubsan or hardening)
+endif
+CFLAGS   = $(CFLAGS_COMMON) $(WARN_COMMON) $(WARN_C) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS)
+CPPFLAGS = $(CFLAGS_COMMON) $(WARN_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS) -std=c++14
 
 # The engine library is platform independent: no GLFW include, flag or link.
 # The PC runtime (window, loop, INI/CLI, bin/main) is ../platform/glfw.
