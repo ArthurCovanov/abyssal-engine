@@ -10,7 +10,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 
 ## Résumé du dernier graphe connu
 
-- 3492 nodes · 12305 edges · 131 communautés
+- 3605 nodes · 12103 edges · 120 communautés (régénéré le 2026-12-02, commit `c2b1f310` = HEAD)
 - 74% EXTRACTED · 26% INFERRED · 0% AMBIGUOUS · INFERRED: 3193 edges (avg confidence 0.85)
 - Coût : 0 input · 0 output (extraction structurelle uniquement, code C)
 - Quelques fichiers non représentés : `Makefile`, `config.ini`, `gedited.conf`, `launch.bat` (pas d'extracteur) et 2 fichiers audio/vidéo non transcrits en mode headless. Répertoires de build exclus (`bin/`, `bld/`, `obj/`, `lib/`).
@@ -42,4 +42,4 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-> **Source** : `engine/graphify-out/GRAPH_REPORT.md` (généré le 2026-12-01, commit `e6df7ee`, maintenant obsolète par rapport à HEAD `347ed83` ; le graphe doit être régénéré avec `graphify update` dès que l'outil est disponible).
+> **Source** : engine/graphify-out/GRAPH_REPORT.md (régénéré le 2026-12-02 avec `graphify update`, commit `c2b1f310` = HEAD courant sur `agent/documentalist/graphify-0007` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)

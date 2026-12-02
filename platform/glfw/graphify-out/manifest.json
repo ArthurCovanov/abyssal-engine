@@ -1,9 +1,9 @@
 {
   "build_win.sh": {
-    "mtime": 1795716362.0,
-    "seen": 1796152398.0823767,
-    "ast_hash": "be79b11fd289d9c8faec78bd8482e1ce",
-    "semantic_hash": "be79b11fd289d9c8faec78bd8482e1ce"
+    "mtime": 1796220825.0186803,
+    "seen": 1796222605.082331,
+    "ast_hash": "e9517d4fb473011568c0e833a8b3eccc",
+    "semantic_hash": ""
   },
   "demo/main.c": {
     "mtime": 1795807842.0,
@@ -180,15 +180,33 @@
     "semantic_hash": "f9a54d9308b1bd3d0979a638e6fd13cc"
   },
   "tst/run_gpu_set.sh": {
-    "mtime": 1795967946.0,
-    "seen": 1796152398.0824041,
-    "ast_hash": "45256fd7bb06c9200b3f84e8211296e6",
-    "semantic_hash": "45256fd7bb06c9200b3f84e8211296e6"
+    "mtime": 1796220825.019184,
+    "seen": 1796222605.0823638,
+    "ast_hash": "2ce3f3721f149bfdf4266443f6be5c77",
+    "semantic_hash": ""
   },
   "tst/smoke_pc.sh": {
     "mtime": 1795716362.0,
     "seen": 1796152398.0824046,
     "ast_hash": "08f7e7c1cb4405b7a2083178475e3c30",
     "semantic_hash": "08f7e7c1cb4405b7a2083178475e3c30"
+  },
+  "CMakeLists.txt": {
+    "mtime": 1795967946.0,
+    "seen": 1796222605.0823662,
+    "ast_hash": "7be1acfef1cebd5f20da9cddf1faafd1",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1795942958.0,
+    "seen": 1796222605.0823672,
+    "ast_hash": "db9d9459ec864f168c6becc36c1cd98a",
+    "semantic_hash": ""
+  },
+  "graph.md": {
+    "mtime": 1796159908.347044,
+    "seen": 1796222605.082368,
+    "ast_hash": "186a6bb4a809eeca6c1cc8e522d9826a",
+    "semantic_hash": ""
   }
 }
