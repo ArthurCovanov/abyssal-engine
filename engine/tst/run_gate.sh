@@ -121,10 +121,11 @@ lane_cmake() {  # lane build_type extra_cmake_args...
 	local log_cfg="$LOGS/$lane.configure.log" log_bld="$LOGS/$lane.build.log" log_tst="$LOGS/$lane.ctest.log"
 	echo "== $lane: CMake $type $* (build dir $dir)"
 	[ "${GATE_KEEP_BUILD:-0}" = 1 ] || rm -rf "$dir"
-	if ! cmake -S "$ROOT" -B "$dir" "${CMAKE_GEN[@]}" -DCMAKE_BUILD_TYPE="$type" -DABYSSAL_WERROR=ON "$@" >"$log_cfg" 2>&1; then
+	# Native paths for the native cmake: never rely on the MSYS argument conversion (it may be disabled)
+	if ! cmake -S "$(native_path "$ROOT")" -B "$(native_path "$dir")" "${CMAKE_GEN[@]}" -DCMAKE_BUILD_TYPE="$type" -DABYSSAL_WERROR=ON "$@" >"$log_cfg" 2>&1; then
 		show "$log_cfg"; fail "$lane" $((SECONDS - t0)) "cmake configure failed"
 	fi
-	if ! cmake --build "$dir" -j "$JOBS" >"$log_bld" 2>&1; then
+	if ! cmake --build "$(native_path "$dir")" -j "$JOBS" >"$log_bld" 2>&1; then
 		grep -E "error|warning:" "$log_bld" | head -40
 		show "$log_bld"; fail "$lane" $((SECONDS - t0)) "cmake build failed"
 	fi

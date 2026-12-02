@@ -14,7 +14,7 @@
 #   pkg-config resolve from $MSYSTEM_PREFIX/bin.
 # - Windows, any other shell (Git Bash, MSYS, MINGW64, cmd-launched bash...): re-executes the calling
 #   script with its original arguments through <msys2 root>/usr/bin/bash.exe -lc, MSYSTEM set, cwd kept,
-#   GATE_* / ABYSSAL_* / VK_* / VULKAN_* / MSYS2_* variables forwarded (the only ones that cross over).
+#   GATE_* / ABYSSAL_* / VK_* / VULKAN_* / MSYS2_ROOT variables forwarded (the only ones that cross over).
 #   The MSYS2 root is never a literal path; first match wins:
 #     1. env MSYS2_ROOT (native or POSIX path of the directory holding usr/bin/pacman.exe)
 #     1b. the shell's own root when it is MSYS2 in another environment (MSYS, MINGW64, CLANG64...)
@@ -108,7 +108,8 @@ msys2_enter() {  # "$0" "$@" of the calling script
 	# Git for Windows and MSYS2 use two different msys-2.0.dll runtimes: a process of one started from
 	# the other receives almost no environment (only PATH, HOME, MSYSTEM, TERM and the Windows system
 	# variables) and not CHERE_INVOKING. So the working directory and the build/gate variables travel as
-	# arguments: GATE_*, ABYSSAL_*, VK_*, VULKAN_*, MSYS2_* (MSYSTEM excepted).
+	# arguments: GATE_*, ABYSSAL_*, VK_*, VULKAN_*, MSYS2_ROOT. Not MSYS2_ARG_CONV_EXCL / MSYS_NO_PATHCONV:
+	# a caller that disables its own path conversion must not disable it in the MSYS2 build.
 	local native_script native_cwd name
 	local -a vars=()
 	native_script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
@@ -119,7 +120,7 @@ msys2_enter() {  # "$0" "$@" of the calling script
 	fi
 	while IFS= read -r name; do
 		case "$name" in
-			GATE_*|ABYSSAL_*|VK_*|VULKAN_*|MSYS2_*) vars+=("$name=${!name}") ;;
+			GATE_*|ABYSSAL_*|VK_*|VULKAN_*|MSYS2_ROOT) vars+=("$name=${!name}") ;;
 		esac
 	done < <(compgen -e)
 	echo "msys2_env: $reason -> re-executing in MSYS2 $ABYSSAL_MSYSTEM ($root)" >&2

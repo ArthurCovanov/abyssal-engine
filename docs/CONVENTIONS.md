@@ -274,7 +274,7 @@ CMake Release is `-O3 -DNDEBUG`, Makefile `MODE=release` is `-O2 -DNDEBUG`. The 
   derived, never written: `MSYS2_ROOT`, else the shell's own root when it is MSYS2, else the parent chain
   of `pacman`/`gcc` (`command -v`, `where.exe`), else the parent chain of the script and of the current
   directory. The two msys runtimes do not share the environment: only `GATE_*`, `ABYSSAL_*`, `VK_*`,
-  `VULKAN_*` and `MSYS2_*` variables are forwarded;
+  `VULKAN_*` and `MSYS2_ROOT` are forwarded (never `MSYS2_ARG_CONV_EXCL` / `MSYS_NO_PATHCONV`);
 - no MSYS2 found: exit 2 with the fix (open the MSYS2 UCRT64 shell, or set `MSYS2_ROOT`);
 - Linux and other systems: unchanged, native tools, no re-exec.
 
