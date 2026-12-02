@@ -101,7 +101,7 @@ These are analyzer reports, not confirmed bugs. Each needs manual triage before 
 - `engine/tst/check_frame_alloc.sh`: static gate for zero allocation in the frame path (runs as test `abyssal_engine_frame_alloc_check`, passes).
 - Vulkan validation layer for GPU tests: `VkLayer_khronos_validation.json` is in `/ucrt64/bin`; set `VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin)`.
 
-Open finding (not fixed, engine code untouched): `tst/016_test_frame_alloc.c:101` ("sanity: malloc while counting is counted") fails in a Release build (`-O3 -DNDEBUG`), with and without hardening flags. Debug (`-O0`) passes. Cause not confirmed (suspect the optimiser eliding the wrapped malloc).
+Resolved finding: `tst/016_test_frame_alloc.c` ("sanity: malloc while counting is counted") failed in a Release build (`-O3 -DNDEBUG`, also Makefile `-O2`), with and without hardening flags; Debug (`-O0`) passed. Root cause in the test build, not in the engine: the test source called `malloc` as a GCC builtin, which GCC assumes does not read or write program globals, so it loaded `g_malloc_calls` before the call and folded `g_malloc_calls == before + 1` to false (the call itself was emitted; the frame counts were 0 in both modes). Fix: the test sources defining `__wrap_*` interposers are compiled with `-fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc -fno-builtin-free` (rule in `CONVENTIONS.md`, section 5), and the 016 sanity check now covers all four functions. Release is part of the Quality Gate (`CONVENTIONS.md`, section 5).
 
 ## 7. Cost / benefit
 
