@@ -143,7 +143,7 @@ clean: clean_tests clean_engine
 	rm -f $(LIB_STATIC) $(LIB_DYNAMIC) $(LIB_IMPLIB) $(PC_FOLD)/$(PC_FILE)
 
 
-.PHONY:    build rebuild install uninstall all clean lib check_glfw_free check_frame_alloc
+.PHONY:    build rebuild install uninstall all clean lib check_glfw_free check_frame_alloc gate
 
 build:     lib
 rebuild:   clean build
@@ -181,6 +181,11 @@ release:
 # GLFW-free gate (sources, build files, optional static archive symbols)
 check_glfw_free: $(LIB_STATIC)
 	./tst/check_glfw_free.sh . $(LIB_STATIC)
+
+# Full Quality Gate (CMake Debug/Release + ctest, Makefile debug/release + unit_tests, static checks;
+# GATE_UBSAN=1 / GATE_HARDENING=1 / GATE_REQUIRE_GPU=1): docs/CONVENTIONS.md section 5. It cleans obj/.
+gate:
+	bash ./tst/run_gate.sh
 
 # Static gate: no allocator call in the frame path (runtime twin: tst/016_test_frame_alloc.c)
 check_frame_alloc:
