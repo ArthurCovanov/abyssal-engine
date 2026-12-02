@@ -229,20 +229,54 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 ```
 
-**Quality Gate: Debug AND Release.** Optimisation changes what the tests observe (a Release-only
-failure once hid in test 016), so the gate runs both configurations, warnings as errors, GPU tests
-with the validation layer (`VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin)`):
+**Quality Gate: Debug AND Release, one versioned script.** Optimisation changes what the tests observe
+(a Release-only failure once hid in test 016), so the gate runs both configurations, warnings as errors,
+GPU tests with the validation layer. Run it from the repository root (any bash, see below):
 
 ```
-cmake -S . -B build-dbg -G Ninja -DCMAKE_BUILD_TYPE=Debug   -DABYSSAL_WERROR=ON && cmake --build build-dbg && ctest --test-dir build-dbg
-cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DABYSSAL_WERROR=ON && cmake --build build-rel && ctest --test-dir build-rel
-(cd engine && ./build_win.sh clean && ./build_win.sh MODE=debug   WERROR=1 && ./build_win.sh MODE=debug   WERROR=1 unit_tests)
-(cd engine && ./build_win.sh clean && ./build_win.sh MODE=release WERROR=1 && ./build_win.sh MODE=release WERROR=1 unit_tests)
+engine/tst/run_gate.sh                       # or: make -C engine gate
+GATE_REQUIRE_GPU=1 GATE_UBSAN=1 GATE_HARDENING=1 engine/tst/run_gate.sh   # full gate
+GATE_LANES="cmake-release checks" engine/tst/run_gate.sh                   # a subset
 ```
+
+Lanes, in order, stopping at the first failure:
+
+| Lane | What |
+|---|---|
+| `cmake-debug` / `cmake-release` | `cmake -DCMAKE_BUILD_TYPE=Debug` / `Release`, `-DABYSSAL_WERROR=ON`, full build + `ctest -V` |
+| `make-debug` / `make-release` | engine `clean clean_all_tests`, then `MODE=debug` / `release`, `WERROR=1`, lib + `unit_tests` |
+| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` |
+| `ubsan` (`GATE_UBSAN=1`) | CMake Debug `-DABYSSAL_SANITIZE=ubsan` (trap mode) + ctest |
+| `cmake-hardening` / `make-hardening` (`GATE_HARDENING=1`) | CMake Release `-DABYSSAL_SANITIZE=hardening` + ctest; Makefile `MODE=release SANITIZE=hardening WERROR=1` lib + `unit_tests` |
+
+Every lane asserts **0 compiler warnings** and **0 unexpected validation-layer messages** (messages
+printed by a negative-control test, whose output says "negative control", are expected) and lists the
+skipped tests; `GATE_REQUIRE_GPU=1` turns a skipped test or a missing layer into a failure. The script
+ends with a summary table (counts, durations) and `GATE: PASS` / `GATE: FAIL - <lane>: <reason>`, exit
+code 0 / 1 (2: environment error). Build trees and logs go to `build-gate/` (`GATE_OUT`, gitignored by
+`build-*/`); `GATE_KEEP_BUILD=1` reuses the CMake trees, `GATE_JOBS=N` sets the parallelism. On MSYS2,
+`VK_ADD_LAYER_PATH` defaults to `$MSYSTEM_PREFIX/bin` when the layer manifest is there.
 
 CMake Release is `-O3 -DNDEBUG`, Makefile `MODE=release` is `-O2 -DNDEBUG`. The Makefile shares
-`obj/` between modes: `clean` before switching mode. `unit_tests` also runs `check_glfw_free` and
-`check_frame_alloc`.
+`obj/` between modes: `clean` before switching mode (the gate does). `unit_tests` also runs
+`check_glfw_free` and `check_frame_alloc`.
+
+**Windows shells (MSYS2 UCRT64 only).** `engine/build_win.sh`, `engine/tst/run_gate.sh` and
+`launcher/build_win.sh` source `engine/bld/msys2_env.sh` (the launcher keeps a verbatim copy in
+`launcher/bld/`). Git for Windows' bash has its own `cygpath` but no UCRT64 toolchain nor MSYS2
+`/usr/local`: a build started there used to go on silently and miss `vulkan_utils.h`. Now:
+
+- genuine MSYS2 UCRT64 shell (`MSYSTEM=UCRT64`, `MSYSTEM_PREFIX` set, `/usr/bin/pacman` present,
+  `gcc` and `pkg-config` from `$MSYSTEM_PREFIX/bin`): runs as is (a missing toolchain is reported with
+  the `pacman -S` line to run);
+- any other bash on Windows (Git Bash, MSYS2 MSYS/MINGW64...): re-executes the script with its arguments
+  in `<msys2>/usr/bin/bash.exe -lc` with `MSYSTEM=UCRT64`, same working directory. The MSYS2 root is
+  derived, never written: `MSYS2_ROOT`, else the shell's own root when it is MSYS2, else the parent chain
+  of `pacman`/`gcc` (`command -v`, `where.exe`), else the parent chain of the script and of the current
+  directory. The two msys runtimes do not share the environment: only `GATE_*`, `ABYSSAL_*`, `VK_*`,
+  `VULKAN_*` and `MSYS2_*` variables are forwarded;
+- no MSYS2 found: exit 2 with the fix (open the MSYS2 UCRT64 shell, or set `MSYS2_ROOT`);
+- Linux and other systems: unchanged, native tools, no re-exec.
 
 **Allocation-counting tests (`-Wl,--wrap=malloc,...`).** The test source that defines the `__wrap_*`
 interposers must be compiled with `-fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
