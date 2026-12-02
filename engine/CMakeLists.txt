@@ -379,7 +379,19 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 	# Vulkan backend error paths on a real device (059, Mission 0005): setup OOM sweep (same malloc
 	# wrappers as 016) + frame-path fault injection; Win32 surface, skipped (77) without a device
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/059_test_vulkan_faults.c")
-		add_executable(abyssal_engine_vulkan_faults_tests tst/059_test_vulkan_faults.c)
+		# The renderer sources that hold the fault points, rebuilt with ABYSSAL_TEST_HOOKS for this test only:
+		# linked before libabyssal_engine.a, they replace its renderer members (production: no injector)
+		add_library(abyssal_engine_renderer_test_hooks OBJECT
+			src/rendering/vulkan/renderer/renderer_device.c
+			src/rendering/vulkan/renderer/renderer_swapchain.c
+			src/rendering/vulkan/renderer/renderer_frame.c
+			src/rendering/vulkan/renderer/renderer_commands.c)
+		target_compile_definitions(abyssal_engine_renderer_test_hooks PRIVATE ABYSSAL_TEST_HOOKS)
+		target_compile_options(abyssal_engine_renderer_test_hooks PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		target_link_libraries(abyssal_engine_renderer_test_hooks PRIVATE abyssal_engine)
+		add_executable(abyssal_engine_vulkan_faults_tests tst/059_test_vulkan_faults.c
+			$<TARGET_OBJECTS:abyssal_engine_renderer_test_hooks>)
+		target_compile_definitions(abyssal_engine_vulkan_faults_tests PRIVATE ABYSSAL_TEST_HOOKS)
 		target_include_directories(abyssal_engine_vulkan_faults_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/api")
 		target_link_libraries(abyssal_engine_vulkan_faults_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_VULKAN)

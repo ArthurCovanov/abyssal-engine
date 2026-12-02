@@ -205,8 +205,15 @@ typedef struct
 	uint8_t slotReady;            /**< The fence of currentFrame is confirmed signalled (device creation or a
 	                                   VK_SUCCESS wait): only then may its command buffer be reset and recorded. */
 	uint32_t consecutiveFailures; /**< Frame failures since the last successful present. */
-	uint32_t testFaultPoint;      /**< TEST ONLY: armed renderer_test_fault (renderer_test_inject_fault). */
-	uint32_t testFaultCount;      /**< TEST ONLY: remaining injections at testFaultPoint. */
+	uint32_t acquireTimeouts;     /**< Consecutive acquires without an image (VK_TIMEOUT / VK_NOT_READY); reset by
+	                                   an acquired image; renderer_lost_acquire_timeouts of them make the renderer LOST. */
+	VkFence releaseFence;         /**< Signalled by the empty batch that releases an acquired, unsubmitted image
+	                                   (created unsignalled with the device sync objects). */
+	uint8_t releasePending;       /**< releaseFence is pending: part of every bounded idle wait. */
+	uint8_t swapchainRetry;       /**< A frame-path swapchain recreation failed: the next acquire retries it
+	                                   (each failure counted, so a permanent failure ends in LOST). */
+	uint32_t testFaults[16];      /**< TEST ONLY (ABYSSAL_TEST_HOOKS builds): remaining injections per
+	                                   renderer_test_fault point (renderer_test_inject_fault). */
 
 	/* Frame being recorded (renderer_frame_acquire .. renderer_frame_end) */
 	uint8_t frameAcquired;        /**< An image is acquired and its command buffer is recording. */
@@ -250,11 +257,14 @@ struct renderer
 /**
  * @brief   TEST ONLY: fault points of the frame path (renderer_test_inject_fault).
  *
- * @details Each point replaces the result of one Vulkan call by an error (the
- *          call itself is skipped, except PRESENT where the image is really
- *          presented and only the result is replaced). Used by
- *          tst/059_test_vulkan_faults.c to exercise the error policy on a
- *          real device.
+ * @details Each point replaces one Vulkan call by an error result: the call
+ *          itself is skipped, so the Vulkan objects are left exactly as a real
+ *          failure of that call would leave them (SWAPCHAIN_IMAGES: the
+ *          swapchain is really created, only the image enumeration fails).
+ *          Several points can be armed together. Compiled only in
+ *          ABYSSAL_TEST_HOOKS builds (test targets): production builds have no
+ *          injector and no fault check. Used by tst/059_test_vulkan_faults.c to
+ *          exercise the error policy on a real device.
  * @par Français
  *          TEST : points d'injection de fautes du chemin de frame.
  */
@@ -267,14 +277,26 @@ typedef enum renderer_test_fault
 	RENDERER_FAULT_END,                /**< vkEndCommandBuffer -> OUT_OF_HOST_MEMORY. */
 	RENDERER_FAULT_SUBMIT,             /**< vkQueueSubmit of the frame -> OUT_OF_DEVICE_MEMORY. */
 	RENDERER_FAULT_SUBMIT_DEVICE_LOST, /**< vkQueueSubmit of the frame -> DEVICE_LOST. */
-	RENDERER_FAULT_PRESENT,            /**< vkQueuePresentKHR result -> OUT_OF_HOST_MEMORY (image presented). */
-	RENDERER_FAULT_IDLE_DEVICE_LOST    /**< vkDeviceWaitIdle -> DEVICE_LOST. */
+	RENDERER_FAULT_PRESENT,            /**< vkQueuePresentKHR not called -> OUT_OF_HOST_MEMORY (request not queued:
+	                                        image still acquired, render-finished semaphore left signalled). */
+	RENDERER_FAULT_IDLE_DEVICE_LOST,   /**< vkDeviceWaitIdle -> DEVICE_LOST. */
+	RENDERER_FAULT_IMAGE_FENCE_TIMEOUT, /**< Post-acquire wait for the image's last submit -> VK_TIMEOUT (forced
+	                                        even when the image has no pending submit). */
+	RENDERER_FAULT_IDLE_TIMEOUT,       /**< Bounded fence wait of every device idle -> VK_TIMEOUT (hung GPU). */
+	RENDERER_FAULT_SWAPCHAIN_CREATE,   /**< vkCreateSwapchainKHR -> OUT_OF_DEVICE_MEMORY. */
+	RENDERER_FAULT_SWAPCHAIN_IMAGES,   /**< Swapchain image enumeration (after a real create) -> OUT_OF_HOST_MEMORY. */
+	RENDERER_FAULT_COUNT
 } renderer_test_fault;
 
-/** TEST ONLY: the next count calls at point fail (0: disarm). / TEST : injecte count fautes. */
+#ifdef ABYSSAL_TEST_HOOKS
+/** TEST ONLY: the next count calls at point fail (count 0 or RENDERER_FAULT_NONE: disarm; NONE disarms every
+    point). Test builds only. / TEST : les count prochains appels au point échouent. */
 void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count);
+#endif
 
 /** 1 when the renderer is LOST (sticky; the host must shut the engine down). / 1 si le renderer est perdu. */
 int renderer_is_lost(const renderer* r);
+
+_Static_assert(RENDERER_FAULT_COUNT <= 16, "VulkanDatas.testFaults holds every fault point");
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */

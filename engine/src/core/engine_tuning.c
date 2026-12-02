@@ -38,4 +38,5 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->frame_wait_timeout_ns = 2000000000ull;
 	tuning->acquire_timeout_ns = 2000000000ull;
 	tuning->renderer_lost_failures = 3u;
+	tuning->renderer_lost_acquire_timeouts = 15u;
 }

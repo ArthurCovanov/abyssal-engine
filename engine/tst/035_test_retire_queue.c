@@ -251,6 +251,61 @@ static void test_push_never_allocates(int* failures)
 	CHECK(0u == memory.accounting.category[MEMORY_CATEGORY_HOST].current, "HOST accounting back to 0");
 }
 
+/**
+ * pending_bytes saturates at 0 on over-subtraction (caller accounting bug class),
+ * with pending_underflow_* anomaly counters; a normal counted flow leaves them at 0.
+ * / Saturation de pending_bytes + compteurs d'anomalie ; flux normal à 0.
+ */
+static void test_pending_underflow(int* failures)
+{
+	test_entry entries[4];
+	release_log log;
+	retire_queue queue;
+	memset(entries, 0, sizeof(entries));
+	memset(&log, 0, sizeof(log));
+	entries[0].id = 0;
+	entries[1].id = 1;
+	entries[2].id = 2;
+	retire_queue_init(&queue, &log);
+	retire_queue_set_handler(&queue, RETIRE_KIND_BUFFER, log_release);
+	CHECK(0u == queue.pending_underflow_count && 0u == queue.pending_underflow_bytes,
+	      "init: no pending underflow anomaly");
+
+	/* Normal counted push/collect: pending tracks exactly, no anomaly. */
+	retire_queue_push_counted(&queue, &entries[0].link, RETIRE_KIND_BUFFER, 1,
+	                          MEMORY_CATEGORY_GPU, 100u);
+	CHECK(100u == queue.pending_bytes[MEMORY_CATEGORY_GPU], "normal push: pending 100");
+	CHECK(1u == retire_queue_collect(&queue, 1, RETIRE_QUEUE_UNBOUNDED), "normal collect");
+	CHECK(0u == queue.pending_bytes[MEMORY_CATEGORY_GPU], "normal collect: pending 0");
+	CHECK(0u == queue.pending_underflow_count && 0u == queue.pending_underflow_bytes,
+	      "normal flow: underflow counters stay 0");
+
+	/*
+	 * Simulate a caller accounting bug: lower pending_bytes of the category below
+	 * a queued link's bytes before it is retired (e.g. double-count fix elsewhere).
+	 * Collect must saturate pending at 0 and record the excess.
+	 */
+	retire_queue_push_counted(&queue, &entries[1].link, RETIRE_KIND_BUFFER, 2,
+	                          MEMORY_CATEGORY_GPU, 250u);
+	CHECK(250u == queue.pending_bytes[MEMORY_CATEGORY_GPU], "underflow setup: pending 250");
+	queue.pending_bytes[MEMORY_CATEGORY_GPU] = 100u;  /* bug simulation: pending too low */
+	CHECK(1u == retire_queue_collect(&queue, 2, RETIRE_QUEUE_UNBOUNDED), "underflow collect");
+	CHECK(0u == queue.pending_bytes[MEMORY_CATEGORY_GPU],
+	      "underflow: pending_bytes saturates at 0");
+	CHECK(1u == queue.pending_underflow_count, "underflow: count == 1");
+	CHECK(150u == queue.pending_underflow_bytes, "underflow: bytes == excess 150 (250-100)");
+
+	/* A later normal release does not raise the counters again. */
+	const uint64_t anomalies = queue.pending_underflow_count;
+	const uint64_t anomaly_bytes = queue.pending_underflow_bytes;
+	retire_queue_push_counted(&queue, &entries[2].link, RETIRE_KIND_BUFFER, 3,
+	                          MEMORY_CATEGORY_HOST, 40u);
+	CHECK(1u == retire_queue_collect(&queue, 3, RETIRE_QUEUE_UNBOUNDED), "post-anomaly normal collect");
+	CHECK(0u == queue.pending_bytes[MEMORY_CATEGORY_HOST], "post-anomaly: HOST pending 0");
+	CHECK(anomalies == queue.pending_underflow_count && anomaly_bytes == queue.pending_underflow_bytes,
+	      "normal path after anomaly does not raise underflow counters");
+}
+
 static void test_serials(int* failures)
 {
 	frame_serial s;
@@ -334,6 +389,7 @@ int main(void)
 	test_limit_never_drops(&failures);
 	test_handler_frees_link(&failures);
 	test_push_never_allocates(&failures);
+	test_pending_underflow(&failures);
 	test_serials(&failures);
 	if(0 != failures)
 	{

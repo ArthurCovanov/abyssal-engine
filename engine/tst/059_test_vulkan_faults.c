@@ -331,16 +331,34 @@ static void frame_faults(test_window* window, int debug)
 		{ RENDERER_FAULT_BEGIN, "begin failure: frame skipped with an error, image released (swapchain recreated), next frames clean" },
 		{ RENDERER_FAULT_END, "end failure: frame skipped with an error, image released (swapchain recreated), next frames clean" },
 		{ RENDERER_FAULT_SUBMIT, "submit failure: frame skipped with an error, image released (swapchain recreated), next frames clean" },
-		{ RENDERER_FAULT_PRESENT, "present failure after a real submit: error reported, next frames clean" },
+		{ RENDERER_FAULT_PRESENT, "present not queued after a real submit: error reported, image released and present semaphores rebuilt (swapchain recreated), next frames clean" },
+		{ RENDERER_FAULT_IMAGE_FENCE_TIMEOUT, "image fence timeout after acquire: frame skipped, image released within the bound (swapchain recreated), next frames clean" },
 	};
 	for(i = 0; i < (int)(sizeof(k_released) / sizeof(k_released[0])); i++)
 	{
 		renderer_test_inject_fault(h.r, k_released[i].fault, 1u);
 		status = run_frame(&h, &acquired, &ended);
 		const int released_ok = (GRAPHICS_RENDER_EXCEPTION == status)
-		                        && (RENDERER_FAULT_PRESENT == k_released[i].fault ? ended.rendered
-		                                                                         : (acquired.swapchain_recreated || ended.swapchain_recreated));
+		                        && (acquired.swapchain_recreated || ended.swapchain_recreated)
+		                        && (RENDERER_FAULT_PRESENT == k_released[i].fault ? ended.rendered : !ended.submitted);
 		CHECK(released_ok && !renderer_is_lost(h.r) && run_clean_frames(&h, 3), k_released[i].name);
+	}
+
+	// Swapchain recreation failures while releasing an image: old swapchain destroyed (image released),
+	// no swapchain, the next acquire retries the recreation, then clean frames
+	static const struct { renderer_test_fault fault; const char* name; } k_recreate[] = {
+		{ RENDERER_FAULT_SWAPCHAIN_CREATE, "swapchain create failure during an image release: error, no swapchain, next acquire recreates it, next frames clean" },
+		{ RENDERER_FAULT_SWAPCHAIN_IMAGES, "swapchain image enumeration failure during an image release: new swapchain destroyed, next acquire recreates it, next frames clean" },
+	};
+	for(i = 0; i < (int)(sizeof(k_recreate) / sizeof(k_recreate[0])); i++)
+	{
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_BEGIN, 1u);
+		renderer_test_inject_fault(h.r, k_recreate[i].fault, 1u);
+		status = run_frame(&h, &acquired, &ended);
+		const int failed_ok = (RETURN_SUCCESS != status) && !renderer_is_lost(h.r) && acquired.swapchain_recreated;
+		status = run_frame(&h, &acquired, &ended);
+		const int retried_ok = (RETURN_SUCCESS == status) && (RENDERER_SKIP_RECREATED == acquired.status) && acquired.swapchain_recreated;
+		CHECK(failed_ok && retried_ok && run_clean_frames(&h, 3), k_recreate[i].name);
 	}
 
 	// Slot fence timeout: the frame is skipped (nothing acquired, the slot command buffer untouched)
@@ -368,6 +386,73 @@ static void frame_faults(test_window* window, int debug)
 	CHECK(20 == lost_frames && (now_seconds() - start) < 0.5, "LOST is sticky: 20 later frames return DEVICE_LOST at once (no wait)");
 	harness_teardown(&h);
 	CHECK(1, "shutdown of a LOST renderer returns");
+
+	// Hung GPU: an acquired image that cannot be released within the bound makes the renderer LOST at once,
+	// without any unbounded wait; later frames return at once; shutdown returns
+	static const struct { renderer_test_fault fault; const char* name; } k_hung[] = {
+		{ RENDERER_FAULT_IMAGE_FENCE_TIMEOUT, "image fence timeout + idle timeout (hung GPU): LOST at once, no unbounded wait, later frames return at once" },
+		{ RENDERER_FAULT_BEGIN, "record failure + idle timeout (hung GPU): LOST at once, no unbounded wait, later frames return at once" },
+		{ RENDERER_FAULT_PRESENT, "present not queued + idle timeout (hung GPU): LOST at once, no unbounded wait, later frames return at once" },
+	};
+	for(i = 0; i < (int)(sizeof(k_hung) / sizeof(k_hung[0])); i++)
+	{
+		harness_setup(&h, window, debug);
+		if(RETURN_SUCCESS == renderer_init(h.r).code && RETURN_SUCCESS == renderer_create_resources(h.r, 320u, 240u).code
+		   && run_clean_frames(&h, 2))
+		{
+			const uint64_t idle = renderer_idle_count(h.r);
+			renderer_test_inject_fault(h.r, k_hung[i].fault, 1u);
+			renderer_test_inject_fault(h.r, RENDERER_FAULT_IDLE_TIMEOUT, 1u);
+			const double hung_start = now_seconds();
+			status = run_frame(&h, &acquired, &ended);
+			int later = 0;
+			int k = 0;
+			for(k = 0; k < 5; k++)
+				later += (GRAPHICS_DEVICE_LOST_EXCEPTION == run_frame(&h, &acquired, &ended));
+			CHECK(GRAPHICS_DEVICE_LOST_EXCEPTION == status && renderer_is_lost(h.r) && 5 == later
+			      && idle == renderer_idle_count(h.r) && (now_seconds() - hung_start) < 0.5, k_hung[i].name);
+		}
+		else
+		{
+			fprintf(stderr, "  FAIL renderer setup for the hung-GPU case %d\n", i);
+			g_failures++;
+		}
+		harness_teardown(&h);
+	}
+
+	// A swapchain recreation that keeps failing ends in LOST after renderer_lost_failures (3) frames
+	harness_setup(&h, window, debug);
+	if(RETURN_SUCCESS == renderer_init(h.r).code && RETURN_SUCCESS == renderer_create_resources(h.r, 320u, 240u).code)
+	{
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_BEGIN, 1u);
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_SWAPCHAIN_CREATE, 3u);
+		int lost_after = 0;
+		for(i = 1; i <= 4 && 0 == lost_after; i++)
+		{
+			status = run_frame(&h, &acquired, &ended);
+			lost_after = renderer_is_lost(h.r) ? i : 0;
+		}
+		CHECK(3 == lost_after && GRAPHICS_DEVICE_LOST_EXCEPTION == status,
+		      "swapchain recreation failing on every retry: counted each frame, LOST on the 3rd (no silent skip loop)");
+	}
+	harness_teardown(&h);
+
+	// Acquire timeouts: renderer_lost_acquire_timeouts in a row make the renderer LOST (no silent skip loop)
+	harness_setup(&h, window, debug);
+	h.tuning.renderer_lost_acquire_timeouts = 4u;
+	if(RETURN_SUCCESS == renderer_init(h.r).code && RETURN_SUCCESS == renderer_create_resources(h.r, 320u, 240u).code)
+	{
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_ACQUIRE_TIMEOUT, 3u);
+		for(i = 0; i < 3; i++)
+			status = run_frame(&h, &acquired, &ended);
+		const int not_yet = (GRAPHICS_RENDER_EXCEPTION == status) && !renderer_is_lost(h.r);
+		CHECK(not_yet && run_clean_frames(&h, 1), "3 acquire timeouts (limit 4) then an image: counter reset, not lost");
+		renderer_test_inject_fault(h.r, RENDERER_FAULT_ACQUIRE_TIMEOUT, 4u);
+		for(i = 0; i < 4; i++)
+			status = run_frame(&h, &acquired, &ended);
+		CHECK(GRAPHICS_DEVICE_LOST_EXCEPTION == status && renderer_is_lost(h.r), "4 acquire timeouts in a row (limit 4): renderer LOST");
+	}
+	harness_teardown(&h);
 
 	// DEVICE_LOST from the submit: LOST at once
 	harness_setup(&h, window, debug);

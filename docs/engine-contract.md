@@ -765,13 +765,16 @@ was wrong.
 
 **Frame-path error policy (Mission 0005, no API change).** Decision note:
 `docs/design/frame-error-policy.md`. Every Vulkan wait of the frame path is bounded (engine tuning:
-fence waits 2 s, acquire 2 s). A frame that cannot be recorded or submitted after its image was
+fence waits and device idles 2 s, acquire 2 s); a device idle that is not reached within the bound (hung
+GPU) makes the renderer LOST without any further wait. A frame that cannot be recorded or submitted after its image was
 acquired is skipped: the image is released (empty batch consuming the acquire semaphore + swapchain
 recreation), nothing is presented, the frame returns `GRAPHICS_RENDER_EXCEPTION`. An acquire or slot
 fence timeout skips the frame with `GRAPHICS_RENDER_EXCEPTION` (acquire timeouts never count as GPU
 failures). `VK_ERROR_DEVICE_LOST` from any call, or 3 consecutive frame failures (record, submit,
 present, fence timeout), make the renderer **LOST**: from then on every frame returns
-`GRAPHICS_DEVICE_LOST_EXCEPTION` at once, without waiting; the host destroys the engine (safe) and
+`GRAPHICS_DEVICE_LOST_EXCEPTION` at once, without waiting (so does `renderer_resize`). 15 consecutive
+acquires without an image also make it LOST, and a swapchain recreation that fails is retried at the next
+frame and counted as a frame failure; the host destroys the engine (safe) and
 creates a new one, or exits. Completion (deferred destructions, submit serials) only advances on a
 `VK_SUCCESS` wait.
 
@@ -1298,7 +1301,9 @@ pipelines (diagnostics, never a quota). AUDIO counts the decoded PCM of audio as
     **caller accounting error** (double free, wrong category, or size mismatch); callers of
     `engine_memory_free` / `engine_memory_unaccount_infra` are covered by the accounting guard.
     Public exposure of the anomaly pair in `abyssal_engine_memory_stats` is deferred (additive
-    API bump); fields remain internal until then (028 tests them directly).
+    API bump); fields remain internal until then (028 tests them directly). The retire queue
+    `pending_bytes` follow the same rule with their own counters
+    (`pending_underflow_count` / `pending_underflow_bytes`; 035 tests them directly).
 
 **Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
 `VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets

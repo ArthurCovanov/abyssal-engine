@@ -188,7 +188,13 @@ AbyssalReturnInfo renderer_resize(renderer* r, uint32_t width_px, uint32_t heigh
 	if(!r->deviceReady || VK_NULL_HANDLE == r->vk.surface)
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 
-	vkr_waitDeviceIdle(&(r->vk));
+	// LOST: no wait at all; otherwise a bounded idle, checked (nothing is destroyed on a busy device)
+	// Perdu : aucune attente ; sinon attente bornée vérifiée
+	if(r->vk.deviceLost)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+	if(VK_SUCCESS != vkr_waitDeviceIdle(&(r->vk)))
+		return CREATE_RETURN_INFO(r->vk.deviceLost ? GRAPHICS_DEVICE_LOST_EXCEPTION : GRAPHICS_RENDER_EXCEPTION);
+	r->vk.swapchainRetry = 0;
 	int code = vkr_createSwapchainLevelObjects(&(r->vk));
 	if(SWAPCHAIN_DEFERRED == code)
 	{
@@ -216,6 +222,7 @@ void renderer_destroy_resources(renderer* r)
 	vkr_destroySwapchainLevelObjects(&(r->vk), 1);
 	vkr_destroySurfaceObject(&(r->vk));
 	r->swapchainReady = 0;
+	r->vk.swapchainRetry = 0; // no surface: nothing to retry / plus de surface
 	/* deviceReady stays: device kept across SURFACE_DESTROYED. */
 }
 

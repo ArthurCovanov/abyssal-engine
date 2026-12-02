@@ -77,6 +77,7 @@ void vkr_destroyVulkanDatas(VulkanDatas *vulkanDatas);
 SwapChainSupportDetails vkr_initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas);
 void vkr_destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails);
 VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas);
+uint64_t vkr_frameWaitTimeout(const VulkanDatas *vulkanDatas);
 void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas);
 int vkr_createDeviceLevelObjects(VulkanDatas *vulkanDatas);
 int vkr_verifyPresentSupport(VulkanDatas *vulkanDatas);
@@ -95,7 +96,17 @@ int vkr_ensureRenderPassAndPipelines(VulkanDatas *vulkanDatas);
 /* renderer_frame.c */
 int vkr_recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t frame);
 /* Frame-path error policy (docs/design/frame-error-policy.md) */
+#ifdef ABYSSAL_TEST_HOOKS
 int vkr_takeFault(VulkanDatas *vulkanDatas, renderer_test_fault point);
+#else
+/** Production build: no fault injection, the check folds away. / Build de production : jamais de faute. */
+static inline int vkr_takeFault(VulkanDatas *vulkanDatas, renderer_test_fault point)
+{
+	(void)vulkanDatas;
+	(void)point;
+	return 0;
+}
+#endif
 AbyssalReturnInfo vkr_markLost(VulkanDatas *vulkanDatas, const char *why);
 AbyssalReturnInfo vkr_noteFailure(VulkanDatas *vulkanDatas, AbyssalReturnCode code);
 
