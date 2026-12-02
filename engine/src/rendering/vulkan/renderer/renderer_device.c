@@ -367,11 +367,30 @@ static bool isDeviceSuitable(VkPhysicalDevice device, VulkanDatas *vulkanDatas)
 static int pickPhysicalDevice(VulkanDatas *vulkanDatas)
 {
 	vulkanDatas->pickedPhysicalDevice = -1;
-	if(VK_SUCCESS != vkuGetPhysicalDevices(&(vulkanDatas->instance), &(vulkanDatas->physicalDevicesCount), &(vulkanDatas->physicalDevices)))
+	vulkanDatas->physicalDevices = NULL;
+	vulkanDatas->physicalDevicesCount = 0;
+	// Enumerated here with a checked allocation (vkuGetPhysicalDevices of vulkan_utils does not check
+	// its malloc) / énumération locale avec allocation vérifiée
+	uint32_t total = 0;
+	VkResult enumerated = vkEnumeratePhysicalDevices(vulkanDatas->instance, &total, NULL);
+	if(VK_SUCCESS == enumerated && 0u < total)
+	{
+		vulkanDatas->physicalDevices = (VkPhysicalDevice*)calloc(total, sizeof(VkPhysicalDevice));
+		if(NULL == vulkanDatas->physicalDevices)
+		{
+			fprintf(stderr, "out of host memory while listing the physical devices!\n");
+			return RENDERER_HOST_ALLOCATION_FAILURE;
+		}
+		enumerated = vkEnumeratePhysicalDevices(vulkanDatas->instance, &total, vulkanDatas->physicalDevices);
+	}
+	if(VK_SUCCESS != enumerated && VK_INCOMPLETE != enumerated)
 	{
 		fprintf(stderr, "failed to get physical devices!\n");
+		free(vulkanDatas->physicalDevices);
+		vulkanDatas->physicalDevices = NULL;
 		return 8;
 	}
+	vulkanDatas->physicalDevicesCount = total;
 	if(0 == vulkanDatas->physicalDevicesCount)
 	{
 		fprintf(stderr, "failed to get physical devices!\n");
