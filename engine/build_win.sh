@@ -1,13 +1,14 @@
 #!/bin/bash
 # Windows/MSYS2 build wrapper: overrides Makefile vars from the command line (Makefile untouched).
-# Run it from an MSYS2 shell (UCRT64 by default). No machine-specific path: everything is derived
+# Run it from any bash on Windows (see below) or Linux. No machine-specific path: everything is derived
 # from the running MSYS2 environment:
-#   toolchain bin  = $MSYSTEM_PREFIX/bin (default /ucrt64/bin)
+#   toolchain bin  = $MSYSTEM_PREFIX/bin (genuine MSYS2 UCRT64 shell, checked by bld/msys2_env.sh)
 #   install prefix = `cygpath -m /usr/local` (native path), override with ABYSSAL_LOCAL_PREFIX=<dir>
 #   temp directory = `cygpath -m /tmp` (native tools reject a POSIX TMPDIR)
 # The installed libraries are -isystem: their headers stay out of the engine warning set.
-MSYSTEM_PREFIX="${MSYSTEM_PREFIX:-/ucrt64}"
-export PATH="$MSYSTEM_PREFIX/bin:/usr/bin:$PATH" MSYSTEM="${MSYSTEM:-UCRT64}"
+# Outside a genuine MSYS2 UCRT64 shell (Git Bash, MSYS...) the script re-executes itself there, or stops
+# with an actionable message (bld/msys2_env.sh). Linux: unchanged, native tools.
+. "$(dirname "$0")/bld/msys2_env.sh" && msys2_enter "$0" "$@" || exit 2
 unset TMPDIR
 # Native path when cygpath exists (MSYS2/Cygwin); the POSIX path as-is elsewhere (Linux, other shells)
 native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
