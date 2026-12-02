@@ -13,15 +13,16 @@
 #   cmake-hardening, make-hardening   (GATE_HARDENING=1) CMake Release -DABYSSAL_SANITIZE=hardening + ctest,
 #                  Makefile MODE=release SANITIZE=hardening WERROR=1 lib + unit_tests
 #                  (_FORTIFY_SOURCE=2, -fstack-protector-strong, -fcf-protection)
-# Every lane asserts 0 compiler warnings ("warning:" in its build logs) and reports skipped tests and
-# validation-layer messages ("validation layer:", the engine debug callback). A summary table with
+# Build lanes assert 0 compiler warnings ("warning:" in build logs) and report test skips and
+# validation-layer lines ("validation layer:", the engine debug callback). A summary table with
 # counts and durations is printed at the end, PASS or FAIL.
 #
 # Environment:
 #   GATE_LANES="a b ..."  lanes to run (default: all above, ubsan only with GATE_UBSAN=1)
 #   GATE_UBSAN=1          add the UBSan trap lane
 #   GATE_HARDENING=1      add the two hardening lanes
-#   GATE_REQUIRE_GPU=1    FAIL when a test was skipped (no Vulkan device / layer) or the layer is missing
+#   GATE_REQUIRE_GPU=1    require a working Vulkan validation layer and device; fail on test skips
+#                         except the Win32-only fault test on non-Windows hosts
 #   GATE_KEEP_BUILD=1     reuse the CMake build trees instead of starting from scratch
 #   GATE_JOBS=N           parallel jobs (default: nproc)
 #   GATE_OUT=<dir>        build trees + logs (default <repo>/build-gate, gitignored by build-*/)
@@ -114,6 +115,118 @@ count() { grep -cE "$1" "${@:2}" 2>/dev/null | awk -F: '{ s += $NF } END { print
 # Show the first offending lines of a log on failure
 show() { echo "---- $1 (last lines)"; tail -n "${2:-30}" "$1"; echo "----"; }
 
+# ---------------------------------------------------------------- Vulkan checks
+win32_skip='SKIP: the Vulkan fault test needs a Win32 surface (Windows only)'
+
+gpu_preflight() {
+	local probe="$OUT/vulkan-probe" flags
+	local -a vulkan_flags
+	[ "$gate_windows" = 0 ] || probe+=.exe
+	flags=$(pkg-config --cflags --libs vulkan) || return 1
+	read -r -a vulkan_flags <<< "$flags"
+	# Use the same loader and environment as the tests, not a manifest-path guess.
+	gcc -x c - -x none "${vulkan_flags[@]}" -o "$(native_path "$probe")" <<'EOF' || return 1
+#include <stdio.h>
+#include <vulkan/vulkan.h>
+
+int main(void)
+{
+	const char *layer = "VK_LAYER_KHRONOS_validation";
+	const VkInstanceCreateInfo info = {
+		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+		.enabledLayerCount = 1,
+		.ppEnabledLayerNames = &layer
+	};
+	VkInstance instance;
+	VkResult result = vkCreateInstance(&info, NULL, &instance);
+	if (result != VK_SUCCESS) {
+		fprintf(stderr, "vkCreateInstance with %s failed (VkResult %d)\n", layer, (int)result);
+		return 1;
+	}
+	uint32_t count = 0;
+	result = vkEnumeratePhysicalDevices(instance, &count, NULL);
+	vkDestroyInstance(instance, NULL);
+	if (result != VK_SUCCESS || count == 0) {
+		fprintf(stderr, "no Vulkan physical device (VkResult %d, count %u)\n", (int)result, (unsigned)count);
+		return 1;
+	}
+	printf("Vulkan validation layer loaded; physical devices: %u\n", (unsigned)count);
+	return 0;
+}
+EOF
+	"$probe"
+}
+
+# Count callback lines in CTest output and the tests' own fresh captures, not in CTest's
+# LastTest.log (a copy). CTest excerpts contain only the first line of the callback, so
+# match that whole line with handles normalized, not a phrase in the surrounding output.
+cmake_log_counts() {
+	LC_ALL=C awk -v windows="$gate_windows" -v win32_skip="$win32_skip" '
+		BEGIN {
+			capture["030_test_gpu_pipelines_negative.log"] = "pipeline"
+			capture["040_test_gpu_lifecycle_negative.log"] = "lifecycle"
+			capture["041_test_gpu_buffers_negative.log"] = "buffer"
+			capture["050_test_gpu_textures_negative.log"] = "texture"
+			capture["052_test_gpu_passes_negative.log"] = "pass"
+			capture["055_test_gpu_assets_negative.log"] = "asset"
+			capture["056_test_gpu_sync_negative.log"] = "sync"
+		}
+		function expected(test, msg) {
+			gsub(/0x[0-9a-fA-F]+/, "HANDLE", msg)
+			if (test == "pipeline")
+				return msg ~ /^vkCreateGraphicsPipelines\(\): pCreateInfos\[0\]\.pStages\[0\] shader \[VK_SHADER_STAGE_VERTEX_BIT\] is using push constants, but no VkPushConstantRange was found in VkPipelineLayout HANDLE\.$/ ||
+				       msg ~ /^vkCmdDraw\(\): shader \[VK_SHADER_STAGE_VERTEX_BIT\] uses push-constant statically but vkCmdPushConstants was not called yet for VkPipelineLayout HANDLE bound by vkCmdBindPipeline\.$/
+			if (test == "sync")
+				return msg ~ /^vkCmdDraw\(\): READ_AFTER_WRITE hazard detected\. Shader stage VK_SHADER_STAGE_VERTEX_BIT reads VkBuffer HANDLE, which was previously written by vkCmdFillBuffer\.$/
+			if (test == "lifecycle" && msg ~ /^(vkCmdEndRenderPass|vkEndCommandBuffer)\(\): was called in VkCommandBuffer HANDLE which is now in an invalid state \(instead of recording state\) because the following objects bound to the command buffer were invalidated:$/)
+				return 1
+			if ((test == "texture" || test == "pass" || test == "asset") && msg ~ /^vkDestroyImageView\(\): can\047t be called on VkImageView HANDLE that is currently in use by VkDescriptorSet HANDLE which is in use by VkCommandBuffer HANDLE$/)
+				return 1
+			if (msg !~ / that is currently in use by VkCommandBuffer HANDLE$/) return 0
+			sub(/ that is currently in use by VkCommandBuffer HANDLE$/, "", msg)
+			return (test == "lifecycle" && msg ~ /^vkDestroyPipeline\(\): can\047t be called on VkPipeline HANDLE$/) ||
+			       ((test == "buffer" || test == "asset") && msg ~ /^vkDestroyBuffer\(\): can\047t be called on VkBuffer HANDLE$/) ||
+			       ((test == "texture" || test == "pass" || test == "asset") && msg ~ /^vkDestroyImage\(\): can\047t be called on VkImage HANDLE$/) ||
+			       (test == "pass" && msg ~ /^vkDestroyFramebuffer\(\): can\047t be called on VkFramebuffer HANDLE$/)
+		}
+		{ sub(/\r$/, "") }
+		FILENAME == ARGV[1] && /^[[:space:]]*Start [0-9]+: / {
+			id = $2; sub(/:$/, "", id)
+			name[id] = $3
+			label = $3
+			if (sub(/^abyssal_platform_glfw_gpu_/, "", label) && sub(/_negative_control$/, "", label))
+				control[id] = label
+		}
+		FILENAME == ARGV[1] && windows == 0 {
+			if (match($0, /^[0-9]+: +/)) {
+				id = $1; sub(/:$/, "", id)
+				if (name[id] == "abyssal_engine_vulkan_faults_tests" && substr($0, RLENGTH + 1) == win32_skip)
+					win32_skip_id = id
+			}
+			if (win32_skip_id != "" && $2 == "Test" && $3 == "#" win32_skip_id ":" && /\*\*\*Skipped/)
+				platform_skips = 1
+		}
+		/validation layer:/ {
+			total++
+			label = ""
+			if (FILENAME == ARGV[1] && $1 ~ /^[0-9]+:$/) {
+				id = $1; sub(/:$/, "", id)
+				label = control[id]
+			} else if (FILENAME != ARGV[1] && FILENAME ~ /\/platform\/glfw\/[^/]+$/) {
+				file = FILENAME; sub(/^.*\//, "", file)
+				label = capture[file]
+			}
+			msg = $0
+			if (sub(/^([0-9]+:)?[[:space:]]*validation layer: /, "", msg)) {
+				sub(/[[:space:]]+$/, "", msg)
+				if (expected(label, msg)) next
+			}
+			if (++unexpected <= 10) print FILENAME ":" FNR ": " $0 > "/dev/stderr"
+		}
+		END { print unexpected + 0, total + 0, platform_skips + 0 }
+	' "$@"
+}
+
 # ---------------------------------------------------------------- lanes
 lane_cmake() {  # lane build_type extra_cmake_args...
 	local lane=$1 type=$2; shift 2
@@ -133,24 +246,21 @@ lane_cmake() {  # lane build_type extra_cmake_args...
 	# -V: the output of passing tests too (validation messages, SKIP reasons)
 	(cd "$dir" && ctest -V --timeout 900) >"$log_tst" 2>&1
 	local rc=$?
-	local total passed failed skipped vmsg vmsg_all extra_logs
+	local total passed failed skipped vmsg vmsg_all platform_skips validation_counts log
+	local -a extra_logs=()
 	# "100% tests passed out of N" or "NN% tests passed, F tests failed out of N"
 	total=$(sed -nE 's/.*tests passed.* out of ([0-9]+).*/\1/p' "$log_tst" | tail -1)
 	failed=$(sed -nE 's/.* ([0-9]+) tests? failed out of.*/\1/p' "$log_tst" | tail -1)
 	failed=${failed:-0}
 	passed=$(count 'Test +#[0-9]+: .* +Passed' "$log_tst")
 	skipped=$(count 'Test +#[0-9]+: .*(\*\*\*Skipped|Not Run)' "$log_tst")
-	extra_logs=$(find "$dir" -name '*.log' -path '*engine*' -newer "$log_bld" 2>/dev/null)
-	# Validation messages: those printed by a negative-control test (a test that provokes them on purpose
-	# and checks the layer reports them: "negative control" in its output) are expected, any other fails.
-	vmsg_all=$(count 'validation layer:' "$log_tst" $extra_logs)
-	vmsg=$(awk '
-		match($0, /^[0-9]+: /) { id = substr($0, 1, RLENGTH) }
-		/negative control/ { neg[id] = 1 }
-		/validation layer:/ { n[id]++ }
-		END { for(i in n) if(!(i in neg)) s += n[i]; print s + 0 }' "$log_tst")
-	vmsg=$((vmsg + $(count 'validation layer:' $extra_logs)))
-	local details="build ok, warnings=$warnings; ctest total=${total:-?} passed=$passed failed=$failed skipped=$skipped; validation msgs unexpected=$vmsg (all=$vmsg_all, rest from negative controls)"
+	for log in "$dir"/engine/*.log "$dir"/platform/glfw/*.log; do
+		[ -f "$log" ] && [ "$log" -nt "$log_bld" ] && extra_logs+=("$log")
+	done
+	validation_counts=$(cmake_log_counts "$log_tst" "${extra_logs[@]}") \
+		|| fail "$lane" $((SECONDS - t0)) "cannot scan Vulkan logs"
+	read -r vmsg vmsg_all platform_skips <<< "$validation_counts"
+	local details="build ok, warnings=$warnings; ctest total=${total:-?} passed=$passed failed=$failed skipped=$skipped (platform-only=$platform_skips); validation lines unexpected=$vmsg (all=$vmsg_all)"
 	if [ "$skipped" -gt 0 ]; then
 		echo "   skipped tests:"; grep -E 'Test +#[0-9]+: .*(\*\*\*Skipped|Not Run)' "$log_tst" | sed 's/^/     /'
 	fi
@@ -160,8 +270,8 @@ lane_cmake() {  # lane build_type extra_cmake_args...
 	fi
 	[ "$warnings" -eq 0 ] || fail "$lane" $((SECONDS - t0)) "$warnings compiler warnings (expected 0) - $details"
 	[ "$vmsg" -eq 0 ] || fail "$lane" $((SECONDS - t0)) "$vmsg validation-layer messages - $details"
-	if [ "${GATE_REQUIRE_GPU:-0}" = 1 ] && [ "$skipped" -gt 0 ]; then
-		fail "$lane" $((SECONDS - t0)) "GATE_REQUIRE_GPU=1 but $skipped tests skipped - $details"
+	if [ "${GATE_REQUIRE_GPU:-0}" = 1 ] && [ "$skipped" -gt "$platform_skips" ]; then
+		fail "$lane" $((SECONDS - t0)) "GATE_REQUIRE_GPU=1 but $((skipped - platform_skips)) unexpected test skips - $details"
 	fi
 	lane_result "$lane" PASS $((SECONDS - t0)) "$details"
 }
@@ -180,12 +290,13 @@ lane_make() {  # lane mode [extra make variables...]
 	# unit_tests runs the suites in sequence: -j only for the compilation phase
 	(cd "$ENGINE_DIR" && "${MAKE_CMD[@]}" -j"$JOBS" -O MODE="$mode" WERROR=1 "$@" unit_tests) >"$log_tst" 2>&1
 	local rc=$?
-	local warnings skipped vmsg suites
+	local warnings skipped platform_skips=0 vmsg suites
 	warnings=$(count 'warning:' "$log_bld" "$log_tst")
 	skipped=$(count '(^|[^A-Za-z_])SKIP(:|PED| )' "$log_tst")
+	if [ "$gate_windows" = 0 ] && grep -Fxq "$win32_skip" "$log_tst"; then platform_skips=1; fi
 	vmsg=$(count 'validation layer:' "$log_tst" "$ENGINE_DIR"/bin/tst/*.log)
 	suites=$(count '(passed|PASSED|: OK$| OK$|All tests passed)' "$log_tst")
-	local details="build ok, warnings=$warnings; unit_tests rc=$rc, pass lines=$suites, skipped=$skipped; validation msgs=$vmsg"
+	local details="build ok, warnings=$warnings; unit_tests rc=$rc, pass lines=$suites, skipped=$skipped (platform-only=$platform_skips); validation lines=$vmsg"
 	if [ "$skipped" -gt 0 ]; then
 		echo "   skip lines:"; grep -E '(^|[^A-Za-z_])SKIP(:|PED| )' "$log_tst" | sed 's/^/     /'
 	fi
@@ -195,8 +306,8 @@ lane_make() {  # lane mode [extra make variables...]
 	fi
 	[ "$warnings" -eq 0 ] || fail "$lane" $((SECONDS - t0)) "$warnings compiler warnings (expected 0) - $details"
 	[ "$vmsg" -eq 0 ] || fail "$lane" $((SECONDS - t0)) "$vmsg validation-layer messages - $details"
-	if [ "${GATE_REQUIRE_GPU:-0}" = 1 ] && [ "$skipped" -gt 0 ]; then
-		fail "$lane" $((SECONDS - t0)) "GATE_REQUIRE_GPU=1 but $skipped skip lines - $details"
+	if [ "${GATE_REQUIRE_GPU:-0}" = 1 ] && [ "$skipped" -gt "$platform_skips" ]; then
+		fail "$lane" $((SECONDS - t0)) "GATE_REQUIRE_GPU=1 but $((skipped - platform_skips)) unexpected skip lines - $details"
 	fi
 	lane_result "$lane" PASS $((SECONDS - t0)) "$details"
 }
@@ -215,14 +326,17 @@ lane_checks() {
 
 # ---------------------------------------------------------------- preflight
 echo "run_gate: repo $ROOT, out $OUT, jobs $JOBS, lanes: $LANES"
-for tool in cmake gcc make; do
+for tool in cmake gcc make pkg-config; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "run_gate: '$tool' not found" >&2; exit 2; }
 done
-if [ -z "${VK_ADD_LAYER_PATH:-}" ] && [ "$gate_windows" = 1 ]; then
-	echo "run_gate: WARNING validation layer manifest not found under ${MSYSTEM_PREFIX}/bin: GPU negative controls will skip"
-	if [ "${GATE_REQUIRE_GPU:-0}" = 1 ]; then
-		gate_status=FAIL; fail_reason="GATE_REQUIRE_GPU=1 but no validation layer"; print_summary; exit 1
+if [ "${GATE_REQUIRE_GPU:-0}" = 1 ]; then
+	preflight_log="$LOGS/vulkan-preflight.log"
+	t0=$SECONDS
+	if ! gpu_preflight >"$preflight_log" 2>&1; then
+		show "$preflight_log"
+		fail vulkan-preflight $((SECONDS - t0)) "GATE_REQUIRE_GPU=1 but the Vulkan layer/device probe failed"
 	fi
+	printf 'run_gate: %s\n' "$(<"$preflight_log")"
 fi
 
 for lane in $LANES; do
