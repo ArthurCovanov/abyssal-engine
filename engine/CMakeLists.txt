@@ -148,6 +148,12 @@ set(ABYSSAL_ENGINE_SOURCES
 	${ABYSSAL_RESOURCE_LOADER_SOURCES}
 	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
+	src/rendering/vulkan/renderer/renderer_instance.c
+	src/rendering/vulkan/renderer/renderer_device.c
+	src/rendering/vulkan/renderer/renderer_swapchain.c
+	src/rendering/vulkan/renderer/renderer_pipelines.c
+	src/rendering/vulkan/renderer/renderer_frame.c
+	src/rendering/vulkan/renderer/renderer_commands.c
 	src/rendering/vulkan/vulkan_shader.c
 	src/rendering/vulkan/vulkan_pipeline_layout.c
 	src/rendering/vulkan/vulkan_vertex_input.c

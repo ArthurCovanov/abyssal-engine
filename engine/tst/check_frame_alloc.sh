@@ -12,7 +12,7 @@
 #     allocator hook (memory/allocator.h), on the creation path only. The one
 #     exception is memory/allocator.c, the engine default allocator (the C
 #     library behind the hook when the host gives none).
-#  2. vulkan_renderer.c: the bodies of the per-frame backend functions of
+#  2. vulkan_renderer.c + renderer/renderer_{frame,commands,pipelines}.c: the bodies of the per-frame backend functions of
 #     engine API v10 (renderer_frame_wait, renderer_frame_acquire,
 #     renderer_pass_begin / _end, renderer_cmd_*, renderer_frame_end) and of
 #     the deferred destruction (renderer_unregister_pipeline,
@@ -88,11 +88,22 @@ for f in "${ENGINE_DIR}/src/rendering/vulkan/vulkan_buffer.c" "${ENGINE_DIR}/src
 	fi
 done
 
-RENDERER="${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c"
+# The Vulkan backend is split by concern (Mission 0005): the per-frame functions live in these files
+RENDERER_DIR="${ENGINE_DIR}/src/rendering/vulkan"
+RENDERER_FILES="${RENDERER_DIR}/vulkan_renderer.c ${RENDERER_DIR}/renderer/renderer_frame.c
+${RENDERER_DIR}/renderer/renderer_commands.c ${RENDERER_DIR}/renderer/renderer_pipelines.c"
 check_body() {
 	# $1 = regex of the definition line; body = up to the first line that is exactly "}"
-	local body
-	body=$(awk -v re="$1" '$0 ~ re {on=1} on {print FNR": "$0} on && /^}\r?$/ {exit}' "$RENDERER")
+	local body f
+	body=""
+	RENDERER="${RENDERER_DIR}/{vulkan_renderer.c,renderer/renderer_*.c}"
+	for f in $RENDERER_FILES; do
+		body=$(awk -v re="$1" '$0 ~ re {on=1} on {print FNR": "$0} on && /^}\r?$/ {exit}' "$f")
+		if [ -n "$body" ]; then
+			RENDERER="$f"
+			break
+		fi
+	done
 	if [ -z "$body" ]; then
 		echo "${RENDERER}: function matching '$1' not found" >&2
 		fail=1
@@ -160,7 +171,7 @@ check_hook_free "$CONTROL_C" '^void engine_memory_fill_stats[(]'
 check_hook_free "$CONTROL_C" '^void engine_memory_fill_failure[(]'
 check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^int engine_memory_account_infra[(]'
 check_hook_free "${ENGINE_DIR}/src/memory/allocator.c" '^void engine_memory_unaccount_infra[(]'
-check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^static void accountSwapchainImages[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/renderer/renderer_swapchain.c" '^static void accountSwapchainImages[(]'
 # S6: frame-head texture uploads, ring frame steps, encoder commands of binding sets and the ring
 TEXTURES_C="${ENGINE_DIR}/src/core/engine_textures.c"
 TRANSIENT_C="${ENGINE_DIR}/src/core/engine_transient.c"
@@ -178,7 +189,7 @@ RENDERING_C="${ENGINE_DIR}/src/rendering/vulkan/vulkan_rendering.c"
 check_hook_free "$RENDERING_C" '^AbyssalReturnCode vulkan_rendering_begin[(]'
 check_hook_free "$RENDERING_C" '^void vulkan_rendering_end[(]'
 check_hook_free "$RENDERING_C" '^void vulkan_rendering_forget_view[(]'
-check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/vulkan_renderer.c" '^AbyssalReturnInfo renderer_pass_begin_targets[(]'
+check_hook_free "${ENGINE_DIR}/src/rendering/vulkan/renderer/renderer_frame.c" '^AbyssalReturnInfo renderer_pass_begin_targets[(]'
 check_hook_free "$ENCODER_C" '^void command_encoder_bind_pipeline[(]'
 check_hook_free "$TEXTURES_C" '^void engine_textures_follow_swapchain[(]'
 # S8: asset accessors and statistics (callable inside a frame)
@@ -239,7 +250,7 @@ echo "  pass cache allocation callers: $(printf '%s\n' "$pass_callers" | tr '\n'
 FORCED_WHITELIST="memory/allocator.c:engine_memory_alloc_infra
 memory/allocator.c:engine_memory_account_infra
 core/engine_core.c:engine_core_create
-rendering/vulkan/vulkan_renderer.c:accountSwapchainImages"
+rendering/vulkan/renderer/renderer_swapchain.c:accountSwapchainImages"
 FORCED_RE='(^|[^A-Za-z0-9_])(engine_memory_alloc_infra|engine_memory_account_infra|memory_reserve_forced)[[:space:]]*[(]'
 callers=$(cd "${ENGINE_DIR}/src" && find . -name '*.c' | sed 's|^\./||' | sort | while read -r f; do
 	awk -v file="$f" -v re="$FORCED_RE" '

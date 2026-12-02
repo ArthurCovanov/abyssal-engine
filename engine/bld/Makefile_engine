@@ -20,6 +20,8 @@ RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
 PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
 ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
+                $(ENGINE_ODIR)/renderer_instance.o $(ENGINE_ODIR)/renderer_device.o $(ENGINE_ODIR)/renderer_swapchain.o \
+                $(ENGINE_ODIR)/renderer_pipelines.o $(ENGINE_ODIR)/renderer_frame.o $(ENGINE_ODIR)/renderer_commands.o \
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
                 $(ENGINE_ODIR)/vulkan_graphics_pipeline.o $(ENGINE_ODIR)/vulkan_version.o $(ENGINE_ODIR)/gpu_selection.o $(ENGINE_ODIR)/submit_serials.o \
                 $(ENGINE_ODIR)/vulkan_gpu_memory.o $(ENGINE_ODIR)/vulkan_buffer.o $(ENGINE_ODIR)/vulkan_texture.o \
@@ -180,6 +182,11 @@ $(ENGINE_ODIR)/audio_engine.o: $(SDIR)/audio/audio_engine.c
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_renderer.o: $(SDIR)/rendering/vulkan/vulkan_renderer.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
+# Vulkan renderer split by concern (rendering/vulkan/renderer/)
+$(ENGINE_ODIR)/renderer_%.o: $(SDIR)/rendering/vulkan/renderer/renderer_%.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 
