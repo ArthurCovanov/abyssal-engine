@@ -134,6 +134,12 @@ Open finding (not fixed, engine code untouched): `tst/016_test_frame_alloc.c:101
 - compile (C and C++): `-D_FORTIFY_SOURCE=2 -fstack-protector-strong -fcf-protection` (use a Release build type, so that the optimisation level is set by CMake)
 - link: none extra (`-lssp` not needed)
 
+**Wired (Dev Leader, Mission 0005):** `engine/Makefile` `SANITIZE=ubsan|hardening` (any other value
+stops the build), `engine/CMakeLists.txt` `-DABYSSAL_SANITIZE=ubsan|hardening` (applies to every target of
+`engine/`). Verified after wiring: CMake `-DABYSSAL_SANITIZE=ubsan -DABYSSAL_WERROR=ON`: build OK, ctest
+61/61 (GPU tests and 059 included, validation layer active); Makefile `./build_win.sh SANITIZE=ubsan WERROR=1`
+then `unit_tests`: both rc 0. `hardening` checked with `make -n` only (flags present); run it with `MODE=release`.
+
 `SANITIZE=asan`: **not wired**. Not available on UCRT64 gcc. On clang64 it works on a probe only; the engine is not verified.
 
 ## 10. Advisor claims: verdicts
