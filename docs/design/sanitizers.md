@@ -51,7 +51,7 @@ Trap mode reports no message and no symbol: the only signal is SIGILL at the fau
 Engine run (CMake, Debug, flags above on C and C++, linker flags above; output in `/tmp/san/build-ubsan`):
 - Build: ninja, 54 executables, 0 `FAILED:`.
 - `ctest -E gpu --timeout 300`: **43/43 passed** (17.9 s). No trap, so no UB was reached by the pure suite.
-- `ctest -R gpu` with `VK_ADD_LAYER_PATH=C:\msys64\ucrt64\bin`: **18/18 passed**, and the Khronos validation layer was active (no "validation not checked" note, no SKIP).
+- `ctest -R gpu` with `VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin)`: **18/18 passed**, and the Khronos validation layer was active (no "validation not checked" note, no SKIP).
 - Findings from the UBSan run: **none** (no trap). Coverage limit: only code paths exercised by the tests are checked.
 
 ## 3. Hardening
@@ -92,14 +92,14 @@ These are analyzer reports, not confirmed bugs. Each needs manual triage before 
 
 - `pacman -S mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt` installed (about 300 MB installed).
 - Probe: `clang -O0 -g -fsanitize=address,undefined p_asan.c` links and reports the heap overflow. It must run with the CLANG64 environment (`MSYSTEM=CLANG64`, `/usr/bin/bash.exe -lc`): running from UCRT64 bash fails with `api-ms-win-crt-*.dll: cannot open` (environment mismatch, not a sanitizer failure).
-- Engine: NOT built with clang64. It needs clang64 builds of vulkan, openal, cairo, freetype, libpng, zlib, glfw, inih, sqlite and c_utils. The existing deps under `/usr/local` (`/c/msys64/usr/local/lib`, `c_utils`, `vulkan_utils`, `sqlite`, `inih`, `catch2`) were built with UCRT64 gcc. Mixing gcc-built static `.a` into a clang link is plausible (both UCRT) but **not verified**. Estimated cost: one full dependency set for CLANG64 before any engine run.
+- Engine: NOT built with clang64. It needs clang64 builds of vulkan, openal, cairo, freetype, libpng, zlib, glfw, inih, sqlite and c_utils. The existing deps under `/usr/local` (`/usr/local/lib`: `c_utils`, `vulkan_utils`, `sqlite`, `inih`, `catch2`) were built with UCRT64 gcc. Mixing gcc-built static `.a` into a clang link is plausible (both UCRT) but **not verified**. Estimated cost: one full dependency set for CLANG64 before any engine run.
 
 ## 6. Existing engine mechanisms (keep; they complement sanitizers)
 
 - Allocator accounting: `engine/src/memory/memory_accounting.c`, `allocator.c`.
 - Failure injection: `-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free` in `engine/CMakeLists.txt` (lines ~341-583) for tests 016, 033, 038, 039, 048, 051, 054, 059.
 - `engine/tst/check_frame_alloc.sh`: static gate for zero allocation in the frame path (runs as test `abyssal_engine_frame_alloc_check`, passes).
-- Vulkan validation layer for GPU tests: `VkLayer_khronos_validation.json` is in `/ucrt64/bin`; set `VK_ADD_LAYER_PATH=C:\msys64\ucrt64\bin`.
+- Vulkan validation layer for GPU tests: `VkLayer_khronos_validation.json` is in `/ucrt64/bin`; set `VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin)`.
 
 Open finding (not fixed, engine code untouched): `tst/016_test_frame_alloc.c:101` ("sanity: malloc while counting is counted") fails in a Release build (`-O3 -DNDEBUG`), with and without hardening flags. Debug (`-O0`) passes. Cause not confirmed (suspect the optimiser eliding the wrapped malloc).
 
