@@ -95,17 +95,31 @@ void __wrap_free(void* ptr)
 /* Test                                                                */
 /* ------------------------------------------------------------------ */
 
-/** Sanity: an allocation made while counting must be counted. */
+/** Sanity: every allocator call made while counting must be counted, at every optimisation level.
+ * Needs this file compiled with -fno-builtin-malloc/calloc/realloc/free (CMake abyssal_engine_wrap_allocator,
+ * Makefile B3_WRAP_CFLAGS): as builtins, GCC assumes these calls leave the counters unchanged and, at
+ * -O2/-O3, folds the comparisons below to false. A failure here in Release means the flags were lost. */
 static void test_counter_sanity(int* failures)
 {
-	unsigned long before = g_malloc_calls;
+	unsigned long malloc_before = g_malloc_calls;
+	unsigned long calloc_before = g_calloc_calls;
+	unsigned long realloc_before = g_realloc_calls;
+	unsigned long free_before = g_free_calls;
 	void* p = NULL;
+	void* q = NULL;
+	void* r = NULL;
 	g_counting = 1;
 	p = malloc(64);
+	q = calloc(4, 16);
+	r = realloc(q, 128);
+	free(p);
 	g_counting = 0;
-	CHECK(NULL != p, "sanity malloc");
-	CHECK(g_malloc_calls == before + 1, "sanity: malloc while counting is counted");
-	__real_free(p); /* counting is off: not counted */
+	CHECK(NULL != p && NULL != q && NULL != r, "sanity allocations");
+	CHECK(g_malloc_calls == malloc_before + 1, "sanity: malloc while counting is counted");
+	CHECK(g_calloc_calls == calloc_before + 1, "sanity: calloc while counting is counted");
+	CHECK(g_realloc_calls == realloc_before + 1, "sanity: realloc while counting is counted");
+	CHECK(g_free_calls == free_before + 1, "sanity: free while counting is counted");
+	__real_free(NULL != r ? r : q); /* counting is off: not counted */
 }
 
 /* In-memory file source of the asset layer: the bytes of the two DATA assets. */

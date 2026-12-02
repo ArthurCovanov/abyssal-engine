@@ -104,6 +104,18 @@ endif()
 set(ABYSSAL_ENGINE_C_FLAGS ${ABYSSAL_ENGINE_WARNINGS} -fmessage-length=0
 	$<$<CONFIG:Debug>:-O0 -DDEBUG -fno-omit-frame-pointer>)
 
+# Allocation-counting tests (016, 033, 038, 039, 048, 051, 054, 059): ld --wrap routes every
+# malloc/calloc/realloc/free of the link to the __wrap_* interposers defined in the test source.
+# That source must be compiled with -fno-builtin-*: as builtins, GCC assumes these calls do not touch
+# the test's counters, and at -O2/-O3 folds "counter == before + 1" after a malloc to false (016
+# sanity check). Only the test source gets the flags: the engine code under test keeps its
+# production code generation. Same flags as bld/Makefile_tests (B3_WRAP_CFLAGS / B3_WRAP_LDFLAGS).
+function(abyssal_engine_wrap_allocator target test_source)
+	target_link_options(${target} PRIVATE "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+	set_source_files_properties(${test_source} PROPERTIES COMPILE_OPTIONS
+		"-fno-builtin-malloc;-fno-builtin-calloc;-fno-builtin-realloc;-fno-builtin-free")
+endfunction()
+
 # Opt-in sanitizers / hardening, only the configurations verified on MSYS2 UCRT64
 # (docs/design/sanitizers.md): ubsan (trap mode, no runtime library, Debug) or hardening
 # (use a Release build: _FORTIFY_SOURCE needs optimisation). Applies to every target of engine/.
@@ -359,8 +371,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
 		target_link_libraries(abyssal_engine_frame_alloc_tests PRIVATE abyssal_engine)
 		# Same interception as bld/Makefile_tests (B3_WRAP_LDFLAGS): counts malloc/calloc/realloc
-		target_link_options(abyssal_engine_frame_alloc_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_frame_alloc_tests tst/016_test_frame_alloc.c)
 		set_target_properties(abyssal_engine_frame_alloc_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_frame_alloc_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_frame_alloc_tests COMMAND abyssal_engine_frame_alloc_tests)
@@ -372,8 +383,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_vulkan_faults_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/api")
 		target_link_libraries(abyssal_engine_vulkan_faults_tests PRIVATE abyssal_engine PkgConfig::ABYSSAL_VULKAN)
-		target_link_options(abyssal_engine_vulkan_faults_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_vulkan_faults_tests tst/059_test_vulkan_faults.c)
 		set_target_properties(abyssal_engine_vulkan_faults_tests PROPERTIES LINKER_LANGUAGE CXX)
 		target_compile_options(abyssal_engine_vulkan_faults_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_vulkan_faults_tests COMMAND abyssal_engine_vulkan_faults_tests
@@ -568,8 +578,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_frame_state_machine_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
-		target_link_options(abyssal_engine_frame_state_machine_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_frame_state_machine_tests tst/033_test_frame_state_machine.c)
 		target_compile_options(abyssal_engine_frame_state_machine_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_frame_state_machine_tests COMMAND abyssal_engine_frame_state_machine_tests)
 	endif()
@@ -589,8 +598,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_buffers_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
-		target_link_options(abyssal_engine_buffers_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_buffers_tests tst/038_test_buffers.c)
 		target_compile_options(abyssal_engine_buffers_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_buffers_tests COMMAND abyssal_engine_buffers_tests)
 	endif()
@@ -601,8 +609,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_s6_resources_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
-		target_link_options(abyssal_engine_s6_resources_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_s6_resources_tests tst/048_test_s6_resources.c)
 		target_compile_options(abyssal_engine_s6_resources_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_s6_resources_tests COMMAND abyssal_engine_s6_resources_tests)
 	endif()
@@ -614,8 +621,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_s7_passes_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
-		target_link_options(abyssal_engine_s7_passes_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_s7_passes_tests tst/051_test_s7_passes.c)
 		target_compile_options(abyssal_engine_s7_passes_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_s7_passes_tests COMMAND abyssal_engine_s7_passes_tests)
 	endif()
@@ -631,8 +637,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
 		target_link_libraries(abyssal_engine_assets_tests PRIVATE PkgConfig::ABYSSAL_AUDIO PkgConfig::ABYSSAL_IMAGE)
-		target_link_options(abyssal_engine_assets_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_assets_tests tst/054_test_assets.c)
 		target_compile_options(abyssal_engine_assets_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_assets_tests COMMAND abyssal_engine_assets_tests
 			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -645,8 +650,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_include_directories(abyssal_engine_memory_budget_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src"
 			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
-		target_link_options(abyssal_engine_memory_budget_tests PRIVATE
-			"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
+		abyssal_engine_wrap_allocator(abyssal_engine_memory_budget_tests tst/039_test_memory_budget.c)
 		target_compile_options(abyssal_engine_memory_budget_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_memory_budget_tests COMMAND abyssal_engine_memory_budget_tests)
 	endif()

@@ -94,6 +94,10 @@ FRAME_ALLOC_TEST	= $(TST_TDIR)/frame_alloc_tests
 B3_TESTS	= $(DET_TEST) $(HEADLESS_TEST) $(FRAME_ALLOC_TEST)
 # Allocation counters for 016: every malloc/calloc/realloc/free of the link goes through __wrap_*
 B3_WRAP_LDFLAGS	= -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
+# The test source defining the __wrap_* interposers (016, 033, 038, 039, 048, 051, 054, 059) is compiled
+# without the allocator builtins: as builtins, GCC assumes malloc & co. do not touch the test counters and
+# folds "counter == before + 1" to false at -O2/-O3. Test object only: engine objects keep production codegen.
+B3_WRAP_CFLAGS	= -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc -fno-builtin-free
 
 $(UNIT_ODIR)/014_test_determinism.o: $(TST_SDIR)/014_test_determinism.c
 	mkdir -p $(UNIT_ODIR)
@@ -105,7 +109,7 @@ $(UNIT_ODIR)/015_test_headless.o: $(TST_SDIR)/015_test_headless.c
 
 $(UNIT_ODIR)/016_test_frame_alloc.o: $(TST_SDIR)/016_test_frame_alloc.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api
+	$(GCC) -o $@ -c $^ $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(IDIR)/api
 
 $(DET_TEST): $(UNIT_ODIR)/014_test_determinism.o $(UNIT_ODIR)/test_simulation.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
@@ -125,7 +129,7 @@ VULKAN_FAULTS_TEST	= $(TST_TDIR)/vulkan_faults_tests
 
 $(UNIT_ODIR)/059_test_vulkan_faults.o: $(TST_SDIR)/059_test_vulkan_faults.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $^ $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(IDIR)/api $(PKGCCFLAGS)
 
 $(VULKAN_FAULTS_TEST): $(UNIT_ODIR)/059_test_vulkan_faults.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
@@ -312,7 +316,7 @@ $(UNIT_ODIR)/test_simulation.o: $(TST_SDIR)/fixture/test_simulation.c $(TST_SDIR
 
 $(UNIT_ODIR)/033_test_frame_state_machine.o: $(TST_SDIR)/033_test_frame_state_machine.c $(TST_SDIR)/fixture/frame_test_support.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
 
 $(FRAME_STATE_TEST): $(UNIT_ODIR)/033_test_frame_state_machine.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -331,7 +335,7 @@ BUFFERS_TEST = $(TST_TDIR)/buffers_tests
 
 $(UNIT_ODIR)/038_test_buffers.o: $(TST_SDIR)/038_test_buffers.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
 
 $(BUFFERS_TEST): $(UNIT_ODIR)/038_test_buffers.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -342,7 +346,7 @@ MEMORY_BUDGET_TEST = $(TST_TDIR)/memory_budget_tests
 
 $(UNIT_ODIR)/039_test_memory_budget.o: $(TST_SDIR)/039_test_memory_budget.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
 
 $(MEMORY_BUDGET_TEST): $(UNIT_ODIR)/039_test_memory_budget.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -353,7 +357,7 @@ S6_RESOURCES_TEST = $(TST_TDIR)/s6_resources_tests
 
 $(UNIT_ODIR)/048_test_s6_resources.o: $(TST_SDIR)/048_test_s6_resources.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
 
 $(S6_RESOURCES_TEST): $(UNIT_ODIR)/048_test_s6_resources.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -365,7 +369,7 @@ S7_PASSES_TEST = $(TST_TDIR)/s7_passes_tests
 
 $(UNIT_ODIR)/051_test_s7_passes.o: $(TST_SDIR)/051_test_s7_passes.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
 
 $(S7_PASSES_TEST): $(UNIT_ODIR)/051_test_s7_passes.o $(FIXTURE_OBJS) $(FRAME_CORE_OBJS)
 	mkdir -p $(TST_TDIR)
@@ -462,7 +466,7 @@ ASSETS_TEST = $(TST_TDIR)/assets_tests
 
 $(UNIT_ODIR)/054_test_assets.o: $(TST_SDIR)/054_test_assets.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR) $(PKGCCFLAGS_RESOURCES)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR) $(PKGCCFLAGS_RESOURCES)
 
 $(ASSETS_TEST): $(UNIT_ODIR)/054_test_assets.o $(FIXTURE_OBJS) $(filter-out $(ASSET_CODECS_NONE_OBJ),$(FRAME_CORE_OBJS)) \
                 $(ENGINE_ODIR)/asset_codecs.o $(ENGINE_ODIR)/loader_image.o $(ENGINE_ODIR)/loader_audio.o

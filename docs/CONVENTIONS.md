@@ -229,6 +229,29 @@ MSYS2 UCRT64) and a `CMakeLists.txt`. They must list the same sources and flags.
 cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 ```
 
+**Quality Gate: Debug AND Release.** Optimisation changes what the tests observe (a Release-only
+failure once hid in test 016), so the gate runs both configurations, warnings as errors, GPU tests
+with the validation layer (`VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin)`):
+
+```
+cmake -S . -B build-dbg -G Ninja -DCMAKE_BUILD_TYPE=Debug   -DABYSSAL_WERROR=ON && cmake --build build-dbg && ctest --test-dir build-dbg
+cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DABYSSAL_WERROR=ON && cmake --build build-rel && ctest --test-dir build-rel
+(cd engine && ./build_win.sh clean && ./build_win.sh MODE=debug   WERROR=1 && ./build_win.sh MODE=debug   WERROR=1 unit_tests)
+(cd engine && ./build_win.sh clean && ./build_win.sh MODE=release WERROR=1 && ./build_win.sh MODE=release WERROR=1 unit_tests)
+```
+
+CMake Release is `-O3 -DNDEBUG`, Makefile `MODE=release` is `-O2 -DNDEBUG`. The Makefile shares
+`obj/` between modes: `clean` before switching mode. `unit_tests` also runs `check_glfw_free` and
+`check_frame_alloc`.
+
+**Allocation-counting tests (`-Wl,--wrap=malloc,...`).** The test source that defines the `__wrap_*`
+interposers must be compiled with `-fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc
+-fno-builtin-free` (CMake `abyssal_engine_wrap_allocator(<target> <test source>)`, Makefile
+`$(B3_WRAP_CFLAGS)` on the test object, `$(B3_WRAP_LDFLAGS)` on the link). As builtins, GCC assumes
+these calls do not touch the test's counters and, at `-O2`/`-O3`, folds a check like
+`counter == before + 1` to false. Only the test source gets the flags: engine sources keep their
+production code generation, so the zero-allocation gates measure the code that ships.
+
 ## 6. SPIR-V build policy (canonical)
 
 `.spv` files are **build products**, never source of truth and **never committed**.
