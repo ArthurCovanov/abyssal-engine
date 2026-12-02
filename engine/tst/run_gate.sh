@@ -314,14 +314,18 @@ lane_make() {  # lane mode [extra make variables...]
 
 lane_checks() {
 	local lane=checks t0=$SECONDS log="$LOGS/checks.log" lib=""
-	echo "== checks: check_glfw_free.sh + check_frame_alloc.sh"
+	echo "== checks: check_glfw_free.sh + check_frame_alloc.sh + check_helper_copy.sh"
 	[ -f "$ENGINE_DIR/lib/libabyssal_engine.a" ] && lib=lib/libabyssal_engine.a
 	: >"$log"
 	(cd "$ENGINE_DIR" && bash ./tst/check_glfw_free.sh . $lib) >>"$log" 2>&1 \
 		|| { show "$log"; fail "$lane" $((SECONDS - t0)) "check_glfw_free failed"; }
 	(cd "$ENGINE_DIR" && bash ./tst/check_frame_alloc.sh .) >>"$log" 2>&1 \
 		|| { show "$log"; fail "$lane" $((SECONDS - t0)) "check_frame_alloc failed"; }
-	lane_result "$lane" PASS $((SECONDS - t0)) "check_glfw_free OK (archive ${lib:-not built, sources only}), check_frame_alloc OK"
+	local helper
+	helper=$(bash "$ENGINE_DIR/tst/check_helper_copy.sh" 2>>"$log") \
+		|| { echo "$helper" >>"$log"; show "$log"; fail "$lane" $((SECONDS - t0)) "launcher msys2_env.sh copy drifted"; }
+	echo "$helper" >>"$log"
+	lane_result "$lane" PASS $((SECONDS - t0)) "check_glfw_free OK (archive ${lib:-not built, sources only}), check_frame_alloc OK, msys2_env.sh launcher copy $(cut -d' ' -f2 <<<"$helper")"
 }
 
 # ---------------------------------------------------------------- preflight
