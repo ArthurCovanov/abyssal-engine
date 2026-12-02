@@ -249,13 +249,23 @@ Lanes, in order, stopping at the first failure:
 | `ubsan` (`GATE_UBSAN=1`) | CMake Debug `-DABYSSAL_SANITIZE=ubsan` (trap mode) + ctest |
 | `cmake-hardening` / `make-hardening` (`GATE_HARDENING=1`) | CMake Release `-DABYSSAL_SANITIZE=hardening` + ctest; Makefile `MODE=release SANITIZE=hardening WERROR=1` lib + `unit_tests` |
 
-Every lane asserts **0 compiler warnings** and **0 unexpected validation-layer messages** (messages
-printed by a negative-control test, whose output says "negative control", are expected) and lists the
-skipped tests; `GATE_REQUIRE_GPU=1` turns a skipped test or a missing layer into a failure. The script
-ends with a summary table (counts, durations) and `GATE: PASS` / `GATE: FAIL - <lane>: <reason>`, exit
-code 0 / 1 (2: environment error). Build trees and logs go to `build-gate/` (`GATE_OUT`, gitignored by
-`build-*/`); `GATE_KEEP_BUILD=1` reuses the CMake trees, `GATE_JOBS=N` sets the parallelism. On MSYS2,
-`VK_ADD_LAYER_PATH` defaults to `$MSYSTEM_PREFIX/bin` when the layer manifest is there.
+Build lanes assert **0 compiler warnings** and report test skips. CMake lanes scan `ctest -V` and
+fresh engine/GLFW test captures for `validation layer:` lines. Only explicitly listed message
+patterns for the matching negative-control test are expected; any other callback line fails the
+lane. The counts are log lines, not unique callbacks (CTest may also print an excerpt from a
+capture). Makefile lanes run engine tests only: any `validation layer:` line in the `unit_tests`
+output or its captured logs fails the lane.
+
+With `GATE_REQUIRE_GPU=1`, the gate uses the Vulkan loader before running any lane (including on
+Linux) to create an instance with `VK_LAYER_KHRONOS_validation` and enumerate physical devices.
+This uses the existing Vulkan build dependencies, not `vulkaninfo`. The test lanes still fail on
+skips (e.g. no window system or usable test device); the sole exception is the known Win32-only
+engine fault test (`059`) on non-Windows hosts. The gate reports this skip but does not fail on it.
+The script ends with a summary table (counts, durations) and `GATE: PASS` / `GATE: FAIL - <lane>:
+<reason>`, exit code 0 / 1 (2: environment error). Build trees and logs go to `build-gate/`
+(`GATE_OUT`, gitignored by `build-*/`); `GATE_KEEP_BUILD=1` reuses the CMake trees and `GATE_JOBS=N`
+sets the parallelism. On MSYS2, `VK_ADD_LAYER_PATH` defaults to `$MSYSTEM_PREFIX/bin` when the layer
+manifest is there; the loader resolves the layer on all platforms.
 
 CMake Release is `-O3 -DNDEBUG`, Makefile `MODE=release` is `-O2 -DNDEBUG`. The Makefile shares
 `obj/` between modes: `clean` before switching mode (the gate does). `unit_tests` also runs
