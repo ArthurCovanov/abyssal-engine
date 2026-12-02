@@ -16,6 +16,8 @@
  *                                     peak = max(peak, current), allocations++
  *            allocation failed     -> memory_cancel(reserved) + memory_note_failure
  *            later, when freed     -> memory_release(bytes): current -= bytes
+ *                                     (saturates at 0 on over-release; see
+ *                                     over_release_count / over_release_bytes)
  *
  *          Policies (DESIGN-0003 §3.5, §8, step S5), one code path:
  *          - FREE (enforce = 0): a reservation is always accepted and counted;
@@ -116,6 +118,8 @@ typedef struct memory_accounting
 	engine_infra_kind last_forced_kind;  /**< Kind of the last forced commit (cause of an episode it starts). */
 	engine_infra_kind last_overrun_kind; /**< Forced allocation that last started an episode (NONE: lowered budget). */
 	memory_failure last_failure;         /**< Last refused or failed request. */
+	uint64_t over_release_count;         /**< Times a release/cancel/commit subtracted more than held (saturated at 0). */
+	uint64_t over_release_bytes;         /**< Sum of excess bytes discarded by saturation (never wraps current below 0). */
 } memory_accounting;
 
 /** Zero every counter, FREE policy, no budget. */
@@ -161,10 +165,26 @@ void memory_commit(memory_accounting* accounting, memory_category category, uint
 void memory_commit_forced(memory_accounting* accounting, memory_category category, uint64_t reserved, uint64_t actual,
                           engine_infra_kind kind);
 
-/** Count bytes of a committed allocation as released. */
+/**
+ * @brief   Count bytes of a committed allocation as released.
+ *
+ * @details If bytes > current the counter saturates at 0, over_release_count and
+ *          over_release_bytes grow by the excess, and DEBUG builds print one
+ *          stderr line. Never aborts. Root causes of over-release are caller
+ *          bugs (double free, wrong category, size mismatch); the pure layer
+ *          only keeps counters well-defined.
+ *
+ * @par Français
+ *          Libère des octets comptés ; saturé à 0 en cas de sur-libération
+ *          (compteurs d'anomalie, une ligne stderr en DEBUG, jamais d'abort).
+ */
 void memory_release(memory_accounting* accounting, memory_category category, uint64_t bytes);
 
-/** Count bytes of a committed forced allocation as released. */
+/**
+ * @brief   Count bytes of a committed forced allocation as released.
+ *
+ * @details Same saturation on infra_current then on current (via memory_release).
+ */
 void memory_release_forced(memory_accounting* accounting, memory_category category, uint64_t bytes);
 
 /** Count an allocation the allocator refused (failures++) and record its detail. */

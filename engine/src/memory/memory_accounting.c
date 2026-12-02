@@ -3,22 +3,52 @@
  * @brief   Per-category accounting of the engine allocations and memory
  *          policy (pure, see memory_accounting.h).
  *
- * @details No allocation, no IO, no log: plain counters and comparisons
- *          updated by the allocation paths (memory/allocator.c, the buffer
- *          and swapchain paths). Safe on the frame path (retire passes,
- *          swapchain recreation). Checked by tst/check_frame_alloc.sh and
- *          tested by tst/028_test_memory.c and tst/039_test_memory_budget.c.
+ * @details No allocation, no OS call: plain counters and comparisons updated
+ *          by the allocation paths (memory/allocator.c, the buffer and
+ *          swapchain paths). Safe on the frame path (retire passes, swapchain
+ *          recreation). Release/cancel/commit saturate at 0 on over-subtraction
+ *          (unsigned underflow would otherwise wrap to huge "in use" values);
+ *          DEBUG builds may emit one stderr line per anomaly, never abort.
+ *          Checked by tst/check_frame_alloc.sh and tested by
+ *          tst/028_test_memory.c and tst/039_test_memory_budget.c.
  *
  * @par Français
  *          Comptabilité par catégorie et politique mémoire (pure, sans
- *          allocation, utilisable sur le chemin de frame).
+ *          allocation, utilisable sur le chemin de frame). Sur-libération
+ *          saturée à 0 avec compteurs d'anomalie (stderr en DEBUG, pas d'abort).
  *
  * @note    Abyssal Engine
  */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "memory/memory_accounting.h"
+
+/**
+ * Subtract amount from *field; if amount > *field, saturate at 0 and record the
+ * excess in the anomaly counters (DEBUG: one stderr line). Never aborts.
+ * / Soustrait ; sature à 0 et compte l'excès (stderr en DEBUG, jamais d'abort).
+ */
+static void subtract_saturating(memory_accounting* accounting, uint64_t* field, uint64_t amount, const char* what)
+{
+	if(amount <= *field)
+	{
+		*field -= amount;
+		return;
+	}
+	const uint64_t excess = amount - *field;
+	*field = 0;
+	accounting->over_release_count++;
+	accounting->over_release_bytes += excess;
+#ifdef DEBUG
+	fprintf(stderr,
+	        "memory_accounting: over-release on %s (have less than %llu, excess %llu); saturating at 0\n",
+	        what, (unsigned long long)amount, (unsigned long long)excess);
+#else
+	(void)what;
+#endif
+}
 
 void memory_accounting_init(memory_accounting* accounting)
 {
@@ -170,14 +200,14 @@ int memory_reserve_forced(memory_accounting* accounting, memory_category categor
 
 void memory_cancel(memory_accounting* accounting, memory_category category, uint64_t reserved)
 {
-	accounting->category[category].pending -= reserved;
+	subtract_saturating(accounting, &(accounting->category[category].pending), reserved, "pending (cancel)");
 }
 
 /** Commit shared by both kinds of reservations; peaks updated. */
 static void commit_bytes(memory_accounting* accounting, memory_category category, uint64_t reserved, uint64_t actual)
 {
 	memory_category_account* account = &(accounting->category[category]);
-	account->pending -= reserved;
+	subtract_saturating(accounting, &(account->pending), reserved, "pending (commit)");
 	account->current += actual;
 	account->allocations++;
 	if(account->current > account->peak)
@@ -209,13 +239,13 @@ void memory_commit_forced(memory_accounting* accounting, memory_category categor
 
 void memory_release(memory_accounting* accounting, memory_category category, uint64_t bytes)
 {
-	accounting->category[category].current -= bytes;
+	subtract_saturating(accounting, &(accounting->category[category].current), bytes, "current");
 	update_overrun(accounting, ENGINE_INFRA_NONE);
 }
 
 void memory_release_forced(memory_accounting* accounting, memory_category category, uint64_t bytes)
 {
-	accounting->category[category].infra_current -= bytes;
+	subtract_saturating(accounting, &(accounting->category[category].infra_current), bytes, "infra_current");
 	memory_release(accounting, category, bytes);
 }
 
