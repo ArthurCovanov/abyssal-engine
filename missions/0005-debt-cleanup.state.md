@@ -138,3 +138,26 @@ Advisor (Vulkan) on fixes 1-3: 2, 3, 4, 5, 6 valid. Residual risks accepted and 
 `vkDeviceWaitIdle` after fence confirmation is unbounded for the presentation engine itself (no 1.1 core
 alternative; follow-up `VK_EXT_swapchain_maintenance1`); shutdown of a timeout-LOST renderer destroys objects
 that may still be in use (follow-up: leak device + instance instead).
+
+## Gate script + integration check (dev-leader-opus, branch agent/dev-leader-opus/gate-script from 2b0f668)
+
+- `engine/tst/run_gate.sh` (`make -C engine gate`): lanes cmake-debug, cmake-release, make-debug, make-release,
+  checks; optional ubsan (`GATE_UBSAN=1`) and cmake-hardening + make-hardening (`GATE_HARDENING=1`); asserts 0
+  warnings, 0 unexpected validation messages (negative controls excepted), lists skips, `GATE_REQUIRE_GPU=1`
+  fails on any skip. Out-of-tree `build-gate/` (gitignored by `build-*/`). Documented in CONVENTIONS section 5.
+- Git Bash trap: `engine/bld/msys2_env.sh` (copy in launcher `bld/`), sourced by engine/launcher `build_win.sh` and
+  the gate: genuine MSYS2 UCRT64 check (MSYSTEM, MSYSTEM_PREFIX, /usr/bin/pacman, gcc + pkg-config from the
+  prefix), else re-exec in `<msys2>/usr/bin/bash.exe -lc` (root derived: MSYS2_ROOT, own root, pacman/gcc/where.exe,
+  parent chain of script/cwd), else exit 2 with the fix. Found while testing: the two msys runtimes do not share
+  the environment (cwd and GATE_*/ABYSSAL_*/VK_*/VULKAN_*/MSYS2_ROOT forwarded as arguments) and the caller's
+  `MSYS2_ARG_CONV_EXCL=*` must not be forwarded (the gate also gives cmake native paths).
+- Merged tree 2b0f668 (+ gate commits, no source change), full gate from Git Bash (re-exec) and from MSYS2 UCRT64,
+  `GATE_UBSAN=1 GATE_HARDENING=1 GATE_REQUIRE_GPU=1`: **PASS, 8 lanes**, 373 s. CMake Debug / Release / UBSan /
+  hardening: 0 warnings, ctest 61/61, 0 skipped, 0 unexpected validation messages (20-22 from negative controls);
+  Makefile debug / release / hardening `WERROR=1`: 0 warnings, unit_tests rc 0 (016 and 059 passed), 0 skips;
+  check_glfw_free + check_frame_alloc OK. Hardening needs no libssp: the UCRT64 CRT provides `__stack_chk_fail`
+  and `__memcpy_chk` (both referenced by the archive). Negative check: layer path broken + `GATE_REQUIRE_GPU=1`:
+  FAIL, 8 skipped.
+- Remaining: `platform/glfw/build_win.sh` still hard-codes `/c/msys64` (out of this scope); launcher not buildable on
+  this machine (gtk4 not installed, same in genuine MSYS2); Linux path of the scripts only checked by simulating
+  `uname` (no Linux / WSL here).
