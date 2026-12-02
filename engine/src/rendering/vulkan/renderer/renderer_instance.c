@@ -65,11 +65,9 @@ static bool checkValidationLayerSupport(const VulkanDatas *vulkanDatas)
  * @par Français
  *		Crée l'instance Vulkan à partir de instanceCreateInfo.
  *
- * @warning Return codes are bare ints, not AbyssalReturnInfo.
- *
  * @param[in,out]	vulkanDatas	Holds create info and receives instance handle.
  *
- * @return	0 on success; 4 if layers missing; 5 if vkCreateInstance fails.
+ * @return	0 on success; RENDERER_INSTANCE_FAILURE if vkCreateInstance fails.
  */
 int vkr_createInstance(VulkanDatas *vulkanDatas)
 {
@@ -77,7 +75,7 @@ int vkr_createInstance(VulkanDatas *vulkanDatas)
 	if(vkCreateInstance(&(vulkanDatas->instanceCreateInfo), NULL, instance) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to create instance!\n");
-		return 5;
+		return RENDERER_INSTANCE_FAILURE;
 	}
 	return 0;
 }
@@ -551,7 +549,8 @@ void vkr_DestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbac
  *
  * @param[in,out]	vulkanDatas	Receives debugReportCallback allocation.
  *
- * @return	0 on success or when validation off; 6 on CreateDebugReportCallbackEXT failure.
+ * @return	0 on success or when validation off; RENDERER_DEBUG_CALLBACK_FAILURE on
+ *		CreateDebugReportCallbackEXT failure.
  */
 int vkr_setupDebugCallback(VulkanDatas* vulkanDatas)
 {
@@ -562,7 +561,7 @@ int vkr_setupDebugCallback(VulkanDatas* vulkanDatas)
 	if(CreateDebugReportCallbackEXT(vulkanDatas->instance, &(vulkanDatas->debugReportCallbackCreateInfo), NULL, vulkanDatas->debugReportCallback) != VK_SUCCESS)
 	{
 		fprintf(stderr, "failed to set up debug callback!\n");
-		return 6;
+		return RENDERER_DEBUG_CALLBACK_FAILURE;
 	}
 	return 0;
 }

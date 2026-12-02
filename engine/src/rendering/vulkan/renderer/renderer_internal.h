@@ -28,8 +28,23 @@
 #include "rendering/vulkan/vulkan_shader.h"
 #include "rendering/vulkan/vulkan_version.h"
 
-/** Step code: no device reaches Vulkan 1.1 (pickPhysicalDevice) -> GRAPHICS_VULKAN_VERSION_EXCEPTION. */
-#define RENDERER_VULKAN_VERSION_FAILURE 26
+/*
+ * Step codes of the renderer (int results of the create helpers, mapped to a public status by
+ * vkr_stepFailureStatus). They share one number space with VULKAN_PIPELINE_* (16-18, 24-27) and
+ * VULKAN_RENDERING_* (15, 19): every value must stay unique. Bare numbers still used by the
+ * helpers: 1, 8-14, 20, 21, 23.
+ * Codes d'étape du renderer : même espace que VULKAN_PIPELINE_* et VULKAN_RENDERING_*, valeurs uniques.
+ */
+/** vkCreateInstance failed. */
+#define RENDERER_INSTANCE_FAILURE 5
+/** The debug-report callback could not be created. */
+#define RENDERER_DEBUG_CALLBACK_FAILURE 6
+/** A host (C library) allocation of the Vulkan setup failed -> GRAPHICS_INIT_EXCEPTION, full rollback. */
+#define RENDERER_HOST_ALLOCATION_FAILURE 7
+/** Step code: no device reaches Vulkan 1.1 (pickPhysicalDevice) -> GRAPHICS_VULKAN_VERSION_EXCEPTION.
+ *  (Was 26, the value of VULKAN_PIPELINE_ATTACHMENT_LIMIT_FAILURE: that pipeline failure was reported as
+ *  a Vulkan version failure.) */
+#define RENDERER_VULKAN_VERSION_FAILURE 28
 
 /**
  * @brief	Cached swapchain support query results for a physical device.
