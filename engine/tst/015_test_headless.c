@@ -319,6 +319,29 @@ static void test_surface_created_headless(int* failures, headless_counters* coun
 	printf("  ok SURFACE_CREATED headless: non-success, later frames succeed\n");
 }
 
+/** API v16: LOST getter and accounting anomaly counters on a headless host (no device: never LOST, all 0). */
+static void test_device_lost_headless(int* failures, headless_counters* counters)
+{
+	abyssal_engine* e = create_headless(failures, counters, NULL);
+	abyssal_engine_frame_stats st;
+	abyssal_engine_memory_stats mem;
+	uint8_t lost = 7u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_device_lost(e, &lost) && 0u == lost, "get_device_lost before any frame: 0");
+	run_frame(e, 0, NULL, 0, &st, counters);
+	run_frame(e, HL_STEP_NS, NULL, 0, &st, counters);
+	lost = 7u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_device_lost(e, &lost) && 0u == lost, "get_device_lost headless: 0");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_device_lost(e, NULL), "get_device_lost NULL lost");
+	lost = 7u;
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_device_lost(NULL, &lost) && 7u == lost, "get_device_lost NULL engine, lost untouched");
+	memset(&mem, 0xA5, sizeof(mem));
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(e, &mem), "memory stats");
+	CHECK(0u == mem.over_release_count && 0u == mem.over_release_bytes && 0u == mem.retire_underflow_count
+	      && 0u == mem.retire_underflow_bytes, "accounting anomaly counters 0 (API v16)");
+	destroy_headless(e, failures, counters);
+	printf("  ok device lost getter and anomaly counters (headless)\n");
+}
+
 /** Input sent in a 0-step frame takes effect after the next step. */
 static void test_input_deferred_to_next_step(int* failures, headless_counters* counters)
 {
@@ -396,6 +419,7 @@ int main(void)
 	test_escape_quit(failures, &counters);
 	test_quit_event(failures, &counters);
 	test_surface_created_headless(failures, &counters);
+	test_device_lost_headless(failures, &counters);
 	test_input_deferred_to_next_step(failures, &counters);
 	CHECK(0 == counters.presents, "present callback never called (headless)");
 	CHECK(0 == counters.rendered_frames, "rendered == 0 in every frame");

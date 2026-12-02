@@ -1165,6 +1165,21 @@ static void test_stats(int* failures)
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_memory_stats(NULL, &s), "NULL engine");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_last_memory_failure(w.engine, NULL), "NULL failure");
 	CHECK(ABYSSAL_MEMORY_FAILURE_NONE == failure_of(&w).reason && 0u == failure_of(&w).sequence, "no failure yet");
+	// API v16: the accounting anomaly counters (028 / 035 test the saturation itself) are copied to the stats
+	s = stats_of(&w);
+	CHECK(0u == s.over_release_count && 0u == s.over_release_bytes && 0u == s.retire_underflow_count
+	      && 0u == s.retire_underflow_bytes, "anomaly counters 0 in a correct run (API v16)");
+	w.engine->memory.accounting.over_release_count = 3u;
+	w.engine->memory.accounting.over_release_bytes = 48u;
+	w.engine->retire.pending_underflow_count = 2u;
+	w.engine->retire.pending_underflow_bytes = 16u;
+	s = stats_of(&w);
+	CHECK(3u == s.over_release_count && 48u == s.over_release_bytes && 2u == s.retire_underflow_count
+	      && 16u == s.retire_underflow_bytes, "anomaly counters reported by get_memory_stats (API v16)");
+	w.engine->memory.accounting.over_release_count = 0u;
+	w.engine->memory.accounting.over_release_bytes = 0u;
+	w.engine->retire.pending_underflow_count = 0u;
+	w.engine->retire.pending_underflow_bytes = 0u;
 	unsigned char data[512];
 	memset(data, 1, sizeof(data));
 	abyssal_engine_buffer a = { 0 }, b = { 0 };
