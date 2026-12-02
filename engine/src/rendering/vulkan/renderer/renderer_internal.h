@@ -77,6 +77,7 @@ void vkr_destroyVulkanDatas(VulkanDatas *vulkanDatas);
 SwapChainSupportDetails vkr_initSwapChainSupportDetails(VkPhysicalDevice device, VulkanDatas* vulkanDatas);
 void vkr_destroySwapChainSupportDetails(SwapChainSupportDetails* swapChainSupportDetails);
 VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas);
+void vkr_settleLostDevice(VulkanDatas *vulkanDatas);
 uint64_t vkr_frameWaitTimeout(const VulkanDatas *vulkanDatas);
 void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas);
 int vkr_createDeviceLevelObjects(VulkanDatas *vulkanDatas);

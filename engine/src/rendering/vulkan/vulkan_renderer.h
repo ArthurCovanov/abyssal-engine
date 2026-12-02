@@ -202,6 +202,12 @@ typedef struct
 	/* Frame-path error policy (Mission 0005, docs/design/frame-error-policy.md) */
 	uint8_t deviceLost;           /**< Sticky LOST state (DEVICE_LOST, or renderer_lost_failures consecutive frame
 	                                   failures): every later frame call returns GRAPHICS_DEVICE_LOST_EXCEPTION at once. */
+	uint8_t deviceAbandoned;      /**< LOST renderer whose device did not become idle within the bound at teardown:
+	                                   no Vulkan destroy / free / wait call is made on it any more (its objects, the
+	                                   device and the instance are left to the driver: process exit); host memory is
+	                                   still released (docs/design/frame-error-policy.md, Mission 0007). */
+	uint8_t lostIdleConfirmed;    /**< LOST renderer whose device became idle within the bound at teardown: it is
+	                                   torn down normally. */
 	uint8_t slotReady;            /**< The fence of currentFrame is confirmed signalled (device creation or a
 	                                   VK_SUCCESS wait): only then may its command buffer be reset and recorded. */
 	uint32_t consecutiveFailures; /**< Frame failures since the last successful present. */
@@ -232,6 +238,19 @@ typedef struct
 	uint64_t* imageSubmitSerials; /**< Per swapchain image: serial of the last submit that rendered to it (0 = never used;
 	                                   allocated zeroed with each swapchain, so a new swapchain starts with "never used"). */
 } VulkanDatas;
+
+/**
+ * @brief   Device to destroy Vulkan objects with: VK_NULL_HANDLE without a device or when the device is
+ *          abandoned (LOST renderer not idle at teardown). Every destroy path skips its Vulkan calls on
+ *          VK_NULL_HANDLE and still releases its host memory.
+ * @par Français
+ *          Device à utiliser pour détruire : VK_NULL_HANDLE sans device ou device abandonné (seule la
+ *          mémoire hôte est libérée).
+ */
+static inline VkDevice vulkan_destroy_device(const VulkanDatas* vulkanDatas)
+{
+	return vulkanDatas->deviceAbandoned ? VK_NULL_HANDLE : vulkanDatas->logicalDevice;
+}
 
 
 /**

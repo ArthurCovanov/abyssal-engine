@@ -96,8 +96,9 @@ AbyssalReturnInfo renderer_buffer_bind_memory(renderer* r, renderer_buffer* buff
 void renderer_release_buffer(renderer* r, renderer_buffer* buffer)
 {
 	// No wait: the engine releases it once its serial is complete / pas d'attente
+	// Abandoned device: host part only (allocator metadata) / device abandonné : partie hôte seulement
 	if(VK_NULL_HANDLE != r->vk.logicalDevice)
-		vulkan_buffer_release(r->vk.logicalDevice, &(r->vk.gpuMemory), buffer);
+		vulkan_buffer_release(vulkan_destroy_device(&(r->vk)), &(r->vk.gpuMemory), buffer);
 }
 
 void* renderer_buffer_mapped(const renderer_buffer* buffer, uint32_t copy)

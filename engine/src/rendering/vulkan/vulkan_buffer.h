@@ -57,7 +57,8 @@ AbyssalReturnCode vulkan_buffer_prepare(VkDevice device, struct renderer_buffer*
 /** Allocate (engine GPU allocator) and bind. Errors: GPU_OUT_OF_MEMORY_EXCEPTION, MEMORY_ALLOCATION_EXCEPTION. */
 AbyssalReturnCode vulkan_buffer_bind(VkDevice device, vulkan_gpu_memory* gpu_memory, struct renderer_buffer* buffer);
 
-/** Destroy the VkBuffer and free its allocation (safe on a partly created buffer); zeroes it. */
+/** Destroy the VkBuffer (skipped when device is VK_NULL_HANDLE: abandoned device) and free its allocation (safe on a
+ *  partly created buffer); zeroes it. */
 void vulkan_buffer_release(VkDevice device, vulkan_gpu_memory* gpu_memory, struct renderer_buffer* buffer);
 
 /** CPU pointer of copy `copy` (host-visible memory only), NULL otherwise. */

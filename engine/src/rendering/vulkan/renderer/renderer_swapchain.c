@@ -518,11 +518,14 @@ void vkr_destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swap
 	size_t i = 0;
 	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
 		return;
+	// Abandoned device (LOST at teardown): host arrays and accounting only, no Vulkan call
+	// Device abandonné : tableaux hôte et comptabilité seulement, aucun appel Vulkan
+	const VkDevice device = vulkan_destroy_device(vulkanDatas);
 
 	for(i = 0; i < vulkanDatas->swapChainFramebuffersCount; i++)
 	{
-		if(VK_NULL_HANDLE != vulkanDatas->swapChainFramebuffers[i])
-			vkDestroyFramebuffer(vulkanDatas->logicalDevice, vulkanDatas->swapChainFramebuffers[i], NULL);
+		if(VK_NULL_HANDLE != vulkanDatas->swapChainFramebuffers[i] && VK_NULL_HANDLE != device)
+			vkDestroyFramebuffer(device, vulkanDatas->swapChainFramebuffers[i], NULL);
 	}
 	free(vulkanDatas->swapChainFramebuffers);
 	vulkanDatas->swapChainFramebuffers = NULL;
@@ -530,8 +533,8 @@ void vkr_destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swap
 
 	for(i = 0; i < vulkanDatas->renderFinishedSemaphoresCount; i++)
 	{
-		if(VK_NULL_HANDLE != vulkanDatas->renderFinishedSemaphores[i])
-			vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->renderFinishedSemaphores[i], NULL);
+		if(VK_NULL_HANDLE != vulkanDatas->renderFinishedSemaphores[i] && VK_NULL_HANDLE != device)
+			vkDestroySemaphore(device, vulkanDatas->renderFinishedSemaphores[i], NULL);
 	}
 	free(vulkanDatas->renderFinishedSemaphores);
 	vulkanDatas->renderFinishedSemaphores = NULL;
@@ -544,8 +547,9 @@ void vkr_destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swap
 		if(VK_NULL_HANDLE == vulkanDatas->swapChainImageViews[i])
 			continue; // partial creation / création partielle
 		// Cached framebuffers of application passes on this image first / framebuffers en cache d'abord
-		vulkan_rendering_forget_view(&(vulkanDatas->passCache), vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i]);
-		vkDestroyImageView(vulkanDatas->logicalDevice, vulkanDatas->swapChainImageViews[i], NULL);
+		vulkan_rendering_forget_view(&(vulkanDatas->passCache), device, vulkanDatas->swapChainImageViews[i]);
+		if(VK_NULL_HANDLE != device)
+			vkDestroyImageView(device, vulkanDatas->swapChainImageViews[i], NULL);
 	}
 	free(vulkanDatas->swapChainImageViews);
 	vulkanDatas->swapChainImageViews = NULL;
@@ -558,17 +562,19 @@ void vkr_destroySwapchainLevelObjects(VulkanDatas *vulkanDatas, int destroy_swap
 
 	if(destroy_swapchain_handle && VK_NULL_HANDLE != vulkanDatas->swapChain)
 	{
-		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, NULL);
+		if(VK_NULL_HANDLE != device)
+			vkDestroySwapchainKHR(device, vulkanDatas->swapChain, NULL);
 		vulkanDatas->swapChain = VK_NULL_HANDLE;
 	}
 }
 
 /**
- * @brief	Destroy surface only (instance-level object).
+ * @brief	Destroy surface only (instance-level object). Abandoned device: the surface is left to the driver
+ *		with the swapchain built on it (never destroyed before its swapchain).
  */
 void vkr_destroySurfaceObject(VulkanDatas *vulkanDatas)
 {
-	if(VK_NULL_HANDLE != vulkanDatas->surface && VK_NULL_HANDLE != vulkanDatas->instance)
+	if(VK_NULL_HANDLE != vulkanDatas->surface && VK_NULL_HANDLE != vulkanDatas->instance && !vulkanDatas->deviceAbandoned)
 		vkDestroySurfaceKHR(vulkanDatas->instance, vulkanDatas->surface, NULL);
 	vulkanDatas->surface = VK_NULL_HANDLE;
 }

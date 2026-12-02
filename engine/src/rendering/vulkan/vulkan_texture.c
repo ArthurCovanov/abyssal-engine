@@ -252,12 +252,14 @@ void renderer_release_texture(renderer* r, renderer_texture* texture)
 	// No wait: the engine releases it once its serial is complete / pas d'attente
 	if(VK_NULL_HANDLE != r->vk.logicalDevice)
 	{
+		// Abandoned device (LOST at teardown): host parts only / device abandonné : parties hôte seulement
+		const VkDevice device = vulkan_destroy_device(&(r->vk));
 		// Cached framebuffers of its view first (render targets) / framebuffers de sa vue d'abord
-		vulkan_rendering_forget_view(&(r->vk.passCache), r->vk.logicalDevice, texture->view);
-		if(VK_NULL_HANDLE != texture->view)
-			vkDestroyImageView(r->vk.logicalDevice, texture->view, NULL);
-		if(VK_NULL_HANDLE != texture->image)
-			vkDestroyImage(r->vk.logicalDevice, texture->image, NULL);
+		vulkan_rendering_forget_view(&(r->vk.passCache), device, texture->view);
+		if(VK_NULL_HANDLE != texture->view && VK_NULL_HANDLE != device)
+			vkDestroyImageView(device, texture->view, NULL);
+		if(VK_NULL_HANDLE != texture->image && VK_NULL_HANDLE != device)
+			vkDestroyImage(device, texture->image, NULL);
 		gpu_alloc_free(&(r->vk.gpuMemory.allocator), &(texture->allocation));
 	}
 	memset(texture, 0, sizeof(*texture));
@@ -484,7 +486,7 @@ AbyssalReturnInfo renderer_sampler_create(renderer* r, renderer_sampler* sampler
 
 void renderer_release_sampler(renderer* r, renderer_sampler* sampler)
 {
-	if(VK_NULL_HANDLE != sampler->sampler && VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(VK_NULL_HANDLE != sampler->sampler && VK_NULL_HANDLE != vulkan_destroy_device(&(r->vk)))
 		vkDestroySampler(r->vk.logicalDevice, sampler->sampler, NULL);
 	memset(sampler, 0, sizeof(*sampler));
 }

@@ -782,6 +782,9 @@ VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas)
 	VkFence fences[ABYSSAL_MAX_FRAMES_IN_FLIGHT + 1u];
 	uint32_t count = 0;
 	uint32_t i = 0;
+	// Abandoned device: never waited again (no Vulkan call) / device abandonné : plus aucune attente
+	if(vulkanDatas->deviceAbandoned)
+		return VK_ERROR_DEVICE_LOST;
 	for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 	{
 		if(VK_NULL_HANDLE != vulkanDatas->inFlightFences[i])
@@ -831,6 +834,41 @@ VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas)
 	return result;
 }
 
+/**
+ * @brief	Teardown of a LOST renderer: decide once whether its device can still be destroyed.
+ *
+ * @details Called by every teardown entry point (renderer_wait_idle, renderer_destroy_resources,
+ *          renderer_shutdown) before any destruction. Healthy renderer, or decision already taken: no-op.
+ *          One bounded idle (vkr_waitDeviceIdle, frame_wait_timeout_ns, 2 s by default):
+ *          - VK_SUCCESS: the device is usable (LOST by frame failures or acquire timeouts on a working GPU,
+ *            or a GPU that finished its work late): normal teardown, every object destroyed;
+ *          - otherwise (VK_TIMEOUT: GPU hung; VK_ERROR_DEVICE_LOST): the device is ABANDONED. From then on
+ *            no Vulkan destroy, free or wait call is made on it (destroying objects still in use by a hung
+ *            GPU is invalid usage, VUID-vkDestroyDevice-device-00377, and may block in the driver); every
+ *            host allocation is still released. The Vulkan objects, the device and the instance are left
+ *            to the driver: the process exit (or a device reset) reclaims them.
+ * @par Français
+ *		Démontage d'un renderer PERDU : une attente bornée décide. Device inactif : démontage normal ;
+ *		sinon le device est abandonné (aucun appel Vulkan de destruction / d'attente, mémoire hôte libérée,
+ *		objets Vulkan laissés au driver jusqu'à la fin du processus).
+ */
+void vkr_settleLostDevice(VulkanDatas *vulkanDatas)
+{
+	if(!vulkanDatas->deviceLost || vulkanDatas->deviceAbandoned || vulkanDatas->lostIdleConfirmed
+	   || VK_NULL_HANDLE == vulkanDatas->logicalDevice)
+		return;
+	if(VK_SUCCESS == vkr_waitDeviceIdle(vulkanDatas))
+	{
+		vulkanDatas->lostIdleConfirmed = 1;
+		fprintf(stderr, "renderer LOST but its device is idle: Vulkan objects destroyed normally.\n");
+		return;
+	}
+	vulkanDatas->deviceAbandoned = 1;
+	vulkan_gpu_memory_abandon(&(vulkanDatas->gpuMemory));
+	fprintf(stderr, "renderer LOST and its device is not idle within the bound: no Vulkan object is destroyed "
+	                "(left to the driver until the process exits), host memory released.\n");
+}
+
 /* ------------------------------------------------------------------ */
 /* Sync objects (EN / FR)                                             */
 /* ------------------------------------------------------------------ */
@@ -877,55 +915,54 @@ static int createDeviceSyncObjects(VulkanDatas *vulkanDatas)
 
 /**
  * @brief	Destroy device-level objects (after swapchain/surface are gone).
+ *
+ * @details	Abandoned device (vkr_settleLostDevice): the same host releases (pass cache, GPU allocator
+ *		metadata, swapchain arrays, lists) without any Vulkan call; the handles are forgotten.
  */
 void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 {
 	uint32_t i = 0;
 	if(VK_NULL_HANDLE != vulkanDatas->logicalDevice)
 	{
-		vkr_waitDeviceIdle(vulkanDatas);
+		vkr_settleLostDevice(vulkanDatas);
+		vkr_waitDeviceIdle(vulkanDatas); // returns at once on an abandoned device / immédiat si abandonné
+		// VK_NULL_HANDLE when abandoned: no Vulkan call below / aucun appel Vulkan ci-dessous si abandonné
+		const VkDevice device = vulkan_destroy_device(vulkanDatas);
 
 		vkr_destroySwapchainLevelObjects(vulkanDatas, 1);
 		vkr_destroyRenderPassAndPipelines(vulkanDatas);
 		// Every pipeline built against a cached pass is destroyed above / pipelines détruits ci-dessus
-		vulkan_rendering_destroy(&(vulkanDatas->passCache), vulkanDatas->logicalDevice);
+		vulkan_rendering_destroy(&(vulkanDatas->passCache), device);
 
 		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 		{
-			if(VK_NULL_HANDLE != vulkanDatas->imageAvailableSemaphores[i])
-			{
-				vkDestroySemaphore(vulkanDatas->logicalDevice, vulkanDatas->imageAvailableSemaphores[i], NULL);
-				vulkanDatas->imageAvailableSemaphores[i] = VK_NULL_HANDLE;
-			}
-			if(VK_NULL_HANDLE != vulkanDatas->inFlightFences[i])
-			{
-				vkDestroyFence(vulkanDatas->logicalDevice, vulkanDatas->inFlightFences[i], NULL);
-				vulkanDatas->inFlightFences[i] = VK_NULL_HANDLE;
-			}
+			if(VK_NULL_HANDLE != vulkanDatas->imageAvailableSemaphores[i] && VK_NULL_HANDLE != device)
+				vkDestroySemaphore(device, vulkanDatas->imageAvailableSemaphores[i], NULL);
+			vulkanDatas->imageAvailableSemaphores[i] = VK_NULL_HANDLE;
+			if(VK_NULL_HANDLE != vulkanDatas->inFlightFences[i] && VK_NULL_HANDLE != device)
+				vkDestroyFence(device, vulkanDatas->inFlightFences[i], NULL);
+			vulkanDatas->inFlightFences[i] = VK_NULL_HANDLE;
 		}
-		if(VK_NULL_HANDLE != vulkanDatas->releaseFence)
-		{
-			vkDestroyFence(vulkanDatas->logicalDevice, vulkanDatas->releaseFence, NULL);
-			vulkanDatas->releaseFence = VK_NULL_HANDLE;
-		}
+		if(VK_NULL_HANDLE != vulkanDatas->releaseFence && VK_NULL_HANDLE != device)
+			vkDestroyFence(device, vulkanDatas->releaseFence, NULL);
+		vulkanDatas->releaseFence = VK_NULL_HANDLE;
 		vulkanDatas->releasePending = 0;
 		submit_serials_init(&(vulkanDatas->submitSerials)); // fences gone: no submit to track / plus de soumission suivie
 
-		if(VK_NULL_HANDLE != vulkanDatas->commandPool)
-		{
-			// Frees the frame slot command buffers too / libère aussi les command buffers des créneaux
-			vkDestroyCommandPool(vulkanDatas->logicalDevice, vulkanDatas->commandPool, NULL);
-			vulkanDatas->commandPool = VK_NULL_HANDLE;
-		}
+		// Frees the frame slot command buffers too / libère aussi les command buffers des créneaux
+		if(VK_NULL_HANDLE != vulkanDatas->commandPool && VK_NULL_HANDLE != device)
+			vkDestroyCommandPool(device, vulkanDatas->commandPool, NULL);
+		vulkanDatas->commandPool = VK_NULL_HANDLE;
 		memset(vulkanDatas->frameSlotCommandBuffers, 0, sizeof(vulkanDatas->frameSlotCommandBuffers));
 
-		// Every buffer was released by the engine: a live allocation here is an internal bug
-		// Chaque buffer a été libéré par le moteur : une allocation vivante ici est un bug interne
+		// Every buffer was released by the engine: a live allocation here is an internal bug (abandoned
+		// device: metadata released, no vkFreeMemory) / allocation vivante = bug interne
 		const uint32_t leaked = vulkan_gpu_memory_shutdown(&(vulkanDatas->gpuMemory));
 		if(0u != leaked)
 			fprintf(stderr, "Warning: %u GPU allocation(s) still alive at device destruction: released.\n", (unsigned int)leaked);
 
-		vkDestroyDevice(vulkanDatas->logicalDevice, NULL);
+		if(VK_NULL_HANDLE != device)
+			vkDestroyDevice(device, NULL);
 		vulkanDatas->logicalDevice = VK_NULL_HANDLE;
 	}
 

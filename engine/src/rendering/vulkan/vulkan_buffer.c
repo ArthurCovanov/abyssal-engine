@@ -127,7 +127,7 @@ AbyssalReturnCode vulkan_buffer_bind(VkDevice device, vulkan_gpu_memory* gpu_mem
 
 void vulkan_buffer_release(VkDevice device, vulkan_gpu_memory* gpu_memory, struct renderer_buffer* buffer)
 {
-	if(VK_NULL_HANDLE != buffer->buffer)
+	if(VK_NULL_HANDLE != buffer->buffer && VK_NULL_HANDLE != device)
 		vkDestroyBuffer(device, buffer->buffer, NULL);
 	gpu_alloc_free(&(gpu_memory->allocator), &(buffer->allocation));
 	memset(buffer, 0, sizeof(*buffer));
