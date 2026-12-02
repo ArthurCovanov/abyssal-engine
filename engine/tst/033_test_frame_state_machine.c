@@ -785,6 +785,9 @@ static void test_thread_check(int* failures)
 		CHECK(expected == abyssal_engine_create_graphics_pipeline(engine, &(desc.desc), &q), "create_graphics_pipeline from another thread");
 		CHECK(expected == abyssal_engine_handle_events(engine, NULL, 0), "handle_events from another thread");
 		CHECK(expected == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame from another thread");
+		uint8_t lost = 7u;
+		CHECK(expected == abyssal_engine_get_device_lost(engine, &lost) && (debug ? 7u : 0u) == lost,
+		      "get_device_lost from another thread (API v16)");
 		if(debug)
 		{
 			/* A command from another thread inside a pass */
@@ -872,11 +875,15 @@ static void test_fault_injection(int* failures)
 	world w;
 	abyssal_engine_frame_stats stats;
 	world_open(&w, failures);
+	uint8_t lost = 7u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_device_lost(w.engine, &lost) && 0u == lost, "get_device_lost: healthy renderer (API v16)");
 
 	w.gpu->fence_error = GRAPHICS_DEVICE_LOST_EXCEPTION;
 	w.now += STEP_NS;
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL), "fence error: the frame still opens");
 	CHECK(GRAPHICS_DEVICE_LOST_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "fence error returned by frame_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_device_lost(w.engine, &lost) && 1u == lost, "get_device_lost: LOST renderer reported");
+	w.gpu->device_lost = 0; // the fake keeps rendering: back to a healthy renderer for the next cases
 
 	w.gpu->present_error = GRAPHICS_RENDER_EXCEPTION;
 	w.now += STEP_NS;

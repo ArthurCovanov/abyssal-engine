@@ -50,8 +50,8 @@ static int limits_check(const VkPhysicalDeviceLimits* device_limits, const abyss
 }
 
 /** vkCreateGraphicsPipelines from the description and an existing layout: 0 or a step code. */
-static int pipeline_object_create(VkDevice device, VkRenderPass render_pass, const abyssal_engine_graphics_pipeline_desc* desc,
-                                  VkPipelineLayout layout, VkPipeline* out)
+static int pipeline_object_create(VkDevice device, VkPipelineCache cache, VkRenderPass render_pass,
+                                  const abyssal_engine_graphics_pipeline_desc* desc, VkPipelineLayout layout, VkPipeline* out)
 {
 	VkShaderModule modules[ABYSSAL_ENGINE_MAX_SHADERS];
 	VkPipelineShaderStageCreateInfo stages[ABYSSAL_ENGINE_MAX_SHADERS];
@@ -101,7 +101,8 @@ static int pipeline_object_create(VkDevice device, VkRenderPass render_pass, con
 	create_info.subpass = 0;
 	create_info.basePipelineHandle = VK_NULL_HANDLE;
 
-	VkResult result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, NULL, out);
+	// cache VK_NULL_HANDLE (no cache: its creation failed) is valid / sans cache : valide
+	VkResult result = vkCreateGraphicsPipelines(device, cache, 1, &create_info, NULL, out);
 	// Modules are only needed while the pipeline is created / modules utiles seulement pendant la création
 	vulkan_shader_modules_destroy(device, modules, desc->shader_count);
 	if(VK_SUCCESS != result)
@@ -113,9 +114,9 @@ static int pipeline_object_create(VkDevice device, VkRenderPass render_pass, con
 	return 0;
 }
 
-int vulkan_graphics_pipeline_create(VkDevice device, const VkPhysicalDeviceLimits* limits, VkRenderPass render_pass,
-                                    const abyssal_engine_graphics_pipeline_desc* desc, const VkDescriptorSetLayout* shared_sets,
-                                    vulkan_graphics_pipeline* out)
+int vulkan_graphics_pipeline_create(VkDevice device, VkPipelineCache cache, const VkPhysicalDeviceLimits* limits,
+                                    VkRenderPass render_pass, const abyssal_engine_graphics_pipeline_desc* desc,
+                                    const VkDescriptorSetLayout* shared_sets, vulkan_graphics_pipeline* out)
 {
 	int code = 0;
 	int created = 0;
@@ -128,7 +129,7 @@ int vulkan_graphics_pipeline_create(VkDevice device, const VkPhysicalDeviceLimit
 		created = vulkan_pipeline_layout_create(device, &(desc->layout), &(out->layout));
 	if(!created)
 		return VULKAN_PIPELINE_LAYOUT_FAILURE;
-	if(0 != (code = pipeline_object_create(device, render_pass, desc, out->layout.layout, &(out->pipeline))))
+	if(0 != (code = pipeline_object_create(device, cache, render_pass, desc, out->layout.layout, &(out->pipeline))))
 	{
 		vulkan_graphics_pipeline_destroy(device, out);
 		return code;

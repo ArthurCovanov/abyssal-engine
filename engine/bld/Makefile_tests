@@ -141,9 +141,12 @@ $(UNIT_ODIR)/059_test_vulkan_faults.o: $(TST_SDIR)/059_test_vulkan_faults.c
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -DABYSSAL_TEST_HOOKS -o $@ -c $^ $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(IDIR)/api $(PKGCCFLAGS)
 
+# 059 also counts the Vulkan destroy / free / wait calls (teardown of a LOST renderer, Mission 0007)
+VK_WRAP_LDFLAGS	= -Wl,--wrap=vkDestroyInstance,--wrap=vkDestroyDevice,--wrap=vkDestroySurfaceKHR,--wrap=vkDestroySwapchainKHR,--wrap=vkDestroyImageView,--wrap=vkDestroyImage,--wrap=vkDestroyFramebuffer,--wrap=vkDestroyRenderPass,--wrap=vkDestroySemaphore,--wrap=vkDestroyFence,--wrap=vkDestroyCommandPool,--wrap=vkDestroyPipeline,--wrap=vkDestroyPipelineLayout,--wrap=vkDestroyPipelineCache,--wrap=vkDestroyBuffer,--wrap=vkDestroyShaderModule,--wrap=vkDestroyDescriptorSetLayout,--wrap=vkDestroyDescriptorPool,--wrap=vkDestroySampler,--wrap=vkFreeMemory,--wrap=vkFreeDescriptorSets,--wrap=vkFreeCommandBuffers,--wrap=vkWaitForFences,--wrap=vkDeviceWaitIdle,--wrap=vkGetInstanceProcAddr
+
 $(VULKAN_FAULTS_TEST): $(UNIT_ODIR)/059_test_vulkan_faults.o $(TEST_HOOKS_OBJS) $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
-	$(GPP) -o $@ $(B3_WRAP_LDFLAGS) $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
+	$(GPP) -o $@ $(B3_WRAP_LDFLAGS) $(VK_WRAP_LDFLAGS) $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
 # --- end B3 block ---------------------------------------------------------
 

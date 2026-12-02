@@ -207,7 +207,7 @@ input**, **pipeline states**, colour **attachments**) with
 `abyssal_engine_create_graphics_pipeline`, runs its own simulation on the engine's
 fixed-timestep scheduler and records its draw commands in passes (§8.12).
 
-**API version:** `ABYSSAL_ENGINE_API_VERSION` is **15**. History: 3 removed
+**API version:** `ABYSSAL_ENGINE_API_VERSION` is **16**. History: 3 removed
 `resources_dir` / `host.read_file` and added app-supplied SPIR-V (engine owns the
 pipeline); 4 replaced the fixed `abyssal_engine_shaders { vertex, fragment }`
 struct by an array of generic `abyssal_engine_shader_desc`; 5 added
@@ -234,8 +234,10 @@ buffer usages; **14** (S7, §8.17) added render targets (colour and depth textur
 and sampled by a later one), application passes with their targets, and the render target
 size modes; **15** (S8, §8.18) added the asset layer (`config.assets`, load / retain / release by
 path, typed accessors, a cache with budget-aware eviction, the raw texture and mesh file formats) and the status
-ASSET_UNSUPPORTED_EXCEPTION. All are additive: v10 sources compile unchanged with v11, v11 with v12, v12 with v13,
-v13 with v14, v14 with v15.
+ASSET_UNSUPPORTED_EXCEPTION; **16** (Mission 0007, §8.19) added `abyssal_engine_get_device_lost` and the accounting
+anomaly counters of `abyssal_engine_memory_stats`. All are additive: v10 sources compile unchanged with v11, v11 with
+v12, v12 with v13, v13 with v14, v14 with v15, v15 with v16 (new struct fields are appended at the end; the static
+library is rebuilt with its host, as for every version).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -251,7 +253,7 @@ v13 with v14, v14 with v15.
 
 | Field | Role |
 |---|---|
-| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (15). |
+| `api_version` | Must be `ABYSSAL_ENGINE_API_VERSION` (16). |
 | `settings` | Resolved INI/CLI settings (`abyssal_engine_settings`). |
 | `app` | `const abyssal_engine_app*` (§8.12): application callbacks for the engine-driven mode (`init` inside create, `update` per fixed step, `render` per rendered frame, `shutdown` inside destroy), copied by value; NULL = application-driven mode only. |
 | `allocator` | Host allocator `{ user, allocate(user, size, alignment), release(user, pointer, size, alignment) }` (§8.11); all zero = engine default (C library, aligned). |
@@ -776,7 +778,18 @@ present, fence timeout), make the renderer **LOST**: from then on every frame re
 acquires without an image also make it LOST, and a swapchain recreation that fails is retried at the next
 frame and counted as a frame failure; the host destroys the engine (safe) and
 creates a new one, or exits. Completion (deferred destructions, submit serials) only advances on a
-`VK_SUCCESS` wait.
+`VK_SUCCESS` wait. Since API v16 the host can query the state with `abyssal_engine_get_device_lost` (§8.19).
+
+**Teardown of a LOST renderer (Mission 0007).** `abyssal_engine_destroy` of a LOST engine makes one bounded
+device idle (2 s). Idle: normal teardown. Timeout or `VK_ERROR_DEVICE_LOST`: the device is **abandoned**: no
+Vulkan destroy, free or wait call is made any more (every Vulkan object, the device, the surface and the instance
+are intentionally left to the driver: the process exit or a device reset reclaims them); every host allocation
+is still released through `config.allocator`. A LOST engine refuses a new surface (`SURFACE_CREATED` returns
+`GRAPHICS_DEVICE_LOST_EXCEPTION`). Host rule: destroy the engine, destroy the native window (an abandoned swapchain
+keeps it in use), then exit or create a new engine on a new window. Observed on Windows/Intel: a process ending
+with an abandoned device and swapchain may stall in its termination; see `docs/design/frame-error-policy.md`.
+The graphics pipelines are built with one in-memory `VkPipelineCache` per device (no persistence; a creation
+failure degrades to no cache, never to a pipeline failure).
 
 ### 8.11 Host allocator (API v9)
 
@@ -1300,10 +1313,11 @@ pipelines (diagnostics, never a quota). AUDIO counts the decoded PCM of audio as
     engine must not abort the process]. Root-cause class at the pure layer is indistinguishable
     **caller accounting error** (double free, wrong category, or size mismatch); callers of
     `engine_memory_free` / `engine_memory_unaccount_infra` are covered by the accounting guard.
-    Public exposure of the anomaly pair in `abyssal_engine_memory_stats` is deferred (additive
-    API bump); fields remain internal until then (028 tests them directly). The retire queue
+    The anomaly pair is public since API v16 (`abyssal_engine_memory_stats.over_release_count` /
+    `over_release_bytes`, §8.19; 028 tests the saturation directly). The retire queue
     `pending_bytes` follow the same rule with their own counters
-    (`pending_underflow_count` / `pending_underflow_bytes`; 035 tests them directly).
+    (`pending_underflow_count` / `pending_underflow_bytes`, public as `retire_underflow_count` /
+    `retire_underflow_bytes`; 035 tests them directly).
 
 **Not in S5** (later steps or out of scope): per-heap statistics (A.2 `heap[]`),
 `VK_EXT_memory_budget`, textures, samplers and binding sets (S6), render targets (S7), assets
@@ -1794,3 +1808,23 @@ validation negative control).
 - **Frames in flight (fixed after v15, no API change).** Before reusing an acquired swapchain image the renderer waits only for the submit that rendered to that image last, identified by its submit serial (`rendering/sync/submit_serials.h`, same rules as the S3 frame serials), and only while that serial is not complete. It used to wait on the fence HANDLE stored per image (`imagesInFlight`): with 3 images and 2 frame slots that fence had been re-submitted meanwhile by the previous frame, so frame N+1 waited for frame N and frames did not overlap (measured with a GPU-bound load, test 058: Intel 0 of 40 submits overlapped and 40 blocking image waits before the fix, 40 of 40 and 0 after; NVIDIA with MAILBOX, images out of order: 26 to 37 of 40 and 3 to 14 blocking waits before (two runs), 40 of 40 and 0 after). A new swapchain starts with every image "never used"; every device wait completes every serial. Test 056 no longer needs a test hook to make frames overlap: with a GPU-bound swapchain load, at least half of its submits run while the previous frame is still on the GPU, under the synchronization validation, with 0 hazards.
 - **Discrete GPU validation (NVIDIA RTX PRO 1000 Blackwell Laptop, `10de:2db8`).** The whole platform GPU set (030, 040, 041, 042, 050, 052, 055, 056, 058 with their negative controls) passes on it as on the Intel integrated GPU; the tests choose the device with `ABYSSAL_TEST_GPU_ID` (`platform/glfw/tst/gpu_test_select.h`). Memory types chosen there (test 041 prints and checks them): STATIC in DEVICE_LOCAL only (heap 0, VRAM), so initial data and updates go through staging; DYNAMIC and the transient ring in DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT (resizable BAR covering the whole VRAM heap); STAGING in HOST_VISIBLE | HOST_COHERENT system memory (heap 1). Swapchain: 3 images, MAILBOX (Intel: 3 images, IMMEDIATE).
 - **Unified memory statistic.** `memory_stats.unified_memory` is 1 when the GPU memory is the system RAM: an integrated GPU, or a device whose every memory heap is device-local. A discrete GPU keeps its own VRAM heap and a system heap next to it, so it reports 0, even when a resizable BAR makes all of its VRAM host visible (DESIGN-0003 A.2 originally said "every device-local heap has a host-visible type", which reported 1 on such GPUs; changed after the NVIDIA validation). The STATIC buffer rule uses the device type, not this statistic.
+
+### 8.19 Device lost state and accounting anomalies (API v16)
+
+API **v16**, additive (v15 sources compile unchanged). Declarations: `engine.h` (`api/engine/lifecycle.h`,
+`api/engine/memory_types.h`).
+
+- `abyssal_engine_status abyssal_engine_get_device_lost(const abyssal_engine* engine, uint8_t* lost)`
+  `[engine thread, any state]`, never allocates (frame path allowed). `*lost` = 1 once the renderer is LOST
+  (sticky until `abyssal_engine_destroy`: `VK_ERROR_DEVICE_LOST`, a GPU wait not finished within its bound,
+  3 consecutive frame failures, 15 consecutive acquires without an image), 0 otherwise (no device yet,
+  headless host, healthy renderer). Errors: `NULL_POINTER_EXCEPTION` (engine or `lost`; `*lost` untouched),
+  `ENGINE_STATE_EXCEPTION` (destroyed instance), `ENGINE_THREAD_EXCEPTION`. While LOST every frame call returns
+  `GRAPHICS_DEVICE_LOST_EXCEPTION` at once; the recovery is destroy + create (§8.10, teardown of a LOST renderer).
+- `abyssal_engine_memory_stats` gains, at its end: `over_release_count` / `over_release_bytes` (logical releases
+  that subtracted more than their category held; the counter saturates at 0) and `retire_underflow_count` /
+  `retire_underflow_bytes` (releases of destroyed resources above the pending bytes). Always 0 in a correct
+  engine: any other value is an engine accounting bug to report. Never reset (`reset_memory_peaks` keeps them).
+- Not exposed (user decision): the LOST thresholds and wait bounds stay internal defaults (2 s, 3 failures, 15
+  acquire timeouts). The deprecated v13 aliases (`abyssal_engine_color_format`, `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`)
+  are unchanged.

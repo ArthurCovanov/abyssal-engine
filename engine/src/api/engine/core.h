@@ -82,8 +82,12 @@ extern "C"
  *  compile unchanged). Review fixes, still 15 (additive): status
  *  GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION (anisotropy without the device
  *  feature, was GRAPHICS_SAMPLER_EXCEPTION), settings.debug =
- *  ABYSSAL_ENGINE_DEBUG_SYNC. */
-#define ABYSSAL_ENGINE_API_VERSION 15
+ *  ABYSSAL_ENGINE_DEBUG_SYNC. 16 = abyssal_engine_get_device_lost (sticky
+ *  LOST state of the renderer) and the anomaly counters of the memory
+ *  accounting in abyssal_engine_memory_stats (over_release_count / bytes,
+ *  retire_underflow_count / bytes) (additive: v15 sources compile
+ *  unchanged). */
+#define ABYSSAL_ENGINE_API_VERSION 16
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */

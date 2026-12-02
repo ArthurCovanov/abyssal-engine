@@ -1,6 +1,6 @@
 # Architecture — Abyssal Engine
 
-> **Engine API v15 (DESIGN-0003 steps S1 to S8).** The frame primitives are from step S2 (API v10).
+> **Engine API v16 (DESIGN-0003 steps S1 to S8, then Mission 0007).** The frame primitives are from step S2 (API v10).
 > The engine is a library without game: no
 > simulation, no built-in drawing. The application drives each frame with the primitives
 > `frame_begin` → its fixed steps → `frame_acquire` → passes (`pass_begin`, `cmd_*`,
@@ -115,7 +115,7 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 
 | Module (directory) | Main files | Responsibility |
 |---|---|---|
-| api | `engine/src/api/engine.h`, `engine/` domain headers, `engine.c` | Public contract (applications include the installed `abyssal_engine/engine.h` umbrella). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. Assets (API v15, §5.1): `_load_asset`, `_retain_asset`, `_release_asset`, `_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes`, `_get_asset_stats`, `_unload_unused_assets`, `_set_asset_cache_limit`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
+| api | `engine/src/api/engine.h`, `engine/` domain headers, `engine.c` | Public contract (applications include the installed `abyssal_engine/engine.h` umbrella). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`, `_get_device_lost` (API v16). Assets (API v15, §5.1): `_load_asset`, `_retain_asset`, `_release_asset`, `_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes`, `_get_asset_stats`, `_unload_unused_assets`, `_set_asset_cache_limit`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; central state carving (`engine_memory_carve`: one allocation from the host allocator); pipeline store of the pipelines; event processing (`engine_process_events`); `engine_core_destroy`; `engine_fail`, `engine_log`. The frame itself is `core/frame/engine_frame.c`. |
 | core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64), `retire_per_frame` (64, deferred destructions released per `frame_begin`), `asset_cache_max_bytes` (64 MiB, the asset cache limit, S8) and the GPU allocator start values (S4: block target 256 MiB on heaps ≥ 1 GiB else heap/8, first block target/8, dedicated threshold target/2, BAR heap ≥ 256 MiB used ≤ 80 %, allocation-count soft limit 90 %, 1 empty block kept per pool, 16 range nodes per new block). |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
@@ -791,8 +791,17 @@ Steps (what each one delivered; section references are to this file):
   reclaimers, codecs chosen by build, the GLFW and Android file sources, raw ATEX / AMSH formats
   (§5.1).
 
-API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8).
-The final engine API version is `ABYSSAL_ENGINE_API_VERSION` 15 (`engine/src/api/engine/core.h`, included by `engine.h`).
+API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007).
+The current engine API version is `ABYSSAL_ENGINE_API_VERSION` 16 (`engine/src/api/engine/core.h`, included by `engine.h`).
+
+Mission 0007 (solid base, API v16, additive): `abyssal_engine_get_device_lost` (sticky LOST state of the renderer)
+and the accounting anomaly counters in `abyssal_engine_memory_stats` (engine-contract §8.19); teardown of a LOST
+renderer without any Vulkan destroy / free / wait call when its device is not idle within one bound (the device is
+abandoned, host memory still released: `vkr_settleLostDevice`, `vulkan_destroy_device`,
+`vulkan_gpu_memory_abandon`; `docs/design/frame-error-policy.md`); one in-memory `VkPipelineCache` per device
+(creation failure = no cache). Decision recorded: the `vkr_*` symbols of the static library stay visible (no
+`-fvisibility=hidden`, no `ld -r` + `objcopy` pass): the `vkr_` prefix is the namespace of the backend's
+cross-file helpers, as in other C Vulkan libraries; hiding them would cost build complexity for no reported clash.
 
 Open limits (the S8 limits, then the limits already documented above; §10 has the full list):
 

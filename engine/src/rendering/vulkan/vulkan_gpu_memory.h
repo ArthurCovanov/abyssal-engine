@@ -44,6 +44,8 @@ typedef struct vulkan_gpu_memory
 	gpu_allocator allocator;   /**< Pure logic (blocks, ranges, statistics). */
 	VkDevice device;           /**< VK_NULL_HANDLE = not initialised. */
 	uint32_t fail_next;        /**< TEST ONLY: next allocations fail (VK_ERROR_OUT_OF_DEVICE_MEMORY). */
+	uint8_t abandoned;         /**< The device is abandoned (LOST renderer, not idle at teardown): blocks are
+	                                forgotten, never vkFreeMemory'd; the allocator metadata is still released. */
 } vulkan_gpu_memory;
 
 /** Memory properties + limits of a physical device (Vulkan 1.1 queries). */
@@ -55,6 +57,10 @@ void vulkan_gpu_memory_init(vulkan_gpu_memory* gpu_memory, VkPhysicalDevice phys
 
 /** Free every block (device idle). @return live allocations found (an internal bug). No-op when not initialised. */
 uint32_t vulkan_gpu_memory_shutdown(vulkan_gpu_memory* gpu_memory);
+
+/** From now on no Vulkan memory call is made (device abandoned, docs/design/frame-error-policy.md): freeing a
+ *  block only drops its host metadata, allocations fail. / Plus aucun appel mémoire Vulkan (device abandonné). */
+void vulkan_gpu_memory_abandon(vulkan_gpu_memory* gpu_memory);
 
 /** 64-bit integer form of a non-dispatchable handle (and back). */
 uint64_t vulkan_handle_to_u64(const void* handle, size_t size);

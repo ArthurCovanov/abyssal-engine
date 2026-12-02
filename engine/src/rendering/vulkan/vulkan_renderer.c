@@ -129,6 +129,10 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 
 	if(!r->instanceReady)
 		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	// LOST is sticky until shutdown: no new surface on it (its device may be abandoned)
+	// PERDU jusqu'à l'arrêt : pas de nouvelle surface (le device peut être abandonné)
+	if(r->vk.deviceLost)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 	if(r->swapchainReady)
 		renderer_destroy_resources(r);
 	if(NULL == host || NULL == host->vk_create_surface)
@@ -216,6 +220,9 @@ void renderer_destroy_resources(renderer* r)
 	if(!r->swapchainReady && VK_NULL_HANDLE == r->vk.surface && NULL == r->vk.swapChainImages)
 		return;
 
+	// LOST: one bounded idle decides between a normal teardown and an abandoned device (no Vulkan call)
+	// PERDU : une attente bornée choisit entre démontage normal et device abandonné
+	vkr_settleLostDevice(&(r->vk));
 	if(r->deviceReady && VK_NULL_HANDLE != r->vk.logicalDevice)
 		vkr_waitDeviceIdle(&(r->vk));
 
@@ -228,7 +235,13 @@ void renderer_destroy_resources(renderer* r)
 
 void renderer_wait_idle(renderer* r)
 {
-	if(r->deviceReady && VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(!r->deviceReady || VK_NULL_HANDLE == r->vk.logicalDevice)
+		return;
+	// Teardown of a LOST renderer: the bounded idle of the decision is the wait (no second one)
+	// Démontage d'un renderer perdu : l'attente bornée de la décision suffit
+	if(r->vk.deviceLost)
+		vkr_settleLostDevice(&(r->vk));
+	else
 		vkr_waitDeviceIdle(&(r->vk));
 }
 
@@ -240,6 +253,7 @@ uint64_t renderer_idle_count(const renderer* r)
 void renderer_shutdown(renderer* r)
 {
 	VulkanDatas* vulkanDatas = &(r->vk);
+	vkr_settleLostDevice(vulkanDatas); // LOST: normal teardown or abandoned device / démontage normal ou abandon
 	renderer_destroy_resources(r);
 	if(r->deviceReady)
 	{
@@ -249,13 +263,18 @@ void renderer_shutdown(renderer* r)
 	if(!r->instanceReady)
 		return;
 	printf("Clean AbyssalGraphicEngine\n");
+	// Abandoned device: the instance (debug callback, surface, device) is left to the driver too
+	// Device abandonné : l'instance est aussi laissée au driver
+	const int destroy = !vulkanDatas->deviceAbandoned;
 	if(NULL != vulkanDatas->debugReportCallback)
 	{
-		vkr_DestroyDebugReportCallbackEXT(vulkanDatas->instance, *(vulkanDatas->debugReportCallback), NULL);
+		if(destroy)
+			vkr_DestroyDebugReportCallbackEXT(vulkanDatas->instance, *(vulkanDatas->debugReportCallback), NULL);
 		free(vulkanDatas->debugReportCallback);
 		vulkanDatas->debugReportCallback = NULL;
 	}
-	vkDestroyInstance(vulkanDatas->instance, NULL);
+	if(destroy)
+		vkDestroyInstance(vulkanDatas->instance, NULL);
 	vulkanDatas->instance = VK_NULL_HANDLE;
 	vkr_destroyVulkanDatas(vulkanDatas);
 	r->instanceReady = 0;

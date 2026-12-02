@@ -275,6 +275,11 @@ void renderer_wait_idle(renderer* r);
  *  assert that destroying a resource adds none. */
 uint64_t renderer_idle_count(const renderer* r);
 
+/** 1 when the renderer is LOST (sticky until shutdown: device lost, hung GPU, renderer_lost_failures
+ *  consecutive frame failures or renderer_lost_acquire_timeouts acquires without an image); 0 without
+ *  device. The host must shut the engine down. / 1 si le renderer est perdu (collant). */
+int renderer_is_lost(const renderer* r);
+
 /* ---- Frame path (no allocation; swapchain recreation is the documented exception) ---- */
 
 /** Wait for the fence of the current frame slot (previous submit of this

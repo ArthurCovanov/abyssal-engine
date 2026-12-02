@@ -107,7 +107,7 @@ AbyssalReturnInfo renderer_set_layout_ensure(renderer* r, renderer_set_layout* l
 
 void renderer_release_set_layout(renderer* r, renderer_set_layout* layout)
 {
-	if(VK_NULL_HANDLE != layout->layout && VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(VK_NULL_HANDLE != layout->layout && VK_NULL_HANDLE != vulkan_destroy_device(&(r->vk)))
 		vkDestroyDescriptorSetLayout(r->vk.logicalDevice, layout->layout, NULL);
 	layout->layout = VK_NULL_HANDLE;
 }
@@ -167,7 +167,7 @@ AbyssalReturnInfo renderer_descriptor_pool_create(renderer* r, renderer_descript
 
 void renderer_release_descriptor_pool(renderer* r, renderer_descriptor_pool* pool)
 {
-	if(VK_NULL_HANDLE != pool->pool && VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(VK_NULL_HANDLE != pool->pool && VK_NULL_HANDLE != vulkan_destroy_device(&(r->vk)))
 		vkDestroyDescriptorPool(r->vk.logicalDevice, pool->pool, NULL);
 	memset(pool, 0, sizeof(*pool));
 }
@@ -258,7 +258,7 @@ void renderer_binding_set_write(renderer* r, renderer_binding_set* set, const re
 
 void renderer_release_binding_set(renderer* r, renderer_binding_set* set)
 {
-	if(VK_NULL_HANDLE != set->set && VK_NULL_HANDLE != set->pool && VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(VK_NULL_HANDLE != set->set && VK_NULL_HANDLE != set->pool && VK_NULL_HANDLE != vulkan_destroy_device(&(r->vk)))
 		(void)vkFreeDescriptorSets(r->vk.logicalDevice, set->pool, 1, &(set->set));
 	memset(set, 0, sizeof(*set));
 }

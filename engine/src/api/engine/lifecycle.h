@@ -47,6 +47,26 @@ void abyssal_engine_destroy(abyssal_engine* engine);
 /** File/line/code of the last failure of this instance (code RETURN_SUCCESS if none). */
 AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine);
 
+/**
+ * @brief   [engine thread, any state] Whether the renderer is LOST (API v16).
+ *
+ * @details LOST is sticky until abyssal_engine_destroy. The renderer becomes
+ *          LOST on VK_ERROR_DEVICE_LOST, on a GPU wait that did not finish
+ *          within its bound (hung GPU, internal bound 2 s), after 3
+ *          consecutive frame failures or after 15 consecutive acquires
+ *          without an image (internal defaults, not configurable). While
+ *          LOST every frame call returns GRAPHICS_DEVICE_LOST_EXCEPTION at
+ *          once; the only recovery is abyssal_engine_destroy then
+ *          abyssal_engine_create. Never allocates (usable on the frame path).
+ * @param   engine  Instance.
+ * @param   lost    Receives 1 when the renderer is LOST, 0 otherwise (no
+ *                  device yet, headless host, healthy renderer).
+ * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION (engine or lost NULL;
+ *          *lost untouched), ENGINE_STATE_EXCEPTION (destroyed instance),
+ *          ENGINE_THREAD_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_get_device_lost(const abyssal_engine* engine, uint8_t* lost);
+
 #if defined(__cplusplus) && !defined(_INC_ABYSSAL_ENGINE_H_)
 }
 #endif

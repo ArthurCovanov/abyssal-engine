@@ -87,6 +87,8 @@ static gpu_alloc_result backend_allocate(void* user, uint32_t type_index, uint64
 	VkMemoryAllocateInfo info;
 	VkMemoryDedicatedAllocateInfo dedicated_info;
 	VkDeviceMemory handle = VK_NULL_HANDLE;
+	if(gpu_memory->abandoned)
+		return GPU_ALLOC_DRIVER_OOM; // no Vulkan call on an abandoned device / aucun appel Vulkan
 	// Test hook: exactly what VK_ERROR_OUT_OF_DEVICE_MEMORY produces / ce que produirait le driver
 	if(0u < gpu_memory->fail_next)
 	{
@@ -115,12 +117,16 @@ static gpu_alloc_result backend_allocate(void* user, uint32_t type_index, uint64
 static void backend_free(void* user, uint64_t memory)
 {
 	vulkan_gpu_memory* gpu_memory = (vulkan_gpu_memory*)user;
-	vkFreeMemory(gpu_memory->device, memory_of(memory), NULL);
+	// Abandoned device: the memory is left to the driver (process exit) / laissée au driver
+	if(!gpu_memory->abandoned)
+		vkFreeMemory(gpu_memory->device, memory_of(memory), NULL);
 }
 
 static gpu_alloc_result backend_map(void* user, uint64_t memory, void** pointer)
 {
 	vulkan_gpu_memory* gpu_memory = (vulkan_gpu_memory*)user;
+	if(gpu_memory->abandoned)
+		return GPU_ALLOC_DRIVER_OOM;
 	return (VK_SUCCESS == vkMapMemory(gpu_memory->device, memory_of(memory), 0, VK_WHOLE_SIZE, 0, pointer)) ? GPU_ALLOC_OK
 	                                                                                                      : GPU_ALLOC_DRIVER_OOM;
 }
@@ -138,6 +144,7 @@ void vulkan_gpu_memory_init(vulkan_gpu_memory* gpu_memory, VkPhysicalDevice phys
 	gpu_alloc_init(&(gpu_memory->allocator), memory, tuning, &properties, &backend);
 	gpu_memory->device = device;
 	gpu_memory->fail_next = 0;
+	gpu_memory->abandoned = 0;
 }
 
 uint32_t vulkan_gpu_memory_shutdown(vulkan_gpu_memory* gpu_memory)
@@ -146,5 +153,11 @@ uint32_t vulkan_gpu_memory_shutdown(vulkan_gpu_memory* gpu_memory)
 		return 0;
 	const uint32_t live = gpu_alloc_destroy(&(gpu_memory->allocator));
 	gpu_memory->device = VK_NULL_HANDLE;
+	gpu_memory->abandoned = 0;
 	return live;
+}
+
+void vulkan_gpu_memory_abandon(vulkan_gpu_memory* gpu_memory)
+{
+	gpu_memory->abandoned = 1;
 }

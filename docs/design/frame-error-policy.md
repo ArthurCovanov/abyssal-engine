@@ -87,19 +87,68 @@ Confirmed: retirement of `oldSwapchain` on a failed create and its handling (i);
 to consume the acquire semaphore and the destruction of a swapchain holding an acquired, unpresented image
 on an idle device (c); destroying a signalled binary semaphore with no pending queue operation after the
 idle (j); bookkeeping before present (j); acquire handling (f). Raised, accepted as **residual risks**:
-- `vkDeviceWaitIdle` after the fence confirmation is still unbounded for the presentation engine itself (a
-  compositor/driver stall). Vulkan 1.1 core offers no bounded wait for presentation; the bounded option is
-  `VK_EXT_swapchain_maintenance1` present fences (follow-up, optional extension).
-- Shutdown of a renderer LOST by a timeout (GPU really hung): the bounded idle times out again and the
-  objects are destroyed anyway (invalid usage, but no hang). The spec-clean alternative is to leak the device
-  and instance and let the process exit (follow-up: needs a host-memory-only teardown path).
+- **Point A (still open, documented only, Mission 0007 decision):** `vkDeviceWaitIdle` after the fence
+  confirmation is still unbounded for the presentation engine itself (a compositor/driver stall). Vulkan 1.1
+  core offers no bounded wait for presentation. Follow-up: an optional path with `VK_EXT_swapchain_maintenance1`
+  present fences (plus `VK_KHR_present_wait` where available) waited within the same bound, and the current
+  path as the fallback. Availability per the advisor (2026-12-02, not verified on devices here): recent Windows
+  desktop drivers (Intel, NVIDIA, AMD); Android 13+ only, so Android API 29-32 always needs the fallback.
+- ~~Shutdown of a renderer LOST by a timeout destroys the objects anyway~~: fixed in Mission 0007, see below.
+
+## Teardown of a LOST renderer (Mission 0007)
+
+Before: `renderer_destroy_resources` / `renderer_shutdown` of a renderer LOST by a timeout did bounded waits
+(each timing out again, up to 2 s each) and then called every `vkDestroy*`, `vkFreeMemory`, `vkDestroyDevice`
+and `vkDestroyInstance` on objects a hung GPU may still use (invalid usage, VUID-vkDestroyDevice-device-00377
+and the "in use" VUIDs of every object; a driver may block in them).
+
+Now (`vkr_settleLostDevice`, `renderer_device.c`): the first teardown step on a LOST renderer
+(`renderer_wait_idle`, which `engine_core_release` calls first, `renderer_destroy_resources` on
+SURFACE_DESTROYED, or `renderer_shutdown`) makes **one** bounded idle (`vkr_waitDeviceIdle`, frame wait bound,
+2 s by default) and decides once:
+
+- **Idle within the bound** (LOST by frame failures or acquire timeouts on a working GPU, or a GPU that finished
+  late): the device is usable, the teardown is the normal one, every object is destroyed.
+- **Timeout or `VK_ERROR_DEVICE_LOST`**: the device is **abandoned** (`VulkanDatas.deviceAbandoned`). From then
+  on no Vulkan destroy, free or wait call is made on it: swapchain, image views, framebuffers, render passes,
+  pipelines and pipeline cache, buffers, images, samplers, descriptor objects, semaphores, fences, command
+  pool, device memory (`vulkan_gpu_memory_abandon`: freeing a block drops only its metadata), the device, the
+  surface, the debug-report callback and the instance are **left to the driver**. Every host allocation is
+  still released (swapchain arrays and their GPU accounting, pass cache, GPU allocator metadata, lists, the
+  central state): the engine allocator accounting ends at zero. Later waits return at once
+  (`vkr_waitDeviceIdle` refuses an abandoned device), so the whole teardown costs at most one bound.
+- A LOST renderer is not given a new surface (`renderer_create_resources` returns
+  `GRAPHICS_DEVICE_LOST_EXCEPTION`): LOST stays sticky until `abyssal_engine_destroy`.
+
+**Why the leak is intentional.** On a hung GPU there is no valid way to destroy objects that may still be in
+use, and destroying them anyway can block in the driver. The leaked objects are reclaimed by the process exit
+(or by the driver after a device reset / host restart). A host that sees a LOST engine
+(`abyssal_engine_get_device_lost`, API v16, or `GRAPHICS_DEVICE_LOST_EXCEPTION`) destroys the engine, then its
+native window, and either exits or creates a new engine on a **new** window: the abandoned swapchain keeps its
+window in use (`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` for a new swapchain on it).
+
+**Observed cost (Windows, Intel Graphics `8086:7d67`, test 059 where the GPU is not really hung):** a process
+that ended with an abandoned device and swapchain still alive sometimes stalled in its termination for minutes
+(once ending with exit code 127), after many device lifecycles in the same process; a short process with the
+same leak ended normally, and destroying the swapchain (or the window) before the exit always avoided it. Test
+059 therefore releases the abandoned objects itself after its checks. This is the accepted price of not
+calling into a hung device; a host that must never stall at exit can call `abyssal_engine_destroy`, destroy its
+window, then terminate.
+
+Pipeline cache (Mission 0007): one `VkPipelineCache` per device, in memory, given to every
+`vkCreateGraphicsPipelines`; destroyed with the device (left to the driver when abandoned). Its creation failure
+degrades to no cache (`VK_NULL_HANDLE`, one stderr line, `pipelineCacheFailures` + 1), never to a pipeline
+failure. Persistence is a follow-up: the engine does no file IO, so it would be an additive host API (get the
+cache blob after the pipelines are built, give it back at create, `vkGetPipelineCacheData` /
+`VkPipelineCacheCreateInfo.pInitialData` with the header check done by the driver).
 
 ## Host-visible impact
 
-No public API change, no new status, `ABYSSAL_ENGINE_API_VERSION` unchanged (15): existing statuses
-are reused with the meaning above, documented in `docs/engine-contract.md` (§ "Frame-path error policy").
-The four knobs live in the internal `engine_tuning` (not in `abyssal_engine_config`); exposing them, or a
-`abyssal_engine_is_lost` query, would be an API v16 change (follow-up, see the mission state file).
+Mission 0005: no public API change, no new status, `ABYSSAL_ENGINE_API_VERSION` unchanged (15): existing
+statuses are reused with the meaning above, documented in `docs/engine-contract.md` (§ "Frame-path error
+policy"). Mission 0007 (API v16, additive): `abyssal_engine_get_device_lost` reports the sticky LOST state.
+The four knobs stay in the internal `engine_tuning` (not in `abyssal_engine_config`, user decision): frame
+wait bound 2 s, acquire bound, 3 consecutive frame failures, 15 consecutive acquires without an image.
 
 ## Tests
 
@@ -115,3 +164,12 @@ row with limit 4: LOST), 3 consecutive submit failures (LOST, 20 later frames in
 device-wait DEVICE_LOST. The same test sweeps every host allocation of `renderer_init` +
 `renderer_create_resources`. Validation layer: 0 messages over the whole run (the pre-R1 present handling
 produced 5 messages in the same run: in-use framebuffer, semaphore and swapchain destruction).
+
+Mission 0007 additions to 059 (the Vulkan destroy / free / wait entry points are linked with `-Wl,--wrap` and
+counted): a LOST renderer whose device is idle is destroyed normally (destroy calls > 0); a hung GPU (image
+fence + idle timeouts, the teardown idle timing out too) makes **0** destroy / free calls and **0** device
+waits during `renderer_wait_idle` + buffer release + `renderer_shutdown`, in < 0.5 s, with the malloc balance
+and the engine accounting back to 0 (a GPU buffer released after the LOST, or left to the teardown); the
+pipeline cache is created, used by a real pipeline that draws, destroyed once at teardown, and its injected
+creation failure (`RENDERER_FAULT_PIPELINE_CACHE`) degrades to no cache with the pipeline still built and
+drawing.

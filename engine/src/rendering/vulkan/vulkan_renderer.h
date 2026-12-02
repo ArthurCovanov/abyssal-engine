@@ -202,6 +202,16 @@ typedef struct
 	/* Frame-path error policy (Mission 0005, docs/design/frame-error-policy.md) */
 	uint8_t deviceLost;           /**< Sticky LOST state (DEVICE_LOST, or renderer_lost_failures consecutive frame
 	                                   failures): every later frame call returns GRAPHICS_DEVICE_LOST_EXCEPTION at once. */
+	uint8_t deviceAbandoned;      /**< LOST renderer whose device did not become idle within the bound at teardown:
+	                                   no Vulkan destroy / free / wait call is made on it any more (its objects, the
+	                                   device and the instance are left to the driver: process exit); host memory is
+	                                   still released (docs/design/frame-error-policy.md, Mission 0007). */
+	VkPipelineCache pipelineCache; /**< One per device, given to every vkCreateGraphicsPipelines; VK_NULL_HANDLE when its
+	                                   creation failed (pipelines are then built without cache). In memory only (no
+	                                   persistence: the engine does no file IO). */
+	uint32_t pipelineCacheFailures; /**< vkCreatePipelineCache failures (each degraded to no cache, one stderr line). */
+	uint8_t lostIdleConfirmed;    /**< LOST renderer whose device became idle within the bound at teardown: it is
+	                                   torn down normally. */
 	uint8_t slotReady;            /**< The fence of currentFrame is confirmed signalled (device creation or a
 	                                   VK_SUCCESS wait): only then may its command buffer be reset and recorded. */
 	uint32_t consecutiveFailures; /**< Frame failures since the last successful present. */
@@ -232,6 +242,19 @@ typedef struct
 	uint64_t* imageSubmitSerials; /**< Per swapchain image: serial of the last submit that rendered to it (0 = never used;
 	                                   allocated zeroed with each swapchain, so a new swapchain starts with "never used"). */
 } VulkanDatas;
+
+/**
+ * @brief   Device to destroy Vulkan objects with: VK_NULL_HANDLE without a device or when the device is
+ *          abandoned (LOST renderer not idle at teardown). Every destroy path skips its Vulkan calls on
+ *          VK_NULL_HANDLE and still releases its host memory.
+ * @par Français
+ *          Device à utiliser pour détruire : VK_NULL_HANDLE sans device ou device abandonné (seule la
+ *          mémoire hôte est libérée).
+ */
+static inline VkDevice vulkan_destroy_device(const VulkanDatas* vulkanDatas)
+{
+	return vulkanDatas->deviceAbandoned ? VK_NULL_HANDLE : vulkanDatas->logicalDevice;
+}
 
 
 /**
@@ -285,6 +308,7 @@ typedef enum renderer_test_fault
 	RENDERER_FAULT_IDLE_TIMEOUT,       /**< Bounded fence wait of every device idle -> VK_TIMEOUT (hung GPU). */
 	RENDERER_FAULT_SWAPCHAIN_CREATE,   /**< vkCreateSwapchainKHR -> OUT_OF_DEVICE_MEMORY. */
 	RENDERER_FAULT_SWAPCHAIN_IMAGES,   /**< Swapchain image enumeration (after a real create) -> OUT_OF_HOST_MEMORY. */
+	RENDERER_FAULT_PIPELINE_CACHE,     /**< vkCreatePipelineCache of the device -> OUT_OF_HOST_MEMORY (degrades to no cache). */
 	RENDERER_FAULT_COUNT
 } renderer_test_fault;
 
@@ -293,9 +317,6 @@ typedef enum renderer_test_fault
     point). Test builds only. / TEST : les count prochains appels au point échouent. */
 void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count);
 #endif
-
-/** 1 when the renderer is LOST (sticky; the host must shut the engine down). / 1 si le renderer est perdu. */
-int renderer_is_lost(const renderer* r);
 
 _Static_assert(RENDERER_FAULT_COUNT <= 16, "VulkanDatas.testFaults holds every fault point");
 

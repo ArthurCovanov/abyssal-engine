@@ -90,7 +90,8 @@ static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 		if(VK_NULL_HANDLE == pass)
 			return VULKAN_PIPELINE_PASS_FAILURE;
 	}
-	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), pass, pipeline->desc, sets, &(pipeline->gpu));
+	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, vulkanDatas->pipelineCache, &(properties.limits), pass,
+	                                       pipeline->desc, sets, &(pipeline->gpu));
 }
 
 /* ------------------------------------------------------------------ */
@@ -105,7 +106,8 @@ static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 void vkr_destroyRenderPassAndPipelines(VulkanDatas *vulkanDatas)
 {
 	renderer_pipeline* pipeline = NULL;
-	if(VK_NULL_HANDLE == vulkanDatas->logicalDevice)
+	// No device, or an abandoned one (no Vulkan call) / pas de device, ou abandonné
+	if(VK_NULL_HANDLE == vulkan_destroy_device(vulkanDatas))
 		return;
 	for(pipeline = vulkanDatas->pipelines; NULL != pipeline; pipeline = pipeline->next)
 		vulkan_graphics_pipeline_destroy(vulkanDatas->logicalDevice, &(pipeline->gpu));
@@ -225,7 +227,7 @@ void renderer_unregister_pipeline(renderer* r, renderer_pipeline* pipeline)
 void renderer_release_pipeline(renderer* r, renderer_pipeline* pipeline)
 {
 	// No wait: the engine retires it once its serial is complete / pas d'attente : retiré par numéro de série
-	if(VK_NULL_HANDLE != r->vk.logicalDevice)
+	if(VK_NULL_HANDLE != vulkan_destroy_device(&(r->vk)))
 		vulkan_graphics_pipeline_destroy(r->vk.logicalDevice, &(pipeline->gpu));
 }
 

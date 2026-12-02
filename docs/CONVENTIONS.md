@@ -251,7 +251,7 @@ GPU tests with the validation layer. Run it from the repository root (any bash, 
 
 ```
 engine/tst/run_gate.sh                       # or: make -C engine gate
-GATE_REQUIRE_GPU=1 GATE_UBSAN=1 GATE_HARDENING=1 engine/tst/run_gate.sh   # full gate
+GATE_REQUIRE_GPU=1 GATE_UBSAN=1 GATE_HARDENING=1 GATE_LAUNCHER=1 engine/tst/run_gate.sh   # full gate
 GATE_LANES="cmake-release checks" engine/tst/run_gate.sh                   # a subset
 ```
 
@@ -261,15 +261,18 @@ Lanes, in order, stopping at the first failure:
 |---|---|
 | `cmake-debug` / `cmake-release` | `cmake -DCMAKE_BUILD_TYPE=Debug` / `Release`, `-DABYSSAL_WERROR=ON`, full build + `ctest -V` |
 | `make-debug` / `make-release` | engine `clean clean_all_tests`, then `MODE=debug` / `release`, `WERROR=1`, lib + `unit_tests` |
-| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` + `tst/check_helper_copy.sh` (launcher copy of `msys2_env.sh`; SKIP without a launcher checkout) |
+| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` + `tst/check_validation_filter.sh` (fixture self-test of the validation-message scanner) + `tst/check_helper_copy.sh` (byte-exact launcher, apps/00 and apps/01 copies of `msys2_env.sh`; SKIP per missing checkout, `ABYSSAL_LAUNCHER_DIR` / `ABYSSAL_APPS_DIR`) |
 | `ubsan` (`GATE_UBSAN=1`) | CMake Debug `-DABYSSAL_SANITIZE=ubsan` (trap mode) + ctest |
 | `cmake-hardening` / `make-hardening` (`GATE_HARDENING=1`) | CMake Release `-DABYSSAL_SANITIZE=hardening` + ctest; Makefile `MODE=release SANITIZE=hardening WERROR=1` lib + `unit_tests` |
+| `launcher` (`GATE_LAUNCHER=1`) | launcher Makefile `clean`, `build`, `check` (unit tests against the stub engine), 0 warnings; `GATE_LAUNCHER=1` also builds and tests the nested launcher in the CMake lanes (`-DABYSSAL_BUILD_LAUNCHER=ON`, OFF otherwise so the engine gate does not need gtk4) |
 
 Build lanes assert **0 compiler warnings** and report test skips. CMake lanes scan `ctest -V` and
-fresh engine/GLFW test captures for `validation layer:` lines. Only explicitly listed message
-patterns for the matching negative-control test are expected; any other callback line fails the
-lane. The counts are log lines, not unique callbacks (CTest may also print an excerpt from a
-capture). Makefile lanes run engine tests only: any `validation layer:` line in the `unit_tests`
+fresh engine/GLFW test captures with `tst/gate_validation_scan.awk`: a message is the `validation layer:`
+line plus its detail lines (hints, `The Vulkan spec states: ... VUID-...`, object lists); in a capture the
+complete message must match the allow-list of its negative-control test (summary, allowed detail lines and
+exactly the pinned VUID), so the same summary with another VUID fails the lane. CTest shows only the summary
+line: it is accepted only when the capture of the same negative control was scanned too. The counts are
+messages, not unique callbacks (CTest may also print an excerpt from a capture). Makefile lanes run engine tests only: any `validation layer:` line in the `unit_tests`
 output or its captured logs fails the lane.
 
 With `GATE_REQUIRE_GPU=1`, the gate uses the Vulkan loader before running any lane (including on

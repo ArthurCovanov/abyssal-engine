@@ -13,14 +13,20 @@
 #   cmake-hardening, make-hardening   (GATE_HARDENING=1) CMake Release -DABYSSAL_SANITIZE=hardening + ctest,
 #                  Makefile MODE=release SANITIZE=hardening WERROR=1 lib + unit_tests
 #                  (_FORTIFY_SOURCE=2, -fstack-protector-strong, -fcf-protection)
+#   launcher       (GATE_LAUNCHER=1) launcher Makefile clean, build, `check` (test_unit with the stub engine);
+#                  GATE_LAUNCHER=1 also builds and tests the launcher in the CMake lanes
+#                  (-DABYSSAL_BUILD_LAUNCHER=ON, OFF otherwise: the engine gate does not need gtk4)
 # Build lanes assert 0 compiler warnings ("warning:" in build logs) and report test skips and
-# validation-layer lines ("validation layer:", the engine debug callback). A summary table with
-# counts and durations is printed at the end, PASS or FAIL.
+# validation-layer messages ("validation layer:", the engine debug callback). CMake lanes match each
+# complete message (summary + detail lines, VUID pinned) against the negative-control allow-list
+# (tst/gate_validation_scan.awk); Makefile lanes run engine tests only and fail on any message.
+# A summary table with counts and durations is printed at the end, PASS or FAIL.
 #
 # Environment:
 #   GATE_LANES="a b ..."  lanes to run (default: all above, ubsan only with GATE_UBSAN=1)
 #   GATE_UBSAN=1          add the UBSan trap lane
 #   GATE_HARDENING=1      add the two hardening lanes
+#   GATE_LAUNCHER=1       add the launcher lane and build/test the launcher in the CMake lanes
 #   GATE_REQUIRE_GPU=1    require a working Vulkan validation layer and device; fail on test skips
 #                         except the Win32-only fault test on non-Windows hosts
 #   GATE_KEEP_BUILD=1     reuse the CMake build trees instead of starting from scratch
@@ -62,11 +68,13 @@ if [ "$gate_windows" = 1 ]; then
 	gate_tmp="$(native_path /tmp)"
 	export TMPDIR="$gate_tmp" TMP="$gate_tmp" TEMP="$gate_tmp"
 	MAKE_CMD=(./build_win.sh)
+	LAUNCHER_MAKE=(./build_win.sh)
 	if [ -z "${VK_ADD_LAYER_PATH:-}" ] && [ -f "${MSYSTEM_PREFIX}/bin/VkLayer_khronos_validation.json" ]; then
 		export VK_ADD_LAYER_PATH="$(cygpath -w "${MSYSTEM_PREFIX}/bin")"
 	fi
 else
 	MAKE_CMD=(make)
+	LAUNCHER_MAKE=(make)
 fi
 if command -v ninja >/dev/null 2>&1; then CMAKE_GEN=(-G Ninja); else CMAKE_GEN=(); fi
 
@@ -75,6 +83,13 @@ LANES="${GATE_LANES:-cmake-debug cmake-release make-debug make-release checks}"
 if [ -z "${GATE_LANES:-}" ]; then
 	[ "${GATE_UBSAN:-0}" = 1 ] && LANES="$LANES ubsan"
 	[ "${GATE_HARDENING:-0}" = 1 ] && LANES="$LANES cmake-hardening make-hardening"
+fi
+# The launcher (nested GTK4 repository) is built by the CMake lanes and gets its own lane only with
+# GATE_LAUNCHER=1: without it the engine gate does not depend on gtk4.
+CMAKE_LAUNCHER=OFF
+if [ "${GATE_LAUNCHER:-0}" = 1 ]; then
+	CMAKE_LAUNCHER=ON
+	[ -n "${GATE_LANES:-}" ] || LANES="$LANES launcher"
 fi
 
 SUMMARY=()
@@ -157,74 +172,12 @@ EOF
 	"$probe"
 }
 
-# Count callback lines in CTest output and the tests' own fresh captures, not in CTest's
-# LastTest.log (a copy). CTest excerpts contain only the first line of the callback, so
-# match that whole line with handles normalized, not a phrase in the surrounding output.
+# Scan CTest output (first file) and the tests' own fresh captures for validation-layer messages, not
+# CTest's LastTest.log (a copy). Full multi-line messages are matched against the allow-list of the
+# negative-control tests, VUIDs pinned: see tst/gate_validation_scan.awk (self-test:
+# tst/check_validation_filter.sh, run by the checks lane).
 cmake_log_counts() {
-	LC_ALL=C awk -v windows="$gate_windows" -v win32_skip="$win32_skip" '
-		BEGIN {
-			capture["030_test_gpu_pipelines_negative.log"] = "pipeline"
-			capture["040_test_gpu_lifecycle_negative.log"] = "lifecycle"
-			capture["041_test_gpu_buffers_negative.log"] = "buffer"
-			capture["050_test_gpu_textures_negative.log"] = "texture"
-			capture["052_test_gpu_passes_negative.log"] = "pass"
-			capture["055_test_gpu_assets_negative.log"] = "asset"
-			capture["056_test_gpu_sync_negative.log"] = "sync"
-		}
-		function expected(test, msg) {
-			gsub(/0x[0-9a-fA-F]+/, "HANDLE", msg)
-			if (test == "pipeline")
-				return msg ~ /^vkCreateGraphicsPipelines\(\): pCreateInfos\[0\]\.pStages\[0\] shader \[VK_SHADER_STAGE_VERTEX_BIT\] is using push constants, but no VkPushConstantRange was found in VkPipelineLayout HANDLE\.$/ ||
-				       msg ~ /^vkCmdDraw\(\): shader \[VK_SHADER_STAGE_VERTEX_BIT\] uses push-constant statically but vkCmdPushConstants was not called yet for VkPipelineLayout HANDLE bound by vkCmdBindPipeline\.$/
-			if (test == "sync")
-				return msg ~ /^vkCmdDraw\(\): READ_AFTER_WRITE hazard detected\. Shader stage VK_SHADER_STAGE_VERTEX_BIT reads VkBuffer HANDLE, which was previously written by vkCmdFillBuffer\.$/
-			if (test == "lifecycle" && msg ~ /^(vkCmdEndRenderPass|vkEndCommandBuffer)\(\): was called in VkCommandBuffer HANDLE which is now in an invalid state \(instead of recording state\) because the following objects bound to the command buffer were invalidated:$/)
-				return 1
-			if ((test == "texture" || test == "pass" || test == "asset") && msg ~ /^vkDestroyImageView\(\): can\047t be called on VkImageView HANDLE that is currently in use by VkDescriptorSet HANDLE which is in use by VkCommandBuffer HANDLE$/)
-				return 1
-			if (msg !~ / that is currently in use by VkCommandBuffer HANDLE$/) return 0
-			sub(/ that is currently in use by VkCommandBuffer HANDLE$/, "", msg)
-			return (test == "lifecycle" && msg ~ /^vkDestroyPipeline\(\): can\047t be called on VkPipeline HANDLE$/) ||
-			       ((test == "buffer" || test == "asset") && msg ~ /^vkDestroyBuffer\(\): can\047t be called on VkBuffer HANDLE$/) ||
-			       ((test == "texture" || test == "pass" || test == "asset") && msg ~ /^vkDestroyImage\(\): can\047t be called on VkImage HANDLE$/) ||
-			       (test == "pass" && msg ~ /^vkDestroyFramebuffer\(\): can\047t be called on VkFramebuffer HANDLE$/)
-		}
-		{ sub(/\r$/, "") }
-		FILENAME == ARGV[1] && /^[[:space:]]*Start [0-9]+: / {
-			id = $2; sub(/:$/, "", id)
-			name[id] = $3
-			label = $3
-			if (sub(/^abyssal_platform_glfw_gpu_/, "", label) && sub(/_negative_control$/, "", label))
-				control[id] = label
-		}
-		FILENAME == ARGV[1] && windows == 0 {
-			if (match($0, /^[0-9]+: +/)) {
-				id = $1; sub(/:$/, "", id)
-				if (name[id] == "abyssal_engine_vulkan_faults_tests" && substr($0, RLENGTH + 1) == win32_skip)
-					win32_skip_id = id
-			}
-			if (win32_skip_id != "" && $2 == "Test" && $3 == "#" win32_skip_id ":" && /\*\*\*Skipped/)
-				platform_skips = 1
-		}
-		/validation layer:/ {
-			total++
-			label = ""
-			if (FILENAME == ARGV[1] && $1 ~ /^[0-9]+:$/) {
-				id = $1; sub(/:$/, "", id)
-				label = control[id]
-			} else if (FILENAME != ARGV[1] && FILENAME ~ /\/platform\/glfw\/[^/]+$/) {
-				file = FILENAME; sub(/^.*\//, "", file)
-				label = capture[file]
-			}
-			msg = $0
-			if (sub(/^([0-9]+:)?[[:space:]]*validation layer: /, "", msg)) {
-				sub(/[[:space:]]+$/, "", msg)
-				if (expected(label, msg)) next
-			}
-			if (++unexpected <= 10) print FILENAME ":" FNR ": " $0 > "/dev/stderr"
-		}
-		END { print unexpected + 0, total + 0, platform_skips + 0 }
-	' "$@"
+	LC_ALL=C awk -v windows="$gate_windows" -v win32_skip="$win32_skip" -f "$ENGINE_DIR/tst/gate_validation_scan.awk" "$@"
 }
 
 # ---------------------------------------------------------------- lanes
@@ -235,7 +188,8 @@ lane_cmake() {  # lane build_type extra_cmake_args...
 	echo "== $lane: CMake $type $* (build dir $dir)"
 	[ "${GATE_KEEP_BUILD:-0}" = 1 ] || rm -rf "$dir"
 	# Native paths for the native cmake: never rely on the MSYS argument conversion (it may be disabled)
-	if ! cmake -S "$(native_path "$ROOT")" -B "$(native_path "$dir")" "${CMAKE_GEN[@]}" -DCMAKE_BUILD_TYPE="$type" -DABYSSAL_WERROR=ON "$@" >"$log_cfg" 2>&1; then
+	if ! cmake -S "$(native_path "$ROOT")" -B "$(native_path "$dir")" "${CMAKE_GEN[@]}" -DCMAKE_BUILD_TYPE="$type" -DABYSSAL_WERROR=ON \
+		-DABYSSAL_BUILD_LAUNCHER="$CMAKE_LAUNCHER" "$@" >"$log_cfg" 2>&1; then
 		show "$log_cfg"; fail "$lane" $((SECONDS - t0)) "cmake configure failed"
 	fi
 	if ! cmake --build "$(native_path "$dir")" -j "$JOBS" >"$log_bld" 2>&1; then
@@ -314,18 +268,44 @@ lane_make() {  # lane mode [extra make variables...]
 
 lane_checks() {
 	local lane=checks t0=$SECONDS log="$LOGS/checks.log" lib=""
-	echo "== checks: check_glfw_free.sh + check_frame_alloc.sh + check_helper_copy.sh"
+	echo "== checks: check_glfw_free.sh + check_frame_alloc.sh + check_validation_filter.sh + check_helper_copy.sh"
 	[ -f "$ENGINE_DIR/lib/libabyssal_engine.a" ] && lib=lib/libabyssal_engine.a
 	: >"$log"
 	(cd "$ENGINE_DIR" && bash ./tst/check_glfw_free.sh . $lib) >>"$log" 2>&1 \
 		|| { show "$log"; fail "$lane" $((SECONDS - t0)) "check_glfw_free failed"; }
 	(cd "$ENGINE_DIR" && bash ./tst/check_frame_alloc.sh .) >>"$log" 2>&1 \
 		|| { show "$log"; fail "$lane" $((SECONDS - t0)) "check_frame_alloc failed"; }
-	local helper
+	bash "$ENGINE_DIR/tst/check_validation_filter.sh" >>"$log" 2>&1 \
+		|| { show "$log"; fail "$lane" $((SECONDS - t0)) "validation-message filter self-test failed"; }
+	local helper copies
 	helper=$(bash "$ENGINE_DIR/tst/check_helper_copy.sh" 2>>"$log") \
-		|| { echo "$helper" >>"$log"; show "$log"; fail "$lane" $((SECONDS - t0)) "launcher msys2_env.sh copy drifted"; }
+		|| { echo "$helper" >>"$log"; show "$log"; fail "$lane" $((SECONDS - t0)) "msys2_env.sh copy drifted: $(grep -o 'FAIL [^ ]*' <<<"$helper" | tr '\n' ' ')"; }
 	echo "$helper" >>"$log"
-	lane_result "$lane" PASS $((SECONDS - t0)) "check_glfw_free OK (archive ${lib:-not built, sources only}), check_frame_alloc OK, msys2_env.sh launcher copy $(cut -d' ' -f2 <<<"$helper")"
+	# "launcher OK, apps/00_... SKIP, ..." from the "check_helper_copy: <STATUS> <copy>..." lines
+	copies=$(awk '{ c = $3; sub(/\/bld\/msys2_env\.sh$/, "", c); printf "%s%s %s", (NR > 1 ? ", " : ""), c, $2 }' <<<"$helper")
+	lane_result "$lane" PASS $((SECONDS - t0)) "check_glfw_free OK (archive ${lib:-not built, sources only}), check_frame_alloc OK, validation filter self-test OK, msys2_env.sh copies: $copies"
+}
+
+lane_launcher() {  # GATE_LAUNCHER=1: launcher Makefile (MODE=debug) build + `check` (test_unit against the stub engine)
+	local lane=launcher t0=$SECONDS dir="$ROOT/launcher"
+	local log_cln="$LOGS/$lane.clean.log" log_bld="$LOGS/$lane.build.log" log_tst="$LOGS/$lane.check.log"
+	echo "== $lane: launcher Makefile clean, build, check ($dir)"
+	[ -f "$dir/Makefile" ] || fail "$lane" 0 "GATE_LAUNCHER=1 but no launcher checkout at $dir"
+	(cd "$dir" && "${LAUNCHER_MAKE[@]}" clean) >"$log_cln" 2>&1 \
+		|| { show "$log_cln"; fail "$lane" $((SECONDS - t0)) "launcher make clean failed"; }
+	if ! (cd "$dir" && "${LAUNCHER_MAKE[@]}" -j"$JOBS" build) >"$log_bld" 2>&1; then
+		grep -E "error|warning:" "$log_bld" | head -40
+		show "$log_bld"; fail "$lane" $((SECONDS - t0)) "launcher build failed"
+	fi
+	(cd "$dir" && "${LAUNCHER_MAKE[@]}" check) >"$log_tst" 2>&1
+	local rc=$? warnings
+	warnings=$(count 'warning:' "$log_bld" "$log_tst")
+	local details="build ok, warnings=$warnings; check rc=$rc: $(grep -E '[0-9]+ (tests?|checks?)|passed|failed' "$log_tst" | tail -1)"
+	if [ "$rc" -ne 0 ]; then
+		show "$log_tst"; fail "$lane" $((SECONDS - t0)) "launcher check failed - $details"
+	fi
+	[ "$warnings" -eq 0 ] || fail "$lane" $((SECONDS - t0)) "$warnings compiler warnings (expected 0) - $details"
+	lane_result "$lane" PASS $((SECONDS - t0)) "$details"
 }
 
 # ---------------------------------------------------------------- preflight
@@ -353,6 +333,7 @@ for lane in $LANES; do
 		ubsan)         lane_cmake ubsan Debug -DABYSSAL_SANITIZE=ubsan ;;
 		cmake-hardening) lane_cmake cmake-hardening Release -DABYSSAL_SANITIZE=hardening ;;
 		make-hardening)  lane_make make-hardening release SANITIZE=hardening ;;
+		launcher)      lane_launcher ;;
 		*) echo "run_gate: unknown lane '$lane'" >&2; exit 2 ;;
 	esac
 done

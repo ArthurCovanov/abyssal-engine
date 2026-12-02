@@ -117,6 +117,17 @@ AbyssalReturnInfo abyssal_engine_last_error(const abyssal_engine* engine)
 	return engine->last_error;
 }
 
+abyssal_engine_status abyssal_engine_get_device_lost(const abyssal_engine* engine, uint8_t* lost)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == lost)
+		return NULL_POINTER_EXCEPTION;
+	*lost = (uint8_t)(0 != renderer_is_lost(engine->renderer));
+	return RETURN_SUCCESS;
+}
+
 abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
 {
 	if(NULL == count || (NULL == gpus && 0 < capacity))
