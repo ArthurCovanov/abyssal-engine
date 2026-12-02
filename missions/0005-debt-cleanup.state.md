@@ -23,18 +23,89 @@ Baseline (clean tree, HEAD 00cb193, gcc 16.2.0, cmake 4.5.1, ninja 1.13.2):
 - Makefile `build_win.sh` + `unit_tests`: OK, 0 warnings; all suites print "passed"; `check_glfw_free` OK; `check_frame_alloc` OK.
 - `nm -g --defined-only lib/libabyssal_engine.a`: 658 defined global symbols (saved as reference for the split).
 
-## Plan / ownership
+## Plan / ownership (final)
 
-| Item | Owner | Branch |
+| Item | Owner | Commits on this branch |
 |---|---|---|
-| 1 hard-coded paths | dev-junior-gemini | agent/dev-junior-gemini/0005-paths |
-| 2a split vulkan_renderer.c | dev-leader-opus | (this branch) |
-| 2b split engine.h | dev-senior-sol | agent/dev-senior-sol/0005-engine-h-split |
-| 3/4/5 Vulkan allocations, version, error path | dev-leader-opus (+ advisor) | (this branch) |
-| 6 memory_release underflow | dev-junior-grok | agent/dev-junior-grok/0005-memory-release |
-| 7 warnings | dev-leader-opus + juniors after the split | |
-| 8 sanitizers doc | dev-junior-nemotron (+ advisor) | agent/dev-junior-nemotron/0005-sanitizers |
+| 1 hard-coded paths | dev-junior-gemini, fixed by Dev Leader | 44e13f7, 43efc10 (merge a573dab); launcher af920c4, 17f9a8f; android a50cb26 |
+| 2a split vulkan_renderer.c | dev-leader-opus | 374c8ff; android a27cbf3 |
+| 2b split engine.h | dev-senior-sol | b09b273 (merge 772131b) |
+| 3/4/5 Vulkan allocations, version, error path | dev-leader-opus (+ advisor) | 46b627e, 34c192e, ab5b002, 758fcec, 1e9947d |
+| 6 memory_release over-release | dev-junior-grok | beab035, 7c46625, e922a19 (merge f67c40c) |
+| 7 warnings | dev-junior-grok (code), dev-leader-opus (build) | 398504f, db60a51, 4423411 (merge 8cf2b5b), d57e76b, 0a81b60; android c0430f3 |
+| 8 sanitizers doc | dev-junior-claude (+ advisor, claims verified) | 423e275 (merge d842ea9), dbf68c5, e5872f1 |
+| docs follow-ups | dev-leader-opus | e975569 |
 
-## Progress
+## Split plan (item 2) — as executed
 
-- [x] Step 0 baseline
+vulkan_renderer.c (3275 lines) cut by concern, pure move by script (line ranges, byte-for-byte), in a dedicated
+`rendering/vulkan/renderer/` directory (the renderer pieces share one private state and one internal header):
+
+| File | Lines (tip) | Content |
+|---|---|---|
+| `vulkan_renderer.c` | 255 | state + lifecycle entry points (setup, init, create/resize/destroy resources, shutdown) |
+| `renderer/renderer_instance.c` | ~600 | string lists, layers, version negotiation, instance, debug report, GPU list |
+| `renderer/renderer_device.c` | ~940 | GPU choice (queue families, extensions, swapchain support, 1.1 check), device, queues, pool, fences, device wait |
+| `renderer/renderer_swapchain.c` | ~620 | swapchain, views, framebuffers, per-image sync, memory estimate |
+| `renderer/renderer_pipelines.c` | 256 | pipeline registration / build |
+| `renderer/renderer_frame.c` | ~610 | frame path + error policy |
+| `renderer/renderer_commands.c` | 278 | command recording, buffers, uploads, test hooks |
+| `renderer/renderer_internal.h` | 102 | step codes, shared types, `vkr_` prototypes |
+
+Cross-file helpers became external with the `vkr_` prefix; file-local ones stay `static`. `nm` at the move commit:
+all 658 baseline symbols unchanged, +20 `vkr_*`. Build lists updated together (Makefile_engine, CMakeLists.txt, Android
+CMakeLists.txt, check_frame_alloc.sh). engine.h (2697 lines, dev-senior-sol): umbrella `engine.h` (112 lines) + 16
+self-contained domain headers in `api/engine/`; `gcc -E -P` / `g++ -E -P` output identical, `nm` identical, each
+sub-header compiles alone (C11, C++17), installed-tree C and C++ consumers build; install copies `engine/`.
+
+## Decisions
+
+- **Error path (item 5)**: `docs/design/frame-error-policy.md`. Acquired image that cannot be submitted: empty batch
+  that only waits the acquire semaphore + swapchain recreation (nothing presented); bounded waits (2 s fences, 2 s
+  acquire); sticky LOST on DEVICE_LOST or 3 consecutive frame failures (acquire timeouts not counted); completion only
+  on VK_SUCCESS. No API change. Advisor agreed except it proposed presenting after the empty submit (rejected: needs a
+  layout transition the failed command buffer cannot do, and would present a non-frame).
+- **memory_release (item 6)**: saturate at 0 + anomaly counters + DEBUG stderr line (no abort, no API churn), also for
+  release_forced / cancel / commit and retire-queue pending bytes. Public counters = API v16 follow-up.
+- **Allocations (item 3)**: renderer setup allocations stay C library allocations (recorded deviation) but every one is
+  checked with full rollback; routing them through the engine allocator would make them budget-refusable (behaviour change).
+- **Step codes**: `RENDERER_VULKAN_VERSION_FAILURE` was 26 = `VULKAN_PIPELINE_ATTACHMENT_LIMIT_FAILURE`: now unique.
+- **Warnings (item 7)**: set on by default, `-Werror` opt-in (`WERROR=1`, `-DABYSSAL_WERROR=ON`) and on in the gate;
+  installed libs as `-isystem`; Android: engine target only.
+
+## Per-item result
+
+1. Paths: engine CMake prefix and build_win.sh (engine, launcher) derived (env / `cygpath` / `MSYSTEM_PREFIX` / compiler
+   location), `check_glfw_free.sh` derives `nm`, docs updated, android `.idea/deploymentTargetSelector.xml` untracked.
+   Left (out of scope): `platform/glfw/{build_win.sh,Makefile,tst/run_gpu_set.sh}`, root `README.md`, launcher vault/graph
+   notes, android README/notes. Kept on purpose: test inputs `"C:/x"`, `C:/Windows/...` (tst 017/019/020).
+2. Split: done (above).
+3. Allocations: every setup allocation checked (instance lists, layer enumeration — A5, debug callback, queue families,
+   formats/present modes, queue create infos — `pushBackSet` removed, image views with partial rollback, swapchain images,
+   physical devices: `vkuGetPhysicalDevices` returned success with a NULL array on OOM, a crash found by the new sweep).
+   059 sweep: every allocation of init + create_resources failed in turn, no crash, 0 leaked block.
+4. Version: already compliant (instance min(loader, 1.1), device version checked, 1.1 core only, Android manifest
+   `0x00401000`); the SOA "1.3 hard-coded" claim was wrong. Docs completed.
+5. Error path: implemented + test 059 (real GPU, validation layer, 0 messages).
+6. memory_release: done, tests in 028.
+7. Warnings: 96 unique warnings with the new set -> 0. 9 undeclared, unreferenced globals of the dead audio/threads
+   modules became `static` (`abyssalAudioEngine*`, `abyssalThreadsManager*`, `load_ogg`; no header declares them).
+8. Sanitizers: `docs/design/sanitizers.md`: UBSan trap mode works on UCRT64 gcc; ASan / UBSan runtime do not link there;
+   fortify needs no libssp; clang64 ASan works on a probe only; no WSL / Valgrind / Dr. Memory here. Switch wired.
+
+## Final Quality Gate (tip, gate with WERROR on)
+
+CMake `-DABYSSAL_WERROR=ON`: build OK, 0 warnings; ctest **61/61 passed, 0 skipped** (60 baseline + 059; validation
+layer active). Makefile `WERROR=1` build + `unit_tests` OK, 0 warnings ("All Vulkan fault tests passed"). check_glfw_free
+OK, check_frame_alloc OK. `ABYSSAL_SANITIZE=ubsan`: ctest 61/61; Makefile `SANITIZE=ubsan WERROR=1`: lib + unit_tests rc 0.
+`nm` vs baseline: no declared public symbol removed; + `renderer_test_inject_fault`, `renderer_is_lost`, 24 `vkr_*`;
+- the 9 dead undeclared symbols above.
+
+## Follow-ups / open questions
+
+- Expose LOST state, failure limit / timeouts and over-release counters in the public API (v16)?
+- `platform/glfw` hard-coded paths; a GPU copy of 059 there.
+- Android build not verified here (no NDK); shared source manifest; untrack all of `.idea/`.
+- libs/vulkan_utils getters do not check malloc; stale objects in `libs/*/obj` from another machine.
+- tst 016 fails in Release (-O3) ("malloc while counting is counted"): pre-existing, found by the sanitizer study.
+- Commit 34c192e does not build alone (its header change landed in ab5b002); the branch tip is green.
