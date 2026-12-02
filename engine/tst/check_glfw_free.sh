@@ -63,13 +63,19 @@ if [ -n "${LIB_A}" ]; then
 	if [ ! -f "${LIB_A}" ]; then
 		note_fail "library not found: ${LIB_A}"
 	else
-		NM_BIN=${NM:-nm}
-		# Prefer UCRT64 nm; on MSYS convert the archive path to a native Windows path.
-		if [ -x /c/msys64/ucrt64/bin/nm ]; then
+		NM_BIN=${NM:-}
+		if [ -z "${NM_BIN}" ] && [ -n "${MSYSTEM_PREFIX}" ] && [ -x "${MSYSTEM_PREFIX}/bin/nm" ]; then
+			NM_BIN="${MSYSTEM_PREFIX}/bin/nm"
+		fi
+		if [ -z "${NM_BIN}" ] && command -v nm >/dev/null 2>&1; then
+			NM_BIN=$(command -v nm)
+		fi
+		if [ -z "${NM_BIN}" ] && [ -x /c/msys64/ucrt64/bin/nm ]; then
 			NM_BIN=/c/msys64/ucrt64/bin/nm
-		elif [ -x /ucrt64/bin/nm ]; then
+		elif [ -z "${NM_BIN}" ] && [ -x /ucrt64/bin/nm ]; then
 			NM_BIN=/ucrt64/bin/nm
 		fi
+		NM_BIN=${NM_BIN:-nm}
 		lib_path=${LIB_A}
 		if command -v cygpath >/dev/null 2>&1; then
 			lib_path=$(cygpath -m "${LIB_A}")
