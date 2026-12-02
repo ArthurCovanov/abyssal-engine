@@ -705,6 +705,34 @@ static int createLogicalDeviceWithQueues(VulkanDatas *vulkanDatas)
 }
 
 /* ------------------------------------------------------------------ */
+/* Pipeline cache (EN / FR)                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief	Create the pipeline cache of the device (in memory, empty: no persistence, the engine does no file IO).
+ *
+ * @details A failure is not an error: pipelines are built without a cache (VK_NULL_HANDLE is valid for
+ *          vkCreateGraphicsPipelines), one stderr line, pipelineCacheFailures + 1.
+ * @par Français
+ *		Cache de pipelines du device, en mémoire ; un échec dégrade en « sans cache » (compteur + une ligne).
+ */
+static void createPipelineCache(VulkanDatas *vulkanDatas)
+{
+	VkPipelineCacheCreateInfo info;
+	memset(&info, 0, sizeof(info));
+	info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+	const VkResult result = vkr_takeFault(vulkanDatas, RENDERER_FAULT_PIPELINE_CACHE)
+	                        ? VK_ERROR_OUT_OF_HOST_MEMORY
+	                        : vkCreatePipelineCache(vulkanDatas->logicalDevice, &info, NULL, &(vulkanDatas->pipelineCache));
+	if(VK_SUCCESS != result)
+	{
+		vulkanDatas->pipelineCache = VK_NULL_HANDLE;
+		vulkanDatas->pipelineCacheFailures++;
+		fprintf(stderr, "vkCreatePipelineCache failed (%d): graphics pipelines are built without a cache.\n", (int)result);
+	}
+}
+
+/* ------------------------------------------------------------------ */
 /* Command pool and buffers (EN / FR)                                 */
 /* ------------------------------------------------------------------ */
 
@@ -933,6 +961,10 @@ void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		vkr_destroyRenderPassAndPipelines(vulkanDatas);
 		// Every pipeline built against a cached pass is destroyed above / pipelines détruits ci-dessus
 		vulkan_rendering_destroy(&(vulkanDatas->passCache), device);
+		// After the pipelines built with it; left to the driver when abandoned / laissé au driver si abandonné
+		if(VK_NULL_HANDLE != vulkanDatas->pipelineCache && VK_NULL_HANDLE != device)
+			vkDestroyPipelineCache(device, vulkanDatas->pipelineCache, NULL);
+		vulkanDatas->pipelineCache = VK_NULL_HANDLE;
 
 		for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
 		{
@@ -1011,6 +1043,7 @@ int vkr_createDeviceLevelObjects(VulkanDatas *vulkanDatas)
 		vulkanDatas->bufferCopyAlignment = deviceProperties.limits.minStorageBufferOffsetAlignment;
 	if(4u > vulkanDatas->bufferCopyAlignment)
 		vulkanDatas->bufferCopyAlignment = 4u; // index offsets / décalages d'index
+	createPipelineCache(vulkanDatas); // never fails the device: no cache instead / jamais bloquant
 	if(0 != (code = createCommandPool(vulkanDatas)))
 		return code;
 	if(0 != (code = allocateFrameSlotCommandBuffers(vulkanDatas)))

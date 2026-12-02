@@ -56,6 +56,7 @@ typedef struct vulkan_graphics_pipeline
  *          Construit les objets Vulkan d'une description validée.
  *
  * @param[in]  device       Logical device.
+ * @param[in]  cache        Pipeline cache of the device, or VK_NULL_HANDLE (no cache).
  * @param[in]  limits       Limits of the physical device of device.
  * @param[in]  render_pass  Render pass the pipeline is compatible with (subpass 0).
  * @param[in]  desc         Description copied in the engine block.
@@ -66,9 +67,9 @@ typedef struct vulkan_graphics_pipeline
  *                          (nothing leaks).
  * @return  0 on success, or a VULKAN_PIPELINE_* step code.
  */
-int vulkan_graphics_pipeline_create(VkDevice device, const VkPhysicalDeviceLimits* limits, VkRenderPass render_pass,
-                                    const abyssal_engine_graphics_pipeline_desc* desc, const VkDescriptorSetLayout* shared_sets,
-                                    vulkan_graphics_pipeline* out);
+int vulkan_graphics_pipeline_create(VkDevice device, VkPipelineCache cache, const VkPhysicalDeviceLimits* limits,
+                                    VkRenderPass render_pass, const abyssal_engine_graphics_pipeline_desc* desc,
+                                    const VkDescriptorSetLayout* shared_sets, vulkan_graphics_pipeline* out);
 
 /**
  * @brief   Destroy the pipeline object, then its layout and set layouts.

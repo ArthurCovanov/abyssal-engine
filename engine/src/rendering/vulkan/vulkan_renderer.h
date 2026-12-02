@@ -206,6 +206,10 @@ typedef struct
 	                                   no Vulkan destroy / free / wait call is made on it any more (its objects, the
 	                                   device and the instance are left to the driver: process exit); host memory is
 	                                   still released (docs/design/frame-error-policy.md, Mission 0007). */
+	VkPipelineCache pipelineCache; /**< One per device, given to every vkCreateGraphicsPipelines; VK_NULL_HANDLE when its
+	                                   creation failed (pipelines are then built without cache). In memory only (no
+	                                   persistence: the engine does no file IO). */
+	uint32_t pipelineCacheFailures; /**< vkCreatePipelineCache failures (each degraded to no cache, one stderr line). */
 	uint8_t lostIdleConfirmed;    /**< LOST renderer whose device became idle within the bound at teardown: it is
 	                                   torn down normally. */
 	uint8_t slotReady;            /**< The fence of currentFrame is confirmed signalled (device creation or a
@@ -304,6 +308,7 @@ typedef enum renderer_test_fault
 	RENDERER_FAULT_IDLE_TIMEOUT,       /**< Bounded fence wait of every device idle -> VK_TIMEOUT (hung GPU). */
 	RENDERER_FAULT_SWAPCHAIN_CREATE,   /**< vkCreateSwapchainKHR -> OUT_OF_DEVICE_MEMORY. */
 	RENDERER_FAULT_SWAPCHAIN_IMAGES,   /**< Swapchain image enumeration (after a real create) -> OUT_OF_HOST_MEMORY. */
+	RENDERER_FAULT_PIPELINE_CACHE,     /**< vkCreatePipelineCache of the device -> OUT_OF_HOST_MEMORY (degrades to no cache). */
 	RENDERER_FAULT_COUNT
 } renderer_test_fault;
 

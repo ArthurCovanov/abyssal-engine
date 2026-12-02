@@ -90,7 +90,8 @@ static int buildPipeline(VulkanDatas *vulkanDatas, renderer_pipeline *pipeline)
 		if(VK_NULL_HANDLE == pass)
 			return VULKAN_PIPELINE_PASS_FAILURE;
 	}
-	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, &(properties.limits), pass, pipeline->desc, sets, &(pipeline->gpu));
+	return vulkan_graphics_pipeline_create(vulkanDatas->logicalDevice, vulkanDatas->pipelineCache, &(properties.limits), pass,
+	                                       pipeline->desc, sets, &(pipeline->gpu));
 }
 
 /* ------------------------------------------------------------------ */
