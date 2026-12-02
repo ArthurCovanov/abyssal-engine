@@ -81,14 +81,16 @@ int vkr_recreateInFlightFenceSignaled(VulkanDatas *vulkanDatas, uint32_t frame)
 /* is sticky, completion only advances on a confirmed VK_SUCCESS.      */
 /* ------------------------------------------------------------------ */
 
-/** TEST ONLY: consume one armed fault at point (1 = inject). / consomme une faute injectée. */
+#ifdef ABYSSAL_TEST_HOOKS
+/** TEST ONLY (ABYSSAL_TEST_HOOKS builds): consume one armed fault at point (1 = inject). / consomme une faute injectée. */
 int vkr_takeFault(VulkanDatas *vulkanDatas, renderer_test_fault point)
 {
-	if(0u == vulkanDatas->testFaultCount || (uint32_t)point != vulkanDatas->testFaultPoint)
+	if((uint32_t)point >= (uint32_t)RENDERER_FAULT_COUNT || 0u == vulkanDatas->testFaults[point])
 		return 0;
-	vulkanDatas->testFaultCount--;
+	vulkanDatas->testFaults[point]--;
 	return 1;
 }
+#endif
 
 /**
  * @brief	Enter the sticky LOST state (logged once): every later frame call
@@ -125,8 +127,7 @@ AbyssalReturnInfo vkr_noteFailure(VulkanDatas *vulkanDatas, AbyssalReturnCode co
 /** Fence wait bound of the frame path (engine tuning, default 2 s). */
 static uint64_t frameWaitTimeout(const VulkanDatas *vulkanDatas)
 {
-	return (NULL != vulkanDatas->tuning && 0u != vulkanDatas->tuning->frame_wait_timeout_ns)
-	       ? vulkanDatas->tuning->frame_wait_timeout_ns : 2000000000ull;
+	return vkr_frameWaitTimeout(vulkanDatas);
 }
 
 /** Acquire bound (engine tuning, default 2 s). */
@@ -168,68 +169,140 @@ static int fenceSignalled(VulkanDatas *vulkanDatas, VkFence fence)
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief	Rebuild the swapchain-level objects after OUT_OF_DATE / SUBOPTIMAL
- *		(device idle first: the presentation engine is not covered by the
- *		fences). Documented creation-path exception of the frame path.
+ * @brief	Rebuild the swapchain-level objects on a device already confirmed
+ *		idle (vkr_waitDeviceIdle returned VK_SUCCESS). Documented
+ *		creation-path exception of the frame path.
  *
+ * @details vkr_createSwapchainLevelObjects destroys the old swapchain after
+ *          any create attempt (it is retired even by a failed create), which
+ *          also releases an image acquired on it. On failure the leftovers are
+ *          destroyed (valid: the device is idle), the renderer has no
+ *          swapchain, the failure is counted and the next acquire retries the
+ *          recreation (swapchainRetry): a recreation that keeps failing ends in
+ *          LOST, never in a silent skip loop.
  * @par Français
- *		Reconstruit la swapchain (device inactif d'abord) ; exception
- *		documentée du chemin de frame.
+ *		Reconstruit la swapchain sur un device inactif confirmé ; échec :
+ *		restes détruits, échec compté, nouvel essai à la prochaine acquisition.
  */
-static AbyssalReturnInfo recreateSwapchainInFrame(renderer* r)
+static AbyssalReturnInfo rebuildSwapchainOnIdleDevice(renderer* r)
 {
 	VulkanDatas* vk = &(r->vk);
-	// Only on a confirmed idle device / seulement sur un device inactif confirmé
-	if(VK_SUCCESS != vkr_waitDeviceIdle(vk))
-		return vk->deviceLost ? CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION)
-		                      : vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
 	int code = vkr_createSwapchainLevelObjects(vk);
 	if(SWAPCHAIN_DEFERRED == code)
 	{
 		r->swapchainReady = 0;
+		vk->swapchainRetry = 0; // rebuilt by the next non-zero resize / reconstruite au prochain redimensionnement
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	}
 	if(0 != code)
 	{
-		// Half-built swapchain: never render with it / swapchain incomplète : plus de rendu
+		// Half-built or no swapchain: never render with it / swapchain incomplète : plus de rendu
 		vkr_destroySwapchainLevelObjects(vk, 1);
 		r->swapchainReady = 0;
-		return CREATE_RETURN_INFO(vkr_stepFailureStatus(code));
+		vk->swapchainRetry = 1;
+		return vkr_noteFailure(vk, vkr_stepFailureStatus(code));
 	}
 	r->swapchainReady = 1;
+	vk->swapchainRetry = 0;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);
 }
 
 /**
- * @brief	Release an acquired image whose frame cannot be submitted (record
- *		or submit failure): an empty batch consumes the acquire semaphore
- *		(no command, no signal: nothing is presented, never a fake frame),
- *		then the swapchain is recreated, which retires the old one and its
- *		acquired, never-presented image (valid without
- *		VK_EXT_swapchain_maintenance1). The semaphore is never destroyed
- *		with a pending signal. If even the empty batch fails, the renderer
- *		is LOST.
+ * @brief	Rebuild the swapchain-level objects after OUT_OF_DATE / SUBOPTIMAL
+ *		(bounded device idle first: the presentation engine is not covered
+ *		by the fences). No image is held by the caller.
+ *
  * @par Français
- *		Libère une image acquise non soumise : lot vide qui consomme le
- *		sémaphore d'acquisition (rien n'est présenté), puis recréation de la
- *		swapchain. Échec du lot vide : renderer perdu.
+ *		Reconstruit la swapchain (attente bornée du device d'abord).
  */
-static AbyssalReturnInfo releaseAcquiredImage(renderer* r, uint32_t frame, int* recreated)
+static AbyssalReturnInfo recreateSwapchainInFrame(renderer* r)
 {
 	VulkanDatas* vk = &(r->vk);
-	VkSubmitInfo drain = { 0 };
-	const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-	drain.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	drain.waitSemaphoreCount = 1;
-	drain.pWaitSemaphores = &(vk->imageAvailableSemaphores[frame]);
-	drain.pWaitDstStageMask = &waitStage;
+	// Only on a confirmed idle device; a timeout made the renderer LOST / seulement sur un device inactif confirmé
+	if(VK_SUCCESS != vkr_waitDeviceIdle(vk))
+		return vk->deviceLost ? CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION)
+		                      : vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+	return rebuildSwapchainOnIdleDevice(r);
+}
+
+/**
+ * @brief	Release an image that is acquired, or may still be acquired, and
+ *		will not be presented (record, submit or present-queueing failure).
+ *
+ * @details Steps, each one bounded:
+ *          1. drain (record / submit failures only, drain != 0): an empty
+ *             batch waits the acquire semaphore (no command, no signal:
+ *             nothing is presented, never a fake frame) and signals the
+ *             release fence. The semaphore is never destroyed with a pending
+ *             signal. If even this submit fails, the renderer is LOST.
+ *          2. vkr_waitDeviceIdle: bounded wait of every fence (release fence
+ *             included), then the device idle. Not confirmed within
+ *             frame_wait_timeout_ns: the renderer is LOST and nothing still
+ *             in flight is destroyed or submitted.
+ *          3. the swapchain is rebuilt on the idle device: the old swapchain
+ *             is destroyed with the acquired, never-presented image (valid
+ *             without VK_EXT_swapchain_maintenance1) and the per-image
+ *             semaphores are recreated (a render-finished semaphore left
+ *             signalled by a present that was not queued is destroyed here).
+ * @return	RETURN_SUCCESS (image released, swapchain rebuilt), the counted
+ *		status of a failed rebuild (image released anyway), or
+ *		GRAPHICS_DEVICE_LOST_EXCEPTION.
+ * @par Français
+ *		Libère une image acquise non présentée : lot vide qui consomme le
+ *		sémaphore (rien n'est présenté), attente bornée, puis recréation de
+ *		la swapchain. Échec ou délai dépassé : renderer perdu.
+ */
+static AbyssalReturnInfo releaseAcquiredImage(renderer* r, uint32_t frame, int drain, int* recreated)
+{
+	VulkanDatas* vk = &(r->vk);
 	vk->frameAcquired = 0;
 	vk->framePassOpen = 0;
-	const VkResult drained = vkQueueSubmit(vk->graphicsQueue, 1, &drain, VK_NULL_HANDLE);
-	if(VK_SUCCESS != drained)
-		return vkr_markLost(vk, "the acquired image could not be released (empty submit failed)");
+	if(drain)
+	{
+		VkSubmitInfo batch = { 0 };
+		const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		batch.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		batch.waitSemaphoreCount = 1;
+		batch.pWaitSemaphores = &(vk->imageAvailableSemaphores[frame]);
+		batch.pWaitDstStageMask = &waitStage;
+		if(vk->releasePending || VK_NULL_HANDLE == vk->releaseFence)
+			return vkr_markLost(vk, "the acquired image could not be released (release fence unavailable)");
+		const VkResult drained = vkQueueSubmit(vk->graphicsQueue, 1, &batch, vk->releaseFence);
+		if(VK_SUCCESS != drained)
+			return vkr_markLost(vk, "the acquired image could not be released (empty submit failed)");
+		vk->releasePending = 1;
+	}
+	if(VK_SUCCESS != vkr_waitDeviceIdle(vk))
+		return vkr_markLost(vk, "the acquired image could not be released within the frame wait bound");
 	*recreated = 1;
-	return recreateSwapchainInFrame(r);
+	return rebuildSwapchainOnIdleDevice(r);
+}
+
+/**
+ * @brief	SURFACE_LOST seen by the frame path: same sequence as SURFACE_DESTROYED
+ *		(device kept, later frames skip until SURFACE_CREATED), but only on a
+ *		device confirmed idle within the bound; otherwise LOST and nothing
+ *		in flight is destroyed here (left to the shutdown).
+ */
+static AbyssalReturnInfo surfaceLostInFrame(renderer* r)
+{
+	VulkanDatas* vk = &(r->vk);
+	vk->frameAcquired = 0;
+	vk->framePassOpen = 0;
+	if(VK_SUCCESS != vkr_waitDeviceIdle(vk))
+		return vk->deviceLost ? CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION)
+		                      : vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+	renderer_destroy_resources(r);
+	return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+}
+
+/** Frame failure after an image was acquired: release it, then count the failure once. */
+static AbyssalReturnInfo failAcquiredFrame(renderer* r, uint32_t frame, int drain, int* recreated, AbyssalReturnInfo failure)
+{
+	const AbyssalReturnInfo released = releaseAcquiredImage(r, frame, drain, recreated);
+	if(RETURN_SUCCESS != released.code)
+		return released; // LOST, or the rebuild failure (already counted) / perdu, ou échec déjà compté
+	return (RETURN_SUCCESS == failure.code) ? vkr_noteFailure(&(r->vk), GRAPHICS_RENDER_EXCEPTION) : failure;
 }
 
 AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask)
@@ -284,14 +357,25 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 		result->status = RENDERER_SKIP_ERROR;
 		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 	}
-	if(!r->swapchainReady)
-	{
-		result->status = RENDERER_SKIP_NO_SURFACE;
-		return CREATE_RETURN_INFO(RETURN_SUCCESS);
-	}
 	if(0 == vk->drawableExtent.width || 0 == vk->drawableExtent.height)
 	{
-		result->status = RENDERER_SKIP_MINIMIZED;
+		result->status = r->swapchainReady ? RENDERER_SKIP_MINIMIZED : RENDERER_SKIP_NO_SURFACE;
+		return CREATE_RETURN_INFO(RETURN_SUCCESS);
+	}
+	if(!r->swapchainReady)
+	{
+		// A failed frame-path recreation is retried here, each failure counted (ends in LOST, never a silent loop)
+		// Une recréation en échec est retentée ici, chaque échec compté
+		if(vk->swapchainRetry && VK_NULL_HANDLE != vk->surface)
+		{
+			result->status = RENDERER_SKIP_ERROR;
+			result->swapchain_recreated = 1;
+			AbyssalReturnInfo info = recreateSwapchainInFrame(r);
+			if(RETURN_SUCCESS == info.code)
+				result->status = r->swapchainReady ? RENDERER_SKIP_RECREATED : RENDERER_SKIP_NO_SURFACE;
+			return info;
+		}
+		result->status = RENDERER_SKIP_NO_SURFACE;
 		return CREATE_RETURN_INFO(RETURN_SUCCESS);
 	}
 	// The slot fence was not confirmed (renderer_frame_wait reported it): its command buffer may
@@ -321,24 +405,33 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	                                                 vk->imageAvailableSemaphores[frame], VK_NULL_HANDLE, &imageIndex);
 	if(VK_TIMEOUT == acquireResult || VK_NOT_READY == acquireResult)
 	{
-		// No image, semaphore untouched: frame skipped, not a GPU failure (occluded window...)
-		// Pas d'image, sémaphore intact : frame ignorée, pas un échec du GPU
-		fprintf(stderr, "vkAcquireNextImageKHR: no image within the acquire bound, frame skipped.\n");
+		// No image, semaphore untouched: frame skipped, not a frame failure (occluded window...), but
+		// renderer_lost_acquire_timeouts in a row (default 15) make the renderer LOST: never a silent skip loop
+		// Pas d'image : frame ignorée ; trop d'échecs consécutifs : renderer perdu
+		const uint32_t limit = (NULL != vk->tuning && 0u != vk->tuning->renderer_lost_acquire_timeouts)
+		                       ? vk->tuning->renderer_lost_acquire_timeouts : 15u;
+		vk->acquireTimeouts++;
+		fprintf(stderr, "vkAcquireNextImageKHR: no image within the acquire bound, frame skipped (%u in a row).\n",
+		        (unsigned)vk->acquireTimeouts);
+		if(vk->acquireTimeouts >= limit)
+			return vkr_markLost(vk, "no swapchain image within the acquire bound for too many consecutive frames");
 		return CREATE_RETURN_INFO(GRAPHICS_RENDER_EXCEPTION);
 	}
+	vk->acquireTimeouts = 0;
 	if(VK_ERROR_OUT_OF_DATE_KHR == acquireResult)
 	{
 		/*
 		 * Acquire failed: fence stays signalled, the semaphore was not signalled (no pending
-		 * operation): recreating it is valid and keeps a fresh handle for the next acquire.
+		 * operation). Bounded device idle first (checked), then a fresh semaphore and the swapchain.
 		 */
-		(void)vkr_waitDeviceIdle(vk);
-		if(vk->deviceLost)
-			return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
+		if(VK_SUCCESS != vkr_waitDeviceIdle(vk))
+			return vk->deviceLost ? CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION)
+			                      : vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+		// A NULL acquire semaphore would make every later acquire invalid / sans sémaphore, plus d'acquisition
 		if(0 != recreateImageAvailableSemaphore(vk, frame))
-			return vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+			return vkr_markLost(vk, "the image-available semaphore could not be recreated");
 		result->swapchain_recreated = 1;
-		AbyssalReturnInfo info = recreateSwapchainInFrame(r);
+		AbyssalReturnInfo info = rebuildSwapchainOnIdleDevice(r);
 		if(RETURN_SUCCESS == info.code)
 			result->status = RENDERER_SKIP_RECREATED;
 		return info;
@@ -347,8 +440,7 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	{
 		// Surface loss: same sequence as SURFACE_DESTROYED (device kept), later frames skip
 		// Perte de surface : même séquence que SURFACE_DESTROYED, les frames suivantes sont ignorées
-		renderer_destroy_resources(r);
-		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+		return surfaceLostInFrame(r);
 	}
 	if(VK_ERROR_DEVICE_LOST == acquireResult)
 		return vkr_markLost(vk, "vkAcquireNextImageKHR returned VK_ERROR_DEVICE_LOST");
@@ -362,23 +454,26 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	const uint32_t waitSlot = (NULL != vk->imageSubmitSerials)
 	                          ? submit_serials_image_wait(&(vk->submitSerials), vk->imageSubmitSerials[imageIndex])
 	                          : SUBMIT_SERIALS_NO_WAIT;
-	if(SUBMIT_SERIALS_NO_WAIT != waitSlot)
+	const int forcedImageTimeout = vkr_takeFault(vk, RENDERER_FAULT_IMAGE_FENCE_TIMEOUT);
+	if(forcedImageTimeout || SUBMIT_SERIALS_NO_WAIT != waitSlot)
 	{
-		if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[waitSlot]))
-			vk->imageWaitsBlocked++;
-		VkResult waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[waitSlot], VK_TRUE, frameWaitTimeout(vk));
-		waitInfo = mapFenceWaitResult(vk, waitResult, "swapchain image");
+		VkResult waitResult = VK_TIMEOUT;
+		if(!forcedImageTimeout)
+		{
+			if(VK_NOT_READY == vkGetFenceStatus(vk->logicalDevice, vk->inFlightFences[waitSlot]))
+				vk->imageWaitsBlocked++;
+			waitResult = vkWaitForFences(vk->logicalDevice, 1, &vk->inFlightFences[waitSlot], VK_TRUE, frameWaitTimeout(vk));
+		}
+		waitInfo = mapFenceWaitResult(vk, waitResult, "swapchain image"); // counted, or LOST
 		if(RETURN_SUCCESS != waitInfo.code)
 		{
-			/* Acquire signalled this slot's semaphore: release the image, never destroy a pending semaphore. */
-			if(!vk->deviceLost)
-			{
-				AbyssalReturnInfo released = releaseAcquiredImage(r, frame, &recreated);
-				result->swapchain_recreated = (uint8_t)recreated;
-				if(GRAPHICS_DEVICE_LOST_EXCEPTION == released.code)
-					return released;
-			}
-			return waitInfo;
+			/* Acquire signalled this slot's semaphore: release the image within the bound (never an unbounded
+			   wait after this timeout, never destroy a pending semaphore); not released in time: LOST. */
+			if(vk->deviceLost)
+				return waitInfo;
+			AbyssalReturnInfo released = releaseAcquiredImage(r, frame, 1, &recreated);
+			result->swapchain_recreated = (uint8_t)recreated;
+			return (RETURN_SUCCESS != released.code) ? released : waitInfo;
 		}
 		submit_serials_slot_signalled(&(vk->submitSerials), waitSlot);
 	}
@@ -396,11 +491,9 @@ AbyssalReturnInfo renderer_frame_acquire(renderer* r, renderer_acquire_result* r
 	{
 		fprintf(stderr, "failed to begin command buffer!\n");
 		/* Acquire succeeded but no submit will consume the semaphore: release the image. */
-		AbyssalReturnInfo released = releaseAcquiredImage(r, frame, &recreated);
+		AbyssalReturnInfo failed = failAcquiredFrame(r, frame, 1, &recreated, CREATE_RETURN_INFO(RETURN_SUCCESS));
 		result->swapchain_recreated = (uint8_t)recreated;
-		if(GRAPHICS_DEVICE_LOST_EXCEPTION == released.code)
-			return released;
-		return vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+		return failed;
 	}
 
 	vk->frameAcquired = 1;
@@ -502,11 +595,9 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	{
 		fprintf(stderr, "failed to record command buffer!\n");
 		/* Acquire succeeded but no submit will consume the semaphore: release the image (frame skipped). */
-		AbyssalReturnInfo released = releaseAcquiredImage(r, frame, &recreated);
+		AbyssalReturnInfo failed = failAcquiredFrame(r, frame, 1, &recreated, CREATE_RETURN_INFO(RETURN_SUCCESS));
 		result->swapchain_recreated = (uint8_t)recreated;
-		if(GRAPHICS_DEVICE_LOST_EXCEPTION == released.code)
-			return released;
-		return vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+		return failed;
 	}
 
 	VkSubmitInfo submitInfo = { 0 };
@@ -556,16 +647,26 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 		if(VK_ERROR_DEVICE_LOST == submitResult)
 			return vkr_markLost(vk, "vkQueueSubmit returned VK_ERROR_DEVICE_LOST");
 		fprintf(stderr, "failed to submit draw command buffer (%d)!\n", (int)submitResult);
-		AbyssalReturnInfo released = releaseAcquiredImage(r, frame, &recreated);
+		AbyssalReturnInfo failed = failAcquiredFrame(r, frame, 1, &recreated, CREATE_RETURN_INFO(RETURN_SUCCESS));
 		result->swapchain_recreated = (uint8_t)recreated;
-		if(GRAPHICS_DEVICE_LOST_EXCEPTION == released.code)
-			return released;
-		return vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+		return failed;
 	}
-	// The image is used by this submit until its serial completes / l'image appartient à cette soumission
+	/*
+	 * The submit succeeded: its bookkeeping is complete BEFORE the present, whatever the present
+	 * returns (the slot fence is pending on this submit, the image's serial is this submit's, the
+	 * next frame uses the next slot). A failed present only decides the swapchain/semaphore handling.
+	 * La soumission a réussi : son suivi est complet avant la présentation, quel qu'en soit le résultat.
+	 */
 	const uint64_t serial = submit_serials_submit(&(vk->submitSerials), frame);
 	if(NULL != vk->imageSubmitSerials && imageIndex < vk->swapChainImagesCount)
 		vk->imageSubmitSerials[imageIndex] = serial;
+	result->rendered = 1;
+	result->submitted = 1;
+	vk->frameSubmits++;
+	if(0u < pendingSlots)
+		vk->overlappedSubmits++;
+	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
+	vk->slotReady = 0; // the next slot's fence is waited by the next renderer_frame_wait
 
 	VkPresentInfoKHR presentInfo = { 0 };
 	VkSwapchainKHR swapChains[] = { vk->swapChain };
@@ -575,18 +676,12 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	presentInfo.swapchainCount = 1;
 	presentInfo.pSwapchains = swapChains;
 	presentInfo.pImageIndices = &imageIndex;
-	presentResult = vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
-	if(vkr_takeFault(vk, RENDERER_FAULT_PRESENT))
-		presentResult = VK_ERROR_OUT_OF_HOST_MEMORY;
+	// Fault point: the request is not queued at all (call skipped) / requête non mise en file
+	presentResult = vkr_takeFault(vk, RENDERER_FAULT_PRESENT) ? VK_ERROR_OUT_OF_HOST_MEMORY
+	                                                          : vkQueuePresentKHR(vk->presentationQueue, &presentInfo);
 
-	result->rendered = 1;
-	result->submitted = 1;
-	vk->frameSubmits++;
-	if(0u < pendingSlots)
-		vk->overlappedSubmits++;
-	vk->currentFrame = (frame + 1) % ABYSSAL_MAX_FRAMES_IN_FLIGHT;
-	vk->slotReady = 0; // the next slot's fence is waited by the next renderer_frame_wait
-
+	// OUT_OF_DATE and SURFACE_LOST requests are still queued (their semaphore wait executes)
+	// Les requêtes OUT_OF_DATE et SURFACE_LOST restent en file (l'attente du sémaphore s'exécute)
 	if(VK_ERROR_OUT_OF_DATE_KHR == presentResult || VK_SUBOPTIMAL_KHR == presentResult || vk->frameRecreateAfterPresent)
 	{
 		vk->frameRecreateAfterPresent = 0;
@@ -596,17 +691,24 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	}
 	if(VK_ERROR_SURFACE_LOST_KHR == presentResult)
 	{
-		renderer_destroy_resources(r);
-		return CREATE_RETURN_INFO(GRAPHICS_SURFACE_EXCEPTION);
+		return surfaceLostInFrame(r);
 	}
 	if(VK_ERROR_DEVICE_LOST == presentResult)
 		return vkr_markLost(vk, "vkQueuePresentKHR returned VK_ERROR_DEVICE_LOST");
 	if(VK_SUCCESS != presentResult)
 	{
-		// The present request was queued (semaphore wait executes): only the result is an error
-		// La présentation est en file (l'attente du sémaphore s'exécute) : seul le résultat est une erreur
-		fprintf(stderr, "vkQueuePresentKHR failed (%d)\n", (int)presentResult);
-		return vkr_noteFailure(vk, GRAPHICS_RENDER_EXCEPTION);
+		/*
+		 * Any other error (OUT_OF_HOST/DEVICE_MEMORY...) may be returned before the request is queued:
+		 * the image may still be acquired and renderFinishedSemaphores[image] may stay signalled (the
+		 * next submit on it would signal a signalled binary semaphore). Bounded device idle, then the
+		 * swapchain and its per-image semaphores are rebuilt (image released, semaphores fresh); not
+		 * confirmed within the bound: LOST.
+		 * Erreur autre : requête peut-être pas en file ; attente bornée puis swapchain et sémaphores recréés.
+		 */
+		fprintf(stderr, "vkQueuePresentKHR failed (%d): swapchain rebuilt\n", (int)presentResult);
+		AbyssalReturnInfo failed = failAcquiredFrame(r, frame, 0, &recreated, CREATE_RETURN_INFO(RETURN_SUCCESS));
+		result->swapchain_recreated = (uint8_t)recreated;
+		return failed;
 	}
 	vk->consecutiveFailures = 0;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

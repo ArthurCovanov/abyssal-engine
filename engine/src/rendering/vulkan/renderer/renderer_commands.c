@@ -127,11 +127,15 @@ void renderer_get_gpu_memory_counters(const renderer* r, renderer_gpu_memory_cou
 	}
 }
 
+#ifdef ABYSSAL_TEST_HOOKS
 void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count)
 {
-	r->vk.testFaultPoint = (uint32_t)point;
-	r->vk.testFaultCount = (RENDERER_FAULT_NONE == point) ? 0u : count;
+	if(RENDERER_FAULT_NONE == point)
+		memset(r->vk.testFaults, 0, sizeof(r->vk.testFaults));
+	else if((uint32_t)point < (uint32_t)RENDERER_FAULT_COUNT)
+		r->vk.testFaults[point] = count;
 }
+#endif
 
 int renderer_is_lost(const renderer* r)
 {

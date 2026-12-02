@@ -275,54 +275,53 @@ static int initSwapchainCreateInfo(VulkanDatas *vulkanDatas)
 /**
  * @brief	Create the swapchain and enumerate its images.
  *
- * @par Français
- *		Crée la swapchain et énumère ses images.
+ * @details The new handle goes to *created only on full success:
+ *          vulkanDatas->swapChain (the old swapchain, oldSwapchain of the
+ *          create info) is never overwritten here, and a handle left by a
+ *          failed vkCreateSwapchainKHR is never used. If the image enumeration
+ *          fails the new swapchain is destroyed here (never used, no image
+ *          acquired).
  *
- * @param[in,out]	vulkanDatas	Uses swapchainCreateInfo; receives swapChain/images.
+ * @par Français
+ *		Crée la swapchain et énumère ses images ; *created n'est écrit qu'en
+ *		cas de succès complet, la swapchain courante n'est jamais écrasée.
+ *
+ * @param[in,out]	vulkanDatas	Uses swapchainCreateInfo; receives the images.
+ * @param[out]		created		New swapchain (VK_NULL_HANDLE on failure).
  *
  * @return	0 on success; 12 create failure; 13 image enumerate failure.
  */
-static int createSwapChain(VulkanDatas *vulkanDatas)
+static int createSwapChain(VulkanDatas *vulkanDatas, VkSwapchainKHR *created)
 {
-	VkResult result = vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &(vulkanDatas->swapChain));
+	VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+	*created = VK_NULL_HANDLE;
+	const VkResult result = vkr_takeFault(vulkanDatas, RENDERER_FAULT_SWAPCHAIN_CREATE)
+	                        ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+	                        : vkCreateSwapchainKHR(vulkanDatas->logicalDevice, &(vulkanDatas->swapchainCreateInfo), NULL, &swapchain);
 	if(result != VK_SUCCESS)
 	{
-		printf("Extent: %u x %u\n", vulkanDatas->swapchainCreateInfo.imageExtent.width, vulkanDatas->swapchainCreateInfo.imageExtent.height);
-		printf("Image count: %u\n", vulkanDatas->swapchainCreateInfo.minImageCount);
-		printf("Surface format: %d\n", vulkanDatas->swapchainCreateInfo.imageFormat);
-		printf("Present mode: %d\n", vulkanDatas->swapchainCreateInfo.presentMode);
-		switch(result)
-		{
-		case VK_ERROR_OUT_OF_HOST_MEMORY:
-			printf("VK_ERROR_OUT_OF_HOST_MEMORY\n");
-		break;
-		case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-			printf("VK_ERROR_OUT_OF_DEVICE_MEMORY\n");
-		break;
-		case VK_ERROR_DEVICE_LOST:
-			printf("VK_ERROR_DEVICE_LOST\n");
-		break;
-		case VK_ERROR_SURFACE_LOST_KHR:
-			printf("VK_ERROR_SURFACE_LOST_KHR\n");
-		break;
-		case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
-			printf("VK_ERROR_NATIVE_WINDOW_IN_USE_KHR\n");
-		break;
-		case VK_ERROR_INITIALIZATION_FAILED:
-			printf("VK_ERROR_INITIALIZATION_FAILED\n");
-		break;
-		default:
-			printf("UNEXPECTED SWAPCHAIN ERROR\n");
-		break;
-	}
-		fprintf(stderr, "failed to create swap chain!\n");
+		fprintf(stderr, "failed to create swap chain (%d): extent %u x %u, %u images, format %d, present mode %d\n",
+		        (int)result, vulkanDatas->swapchainCreateInfo.imageExtent.width,
+		        vulkanDatas->swapchainCreateInfo.imageExtent.height, vulkanDatas->swapchainCreateInfo.minImageCount,
+		        (int)vulkanDatas->swapchainCreateInfo.imageFormat, (int)vulkanDatas->swapchainCreateInfo.presentMode);
 		return 12;
 	}
-	if(VK_SUCCESS != vkuEnumerateSwapchainImagesKHR(vulkanDatas->logicalDevice, vulkanDatas->swapChain, &(vulkanDatas->swapChainImagesCount), &(vulkanDatas->swapChainImages)))
+	const VkResult enumerated = vkr_takeFault(vulkanDatas, RENDERER_FAULT_SWAPCHAIN_IMAGES)
+	                            ? VK_ERROR_OUT_OF_HOST_MEMORY
+	                            : vkuEnumerateSwapchainImagesKHR(vulkanDatas->logicalDevice, swapchain,
+	                                                             &(vulkanDatas->swapChainImagesCount),
+	                                                             &(vulkanDatas->swapChainImages));
+	if(VK_SUCCESS != enumerated)
 	{
-		fprintf(stderr, "failed to enumerate swapchain imagess!\n");
+		fprintf(stderr, "failed to enumerate swapchain images (%d)!\n", (int)enumerated);
+		free(vulkanDatas->swapChainImages);
+		vulkanDatas->swapChainImages = NULL;
+		vulkanDatas->swapChainImagesCount = 0;
+		// Never used, no image acquired: destroyed at once / jamais utilisée : détruite tout de suite
+		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, swapchain, NULL);
 		return 13;
 	}
+	*created = swapchain;
 	return 0;
 }
 
@@ -576,12 +575,29 @@ void vkr_destroySurfaceObject(VulkanDatas *vulkanDatas)
 
 /**
  * @brief	Build swapchain + views + framebuffers + cmd buffers + image sync.
- * @details Uses oldSwapchain when present; destroys the old handle after success.
+ *
+ * @details Precondition: the device is idle (confirmed by the caller with
+ *          vkr_waitDeviceIdle): the old swapchain and its dependents may be
+ *          destroyed here. The old handle is passed as oldSwapchain; a
+ *          vkCreateSwapchainKHR call retires it even when it fails, so after
+ *          any create attempt the old swapchain is destroyed (this also
+ *          releases an image acquired on it and never presented) and
+ *          vulkanDatas->swapChain is VK_NULL_HANDLE until the new one is
+ *          fully created. If the surface query fails before any create, the
+ *          old swapchain is not retired and stays in vulkanDatas->swapChain,
+ *          valid and owned. On any failure the caller destroys the leftovers
+ *          with vkr_destroySwapchainLevelObjects(vulkanDatas, 1); no handle in
+ *          vulkanDatas is ever undefined.
+ * @par Français
+ *		Précondition : device inactif confirmé. Toute tentative de création
+ *		retire l'ancienne swapchain : elle est détruite (ce qui libère une image
+ *		acquise) ; aucun handle indéfini n'est jamais conservé.
  */
 int vkr_createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 {
 	int code = 0;
 	VkSwapchainKHR oldSwapchain = vulkanDatas->swapChain;
+	VkSwapchainKHR created = VK_NULL_HANDLE;
 
 	/* Tear down dependents of the old swapchain but keep the handle for oldSwapchain. */
 	if(VK_NULL_HANDLE != oldSwapchain)
@@ -590,6 +606,7 @@ int vkr_createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 
 	if(0 != (code = initSwapchainCreateInfo(vulkanDatas)))
 	{
+		// No create call: the old swapchain is not retired, kept valid and owned / ancienne swapchain intacte
 		fprintf(stderr, "failed to query the swapchain support of the surface!\n");
 		return code;
 	}
@@ -602,15 +619,13 @@ int vkr_createSwapchainLevelObjects(VulkanDatas *vulkanDatas)
 		vulkanDatas->swapChain = VK_NULL_HANDLE;
 		return SWAPCHAIN_DEFERRED;
 	}
-	if(0 != (code = createSwapChain(vulkanDatas)))
-	{
-		/* createSwapChain replaced swapChain; if it failed the old one may still be set via create info only */
-		return code;
-	}
-
-	/* After successful create, destroy the retired old swapchain handle. */
-	if(VK_NULL_HANDLE != oldSwapchain && oldSwapchain != vulkanDatas->swapChain)
+	code = createSwapChain(vulkanDatas, &created);
+	// Retired by the create call, success or not: destroyed now (device idle) / retirée par l'appel : détruite
+	if(VK_NULL_HANDLE != oldSwapchain)
 		vkDestroySwapchainKHR(vulkanDatas->logicalDevice, oldSwapchain, NULL);
+	vulkanDatas->swapChain = created;
+	if(0 != code)
+		return code;
 	accountSwapchainImages(vulkanDatas);
 
 	if(0 != (code = createImageViews(vulkanDatas)))

@@ -123,11 +123,21 @@ $(FRAME_ALLOC_TEST): $(UNIT_ODIR)/016_test_frame_alloc.o $(LDIR)/libabyssal_engi
 # Windows (Win32 surface), skipped (77) without a usable device. Same malloc wrappers as 016.
 VULKAN_FAULTS_TEST	= $(TST_TDIR)/vulkan_faults_tests
 
+# The renderer sources that hold the fault points, rebuilt with ABYSSAL_TEST_HOOKS for this test only:
+# linked before libabyssal_engine.a, they replace its renderer members (production: no injector)
+TEST_HOOKS_ODIR	= $(UNIT_ODIR)/test_hooks
+TEST_HOOKS_OBJS	= $(TEST_HOOKS_ODIR)/renderer_device.o $(TEST_HOOKS_ODIR)/renderer_swapchain.o \
+	$(TEST_HOOKS_ODIR)/renderer_frame.o $(TEST_HOOKS_ODIR)/renderer_commands.o
+
+$(TEST_HOOKS_ODIR)/renderer_%.o: $(SDIR)/rendering/vulkan/renderer/renderer_%.c
+	mkdir -p $(TEST_HOOKS_ODIR)
+	$(GCC) -DABYSSAL_TEST_HOOKS -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+
 $(UNIT_ODIR)/059_test_vulkan_faults.o: $(TST_SDIR)/059_test_vulkan_faults.c
 	mkdir -p $(UNIT_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api $(PKGCCFLAGS)
+	$(GCC) -DABYSSAL_TEST_HOOKS -o $@ -c $^ -I $(IDIR) -I $(IDIR)/api $(PKGCCFLAGS)
 
-$(VULKAN_FAULTS_TEST): $(UNIT_ODIR)/059_test_vulkan_faults.o $(LDIR)/libabyssal_engine.a
+$(VULKAN_FAULTS_TEST): $(UNIT_ODIR)/059_test_vulkan_faults.o $(TEST_HOOKS_OBJS) $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $(B3_WRAP_LDFLAGS) $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 

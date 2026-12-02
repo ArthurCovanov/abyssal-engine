@@ -752,26 +752,71 @@ static int allocateFrameSlotCommandBuffers(VulkanDatas *vulkanDatas)
 	return 0;
 }
 
+/** Bound of every frame-path fence wait and device idle (engine tuning, default 2 s). */
+uint64_t vkr_frameWaitTimeout(const VulkanDatas *vulkanDatas)
+{
+	return (NULL != vulkanDatas->tuning && 0u != vulkanDatas->tuning->frame_wait_timeout_ns)
+	       ? vulkanDatas->tuning->frame_wait_timeout_ns : 2000000000ull;
+}
+
 /**
- * @brief	The ONLY full device wait of the backend: swapchain recreation,
- *		surface loss and teardown. Counted for renderer_idle_count.
+ * @brief	Bounded device idle: the only device wait of the backend.
  *
- * @details	Completion only advances on a confirmed VK_SUCCESS (Mission 0005,
- *		frame error policy (g)): then every submit is finished, the idle
- *		count grows (the engine retires its deferred destructions) and the
- *		submit serials are all complete. DEVICE_LOST makes the renderer LOST;
- *		any other failure leaves the completion state untouched.
- *
+ * @details vkDeviceWaitIdle has no timeout, so it is only called once every
+ *          queue submit is known finished: first a bounded vkWaitForFences on
+ *          every frame-slot fence (frame and upload submits) and on the
+ *          release fence when an image release is pending, within
+ *          frame_wait_timeout_ns. Then vkDeviceWaitIdle only drains the
+ *          presentation requests, which wait on already-signalled semaphores.
+ *          A timeout means the GPU is hung: the renderer is LOST and nothing
+ *          was waited without a bound. Completion (idle count, submit
+ *          serials) advances only on VK_SUCCESS.
  * @par Français
- *		Seule attente complète du device, comptée seulement si elle réussit ;
- *		DEVICE_LOST rend le renderer perdu.
+ *		Attente bornée de toutes les fences, puis vkDeviceWaitIdle seulement
+ *		quand tout le travail soumis est terminé ; délai dépassé : PERDU.
  *
- * @return	The vkDeviceWaitIdle result.
+ * @return	VK_SUCCESS (device idle), VK_TIMEOUT (LOST), VK_ERROR_DEVICE_LOST (LOST) or the error of the wait.
  */
 VkResult vkr_waitDeviceIdle(VulkanDatas *vulkanDatas)
 {
-	VkResult result = vkr_takeFault(vulkanDatas, RENDERER_FAULT_IDLE_DEVICE_LOST) ? VK_ERROR_DEVICE_LOST
-	                                                                             : vkDeviceWaitIdle(vulkanDatas->logicalDevice);
+	VkFence fences[ABYSSAL_MAX_FRAMES_IN_FLIGHT + 1u];
+	uint32_t count = 0;
+	uint32_t i = 0;
+	for(i = 0; i < ABYSSAL_MAX_FRAMES_IN_FLIGHT; i++)
+	{
+		if(VK_NULL_HANDLE != vulkanDatas->inFlightFences[i])
+			fences[count++] = vulkanDatas->inFlightFences[i];
+	}
+	if(vulkanDatas->releasePending && VK_NULL_HANDLE != vulkanDatas->releaseFence)
+		fences[count++] = vulkanDatas->releaseFence;
+	VkResult result = VK_SUCCESS;
+	if(vkr_takeFault(vulkanDatas, RENDERER_FAULT_IDLE_TIMEOUT))
+		result = VK_TIMEOUT;
+	else if(0u < count)
+		result = vkWaitForFences(vulkanDatas->logicalDevice, count, fences, VK_TRUE, vkr_frameWaitTimeout(vulkanDatas));
+	if(VK_SUCCESS != result)
+	{
+		if(VK_ERROR_DEVICE_LOST == result)
+			(void)vkr_markLost(vulkanDatas, "device idle: vkWaitForFences returned VK_ERROR_DEVICE_LOST");
+		else if(VK_TIMEOUT == result)
+			(void)vkr_markLost(vulkanDatas, "device idle: submitted GPU work not finished within the frame wait bound (GPU hung)");
+		else
+			fprintf(stderr, "device idle: vkWaitForFences failed (%d): completion not advanced.\n", (int)result);
+		return result;
+	}
+	if(vulkanDatas->releasePending)
+	{
+		// Ready for the next release (unsignalled) / prête pour la prochaine libération
+		if(VK_SUCCESS != vkResetFences(vulkanDatas->logicalDevice, 1, &(vulkanDatas->releaseFence)))
+		{
+			(void)vkr_markLost(vulkanDatas, "the image release fence could not be reset");
+			return VK_ERROR_DEVICE_LOST;
+		}
+		vulkanDatas->releasePending = 0;
+	}
+	// Every submit is finished: only presentation requests can remain / seules des présentations peuvent rester
+	result = vkr_takeFault(vulkanDatas, RENDERER_FAULT_IDLE_DEVICE_LOST) ? VK_ERROR_DEVICE_LOST
+	                                                                     : vkDeviceWaitIdle(vulkanDatas->logicalDevice);
 	if(VK_SUCCESS != result)
 	{
 		if(VK_ERROR_DEVICE_LOST == result)
@@ -814,6 +859,15 @@ static int createDeviceSyncObjects(VulkanDatas *vulkanDatas)
 			return 23;
 		}
 	}
+	// Release fence: unsignalled, signalled only by an image-release batch / non signalée
+	VkFenceCreateInfo releaseInfo = { };
+	releaseInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	if(vkCreateFence(vulkanDatas->logicalDevice, &releaseInfo, NULL, &vulkanDatas->releaseFence) != VK_SUCCESS)
+	{
+		fprintf(stderr, "failed to create the image release fence!\n");
+		return 23;
+	}
+	vulkanDatas->releasePending = 0;
 	vulkanDatas->currentFrame = 0;
 	vulkanDatas->slotReady = 1; // fences created signalled / fences créées signalées
 	// New fences: nothing submitted yet / nouvelles fences : rien de soumis
@@ -849,6 +903,12 @@ void vkr_destroyDeviceLevelObjects(VulkanDatas *vulkanDatas)
 				vulkanDatas->inFlightFences[i] = VK_NULL_HANDLE;
 			}
 		}
+		if(VK_NULL_HANDLE != vulkanDatas->releaseFence)
+		{
+			vkDestroyFence(vulkanDatas->logicalDevice, vulkanDatas->releaseFence, NULL);
+			vulkanDatas->releaseFence = VK_NULL_HANDLE;
+		}
+		vulkanDatas->releasePending = 0;
 		submit_serials_init(&(vulkanDatas->submitSerials)); // fences gone: no submit to track / plus de soumission suivie
 
 		if(VK_NULL_HANDLE != vulkanDatas->commandPool)
