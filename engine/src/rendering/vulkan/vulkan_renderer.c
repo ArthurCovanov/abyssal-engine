@@ -129,6 +129,10 @@ AbyssalReturnInfo renderer_create_resources(renderer* r, uint32_t width_px, uint
 
 	if(!r->instanceReady)
 		return CREATE_RETURN_INFO(ENGINE_STATE_EXCEPTION);
+	// LOST is sticky until shutdown: no new surface on it (its device may be abandoned)
+	// PERDU jusqu'à l'arrêt : pas de nouvelle surface (le device peut être abandonné)
+	if(r->vk.deviceLost)
+		return CREATE_RETURN_INFO(GRAPHICS_DEVICE_LOST_EXCEPTION);
 	if(r->swapchainReady)
 		renderer_destroy_resources(r);
 	if(NULL == host || NULL == host->vk_create_surface)
