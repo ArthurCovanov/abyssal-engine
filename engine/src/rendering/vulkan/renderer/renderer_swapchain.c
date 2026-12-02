@@ -462,10 +462,9 @@ static int createSwapchainSyncObjects(VulkanDatas *vulkanDatas)
 }
 
 /**
- * @brief	Destroy swapchain-level objects only (surface optional, device kept).
- * @param destroy_swapchain_handle 0 when the handle is consumed as oldSwapchain of a new create.
+ * @brief     Bytes of one texel of a swapchain format (estimate of the presentation images; 4 for the 8-bit formats).
+ * @param     format  The swapchain format.
  */
-/** Bytes of one texel of a swapchain format (estimate of the presentation images; 4 for the 8-bit formats). */
 static uint64_t swapchainTexelBytes(VkFormat format)
 {
 	switch(format)

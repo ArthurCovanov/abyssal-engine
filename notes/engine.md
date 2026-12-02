@@ -8,7 +8,7 @@
 
 # Vault Obsidian — `abyssal-engine/engine`
 
-Bienvenue dans le vault Obsidian de **libabyssal_engine**, la bibliothèque moteur passive du projet Abyssal (**API v15**, `ABYSSAL_ENGINE_API_VERSION == 15`, définie dans `engine/src/api/engine.h`).
+Bienvenue dans le vault Obsidian de **libabyssal_engine**, la bibliothèque moteur passive du projet Abyssal (**API v16**, `ABYSSAL_ENGINE_API_VERSION == 16`, définie dans `engine/src/api/engine/core.h`).
 
 `abyssal-engine/engine` contient le **cœur du moteur de jeu** écrit en C (Vulkan). C'est une bibliothèque **passive** : elle ne possède aucune fenêtre, aucune boucle principale, aucun thread, aucune horloge et ne fait aucun accès fichier. Un hôte (plateforme PC `platform/glfw` ou Android) l'appelle une fois par frame avec un temps monotone et un lot d'événements normalisés.
 
@@ -32,7 +32,7 @@ Les étapes S1 à S8 de Mission-0003 sont intégrées (API v9 → v15) : allocat
 - [Workspace principal (vault racine)](../../notes/README.md)
 - [Documentation technique du moteur](../docs/architecture.md)
 - [Contrat externe (INI / CLI / bibliothèque)](../docs/engine-contract.md)
-- [Contrat API publique (engine.h, API v15)](../engine/src/api/engine.h)
+- [Contrat API publique (engine.h, API v16)](../engine/src/api/engine.h)
 - [Règles de codage et conventions](../docs/CONVENTIONS.md)
 
 ## Graph de dépendances internes
@@ -79,7 +79,7 @@ Il n'y a pas de `host.read_file` : l'engine ne fait aucun file IO. L'hôte charg
 
 Règle de dépendance : `engine/` n'inclut ni ne lie GLFW ni l'NDK (garanti par le test `check_glfw_free`). `platform/*` dépend de `engine`, jamais l'inverse.
 
-### Responsabilités par module (API v15, S1–S8)
+### Responsabilités par module (API v16, S1–S8 + Mission 0007)
 
 | Répertoire | Fichiers principaux | Responsabilité |
 |---|---|---|
@@ -352,7 +352,7 @@ Intention du moteur : une bibliothèque **passive** en C (Vulkan) qu'un hôte pi
 
 ## Statut
 
-API **v15** (toutes les étapes S1 à S8 de Mission-0003 intégrées, `ABYSSAL_ENGINE_API_VERSION == 15`) :
+API **v16** (étapes S1 à S8 de Mission-0003 = API v15, plus Mission 0007 = API v16, additive) :
 
 - **S1** (API v9) : allocateur hôte + comptabilité par catégorie (HOST, GPU, STAGING, AUDIO), politique FREE.
 - **S2** (API v10) : pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes ; deux modes (application conduite / engine conduite).
@@ -362,10 +362,37 @@ API **v15** (toutes les étapes S1 à S8 de Mission-0003 intégrées, `ABYSSAL_E
 - **S6** (API v13) : textures, sampler, binding sets (cache de layouts de jeu, pools de descripteurs extensibles), anneau uniforme transitoire (un segment par frame en vol, croissance à la demande, plafond 2 GiB).
 - **S7** (API v14) : cibles de rendu et passes applicatives (couleur, profondeur, jusqu'à 8 cibles couleur), cache de render passes / framebuffers, barrières, signature de compatibilité pipeline / passe.
 - **S8** (API v15) : couche assets (chargement par path, formats ATEX / AMSH, références, cache borné, éviction, ownership des textures/buffers d'un asset).
+- **Mission 0007** (API v16, additive) : `abyssal_engine_get_device_lost` (état LOST collant du renderer) et les quatre compteurs d'anomalie de comptabilité de `abyssal_engine_memory_stats` (`over_release_count` / `_bytes`, `retire_underflow_count` / `_bytes`).
 
-Versions d'API atteintes : 9 (S1), 10 (S2, conservé par S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8). La version finale de l'API engine est `ABYSSAL_ENGINE_API_VERSION == 15` (`engine/src/api/engine.h`).
+Versions d'API atteintes : 9 (S1), 10 (S2, conservé par S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007). La version finale de l'API engine est `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`, incluse par `engine.h`).
 
-**Limites ouvertes** (d'après le résumé Mission-0003 de `docs/architecture.md`, §10) :
+## Mission 0007 — Solid base (API v16)
+
+Clôturée 2026-12-02 (dev leader : dev-leader-opus). Gate final 9/9 lanes : cmake debug/release 62/62, make debug/release, checks, ubsan, hardening x2, launcher ; 0 avertissement ; 0 message de validation inattendu. Intégrée sur `main`, rien n'est poussé.
+
+### Arrêt d'un renderer LOST sans `vkDestroy*`
+Quand le renderer passe à l'état `LOST` (timeout d'attente GPU, `VK_ERROR_DEVICE_LOST`, 3 échecs de frame consécutifs ou 15 acquisitions sans image), le premier arrêt (`vkr_settleLostDevice` appelé par `renderer_wait_idle` / `renderer_destroy_resources` / `renderer_shutdown`) fait une attente device bornée (2 s) et décide une fois :
+- attente réussie : arrêt normal, tous les objets Vulkan détruits ;
+- timeout ou `VK_ERROR_DEVICE_LOST` : le device est **abandonné** — aucun appel `vkDestroy*` / `vkFreeMemory` / `vkWaitFor*` n'est fait sur lui (swapchain, images, pipelines, pipeline cache, tampons, sémaphores, clôtures, device, surface, instance laissés au driver). Toute la mémoire hôte est néanmoins libérée (comptabilité moteur à zéro). L'état LOST est collant jusqu'à `abyssal_engine_destroy`. La fuite des objets Vulkan est intentionnelle : sur un GPU vraiment bloqué, détruire ces objets peut bloquer dans le driver ; ils sont récupérés à la sortie du processus (ou par le driver après un reset de device).
+
+### API v16 (additive, pas de casse de code v15 en source)
+- `abyssal_engine_get_device_lost(engine, &lost)` : `*lost` = 1 une fois le renderer LOST, 0 sinon. Thread engine, n'alloue jamais (autorisé sur le chemin de frame). Erreurs : `NULL_POINTER_EXCEPTION`, `ENGINE_STATE_EXCEPTION`, `ENGINE_THREAD_EXCEPTION`.
+- `abyssal_engine_memory_stats` gagne, à sa fin, quatre compteurs d'anomalie de comptabilité : `over_release_count` / `over_release_bytes` et `retire_underflow_count` / `retire_underflow_bytes`. Toujours 0 dans un moteur correct ; toute autre valeur est un bug de comptabilité à signaler. Jamais remis à zéro par `abyssal_engine_reset_memory_peaks`.
+
+### Faiblesse ABI connue (planifiée Mission 0008)
+`abyssal_engine_memory_stats` n'a **pas** de champ `struct_size` : un binaire compilé contre l'API v15 qui appelle `abyssal_engine_get_memory_stats` écrirait 32 octets au-delà de son objet. Ce n'est **pas** documenté comme une règle permanente ("les binaires v15 doivent être recompilés") : la négociation de taille (`struct_size`) doit être ajoutée à la Mission 0008. En attendant, la bibliothèque statique est reconstruite avec son hôte, comme pour chaque version.
+
+### `VkPipelineCache` (Mission 0007)
+Un `VkPipelineCache` par device, transmis à chaque `vkCreateGraphicsPipelines`, détruit à l'arrêt (sauf quand le device est abandonné, cf. ci-dessus). Une échec de création dégrade vers "pas de cache" (`VK_NULL_HANDLE`, une ligne sur `stderr`, compteur `pipelineCacheFailures` incrémenté), jamais vers un échec de création de pipeline. La persistance sur disque (get/set du blob) reste un suivi additif (le moteur ne fait pas d'IO fichier).
+
+### Porte du gate (`engine/tst/run_gate.sh`)
+- Lanes : `cmake-debug`, `cmake-release`, `make-debug`, `make-release`, `checks`, `ubsan`, `cmake-hardening`, `make-hardening` et, avec `GATE_LAUNCHER=1` (activé ici), `launcher`.
+- `gate_validation_scan.awk` : le filtre de validation consomme maintenant le **message complet** (ligne + lignes de continuation jusqu'au message suivant) et le compare à la liste d'attente autorisée (et/ou épingle le VUID) : un message dont la première ligne correspond à une entrée autorisée mais dont le VUID diffère est désormais détecté (lane en échec). Démontré sur la capture 030.
+- `check_helper_copy.sh` : comparaison octet par octet (`od`, pas de `diff`/`cmp`, pas de substitution de commande) pour détecter une différence de fin de ligne ou de fin de fichier manquante (CRLF / LF). Couvre les trois copies de `msys2_env.sh` (lanceur, apps/00, apps/01).
+
+### `msys2_env.sh` et `build_win.sh`
+- `apps/00` et `apps/01` n'ont plus de chemin en dur `C:/msys64` dans leurs fichiers de build suivis : leur `build_win.sh` passe par une copie de `engine/bld/msys2_env.sh` (comme le lanceur), exactement comme `launcher`.
+- Le gate couvre ces trois copies (`check_helper_copy` : lanceur OK, apps/00 OK, apps/01 OK).
 - Allocations du chemin de frame : le chemin nominal n'alloue rien (tests 016 et 033). Les allocations qui restent sont la première utilisation d'une combinaison de cibles dans `pass_begin` (render pass et framebuffer cache, S7), la croissance de l'anneau uniforme transitoire après une demande refusée à `frame_begin` (S6), et les chemins de recréation de swapchain (§5). La création de render pass et framebuffer au premier usage n'est donc pas la seule allocation du chemin de frame.
 - Assets (S8) : chargements synchrones seulement (pas de streaming, pas de chargeur asynchrone, pas de hot reload) ; aucun format de mesh au-delà du brut AMSH (pas de glTF / OBJ) ; PNG et Ogg seulement sur le build PC ; les assets audio sont décodés mais pas joués (pas de backend audio dans l'API de frame) ; les textures PNG sont toujours RGBA8_SRGB avec une chaîne de mips complète ; la limite du cache compte les octets CPU et GPU ensemble.
 - Passes et cibles (S7) : pas de graphe de rendu (l'application ordonne les passes) ; un seul échantillon (pas de MSAA) ; les cibles de profondeur ne peuvent pas être échantillonnées ; pas d'état de stencil ; pas de `abyssal_engine_resize_texture` (les cibles de taille fixe sont recréées par l'application).

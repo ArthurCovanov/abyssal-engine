@@ -1827,5 +1827,5 @@ API **v16**, additive (v15 sources compile unchanged). Declarations: `engine.h` 
   `retire_underflow_bytes` (releases of destroyed resources above the pending bytes). Always 0 in a correct
   engine: any other value is an engine accounting bug to report. Never reset (`reset_memory_peaks` keeps them).
 - Not exposed (user decision): the LOST thresholds and wait bounds stay internal defaults (2 s, 3 failures, 15
-  acquire timeouts). The deprecated v13 aliases (`abyssal_engine_color_format`, `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`)
-  are unchanged.
+  acquire timeouts). The deprecated v13 aliases (`abyssal_engine_color_format`, `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`) are unchanged.
+- **ABI / struct size (known weakness, fix scheduled for Mission 0008):** `abyssal_engine_memory_stats` has **no** `struct_size` field and its new fields are appended at the end. A binary compiled against API v15 that calls `abyssal_engine_get_memory_stats` would have the engine write 32 bytes past its object. This is deliberately NOT documented as a permanent rule ("v15 binaries must be rebuilt"): size negotiation (`struct_size`, never writing beyond the caller's size) is planned for Mission 0008. Until then the static library is rebuilt with its host, as for every previous version (v15 sources compile unchanged against v16).
