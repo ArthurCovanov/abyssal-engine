@@ -415,6 +415,11 @@ uint64_t renderer_idle_count(const renderer* r)
 	return r->idle_waits;
 }
 
+int renderer_is_lost(const renderer* r)
+{
+	return NULL != r->gpu && 0 != r->gpu->device_lost;
+}
+
 /** Size of the HOST block standing for one cached render pass + framebuffer. */
 #define FAKE_PASS_CACHE_ENTRY_BYTES 96u
 
@@ -463,6 +468,8 @@ AbyssalReturnInfo renderer_frame_wait(renderer* r, uint32_t* signalled_mask)
 	{
 		AbyssalReturnCode code = r->gpu->fence_error;
 		r->gpu->fence_error = RETURN_SUCCESS;
+		if(GRAPHICS_DEVICE_LOST_EXCEPTION == code)
+			r->gpu->device_lost = 1; // sticky, as the Vulkan backend / collant
 		return CREATE_RETURN_INFO(code);
 	}
 	// Blocking wait of the current slot, non-blocking reads of the others
@@ -810,6 +817,8 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	{
 		AbyssalReturnCode code = r->gpu->submit_error;
 		r->gpu->submit_error = RETURN_SUCCESS;
+		if(GRAPHICS_DEVICE_LOST_EXCEPTION == code)
+			r->gpu->device_lost = 1; // sticky, as the Vulkan backend / collant
 		trace_text(r->gpu, "submit_error\n");
 		return CREATE_RETURN_INFO(code);
 	}
@@ -827,6 +836,8 @@ AbyssalReturnInfo renderer_frame_end(renderer* r, renderer_frame_result* result)
 	{
 		AbyssalReturnCode code = r->gpu->present_error;
 		r->gpu->present_error = RETURN_SUCCESS;
+		if(GRAPHICS_DEVICE_LOST_EXCEPTION == code)
+			r->gpu->device_lost = 1; // sticky, as the Vulkan backend / collant
 		return CREATE_RETURN_INFO(code);
 	}
 	if(r->recreate_after_present)

@@ -245,6 +245,11 @@ void engine_memory_fill_stats(const abyssal_engine* engine, abyssal_engine_memor
 	// The current frame counts too / la frame en cours compte aussi
 	stats->transient_high_water = (engine->transient.ring.used > engine->transient.high_water) ? engine->transient.ring.used
 	                                                                                          : engine->transient.high_water;
+	// Accounting anomalies (Mission 0005 item 6, public since API v16) / anomalies de comptabilité
+	stats->over_release_count = accounting->over_release_count;
+	stats->over_release_bytes = accounting->over_release_bytes;
+	stats->retire_underflow_count = engine->retire.pending_underflow_count;
+	stats->retire_underflow_bytes = engine->retire.pending_underflow_bytes;
 }
 
 void engine_memory_set_budget(abyssal_engine* engine, uint32_t category, uint64_t bytes)

@@ -203,6 +203,12 @@ typedef struct abyssal_engine_memory_stats
 	uint64_t transient_high_water;     /**< Highest ring bytes one frame used since create (alignment included; the frame in
 	                                        progress counts): size config.transient_ring_bytes or reserve_transient with it
 	                                        so the ring never grows during play (DESIGN-0003 A.3). */
+	uint64_t over_release_count;       /**< API v16: logical releases that subtracted more than their category held (the
+	                                        counter saturates at 0). Always 0 in a correct engine: report any other value. */
+	uint64_t over_release_bytes;       /**< API v16: sum of the excess bytes of those releases. */
+	uint64_t retire_underflow_count;   /**< API v16: releases of destroyed resources that subtracted more than the
+	                                        pending_release bytes (saturated at 0). Always 0 in a correct engine. */
+	uint64_t retire_underflow_bytes;   /**< API v16: sum of their excess bytes. */
 } abyssal_engine_memory_stats;
 
 /**

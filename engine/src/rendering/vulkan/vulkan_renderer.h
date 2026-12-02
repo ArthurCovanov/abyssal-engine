@@ -294,9 +294,6 @@ typedef enum renderer_test_fault
 void renderer_test_inject_fault(renderer* r, renderer_test_fault point, uint32_t count);
 #endif
 
-/** 1 when the renderer is LOST (sticky; the host must shut the engine down). / 1 si le renderer est perdu. */
-int renderer_is_lost(const renderer* r);
-
 _Static_assert(RENDERER_FAULT_COUNT <= 16, "VulkanDatas.testFaults holds every fault point");
 
 #endif /* _INC_ABYSSAL_GRAPHIC_ENGINE_H_ */

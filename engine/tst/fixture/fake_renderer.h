@@ -136,6 +136,10 @@ typedef struct fake_gpu
 	uint32_t submits;                  /**< Successful submits. */
 	uint32_t releases;                 /**< renderer_release_pipeline calls (Vulkan objects destroyed). */
 	uint64_t idle_waits;               /**< Full device waits (mirror of renderer_idle_count). */
+
+	/* LOST state (engine API v16) */
+	uint8_t device_lost;               /**< Reported by renderer_is_lost; also set by an injected
+	                                        GRAPHICS_DEVICE_LOST_EXCEPTION (sticky, as the Vulkan backend). */
 } fake_gpu;
 
 /** host.vk_create_surface for tests: *vk_surface = 1 + surfaces created so far. */
