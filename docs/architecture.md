@@ -84,7 +84,7 @@ The platform fills `abyssal_engine_host` once (`abyssal_platform_glfw_fill_host`
 the engine copies it at `abyssal_engine_create`:
 
 ```
-abyssal_engine_host (api/engine.h)
+abyssal_engine_host (api/engine/config.h, via api/engine.h)
   user                     passed back to every callback
   present                  NULL for Vulkan: the renderer presents inside the frame.
                            Hook for a GL/EGL backend, called once per rendered frame.
@@ -114,7 +114,7 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 
 | Module (directory) | Main files | Responsibility |
 |---|---|---|
-| api | `engine/src/api/engine.h`, `engine.c` | Public contract (the only engine header installed). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. Assets (API v15, §5.1): `_load_asset`, `_retain_asset`, `_release_asset`, `_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes`, `_get_asset_stats`, `_unload_unused_assets`, `_set_asset_cache_limit`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
+| api | `engine/src/api/engine.h`, `engine/` domain headers, `engine.c` | Public contract (applications include the installed `abyssal_engine/engine.h` umbrella). Argument, thread and state checks, then delegation: `abyssal_engine_create`, `_destroy`, `_config_init`, `_handle_events`, `_frame_begin`, `_frame_acquire`, `_frame_extent`, `_pass_begin`, `_pass_end`, `_cmd_bind_pipeline`, `_cmd_push_constants`, `_cmd_set_viewport`, `_cmd_set_scissor`, `_cmd_draw`, `_frame_end`, `_frame` (engine-driven, written with the primitives only), `_step`, `_request_quit`, `_create_graphics_pipeline`, `_destroy_graphics_pipeline`, `_graphics_pipeline_status`, `_list_gpus`, `_version`, `_status_string`, `_last_error`. Assets (API v15, §5.1): `_load_asset`, `_retain_asset`, `_release_asset`, `_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes`, `_get_asset_stats`, `_unload_unused_assets`, `_set_asset_cache_limit`. API version 10: `config.app` (callbacks), `host.thread_id`; removed `config.graphics_pipeline`, `_render`, `_state_hash`, `_render_extract_size`. |
 | core | `core/engine_core.{h,c}` | Private `struct abyssal_engine`; central state carving (`engine_memory_carve`: one allocation from the host allocator); pipeline store of the pipelines; event processing (`engine_process_events`); `engine_core_destroy`; `engine_fail`, `engine_log`. The frame itself is `core/frame/engine_frame.c`. |
 | core | `core/engine_tuning.{h,c}` | `engine_tuning`: the internal tunable defaults (initial values only, never a structural limit; DESIGN-0003 A.5). Today `pool_chunk_slots` (64), `retire_per_frame` (64, deferred destructions released per `frame_begin`), `asset_cache_max_bytes` (64 MiB, the asset cache limit, S8) and the GPU allocator start values (S4: block target 256 MiB on heaps ≥ 1 GiB else heap/8, first block target/8, dedicated threshold target/2, BAR heap ≥ 256 MiB used ≤ 80 %, allocation-count soft limit 90 %, 1 empty block kept per pool, 16 range nodes per new block). |
 | core | `core/timing.{h,c}` | Integer-ns fixed-timestep accumulator (`engine_timing_init`, `engine_update_timing`). The engine never reads a clock. |
@@ -492,7 +492,7 @@ handle       asset id, reference count 1; a failed load is not kept (the next lo
 - Typed accessors (`asset_texture`, `asset_mesh`, `asset_audio`, `asset_bytes`) and
   `get_asset_stats` allocate nothing. An asset-owned texture or buffer cannot be destroyed with the
   public `destroy_texture` / `destroy_buffer` (`ENGINE_STATE_EXCEPTION`): the asset layer owns it.
-- Path rules, types and the status list are in `engine/src/api/engine.h` (section "Assets (API v15)").
+- Path rules, types and the status list are in `engine/src/api/engine/assets.h` (included by `engine.h`).
   Raw file headers: "ATEX" and "AMSH", 32 bytes, little-endian, version 1; parsed byte by byte with
   exact size and index range checks, on every platform.
 
@@ -721,7 +721,7 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   API v10 the application draws them (bind, push constants, viewport, scissor, draw through the
   command encoder; the engine pushes and draws nothing). Still limited (not a material system):
   vertex and index buffers since API v11 (S4, `docs/engine-contract.md` §8.14), uniform and storage buffers, textures, samplers and binding sets since API v13 (S6, §8.16), passes since S7 (swapchain image or render targets, §3 and below). Canonical text:
-  the "INTERFACE CONTRACT of the graphics pipeline" comment in `engine/src/api/engine.h`;
+  the "INTERFACE CONTRACT of a pipeline" comment in `engine/src/api/engine/pipeline_types.h`;
   frame API: `docs/engine-contract.md` §8.12.
 - Render targets (S7, API v14): the depth formats D32_FLOAT, D24_UNORM_S8_UINT and D16_UNORM are
   render-target only (no sampling of depth targets); no stencil state; one sample (no MSAA); no
@@ -745,7 +745,9 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
 
 ## 11. Files by responsibility
 
-- Public: `engine/src/api/engine.{h,c}` (installed as `abyssal_engine/engine.h`); `platform/glfw/src/api/platform_glfw.{h,c}`.
+- Public: `engine/src/api/engine.h` (installed umbrella: `abyssal_engine/engine.h`),
+  `engine/src/api/engine/*.h` (installed under `abyssal_engine/engine/`),
+  `engine/src/api/engine.c` (implementation); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/exceptions/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
 - Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_rendering,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
 - Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`; `resources/*` only through the asset calls (S8, §5.1).
@@ -789,7 +791,7 @@ Steps (what each one delivered; section references are to this file):
   (§5.1).
 
 API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8).
-The final engine API version is `ABYSSAL_ENGINE_API_VERSION` 15 (`engine/src/api/engine.h`).
+The final engine API version is `ABYSSAL_ENGINE_API_VERSION` 15 (`engine/src/api/engine/core.h`, included by `engine.h`).
 
 Open limits (the S8 limits, then the limits already documented above; §10 has the full list):
 
