@@ -43,6 +43,11 @@
 #     encoder pipeline check and the swapchain-sized target follow-up call no
 #     hook directly (a target rebuilt after a swapchain recreation goes through
 #     the normal creation path, like the recreation itself).
+#  7. Mission 0009 (audio): src/audio/*.c and core/engine_audio.c are in the rule 1 scan (no C library
+#     allocator). The render side, audio/audio_mixer.c, runs on the host audio thread (a real-time device
+#     callback): it calls no allocator hook (engine_memory_*), takes no lock and makes no system call
+#     (pthread_* / mtx_* / cnd_* / Critical sections / sleeps / stdio / host logs); the only host allocation of
+#     the mixer is engine_audio_open's block (core/engine_audio.c), on the creation path.
 # The runtime counterparts are tst/016_test_frame_alloc.c (--wrap=malloc,
 # headless, both frame modes), tst/033_test_frame_state_machine.c (rendered
 # frames with passes and commands on the fake renderer, both modes) and
@@ -61,7 +66,7 @@ fail=0
 # Drop comment-only lines (// ..., /* ..., * ...) before matching.
 code_lines() { grep -nvE '^[[:space:]]*(//|/\*|\*)' "$1" || true; }
 
-for dir in api core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd \
+for dir in api audio core core/frame events memory resources/core rendering/description rendering/pipeline rendering/cmd \
            rendering/buffer rendering/gpu_memory rendering/texture rendering/binding; do
 	for f in "${ENGINE_DIR}/src/${dir}"/*.c; do
 		[ -f "$f" ] || continue
@@ -270,6 +275,26 @@ done <<EOF
 $callers
 EOF
 echo "  forced memory callers: $(printf '%s\n' "$callers" | tr '\n' ' ')"
+
+# 7. Audio render side: no hook, no lock, no system call; the mixer's only hook caller is engine_audio_open
+MIXER_FORBIDDEN_RE='(^|[^A-Za-z0-9_])(engine_memory_[a-z_]+|pthread_[a-z_]+|mtx_[a-z_]+|cnd_[a-z_]+|thrd_[a-z_]+|EnterCriticalSection|LeaveCriticalSection|AcquireSRWLock[A-Za-z]*|WaitFor[A-Za-z]*|Sleep|nanosleep|usleep|sleep|printf|fprintf|puts|engine_log|engine_fail)[[:space:]]*[(]'
+mixer_hits=$(code_lines "${ENGINE_DIR}/src/audio/audio_mixer.c" | grep -E "${MIXER_FORBIDDEN_RE}" || true)
+if [ -n "$mixer_hits" ]; then
+	printf '%s\n' "$mixer_hits" | sed "s|^|${ENGINE_DIR}/src/audio/audio_mixer.c:|"
+	echo "audio render side (audio_mixer.c): allocator hook, lock or system call found"
+	fail=1
+fi
+audio_callers=$(cd "${ENGINE_DIR}/src" && awk -v file="core/engine_audio.c" -v re="$HOOK_RE" '
+	/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+		name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+	}
+	/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ && $0 ~ re { print file ":" fname }
+' core/engine_audio.c | sort -u)
+if [ "core/engine_audio.c:engine_audio_open" != "$audio_callers" ]; then
+	echo "audio owner side: host allocation outside engine_audio_open: $(printf '%s\n' "$audio_callers" | tr '\n' ' ')"
+	fail=1
+fi
+echo "  audio: render side hook / lock / syscall free, owner allocation callers: $audio_callers"
 
 if [ "$fail" -ne 0 ]; then
 	echo "Frame-path allocation check: FAILED (allocation calls listed above)"

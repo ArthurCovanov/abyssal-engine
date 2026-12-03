@@ -6,7 +6,8 @@
  * @details Links only libabyssal_engine.a (no GLFW, no window; list_gpus
  *          touches Vulkan only on its success path). Every negotiated getter
  *          (get_memory_stats, last_memory_failure, frame_begin, frame_end,
- *          frame, get_asset_stats, asset_mesh, asset_audio, list_gpus) is
+ *          frame, get_asset_stats, asset_mesh, asset_audio, list_gpus, and
+ *          audio_get_stats of Mission 0009) is
  *          called on a CANARY: one allocation, the struct at the front and
  *          0xA5 bytes after it (a later stack local would prove nothing).
  *          Checked for each:
@@ -132,6 +133,12 @@ static abyssal_engine_status call_asset_audio(abyssal_engine* engine, void* out,
 {
 	const abyssal_engine_asset none = { 0 };
 	return abyssal_engine_asset_audio(engine, none, (abyssal_engine_audio_asset*)out, size);
+}
+
+/** Mixer not open: an all-zero struct is written (Mission 0009). */
+static abyssal_engine_status call_audio_stats(abyssal_engine* engine, void* out, uint32_t size)
+{
+	return abyssal_engine_audio_get_stats(engine, (abyssal_engine_audio_stats*)out, size);
 }
 
 /** One negotiated getter and the facts of its struct. */
@@ -277,6 +284,8 @@ static void test_getters(int* failures)
 		  (uint32_t)offsetof(abyssal_engine_mesh_asset, index_type), RESOURCE_INVALID_HANDLE_EXCEPTION, 0 },
 		{ "asset_audio", call_asset_audio, (uint32_t)sizeof(abyssal_engine_audio_asset),
 		  (uint32_t)offsetof(abyssal_engine_audio_asset, samples), RESOURCE_INVALID_HANDLE_EXCEPTION, 0 },
+		{ "audio_get_stats", call_audio_stats, (uint32_t)sizeof(abyssal_engine_audio_stats),
+		  (uint32_t)offsetof(abyssal_engine_audio_stats, clipped_samples), RETURN_SUCCESS, 0 },
 	};
 	size_t i = 0;
 	for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)

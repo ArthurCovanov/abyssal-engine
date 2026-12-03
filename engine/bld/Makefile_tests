@@ -487,6 +487,35 @@ $(ASSET_FORMATS_TEST): $(UNIT_ODIR)/053_test_asset_formats.o $(ENGINE_ODIR)/asse
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
+# --- Audio mixer (Mission 0009): 061 render side alone (pure, golden PCM) ---
+AUDIO_MIXER_TEST = $(TST_TDIR)/audio_mixer_tests
+
+$(UNIT_ODIR)/061_test_audio_mixer.o: $(TST_SDIR)/061_test_audio_mixer.c
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
+
+$(AUDIO_MIXER_TEST): $(UNIT_ODIR)/061_test_audio_mixer.o $(ENGINE_ODIR)/audio_mixer.o $(ENGINE_ODIR)/return_codes.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $^
+
+# --- Audio API (Mission 0009, 062): fake renderer, raw PCM test codec instead of asset_codecs_none, --wrap malloc,
+#     threaded stress (pthread) ---
+AUDIO_TEST = $(TST_TDIR)/audio_tests
+
+$(UNIT_ODIR)/062_test_audio.o: $(TST_SDIR)/062_test_audio.c $(TST_SDIR)/fixture/frame_test_support.h $(TST_SDIR)/fixture/fake_renderer.h \
+                               $(TST_SDIR)/fixture/raw_audio_codec.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< $(B3_WRAP_CFLAGS) -I $(IDIR) -I $(TST_SDIR)
+
+$(UNIT_ODIR)/raw_audio_codec.o: $(TST_SDIR)/fixture/raw_audio_codec.c $(TST_SDIR)/fixture/raw_audio_codec.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(TST_SDIR)
+
+$(AUDIO_TEST): $(UNIT_ODIR)/062_test_audio.o $(FIXTURE_OBJS) $(filter-out $(ASSET_CODECS_NONE_OBJ),$(FRAME_CORE_OBJS)) \
+               $(UNIT_ODIR)/raw_audio_codec.o
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $(B3_WRAP_LDFLAGS) $^ -pthread
+
 # --- S8 asset layer on the fake renderer (054): real PNG / Ogg codecs (libpng, vorbisfile), --wrap malloc ---
 ASSETS_TEST = $(TST_TDIR)/assets_tests
 
@@ -523,7 +552,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -583,6 +612,9 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TE
 	$(ASSET_FORMATS_TEST)
 	# S8 asset layer on the fake renderer (054, run from engine/: Ogg fixture in res/)
 	$(ASSETS_TEST)
+	# Audio mixer: render side golden PCM (061), engine audio API + threaded stress on the fake renderer (062)
+	$(AUDIO_MIXER_TEST)
+	$(AUDIO_TEST)
 
 test: $(TEST)
 	$(TEST) --success --order lex
@@ -599,7 +631,7 @@ clean_tests:
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
 	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST)
-	rm -f $(S6_PURE_TESTS) $(PASS_DESC_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST)
+	rm -f $(S6_PURE_TESTS) $(PASS_DESC_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

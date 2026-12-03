@@ -28,9 +28,9 @@
 // Lock-free on every shipped target, else the render path could take a hidden lock
 // Sans verrou sur toutes les cibles, sinon le rendu pourrait prendre un verrou caché
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && sizeof(uint_least32_t) == sizeof(unsigned int),
-               "32-bit atomics must be lock-free (audio render path)");
+               "32-bit atomics must be lock-free on the audio render path");
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && sizeof(uint_least64_t) == sizeof(unsigned long long),
-               "64-bit atomics must be lock-free (audio render path)");
+               "64-bit atomics must be lock-free on the audio render path");
 
 /** Round size up to a multiple of 64. */
 static size_t align64(size_t size)

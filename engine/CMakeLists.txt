@@ -677,6 +677,33 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 	endif()
 
+	# --- Audio mixer (Mission 0009): 061 render side alone (pure, golden PCM); 062 engine audio API on the fake
+	#     renderer with the raw PCM test codec instead of asset_codecs_none.c, --wrap, threaded stress (pthread) ---
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/061_test_audio_mixer.c")
+		add_executable(abyssal_engine_audio_mixer_tests
+			tst/061_test_audio_mixer.c
+			src/audio/audio_mixer.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_audio_mixer_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_audio_mixer_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_audio_mixer_tests COMMAND abyssal_engine_audio_mixer_tests)
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/062_test_audio.c")
+		find_package(Threads REQUIRED)
+		set(ABYSSAL_AUDIO_TEST_SOURCES ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
+		list(REMOVE_ITEM ABYSSAL_AUDIO_TEST_SOURCES src/resources/assets/asset_codecs_none.c)
+		list(APPEND ABYSSAL_AUDIO_TEST_SOURCES tst/fixture/raw_audio_codec.c)
+		add_executable(abyssal_engine_audio_tests tst/062_test_audio.c ${ABYSSAL_AUDIO_TEST_SOURCES})
+		target_include_directories(abyssal_engine_audio_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_libraries(abyssal_engine_audio_tests PRIVATE Threads::Threads)
+		abyssal_engine_wrap_allocator(abyssal_engine_audio_tests tst/062_test_audio.c)
+		target_compile_options(abyssal_engine_audio_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_audio_tests COMMAND abyssal_engine_audio_tests)
+	endif()
+
 	# --- Controlled memory mode 039 (fake renderer, --wrap for the zero-allocation run) ---
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/039_test_memory_budget.c")
 		add_executable(abyssal_engine_memory_budget_tests
