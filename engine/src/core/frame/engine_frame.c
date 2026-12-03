@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "core/engine_abi.h"
 #include "core/engine_buffers.h"
 #include "core/engine_memory_control.h"
 #include "core/engine_textures.h"
@@ -168,7 +169,7 @@ abyssal_engine_status engine_frame_handle_events(abyssal_engine* engine, const a
 }
 
 abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns, const abyssal_engine_event* events,
-                                         uint32_t event_count, abyssal_engine_frame_info* info)
+                                         uint32_t event_count, abyssal_engine_frame_info* info, uint32_t info_bytes)
 {
 	engine_frame* frame = &(engine->frame);
 	engine_timing_result timing;
@@ -232,8 +233,9 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	// documented allocation of the frame path (A.3) / segment libre ; croissance différée, seule exception
 	engine_transient_frame_begin(engine, &(frame->info));
 
+	// The negotiated prefix only (API v16) / le préfixe négocié seulement
 	if(NULL != info)
-		*info = frame->info;
+		engine_abi_copy_out(info, &(frame->info), info_bytes);
 	return RETURN_SUCCESS;
 }
 
@@ -374,7 +376,7 @@ static void frame_finish_gpu(abyssal_engine* engine, abyssal_engine_status* pass
 		engine->host.present(engine->host.user);
 }
 
-abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats)
+abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats, uint32_t stats_bytes)
 {
 	engine_frame* frame = &(engine->frame);
 	abyssal_engine_status pass_left_open = RETURN_SUCCESS;
@@ -408,27 +410,30 @@ abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_fr
 
 	if(NULL != stats)
 	{
-		memset(stats, 0, sizeof(*stats));
-		stats->frame_index = frame->info.frame_index;
-		stats->frame_dt_ns = frame->info.frame_dt_ns;
-		stats->steps = frame->info.steps;
-		stats->steps_dropped = frame->info.steps_dropped;
-		stats->alpha = frame->info.alpha;
-		stats->events_received = frame->info.events_received;
-		stats->events_dropped = frame->info.events_dropped;
-		stats->skip_reason = frame->skip_reason;
-		stats->passes = frame->passes;
-		stats->commands = frame->commands.commands;
-		stats->command_error = frame->commands.error;
-		stats->command_error_index = frame->commands.error_index;
-		stats->pipeline_failure = pipeline_failure;
-		stats->failed_pipeline.id = failed_pipeline;
-		stats->rendered = frame->rendered;
-		stats->has_surface = (uint8_t)renderer_has_surface(engine->renderer);
-		stats->surface_changed = frame->surface_changed;
-		stats->quit_requested = engine->quit_requested;
-		stats->over_budget_mask = engine->memory.accounting.over_mask;
-		engine_transient_frame_stats(engine, stats);
+		// Filled whole, then the negotiated prefix copied (API v16) / remplie entière, puis le préfixe négocié copié
+		abyssal_engine_frame_stats filled;
+		memset(&filled, 0, sizeof(filled));
+		filled.frame_index = frame->info.frame_index;
+		filled.frame_dt_ns = frame->info.frame_dt_ns;
+		filled.steps = frame->info.steps;
+		filled.steps_dropped = frame->info.steps_dropped;
+		filled.alpha = frame->info.alpha;
+		filled.events_received = frame->info.events_received;
+		filled.events_dropped = frame->info.events_dropped;
+		filled.skip_reason = frame->skip_reason;
+		filled.passes = frame->passes;
+		filled.commands = frame->commands.commands;
+		filled.command_error = frame->commands.error;
+		filled.command_error_index = frame->commands.error_index;
+		filled.pipeline_failure = pipeline_failure;
+		filled.failed_pipeline.id = failed_pipeline;
+		filled.rendered = frame->rendered;
+		filled.has_surface = (uint8_t)renderer_has_surface(engine->renderer);
+		filled.surface_changed = frame->surface_changed;
+		filled.quit_requested = engine->quit_requested;
+		filled.over_budget_mask = engine->memory.accounting.over_mask;
+		engine_transient_frame_stats(engine, &filled);
+		engine_abi_copy_out(stats, &filled, stats_bytes);
 	}
 	// Swapchain recreations and retirements of this frame may start / end an overrun episode (no allocation)
 	// Recréations de swapchain et retraits de la frame : début / fin d'épisode (sans allocation)

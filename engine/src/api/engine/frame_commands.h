@@ -29,7 +29,7 @@ extern "C"
  *
  *   for(;;) {
  *       abyssal_engine_frame_info fi;
- *       if(abyssal_engine_frame_begin(e, now_ns, events, n, &fi) != RETURN_SUCCESS) break;
+ *       if(abyssal_engine_frame_begin(e, now_ns, events, n, &fi, sizeof fi) != RETURN_SUCCESS) break;
  *       for(uint32_t s = 0; s < fi.steps; s++)
  *           game_step(&game, s == 0 ? fi.inputs : NULL, s == 0 ? fi.input_count : 0);
  *       abyssal_engine_acquired_frame* f; abyssal_engine_frame_skip skip;
@@ -44,7 +44,7 @@ extern "C"
  *           }
  *       }
  *       abyssal_engine_frame_stats stats;
- *       if(abyssal_engine_frame_end(e, &stats) != RETURN_SUCCESS || fi.quit_requested) break;
+ *       if(abyssal_engine_frame_end(e, &stats, sizeof stats) != RETURN_SUCCESS || fi.quit_requested) break;
  *   }
  */
 
@@ -69,17 +69,23 @@ abyssal_engine_status abyssal_engine_handle_events(abyssal_engine* engine,
  * (0..max_steps_per_frame steps, interpolation factor), wait until the GPU
  * finished the previous use of this frame slot (when a device exists). info
  * (may be NULL) receives the result; the application simulates info->steps
- * steps, the inputs going to the first one.
+ * steps, the inputs going to the first one. info_size is the caller's
+ * sizeof(*info), negotiated as in abyssal_engine_get_memory_stats (§8.20:
+ * >= sizeof = the engine's struct, tail untouched; a published snapshot =
+ * that prefix; anything else refused); it is ignored when info is NULL.
  * Returns non-success ONLY when the frame is NOT opened (no frame_end then):
  * NULL_POINTER_EXCEPTION (events NULL with event_count > 0),
- * ENGINE_STATE_EXCEPTION (a frame is already open), ENGINE_THREAD_EXCEPTION.
- * An event or fence error opens the frame anyway and is returned by frame_end.
+ * ENGINE_STATE_EXCEPTION (a frame is already open), ENGINE_THREAD_EXCEPTION,
+ * INVALID_PARAMETER_EXCEPTION (info_size refused: checked before anything
+ * changes, nothing written). An event or fence error opens the frame anyway
+ * and is returned by frame_end.
  */
 abyssal_engine_status abyssal_engine_frame_begin(abyssal_engine* engine,
                                                  uint64_t now_ns,
                                                  const abyssal_engine_event* events,
                                                  uint32_t event_count,
-                                                 abyssal_engine_frame_info* info);
+                                                 abyssal_engine_frame_info* info,
+                                                 uint32_t info_size);
 
 /**
  * [engine thread, after frame_begin, at most once per frame] Acquire the next
@@ -205,15 +211,21 @@ abyssal_engine_status abyssal_engine_pass_end(abyssal_engine_cmd* cmd);
  * acquired, end the recording (closing a pass left open and adding the
  * default clear pass if none was recorded), submit, present (recreate the
  * swapchain when SUBOPTIMAL / OUT_OF_DATE); release the inputs of the frame
- * when it had steps; fill stats (may be NULL). Returns the FIRST error of the
+ * when it had steps; fill stats (may be NULL; stats_size = the caller's
+ * sizeof(*stats), negotiated as in abyssal_engine_get_memory_stats, §8.20,
+ * ignored when stats is NULL). Returns the FIRST error of the
  * frame: event or fence error of frame_begin, acquire error, command error,
  * ENGINE_STATE_EXCEPTION for a pass left open or a command out of a pass,
  * submit or present error; RETURN_SUCCESS otherwise (skipped frames
  * included). The engine stays usable after any of them (e.g. a later
  * SURFACE_CREATED retries). Refused without a frame: ENGINE_STATE_EXCEPTION,
  * NULL_POINTER_EXCEPTION, ENGINE_THREAD_EXCEPTION (stats untouched).
+ * INVALID_PARAMETER_EXCEPTION: stats_size refused, checked before anything
+ * changes: nothing written and the frame STAYS OPEN (call frame_end again
+ * with a valid size).
  */
-abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats);
+abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats,
+                                               uint32_t stats_size);
 
 /* ------------------------------------------------------------------ */
 /* Command encoder [in a pass]                                         */

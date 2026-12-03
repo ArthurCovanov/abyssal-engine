@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "core/engine_abi.h"
 #include "core/engine_bindings.h"
 #include "core/engine_buffers.h"
 #include "core/engine_core.h"
@@ -128,11 +129,19 @@ abyssal_engine_status abyssal_engine_get_device_lost(const abyssal_engine* engin
 	return RETURN_SUCCESS;
 }
 
-abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
+abyssal_engine_status abyssal_engine_list_gpus(abyssal_engine_gpu* gpus, uint32_t gpu_size, size_t capacity, size_t* count)
 {
 	if(NULL == count || (NULL == gpus && 0 < capacity))
 		return NULL_POINTER_EXCEPTION;
-	AbyssalReturnInfo info = renderer_list_gpus(gpus, capacity, count);
+	// Element size negotiated before Vulkan is touched (API v16) / taille d'élément négociée avant Vulkan
+	uint32_t gpu_bytes = 0;
+	if(0 < capacity)
+	{
+		gpu_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_gpu, gpu_size);
+		if(0u == gpu_bytes)
+			return INVALID_PARAMETER_EXCEPTION;
+	}
+	AbyssalReturnInfo info = renderer_list_gpus(gpus, gpu_size, gpu_bytes, capacity, count);
 	return info.code;
 }
 
@@ -241,14 +250,21 @@ abyssal_engine_status abyssal_engine_update_buffer(abyssal_engine* engine, abyss
 /* Memory policy (API v12)                                             */
 /* ------------------------------------------------------------------ */
 
-abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats)
+abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats,
+                                                      uint32_t stats_size)
 {
+	abyssal_engine_memory_stats filled;
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
 	if(NULL == stats)
 		return NULL_POINTER_EXCEPTION;
-	engine_memory_fill_stats(engine, stats);
+	// Caller's size checked before any write (API v16) / taille de l'appelant vérifiée avant toute écriture
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_memory_stats, stats_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_memory_fill_stats(engine, &filled);
+	engine_abi_copy_out(stats, &filled, bytes);
 	return RETURN_SUCCESS;
 }
 
@@ -282,14 +298,20 @@ abyssal_engine_status abyssal_engine_set_memory_total_budget(abyssal_engine* eng
 	return RETURN_SUCCESS;
 }
 
-abyssal_engine_status abyssal_engine_last_memory_failure(const abyssal_engine* engine, abyssal_engine_memory_failure* failure)
+abyssal_engine_status abyssal_engine_last_memory_failure(const abyssal_engine* engine, abyssal_engine_memory_failure* failure,
+                                                         uint32_t failure_size)
 {
+	abyssal_engine_memory_failure filled;
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
 	if(NULL == failure)
 		return NULL_POINTER_EXCEPTION;
-	engine_memory_fill_failure(engine, failure);
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_memory_failure, failure_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_memory_fill_failure(engine, &filled);
+	engine_abi_copy_out(failure, &filled, bytes);
 	return RETURN_SUCCESS;
 }
 
@@ -348,14 +370,24 @@ abyssal_engine_status abyssal_engine_frame_begin(abyssal_engine* engine,
                                                  uint64_t now_ns,
                                                  const abyssal_engine_event* events,
                                                  uint32_t event_count,
-                                                 abyssal_engine_frame_info* info)
+                                                 abyssal_engine_frame_info* info,
+                                                 uint32_t info_size)
 {
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
 	if(0 != event_count && NULL == events)
 		return NULL_POINTER_EXCEPTION;
-	return engine_frame_begin(engine, now_ns, events, event_count, info);
+	// Refused here, before engine_frame_begin changes anything (NULL info = no output, size ignored)
+	// Refusée ici, avant toute modification par engine_frame_begin (info NULL = pas de sortie)
+	uint32_t info_bytes = 0;
+	if(NULL != info)
+	{
+		info_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_frame_info, info_size);
+		if(0u == info_bytes)
+			return INVALID_PARAMETER_EXCEPTION;
+	}
+	return engine_frame_begin(engine, now_ns, events, event_count, info, info_bytes);
 }
 
 abyssal_engine_status abyssal_engine_frame_acquire(abyssal_engine* engine,
@@ -409,12 +441,20 @@ abyssal_engine_status abyssal_engine_pass_end(abyssal_engine_cmd* cmd)
 	return engine_frame_pass_end(cmd);
 }
 
-abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats)
+abyssal_engine_status abyssal_engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats, uint32_t stats_size)
 {
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	return engine_frame_end(engine, stats);
+	// Refused before the frame is closed: it stays open / refusée avant la fermeture : la frame reste ouverte
+	uint32_t stats_bytes = 0;
+	if(NULL != stats)
+	{
+		stats_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_frame_stats, stats_size);
+		if(0u == stats_bytes)
+			return INVALID_PARAMETER_EXCEPTION;
+	}
+	return engine_frame_end(engine, stats, stats_bytes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -505,14 +545,24 @@ abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
                                            uint64_t now_ns,
                                            const abyssal_engine_event* events,
                                            uint32_t event_count,
-                                           abyssal_engine_frame_stats* stats)
+                                           abyssal_engine_frame_stats* stats,
+                                           uint32_t stats_size)
 {
 	abyssal_engine_frame_info info;
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	uint32_t step = 0;
 
-	abyssal_engine_status status = abyssal_engine_frame_begin(engine, now_ns, events, event_count, &info);
+	// The stats size is checked before a frame is opened (frame_end would refuse it with the frame open)
+	// La taille des stats est vérifiée avant d'ouvrir une frame (frame_end la refuserait frame ouverte)
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(0 != event_count && NULL == events)
+		return NULL_POINTER_EXCEPTION;
+	if(NULL != stats && 0u == ENGINE_ABI_OUT_SIZE(abyssal_engine_frame_stats, stats_size))
+		return INVALID_PARAMETER_EXCEPTION;
+	status = abyssal_engine_frame_begin(engine, now_ns, events, event_count, &info, (uint32_t)sizeof(info));
 	if(RETURN_SUCCESS != status)
 		return status; // frame not opened / frame non ouverte
 	// The callbacks are the copy of config.app: same calls as an application-driven loop
@@ -535,7 +585,7 @@ abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
 	(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
 	if(ABYSSAL_FRAME_RENDERED == skip && NULL != app->render)
 		app->render(app->user, engine, frame, info.alpha);
-	return abyssal_engine_frame_end(engine, stats);
+	return abyssal_engine_frame_end(engine, stats, stats_size);
 }
 
 abyssal_engine_status abyssal_engine_step(abyssal_engine* engine,
@@ -811,29 +861,39 @@ abyssal_engine_status abyssal_engine_asset_texture(const abyssal_engine* engine,
 }
 
 abyssal_engine_status abyssal_engine_asset_mesh(const abyssal_engine* engine, abyssal_engine_asset asset,
-                                                abyssal_engine_mesh_asset* out)
+                                                abyssal_engine_mesh_asset* out, uint32_t out_size)
 {
-	if(NULL != out)
-		memset(out, 0, sizeof(*out));
-	if(NULL == out)
-		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_mesh_asset filled;
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	return engine_assets_mesh(engine, asset, out);
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	// A refused call writes nothing; a handle / type error zeroes the accepted prefix (filled is zeroed)
+	// Un appel refusé n'écrit rien ; une erreur de poignée / type met le préfixe accepté à zéro
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_mesh_asset, out_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	status = engine_assets_mesh(engine, asset, &filled);
+	engine_abi_copy_out(out, &filled, bytes);
+	return status;
 }
 
 abyssal_engine_status abyssal_engine_asset_audio(const abyssal_engine* engine, abyssal_engine_asset asset,
-                                                 abyssal_engine_audio_asset* out)
+                                                 abyssal_engine_audio_asset* out, uint32_t out_size)
 {
-	if(NULL != out)
-		memset(out, 0, sizeof(*out));
-	if(NULL == out)
-		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_audio_asset filled;
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	return engine_assets_audio(engine, asset, out);
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_asset, out_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	status = engine_assets_audio(engine, asset, &filled);
+	engine_abi_copy_out(out, &filled, bytes);
+	return status;
 }
 
 abyssal_engine_status abyssal_engine_asset_bytes(const abyssal_engine* engine, abyssal_engine_asset asset,
@@ -851,14 +911,20 @@ abyssal_engine_status abyssal_engine_asset_bytes(const abyssal_engine* engine, a
 	return engine_assets_bytes(engine, asset, data, size);
 }
 
-abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats)
+abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats,
+                                                     uint32_t stats_size)
 {
-	if(NULL == stats)
-		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_asset_stats filled;
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	engine_assets_stats(engine, stats);
+	if(NULL == stats)
+		return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_asset_stats, stats_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_assets_stats(engine, &filled);
+	engine_abi_copy_out(stats, &filled, bytes);
 	return RETURN_SUCCESS;
 }
 

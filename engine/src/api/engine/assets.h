@@ -207,16 +207,21 @@ abyssal_engine_status abyssal_engine_release_asset(abyssal_engine* engine, abyss
 abyssal_engine_status abyssal_engine_asset_texture(const abyssal_engine* engine, abyssal_engine_asset asset,
                                                    abyssal_engine_texture* out);
 
-/** [engine thread, any state] Buffers and counts of a MESH asset. Same rules
- *  and errors as abyssal_engine_asset_texture; on error *out is zeroed. */
+/** [engine thread, any state] Buffers and counts of a MESH asset. out_size is
+ *  the caller's sizeof(*out), negotiated as in abyssal_engine_get_memory_stats
+ *  (§8.20). Checks in this order, before any write: engine, out NULL,
+ *  out_size (INVALID_PARAMETER_EXCEPTION); a refused call writes nothing. Then
+ *  the rules and errors of abyssal_engine_asset_texture; on such an error the
+ *  accepted prefix of *out is zeroed. */
 abyssal_engine_status abyssal_engine_asset_mesh(const abyssal_engine* engine, abyssal_engine_asset asset,
-                                                abyssal_engine_mesh_asset* out);
+                                                abyssal_engine_mesh_asset* out, uint32_t out_size);
 
 /** [engine thread, any state] PCM of an AUDIO asset (samples valid while a
- *  reference is held). Same rules and errors as abyssal_engine_asset_texture;
- *  on error *out is zeroed. */
+ *  reference is held). out_size and the order of the checks as in
+ *  abyssal_engine_asset_mesh (a refused call writes nothing; a handle or type
+ *  error zeroes the accepted prefix of *out). */
 abyssal_engine_status abyssal_engine_asset_audio(const abyssal_engine* engine, abyssal_engine_asset asset,
-                                                 abyssal_engine_audio_asset* out);
+                                                 abyssal_engine_audio_asset* out, uint32_t out_size);
 
 /** [engine thread, any state] Bytes of a SHADER asset (SPIR-V words in host
  *  byte order, 4-byte aligned, size a multiple of 4) or of a DATA asset (the
@@ -226,9 +231,13 @@ abyssal_engine_status abyssal_engine_asset_bytes(const abyssal_engine* engine, a
                                                  const void** data, uint64_t* size);
 
 /** [engine thread, any state] Counters of the asset layer (all zero without
- *  one). Never allocates. Errors: NULL_POINTER_EXCEPTION,
- *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION. */
-abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats);
+ *  one). Never allocates. stats_size is the caller's sizeof(*stats),
+ *  negotiated as in abyssal_engine_get_memory_stats (§8.20). Errors, checked
+ *  in this order before any write: NULL_POINTER_EXCEPTION (engine),
+ *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
+ *  NULL_POINTER_EXCEPTION (stats), INVALID_PARAMETER_EXCEPTION (stats_size). */
+abyssal_engine_status abyssal_engine_get_asset_stats(const abyssal_engine* engine, abyssal_engine_asset_stats* stats,
+                                                     uint32_t stats_size);
 
 /** [engine thread, any state] Evict every cached asset now (deferred
  *  destruction of their resources). count (may be NULL) receives how many.

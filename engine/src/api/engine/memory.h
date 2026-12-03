@@ -48,10 +48,18 @@ abyssal_engine_status abyssal_engine_reserve_transient(abyssal_engine* engine, u
  * instance: logical bytes per category (current, peak, budget,
  * pending_release, infrastructure part, counters), totals, the over-budget
  * state and the physical device memory apart. Never allocates (usable on the
- * frame path). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
- * (destroyed engine), ENGINE_THREAD_EXCEPTION.
+ * frame path). stats_size is the caller's sizeof(*stats) (size negotiation,
+ * API v16, docs/engine-contract.md §8.20): a size >= sizeof(the engine's
+ * struct) receives the engine's struct (a newer, bigger struct keeps its tail
+ * untouched); a published snapshot size receives exactly that prefix (none
+ * below v16); any other size (0, 1..3, inside or between fields, a pre-v16
+ * layout) writes nothing. Checks in this order, all before any write: engine,
+ * stats NULL, size. Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
+ * (destroyed engine), ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION
+ * (stats_size refused).
  */
-abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats);
+abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats,
+                                                      uint32_t stats_size);
 
 /** [engine thread, any state] Every logical peak (categories, infrastructure,
  *  total) back to its current value. Errors as abyssal_engine_get_memory_stats. */
@@ -80,10 +88,12 @@ abyssal_engine_status abyssal_engine_set_memory_total_budget(abyssal_engine* eng
  * (host allocator, driver) memory request of the instance: which category,
  * how many logical bytes were requested, how many were used, which ceiling
  * refused. reason ABYSSAL_MEMORY_FAILURE_NONE when there was none. sequence
- * changes on every new failure. Errors as abyssal_engine_get_memory_stats.
+ * changes on every new failure. failure_size is the caller's sizeof(*failure),
+ * negotiated like stats_size of abyssal_engine_get_memory_stats. Errors as
+ * abyssal_engine_get_memory_stats.
  */
 abyssal_engine_status abyssal_engine_last_memory_failure(const abyssal_engine* engine,
-                                                         abyssal_engine_memory_failure* failure);
+                                                         abyssal_engine_memory_failure* failure, uint32_t failure_size);
 
 /**
  * [engine thread, outside a pass] Register a reclaimer (see the refusal

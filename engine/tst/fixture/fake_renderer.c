@@ -444,9 +444,12 @@ void renderer_shutdown(renderer* r)
 	r->instance = 0;
 }
 
-AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
+AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t stride, uint32_t gpu_bytes, size_t capacity,
+                                     size_t* count)
 {
 	(void)gpus;
+	(void)stride;
+	(void)gpu_bytes;
 	(void)capacity;
 	*count = 0;
 	return CREATE_RETURN_INFO(RETURN_SUCCESS);

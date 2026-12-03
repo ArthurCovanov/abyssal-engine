@@ -551,7 +551,8 @@ void vkr_destroyVulkanDatas(VulkanDatas *vulkanDatas)
 	vulkanDatas->deviceExtensions.strings = NULL;
 }
 
-AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count)
+AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t stride, uint32_t gpu_bytes, size_t capacity,
+                                     size_t* count)
 {
 	*count = 0;
 	const uint32_t apiVersion = vkr_negotiateInstanceVersion();
@@ -587,13 +588,17 @@ AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, 
 	}
 
 	uint32_t i = 0;
+	// The caller's stride and the negotiated prefix (API v16) / pas de l'appelant et préfixe négocié
 	for(i = 0; i < total && i < capacity; i++)
 	{
 		VkPhysicalDeviceProperties properties;
+		abyssal_engine_gpu gpu;
+		memset(&gpu, 0, sizeof(gpu));
 		vkGetPhysicalDeviceProperties(devices[i], &properties);
-		gpus[i].vendor_id = properties.vendorID;
-		gpus[i].device_id = properties.deviceID;
-		snprintf(gpus[i].name, sizeof(gpus[i].name), "%s", properties.deviceName);
+		gpu.vendor_id = properties.vendorID;
+		gpu.device_id = properties.deviceID;
+		snprintf(gpu.name, sizeof(gpu.name), "%s", properties.deviceName);
+		memcpy((char*)gpus + (size_t)i * stride, &gpu, gpu_bytes);
 	}
 	*count = total;
 

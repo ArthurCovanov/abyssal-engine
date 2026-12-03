@@ -85,9 +85,47 @@ extern "C"
  *  ABYSSAL_ENGINE_DEBUG_SYNC. 16 = abyssal_engine_get_device_lost (sticky
  *  LOST state of the renderer) and the anomaly counters of the memory
  *  accounting in abyssal_engine_memory_stats (over_release_count / bytes,
- *  retire_underflow_count / bytes) (additive: v15 sources compile
- *  unchanged). */
+ *  retire_underflow_count / bytes), and the size negotiation of every
+ *  caller-owned struct the engine fills (Mission 0008): get_memory_stats,
+ *  last_memory_failure, frame_begin, frame_end, frame, get_asset_stats,
+ *  asset_mesh, asset_audio and list_gpus take the caller's sizeof of their
+ *  output struct (uint32_t, after the pointer); a size that is neither
+ *  >= sizeof(current struct) nor a published snapshot (none below v16) is
+ *  INVALID_PARAMETER_EXCEPTION and nothing is written. NOT additive: v15
+ *  sources must add that argument to those nine calls, and an object file
+ *  built against an earlier header does not link (the _v16 link names
+ *  below). Appending a field to a public struct is no
+ *  longer "safe because appended at the end": a caller struct built against
+ *  an older header is protected only by the size it passes
+ *  (docs/engine-contract.md §8.20). */
 #define ABYSSAL_ENGINE_API_VERSION 16
+
+/**
+ * Link names of the size-negotiated functions (API v16, Mission 0008). Their
+ * signatures gained a size argument: an object file compiled against an
+ * earlier header would call the same symbol without it, and the engine would
+ * read a register left over by the caller as the size. Exporting them under a
+ * new link name (name + _v16) turns such a stale object into a link error
+ * (undefined reference) instead of a memory overwrite. Sources, function
+ * pointers and C++ code use the documented names unchanged.
+ */
+#define abyssal_engine_get_memory_stats abyssal_engine_get_memory_stats_v16
+/** Link name of abyssal_engine_last_memory_failure (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_last_memory_failure abyssal_engine_last_memory_failure_v16
+/** Link name of abyssal_engine_frame_begin (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_frame_begin abyssal_engine_frame_begin_v16
+/** Link name of abyssal_engine_frame_end (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_frame_end abyssal_engine_frame_end_v16
+/** Link name of abyssal_engine_frame (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_frame abyssal_engine_frame_v16
+/** Link name of abyssal_engine_get_asset_stats (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_get_asset_stats abyssal_engine_get_asset_stats_v16
+/** Link name of abyssal_engine_asset_mesh (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_asset_mesh abyssal_engine_asset_mesh_v16
+/** Link name of abyssal_engine_asset_audio (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_asset_audio abyssal_engine_asset_audio_v16
+/** Link name of abyssal_engine_list_gpus (see abyssal_engine_get_memory_stats). */
+#define abyssal_engine_list_gpus abyssal_engine_list_gpus_v16
 
 /* ------------------------------------------------------------------ */
 /* Status                                                              */

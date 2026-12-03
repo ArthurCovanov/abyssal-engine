@@ -18,7 +18,10 @@ extern "C"
  * once per fixed step (inputs to the first one) ; frame_acquire ;
  * config.app->render when the frame is not skipped ; frame_end(stats).
  * Same results as the same sequence in application-driven mode (stats
- * included). stats may be NULL. Returns the status of frame_begin when it
+ * included). stats may be NULL; stats_size is the caller's sizeof(*stats),
+ * negotiated as in abyssal_engine_frame_end (§8.20) and checked first: a
+ * refused size returns INVALID_PARAMETER_EXCEPTION without opening a frame
+ * (ignored when stats is NULL). Returns the status of frame_begin when it
  * refuses to open the frame, the status of frame_end otherwise (first error
  * of the frame; skipped frames are not errors).
  */
@@ -26,7 +29,8 @@ abyssal_engine_status abyssal_engine_frame(abyssal_engine* engine,
                                            uint64_t now_ns,
                                            const abyssal_engine_event* events,
                                            uint32_t event_count,
-                                           abyssal_engine_frame_stats* stats);
+                                           abyssal_engine_frame_stats* stats,
+                                           uint32_t stats_size);
 
 /**
  * [engine thread, IDLE] Process events (as handle_events), then run exactly

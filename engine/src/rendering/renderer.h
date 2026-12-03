@@ -616,7 +616,10 @@ void renderer_test_fail_descriptor_pools(renderer* r, uint32_t count);
  *  Errors: ENGINE_STATE_EXCEPTION, INVALID_PARAMETER_EXCEPTION, GRAPHICS_RENDER_EXCEPTION. */
 AbyssalReturnInfo renderer_test_read_texture(renderer* r, const renderer_texture* texture, uint32_t level, void* out, uint64_t size);
 
-/** Plain instance enumeration (no surface, no window), same instance version negotiation as renderer_init. */
-AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t capacity, size_t* count);
+/** Plain instance enumeration (no surface, no window), same instance version negotiation as renderer_init.
+ *  Element i is written at (char*)gpus + i * stride, gpu_bytes bytes of it (the caller's element size and the
+ *  negotiated prefix, core/engine_abi.h); nothing is written when capacity is 0. */
+AbyssalReturnInfo renderer_list_gpus(abyssal_engine_gpu* gpus, size_t stride, uint32_t gpu_bytes, size_t capacity,
+                                     size_t* count);
 
 #endif /* _INC_RENDERER_H_ */

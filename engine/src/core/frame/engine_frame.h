@@ -31,9 +31,10 @@
 /** abyssal_engine_handle_events: IDLE only. */
 abyssal_engine_status engine_frame_handle_events(abyssal_engine* engine, const abyssal_engine_event* events, uint32_t event_count);
 
-/** abyssal_engine_frame_begin: IDLE only; opens the frame unless refused. info may be NULL. */
+/** abyssal_engine_frame_begin: IDLE only; opens the frame unless refused. info may be NULL; info_bytes =
+ *  bytes of the frame info copied to it (size negotiated by the public entry, core/engine_abi.h). */
 abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns, const abyssal_engine_event* events,
-                                         uint32_t event_count, abyssal_engine_frame_info* info);
+                                         uint32_t event_count, abyssal_engine_frame_info* info, uint32_t info_bytes);
 
 /** abyssal_engine_frame_acquire: UPDATING only. */
 abyssal_engine_status engine_frame_acquire(abyssal_engine* engine, abyssal_engine_acquired_frame** frame,
@@ -46,8 +47,9 @@ abyssal_engine_status engine_frame_pass_begin(abyssal_engine_acquired_frame* fra
 /** abyssal_engine_pass_end. */
 abyssal_engine_status engine_frame_pass_end(abyssal_engine_cmd* cmd);
 
-/** abyssal_engine_frame_end: any open phase. stats may be NULL. */
-abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats);
+/** abyssal_engine_frame_end: any open phase. stats may be NULL; stats_bytes = bytes of the frame statistics
+ *  copied to it (size negotiated by the public entry, core/engine_abi.h). */
+abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_frame_stats* stats, uint32_t stats_bytes);
 
 /** abyssal_engine_step: IDLE only. */
 abyssal_engine_status engine_frame_step(abyssal_engine* engine, const abyssal_engine_event* events, uint32_t event_count);
