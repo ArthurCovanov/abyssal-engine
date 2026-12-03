@@ -36,7 +36,7 @@ Toute affirmation dans ce vault repose sur l'inspection du code source de `platf
 - Dépendances internes : `graph.md` (à la racine de `platform/glfw/`)
 - Graphe structurel : `graphify-out/graph.html` (regénéré avec `graphify update .`)
 
-> **Vérifié** : le graphe `graphify-out/` a été généré le 2026-12-01 depuis le commit `445aa19f` (HEAD actuel). Il est à jour.
+> **Vérifié** : le graphe `graphify-out/` a été généré le 2026-12-03 depuis le commit `4e798fe` (branche `agent/documentalist/audio-doc-0009`). Il est à jour.
 
 ## Pour les agents
 

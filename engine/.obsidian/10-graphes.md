@@ -10,7 +10,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 
 ## Résumé du dernier graphe connu
 
-- 3605 nodes · 12103 edges · 120 communautés (régénéré le 2026-12-02, commit `c2b1f310` = HEAD)
+- 2574 nodes · 7174 edges · 102 communautés (régénéré le 2026-12-03, commit `4e798fe` = HEAD de la branche `agent/documentalist/audio-doc-0009`)
 - 74% EXTRACTED · 26% INFERRED · 0% AMBIGUOUS · INFERRED: 3193 edges (avg confidence 0.85)
 - Coût : 0 input · 0 output (extraction structurelle uniquement, code C)
 - Quelques fichiers non représentés : `Makefile`, `config.ini`, `gedited.conf`, `launch.bat` (pas d'extracteur) et 2 fichiers audio/vidéo non transcrits en mode headless. Répertoires de build exclus (`bin/`, `bld/`, `obj/`, `lib/`).
@@ -42,4 +42,4 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-> **Source** : engine/graphify-out/GRAPH_REPORT.md (régénéré le 2026-12-02 avec `graphify update`, commit `c2b1f310` = HEAD courant sur `agent/documentalist/graphify-0007` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)
+- `engine/graphify-out/GRAPH_REPORT.md` (régénéré le 2026-12-03 avec `graphify update`, commit `4e798fe` = HEAD courant sur `agent/documentalist/audio-doc-0009` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)

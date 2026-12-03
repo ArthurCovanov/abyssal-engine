@@ -366,6 +366,7 @@ API **v16** (étapes S1 à S8 de Mission-0003 = API v15, plus Mission 0007 — `
 - **Mission 0008** (API v16, **non additive**) : `abyssal_engine_get_memory_stats`, `abyssal_engine_last_memory_failure`, `abyssal_engine_frame_begin/_end/_frame`, `abyssal_engine_get_asset_stats`, `abyssal_engine_asset_mesh`, `abyssal_engine_asset_audio` et `abyssal_engine_list_gpus` prennent un argument `uint32_t` taille (le `sizeof` du struct de l'appelant) ; refus `INVALID_PARAMETER_EXCEPTION` et rien n'écrit sinon. Exportés sous `_v16` par macros dans `core.h` : le suffixe `_v16` est le mécanisme de compatibilité (décision D1), pas un renommage en v17.
 
 Versions d'API atteintes : 9 (S1), 10 (S2, conservé par S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007). La version finale de l'API engine est `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`, incluse par `engine.h`).
+- **Mission 0009 (audio)** : mixeur logiciel propriétaire + API publique `audio.h` (additive, v16), rendu `abyssal_engine_audio_render` lock-free appelé depuis le thread audio de l'hôte. `platform/glfw` livre le périphérique OpenAL ; `platform/android` livre l'AAudio source-only, non câblé dans `android_bridge.c` (pas de rendu, pas d'asset jouable sans codec Ogg). L'engine ne lie plus OpenAL. Points à surveiller : voir le coffre racine (`index.md`, « Points à surveiller »).
 
 ## Mission 0007 — Solid base (API v16)
 
