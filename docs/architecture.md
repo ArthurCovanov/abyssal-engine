@@ -346,8 +346,7 @@ The Android runtime is C (NDK) in `platform/android/src`: `android_bridge.c` (`a
 lifecycle, frame loop), `android_surface.c` (Vulkan surface), `android_input.c` (input mapping),
 `android_assets.c` (SPIR-V from APK assets). Kotlin is a thin `GameActivity` subclass that only
 loads `libabyssal_android.so`: no JNI method, no rendering in Kotlin. The engine sources are
-compiled unmodified by `platform/android/CMakeLists.txt` with the NDK (without `audio/`,
-`core/threads_manager.c` and `resources/`, which the frame path does not use).
+compiled unmodified by `platform/android/CMakeLists.txt` with the NDK (without `core/threads_manager.c` and `resources/`, which the frame path does not use). The audio render side (`audio/audio_mixer.c` + `core/engine_audio.c`) **is** compiled into the Android library, but the AAudio backend (`platform/android/src/android_audio.c`) is **not** wired into `android_bridge.c`, so nothing opens the mixer or pumps `abyssal_engine_audio_render` on Android yet (voices play nowhere and never end).
 
 **Vulkan, not EGL.** The mission text mentions GameActivity *and EGL*; the backend is Vulkan, and
 the renderer presents with `vkQueuePresentKHR` inside `abyssal_engine_frame`, so an EGL context

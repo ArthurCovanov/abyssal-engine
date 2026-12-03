@@ -18,8 +18,9 @@ Le moteur (`engine/`) est une dépendance externe (limite d'interface).
 | `src/window/` | `glfw_window.{h,c}`, `glfw_surface.{h,c}` | Fenêtre, surface WSI | `src/config/` | GLFW, Vulkan |
 | `src/input/` | `glfw_input.{h,c}` | Callbacks GLFW → anneau d'événements | `src/` | GLFW |
 | `src/config/` | `config.{h,c}`, `cli.{h,c}` | INI + CLI (défauts < INI < CLI) | none | inih |
-| `src/resources/` | `file_loader.c` | Lecture fichiers / SPIR-V | none | none |
-| `demo/` | `main.c`, `shaders/*` | Démonstration triangle | `src/api/` | shaders compilés (`.spv`, générés) |
+|| `src/resources/` | `file_loader.c` | Lecture fichiers / SPIR-V | none | none |
+|| `src/audio/` | `glfw_audio.{c,h}` | Backend audio OpenAL : ouvre le mixeur engine et le périphérique OpenAL par défaut, un thread stream remplit les tampons OpenAL avec `abyssal_engine_audio_render` ; `--no-audio` / périphérique absent pompe le rendu dans un buffer défaussé | `engine/` (`abyssal_engine_audio_*`) | OpenAL |
+|| `demo/` | `main.c`, `shaders/*` | Démonstration triangle | `src/api/` | shaders compilés (`.spv`, générés) |
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
 

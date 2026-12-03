@@ -180,7 +180,8 @@ uint32_t audio_mixer_done(const abyssal_engine_audio_stream* stream, uint32_t sl
 void audio_mixer_read_counters(const abyssal_engine_audio_stream* stream, audio_mixer_counters* counters);
 
 /**
- * @brief   Q16 gain pair of a voice (pure, deterministic: IEEE sqrt).
+ * @brief   Q16 gain pair of a voice (pure, deterministic: integer isqrt,
+ *          bit-by-bit exact, no libm).
  * @param   channels  1 (constant-power pan) or 2 (balance).
  * @param   volume    [0, ABYSSAL_AUDIO_MAX_VOLUME].
  * @param   pan       [-1, 1].

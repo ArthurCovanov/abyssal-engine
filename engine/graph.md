@@ -20,7 +20,8 @@ du backend Vulkan (`rendering/vulkan/`) et des tests.
 | `src/events/` | `event_queue.{h,c}` | `core/` | none |
 | `src/memory/` | `allocator.{h,c}`, `memory_accounting.{h,c}`, `arena.{h,c}` | none | libc (allocateur par défaut) |
 | `src/resources/core/` | `resource_pool.{h,c}` | none | none |
-| `src/rendering/` | `renderer.h`, `description/`, `pipeline/`, `cmd/command_encoder.c`, `vulkan/vulkan_renderer.c` | `core/`, `resources/core/` | Vulkan (backend uniquement) |
+|| `src/rendering/` | `renderer.h`, `description/`, `pipeline/`, `cmd/command_encoder.c`, `vulkan/vulkan_renderer.c` | `core/`, `resources/core/` | Vulkan (backend uniquement) |
+|| `src/audio/` | `audio_mixer.{h,c}` | Rendu du mixeur logiciel : `abyssal_engine_audio_render`, boîtes aux lettres sans verrou par slot, mix entier (gains Q16, positions 32.32, interpolation linéaire, saturation int16) | `src/api/engine/` (`audio.h`), `src/core/` (`engine_audio`, côté propriétaire) | libc |
 | `rendering/vulkan/` | `vulkan_renderer.c` (état + cycle de vie) + `renderer/` (`renderer_instance.c`, `renderer_device.c`, `renderer_swapchain.c`, `renderer_frame.c`, `renderer_pipelines.c`, `renderer_commands.c`, `renderer_internal.h`) | `rendering/description/`, `rendering/pipeline/` | Vulkan, loader |
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
