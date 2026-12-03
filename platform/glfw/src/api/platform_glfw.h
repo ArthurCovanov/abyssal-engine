@@ -161,6 +161,131 @@ abyssal_engine_status abyssal_platform_glfw_load_shaders(const abyssal_platform_
 void abyssal_platform_glfw_free_shaders(abyssal_engine_shader_desc* shaders, uint32_t count);
 
 /* ------------------------------------------------------------------ */
+/* Audio device (OpenAL backend, Mission 0009)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @brief   Opaque handle of the GLFW audio backend (device + stream thread).
+ *
+ * @details The host owns the audio device: this backend opens the default
+ *          OpenAL device, runs one stream thread that pulls interleaved
+ *          stereo S16 PCM from the engine software mixer
+ *          (abyssal_engine_audio_render) and feeds it to OpenAL. When no
+ *          device exists, or silent mode is requested, the mixer is still
+ *          pumped in real time into a discarded scratch buffer: voices
+ *          progress and end exactly as with a device, output silent, and no
+ *          OpenAL call is ever made. The engine and the application never
+ *          see the difference.
+ *
+ * @par Français
+ *          Handle opaque du backend audio GLFW (périphérique OpenAL + thread
+ *          de flux). L'hôte possède le périphérique audio : le backend ouvre
+ *          le périphérique OpenAL par défaut, fait tourner un thread de flux
+ *          qui tire du PCM stéréo S16 intercalé du mélangeur logiciel du
+ *          moteur (abyssal_engine_audio_render) et l'alimente dans OpenAL.
+ *          Sans périphérique (ou en mode silencieux) le mélangeur est
+ *          néanmoins pompé en temps réel dans un tampon rejeté : les voix
+ *          progressent et se terminent comme avec un périphérique, sortie
+ *          silencieuse, aucun appel OpenAL. Le moteur et l'application n'en
+ *          voient pas la différence.
+ */
+typedef struct abyssal_platform_glfw_audio abyssal_platform_glfw_audio; /**< Opaque. */
+
+/** Configuration of the audio backend: fill with abyssal_platform_glfw_audio_config_init. */
+typedef struct abyssal_platform_glfw_audio_config
+{
+    uint32_t sample_rate; /**< Output rate in Hz; 0 = 48000. */
+    uint32_t max_voices;  /**< Voices live at once; 0 = engine default (32). */
+    uint32_t buffer_frames; /**< Frames per OpenAL buffer; 0 = 1024. */
+    uint32_t buffer_count;  /**< OpenAL buffers queued on the source; 0 = 4 (min 2). */
+    int silent;           /**< 1 = never open a device (run the mixer silently). */
+} abyssal_platform_glfw_audio_config;
+
+/** Counters of the audio backend (filled by abyssal_platform_glfw_audio_get_stats). */
+typedef struct abyssal_platform_glfw_audio_stats
+{
+    int device_open;          /**< 1 = an OpenAL device is open, 0 = silent. */
+    char device_name[256];    /**< Name of the OpenAL device, "" when silent. */
+    uint32_t sample_rate;     /**< Mixer rate in Hz. */
+    uint64_t buffers_queued;  /**< OpenAL buffers queued on the source (prime + refills). */
+    uint64_t buffers_processed; /**< OpenAL buffers consumed by the device. */
+    uint64_t underruns;       /**< Source restarted after running out of queued buffers. */
+    uint64_t frames_rendered; /**< Frames the backend asked the mixer to render. */
+} abyssal_platform_glfw_audio_stats;
+
+/** Fill config with the defaults (sample_rate 48000, max_voices engine
+ *  default, buffer_frames 1024, buffer_count 4, silent 0). NULL = no-op. */
+void abyssal_platform_glfw_audio_config_init(abyssal_platform_glfw_audio_config* config);
+
+/**
+ * @brief   Open the engine mixer and the default OpenAL device, then start
+ *          the stream thread (engine thread).
+ *
+ * @details Errors of abyssal_engine_audio_open are returned as is. Unless
+ *          silent, alcOpenDevice(NULL) is tried; any OpenAL setup failure is
+ *          logged once on stderr ("Audio: no output device (<reason>):
+ *          running silent") and the backend keeps running silent: RETURN_SUCCESS
+ *          is returned in both the device and the silent mode, so the engine
+ *          and the application never see the difference. The only failure is
+ *          a stream thread that cannot start: AUDIO_INIT_EXCEPTION after
+ *          closing everything that was opened.
+ *
+ * @par Français
+ *          Ouvre le mélangeur du moteur et le périphérique OpenAL par défaut,
+ *          puis lance le thread de flux (thread engine). Les erreurs de
+ *          abyssal_engine_audio_open sont retournées telles quelles. Sauf
+ *          mode silencieux, alcOpenDevice(NULL) est tenté ; tout échec de
+ *          configuration OpenAL est journalisé une fois sur stderr et le
+ *          backend continue silencieusement : RETURN_SUCCESS est retourné
+ *          dans les deux modes, périphérique et silencieux, le moteur et
+ *          l'application n'en voient pas la différence. Seul échec : le thread
+ *          de flux ne peut pas démarrer -> AUDIO_INIT_EXCEPTION après avoir
+ *          fermé tout ce qui a été ouvert.
+ */
+abyssal_engine_status abyssal_platform_glfw_audio_start(abyssal_engine* engine,
+                                                        const abyssal_platform_glfw_audio_config* config,
+                                                        abyssal_platform_glfw_audio** out);
+
+/**
+ * @brief   Stop the stream thread and tear down the OpenAL device (engine
+ *          thread, before abyssal_engine_destroy). NULL = no-op.
+ *
+ * @details Sets the stop flag, joins the stream thread, then on the calling
+ *          thread stops the source, deletes the sources and buffers, drops
+ *          the context and closes the device. It does NOT close the engine
+ *          mixer (abyssal_engine_destroy does): app.shutdown may still call
+ *          the audio API. After this call abyssal_engine_audio_render is
+ *          never called again.
+ *
+ * @par Français
+ *          Arrête le thread de flux et démonte le périphérique OpenAL
+ *          (thread engine, avant abyssal_engine_destroy). NULL = sans effet.
+ *          Pose le drapeau d'arrêt, rejoint le thread de flux, puis sur le
+ *          thread appelant arrête la source, supprime les sources et les
+ *          tampons, largue le contexte et ferme le périphérique. Il ne ferme
+ *          PAS le mélangeur du moteur (abyssal_engine_destroy le fait) :
+ *          app.shutdown peut encore appeler l'API audio. Après cet appel
+ *          abyssal_engine_audio_render n'est plus jamais invoqué.
+ */
+void abyssal_platform_glfw_audio_stop(abyssal_platform_glfw_audio* audio);
+
+/**
+ * @brief   Fill stats with the backend counters (engine thread).
+ *
+ * @details Counters read from relaxed atomics (joined stream thread gives
+ *          happens-before); device info was fixed at start. NULL audio or
+ *          NULL stats = no-op.
+ *
+ * @par Français
+ *          Remplit stats avec les compteurs du backend (thread engine).
+ *          Les compteurs se lisent depuis des atomiques détendus (le thread
+ *          de flux joint donne happens-before) ; les infos périphérique sont
+ *          figées au démarrage. audio NULL ou stats NULL = sans effet.
+ */
+void abyssal_platform_glfw_audio_get_stats(const abyssal_platform_glfw_audio* audio,
+                                           abyssal_platform_glfw_audio_stats* stats);
+
+/* ------------------------------------------------------------------ */
 /* Main loop (owned by the platform)                                    */
 /* ------------------------------------------------------------------ */
 
