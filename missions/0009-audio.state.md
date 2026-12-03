@@ -254,12 +254,63 @@ before the new code. platform/glfw keeps OpenAL (its own backend).
   allocator hook and no lock / thread / sleep primitive.
 
 ## Progress
-- [x] Step 0 baseline
-- [x] Spec
-- [ ] Legacy removal + build files
-- [ ] Mixer + API + docs
-- [ ] Tests
-- [ ] GLFW backend + run on this machine
-- [ ] Android backend (source only)
-- [ ] Demo apps/00
-- [ ] Final gate
+- [x] Step 0 baseline (9c72fd6)
+- [x] Spec (9c72fd6, before any code)
+- [x] Legacy removal + build files (424f29b, separate `refactor:` commit: -1009 lines, no OpenAL in the engine build)
+- [x] Mixer + API (3de6c63) + docs (f3542e8: engine-contract §8.21, architecture, CONVENTIONS, READMEs)
+- [x] Tests (bfefeda: 061 mixer golden PCM, 062 API / stealing / unload-while-playing / OOM / zero alloc / threaded
+      stress, 060 canary for audio_stats, check_frame_alloc rule 7)
+- [x] GLFW backend (senior a73ae87..2cd2247, review fixes 7215551) + run on this machine
+- [x] Android backend, SOURCE ONLY (platform/android `agent/dev-leader-opus/audio-1`: 48374a6, 951336c junior; 742a776,
+      cd654ea Opus fixes; syntax-checked against an AAudio stub, never built with the NDK nor run)
+- [x] Demo apps/00 (`agent/dev-leader-opus/audio-1` 750f2b0)
+- [x] Final gate
+
+## Final gate (f3542e8, `GATE_UBSAN=1 GATE_HARDENING=1 GATE_REQUIRE_GPU=1 GATE_LAUNCHER=1 engine/tst/run_gate.sh`)
+
+```
+cmake-debug      PASS 59s  warnings=0; ctest total=66 passed=66 failed=0 skipped=0; validation unexpected=0 (all=40)
+cmake-release    PASS 57s  warnings=0; ctest total=66 passed=66 failed=0 skipped=0; validation unexpected=0 (all=42)
+make-debug       PASS 32s  warnings=0; unit_tests rc=0, pass lines=45, skipped=0; validation lines=0
+make-release     PASS 33s  warnings=0; unit_tests rc=0, pass lines=45, skipped=0; validation lines=0
+checks           PASS 10s  check_glfw_free OK, check_frame_alloc OK, validation filter self-test OK, msys2_env copies OK (apps/01 SKIP)
+ubsan            PASS 59s  warnings=0; ctest total=66 passed=66 ...
+cmake-hardening  PASS 68s  warnings=0; ctest total=66 passed=66 ...
+make-hardening   PASS 33s  warnings=0; unit_tests rc=0, pass lines=45 ...
+launcher         PASS  4s  warnings=0; check rc=0
+GATE: PASS (9 lanes)
+```
+ctest 63 -> 66: +abyssal_engine_audio_mixer_tests (061), +abyssal_engine_audio_tests (062),
++abyssal_platform_glfw_audio_tests (glfw 061); minus none (the legacy OpenAL programs were Makefile-only / unregistered).
+Makefile unit_tests pass lines 43 -> 45.
+
+## Evidence
+- Golden PCM (061): every case bit-exact; mixed scenario hash `dfefc34fae434a47`, 158 clipped samples, identical at
+  -O0, -O3 -DNDEBUG, every gate lane and CLANG64 ASan+UBSan.
+- 062: golden renders through the API (pan laws 707/1414/2121, balance, 24000->48000 midpoints, pitch 0.5 / 2,
+  pause keeps position, volume x master), stale handles, desc ranges, stealing (priority, then age; refusal when
+  every live voice has a higher priority or the renderer has not acknowledged), unload while playing with an
+  allocator that poisons released blocks (PCM pinned until acknowledged, never a poison sample, AUDIO drops after),
+  OOM on open and AUDIO budget refusal (nothing kept, failure names AUDIO), zero allocation over 50 rounds of
+  play / setters / stop / render / frame (`--wrap` malloc 0 calls, host allocator 0 calls), audio_stats size negotiation,
+  two-thread stress 40000 ops (~5000 voices, ~700 renders, invariants and counters consistent).
+- CLANG64 ASan + UBSan build of 061 and 062 (outside the gate): all pass, no report.
+- Race tooling: no TSan on Windows (gcc: no libtsan; clang: unsupported target), no valgrind / Dr. Memory / WSL.
+  The protocol is checked by the stress test (behavioural) and by review; not by a race detector.
+- check_frame_alloc rule 7 negative control: a `nanosleep` injected into audio_mixer.c makes the check FAIL.
+- Doxygen (scratch run, same Doxyfiles): engine 46 -> 42 warnings (the 4 went with the legacy module), platform/glfw
+  60 -> 60, platform/android 1 (none in android_audio.*): 0 new warning.
+- Demo (apps/00, scratch install prefix, never /usr/local): `--max-frames 25000` ->
+  `Audio: device=1 name="OpenAL Soft on Haut-parleurs (Cirrus Logic XU (with APO Extensions))" rate=48000 buffers
+  processed=105 underruns=0`, `voices started=2 ended=1 ... frames=111616 clipped=0`; `--no-audio` -> `Audio: no output
+  device (silent mode): running silent`, `frames=107520`, same scene hash `f3924c1cd63895fb`. Audibility itself was
+  not checked by a human.
+
+## Deviations from claude's starting position
+- Asset unload while playing: the voice PINS the asset (one reference) instead of being stopped by the unload; the
+  application's release never cuts a sound and the PCM is freed after the render side acknowledged (S6).
+- Fixed voice table at open (CONVENTIONS 7.8 "grow on demand" exception): a real-time render thread cannot follow a
+  table that grows; one AUDIO allocation, refusable by budgets (S7).
+- No `abyssal_engine_config` field: config is frozen without a size argument; the host passes rate / voices to
+  `audio_open`. Consequence: `app.init` runs before the mixer is open, sounds start from `update` (S8).
+- Android silent path: the mixer is opened but nothing renders it (no pump thread), so voices never end there.
