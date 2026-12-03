@@ -1906,3 +1906,106 @@ Rules:
 
 Migration: pass `sizeof` of the object you hand over (`&stats` -> `sizeof stats`, a pointer `p` -> `sizeof *p`, an array
 element -> `sizeof gpus[0]`, a NULL output -> 0). No other behaviour change.
+
+### 8.21 Audio: engine mixer, host device (API v16 additive, Mission 0009)
+
+The engine owns a **software mixer**; the **host owns the audio device** (the engine still opens no device,
+creates no thread and reads no clock). Declarations: `engine/src/api/engine/audio.h` (included by `engine.h`);
+owner side `core/engine_audio.c`, render side `audio/audio_mixer.c`.
+
+**Roles and threads.**
+
+| Function | Who | Thread |
+|---|---|---|
+| `abyssal_engine_audio_open(engine, desc, &stream)` | host, after `create` | engine thread, outside an acquired frame |
+| `abyssal_engine_audio_render(stream, out, frames)` | host audio thread (device callback / stream thread) | **one host thread at a time**, between open and close |
+| `abyssal_engine_audio_close(engine)` (also done by `abyssal_engine_destroy`) | host, after its audio thread stopped | engine thread |
+| `play`, `stop`, `stop_all`, `pause`, `resume`, `set_volume`, `set_pan`, `set_pitch`, `set_master_volume`, `voice_state`, `get_stats` | application | engine thread |
+
+`render` is the only engine function called off the engine thread: it receives the opaque stream (never the
+engine), touches no engine state, never allocates, never locks, never waits and makes no system call
+(`check_frame_alloc.sh` rule 7). Option (b), the host pumping `render` from the engine thread into its own
+queue, uses the same function and stays valid. The precondition of `close` / `destroy` (no `render` in flight,
+none after) is given by the host's thread join / stream close.
+
+**Output and parameters.** Interleaved stereo signed 16-bit, left first, at `desc.sample_rate` (0 = 48000,
+[8000, 192000]); `desc.max_voices` voices live at once (0 = 32, at most 256); `desc.reserved` 0. Defaults live in
+`engine_tuning` (`audio_sample_rate`, `audio_max_voices`). `abyssal_engine_play_desc`: volume [0, 4], pan [-1, 1],
+pitch [1/8, 8], loop, start paused, priority (0-255); `abyssal_engine_play_desc_init` = volume 1, pan 0, pitch 1;
+NULL desc = those defaults. Master volume [0, 4] (1 at open). NaN and out-of-range values are
+`INVALID_PARAMETER_EXCEPTION`.
+
+**Mix (deterministic, integer).** Step = asset rate / output rate x pitch, 32.32 fixed point, **linear
+interpolation** (16-bit fraction) between frame k and k+1; the frame after the last is frame 0 for a loop and the
+last frame itself otherwise; a step of exactly 1 reproduces the input bit-exactly. Gains are Q16 computed on the
+engine thread: mono assets use the **constant-power** law `left = sqrt((1 - pan) / 2)`, `right = sqrt((1 + pan) / 2)`
+(0.7071 each at the centre, integer square root: same bits everywhere), stereo assets the **balance** law (the far
+channel is scaled by `1 - |pan|`, the near one stays at unity), then x volume. The render path is integer only
+(int32 accumulator per chunk of 256 frames on the stack, int64 products, x master), **saturated** to
+[-32768, 32767] (`clipped_samples`). The output is identical in every build (the gate lanes and Clang give the
+same golden hash, test 061).
+
+**Voices and stealing.** A one-shot voice ends by itself after its last frame; a loop plays until stopped.
+When `max_voices` voices are live (playing or paused), `play` stops the live voice of the **lowest priority not
+above its own**, the **oldest started** among equals (`voices_stolen`), and takes its place. When every live voice
+has a higher priority, or when every slot still waits for the render side's acknowledgement (render stalled), the
+play is refused with `AUDIO_PLAYING_EXCEPTION` (existing status, "Failed to play an audio"), `plays_refused` + 1,
+nothing changed. Handles: slot (low 32 bits) + generation (high 32, never 0). `stop` on a voice that already
+ended is `RETURN_SUCCESS`; `pause` / `resume` / `set_*` on it are `RESOURCE_INVALID_HANDLE_EXCEPTION`;
+`voice_state` reports `ABYSSAL_VOICE_STOPPED`. Id 0, generation 0 or a slot out of range is
+`RESOURCE_INVALID_HANDLE_EXCEPTION` everywhere.
+
+**Memory ordering (lock-free mailboxes).** The mixer has `2 x max_voices` slots: `max_voices` may be live, the
+other half absorbs voices stopped or stolen whose acknowledgement is pending, so stealing never waits for the
+renderer. Per slot:
+
+| Field | Writer -> reader | Ordering |
+|---|---|---|
+| plain fields (PCM pointer, frames, channels, loop) | engine thread, only while the slot is FREE | published by `play_gen` |
+| `play_gen` | engine thread -> renderer | store **release** / load **acquire**: the renderer adopts the voice when it moved |
+| `stop_gen` | engine thread -> renderer | release / acquire |
+| `done_gen` | renderer -> engine thread | store **release after the last read of that voice's PCM** / load **acquire** before the asset reference is released |
+| `gains` (left Q16 | right Q16 << 32, one 64-bit atomic), `step`, `paused`, master | engine thread -> renderer | relaxed, read once per render call; the last value wins |
+| render counters | renderer -> engine thread (stats) | relaxed, single writer |
+
+A slot goes back to FREE (asset reference released, plain fields writable) only when `done_gen` equals its
+generation; the renderer reads the plain fields only between its acquire of `play_gen` and its release of
+`done_gen`. All atomics are lock-free 32 / 64-bit (`_Static_assert`). Acknowledged slots are reclaimed by every
+audio call and by `frame_begin` (no allocation).
+
+**Asset lifetime.** Each voice holds **one asset reference** from `play` until the render side acknowledged its
+end (natural end, stop, steal, close). `release_asset` by the application does not stop a sound;
+`unload_unused_assets`, the cache limit and the budget eviction never free PCM a voice may still read; the PCM is
+freed only after `done_gen` (test 062 with an allocator that poisons every released block). `close` and
+`destroy` (which closes the mixer before the asset layer) release every voice reference.
+
+**Memory.** `open` makes **one** allocation in `ABYSSAL_MEMORY_AUDIO` (owner slots + stream, 64-byte aligned,
+about 10.7 KiB for 32 voices), refusable by the CONTROLLED budget with the refusal sequence and the reclaimers
+(`MEMORY_BUDGET_EXCEEDED_EXCEPTION` / `MEMORY_ALLOCATION_EXCEPTION`, nothing kept); `close` frees it. `play`, the
+setters, `stop`, the reclaim and `render` allocate nothing (tests 062 `--wrap` and counting allocator, 016 frame
+path). The voice table is fixed at open: the real-time render path cannot follow a table that grows (CONVENTIONS
+7.8 exception, max_voices is a CPU bound of the audio thread).
+
+**Statistics.** `abyssal_engine_audio_get_stats(engine, stats, stats_size)` is size-negotiated (§8.20; v16 layout 80
+bytes, frozen in `engine_abi.h`; plain link name: a new function has no stale object). All zero when the mixer is
+not open. `audio_desc` and `play_desc` are inputs frozen at 16 bytes (`_Static_assert`) with reserved fields.
+
+**API version.** Still **16**: new functions and types only, no existing signature, struct or enum value changed,
+no field added to `abyssal_engine_config` (frozen, no size argument: the host passes the audio parameters to
+`audio_open`). Consequence: `app.init` runs inside `create`, before the host can open the mixer: start sounds from
+`update` (`play` before open is `ENGINE_STATE_EXCEPTION`).
+
+**Hosts.** PC: `abyssal_platform_glfw_audio_start(engine, config, &audio)` opens the mixer and the default OpenAL
+device, one stream thread refills OpenAL buffers with `render`; without a device (or `--no-audio`, `config.silent`) it
+logs `Audio: no output device (<reason>): running silent` and a thread pumps `render` in real time into a discarded
+buffer (voices progress and end as with a device, no device call). `abyssal_platform_glfw_audio_stop` (before
+`destroy`) joins the thread and closes the device; the mixer stays open until `destroy`. `run_app` does both;
+`--stats` prints the backend counters. Android: `android_audio_start` / `_stop` (AAudio, I16 stereo, low latency,
+data callback = `render`, mixer opened at the stream's actual rate; no device = mixer opened, nothing rendered);
+source only, not wired into `android_bridge.c`, unverified (no NDK on the build machine).
+
+**Out of scope, follow-ups.** Streaming of long music: today the whole file is decoded (a 3-minute stereo track at
+48 kHz is about 33 MiB of AUDIO). Proposed shape: an asset type `ABYSSAL_ASSET_AUDIO_STREAM` decoded by the engine
+thread into a ring of fixed blocks (e.g. 4 x 16384 frames, AUDIO), refilled at `frame_begin` (never by the render
+thread), the voice reading the ring with the same mailbox protocol plus a `filled_frames` counter (release /
+acquire), and an underrun counter in `audio_stats`. Spatial 3D audio, effects, buses, hot reload: out of scope.

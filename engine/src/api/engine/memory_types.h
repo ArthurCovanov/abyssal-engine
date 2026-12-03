@@ -54,7 +54,7 @@ typedef enum abyssal_engine_memory_category
 	ABYSSAL_MEMORY_HOST = 0,  /**< Engine CPU memory: central state, description copies, pools, GPU allocator metadata. */
 	ABYSSAL_MEMORY_GPU,       /**< Device memory of persistent resources (buffers, textures) + the swapchain images (estimated). */
 	ABYSSAL_MEMORY_STAGING,   /**< Transient: upload staging, CPU copies waiting for the device, the transient uniform ring. */
-	ABYSSAL_MEMORY_AUDIO,     /**< Audio data (always 0: audio is not wired yet). */
+	ABYSSAL_MEMORY_AUDIO,     /**< Audio: decoded PCM of AUDIO assets and the mixer of abyssal_engine_audio_open (Mission 0009). */
 	ABYSSAL_MEMORY_CATEGORY_COUNT
 } abyssal_engine_memory_category;
 

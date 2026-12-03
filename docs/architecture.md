@@ -163,7 +163,9 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 | resources | `resources/manager/{resource_manager,resource_manager_internal}.{h,c}`, `resources/registry/asset_registry.{h,c}`, `resources/fs/file_system.h` | The resource manager (slot table, path index, loaders, cache, deps) and the path registry, used by the asset layer only. Slots grow on demand by chunks of 32 (`RES_CHUNK_SLOTS`), the path index starts at 64 and doubles (`RES_INDEX_INITIAL`); `max_resources` / `max_assets` are maximums (0 = hard maximum). |
 | resources | `resources/assets/asset_formats.{h,c}` | Raw engine texture (`ATEX`) and mesh (`AMSH`) files, 32-byte little-endian headers, version 1: byte-by-byte reads, exact size checks, index range check. Pure, on every platform. |
 | resources | `resources/assets/asset_codecs.c` (PC library) / `asset_codecs_none.c` (other builds) | The codec of the build (chosen by the build file, not by `#ifdef`): PNG via libpng and Ogg Vorbis via vorbisfile in `asset_codecs.c`; `asset_codecs_none.c` refuses PNG and Ogg with `ASSET_UNSUPPORTED_EXCEPTION`. No new dependency. |
-| not in the frame | `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame`: no audio backend, no engine thread. Audio assets are decoded by the asset layer but nothing plays them. |
+| core | `core/engine_audio.{h,c}` | Owner side of the audio mixer (Mission 0009, API v16 additive, engine-contract §8.21): `abyssal_engine_audio_open` (one AUDIO allocation: owner slot table + render stream), voices (play / stop / pause / setters / state / stats), asset pinning (one asset reference per voice until the render side acknowledged its end), voice stealing, reclaim of acknowledged slots at every audio call and at `frame_begin`. Never allocates after open. |
+| audio | `audio/audio_mixer.{h,c}` | Render side of the mixer: `abyssal_engine_audio_render` (the only engine function called on a host audio thread), lock-free per-slot mailboxes (C11 atomics, release / acquire), integer mix (Q16 gains, 32.32 positions, linear interpolation, saturation). No allocation, no lock, no system call (`check_frame_alloc.sh` rule 7). The device is the host's: `platform/glfw` (OpenAL) and `platform/android` (AAudio). |
+| not in the frame | `core/threads_manager.{h,c}` | Compiled into the library, not called by `abyssal_engine_frame`: no engine thread. |
 | not in the frame | `resources/*` (manager, registry, loaders) | Not called by `abyssal_engine_frame`: only `abyssal_engine_load_asset` (and the asset calls) reach them (S8). Shader files are still read by the platform; the SHADER asset type (S8) validates SPIR-V the same way. |
 | platform api | `platform/glfw/src/api/platform_glfw.{h,c}` | Public PC runtime API: config, `init`/`shutdown`, `fill_host`, `poll_events`, `push_event`, `now_ns`, `get_drawable_size`, `run` (the loop), `load_settings`/`free_settings`, `read_file`/`free_file`, `load_shaders`/`free_shaders`, `print_gpus`, `main(app)`. |
 | platform resources | `src/resources/file_loader.c` | Whole-file read (aligned for SPIR-V) and load of N SPIR-V files (`abyssal_platform_glfw_shader_file`: stage, path, entry point) into `abyssal_engine_shader_desc` arrays. `abyssal_platform_glfw_file_source` (S8): the `read` / `release` pair of `config.assets.source`, paths relative to the current directory; `run_app` installs it (`glfw_main.c`). |
@@ -588,8 +590,11 @@ Headless mode:
 - GLFW callbacks run inside `glfwPollEvents`, on the same thread (`glfw_input.h`).
 - The normal frame path does not allocate. Host callbacks are bounded: `present` once per
   rendered frame, `vk_create_surface` only on surface create.
-- Not wired in v0: `audio_engine` (OpenAL) and `threads_manager`. If audio is wired later,
-  OpenAL Soft's internal mixer thread is a driver thread, not an engine thread.
+- Audio (Mission 0009): `abyssal_engine_audio_render` is the ONE engine function that runs on another
+  thread (the host's audio thread: OpenAL stream thread on PC, AAudio data callback on Android), one
+  thread at a time; it touches only the mixer stream (no engine state), never locks, never allocates.
+  Owner and renderer communicate through per-slot mailboxes (release / acquire, engine-contract §8.21);
+  OpenAL Soft's and AAudio's own mixer threads are driver threads. `threads_manager` is not wired.
 
 ## 8. GLFW-free enforcement
 
@@ -624,7 +629,11 @@ Engine (`make -C engine unit_tests`, or CMake + `ctest`):
   CTest `abyssal_engine_frame_alloc_check`).
 - `abyssal_engine_glfw_free` = the gate of §8 (`tst/check_glfw_free.sh`).
 - Catch2 suites `tst/000_test_main.cpp`, `001`, `003`–`005`: built by `make -C engine test`
-  (Makefile only, not ported to CMake). `006_test_openal.cpp` is not in the Makefile.
+  (Makefile only, not ported to CMake). The OpenAL experiments (`006_test_openal.cpp`, `al.c`, `al_vorbis.c`)
+  were removed with the legacy audio module (Mission 0009).
+- Audio (Mission 0009): `tst/061_test_audio_mixer.c` (render side alone, golden PCM, bit-exact hash),
+  `tst/062_test_audio.c` (engine audio API on the fake renderer with the raw PCM test codec
+  `tst/fixture/raw_audio_codec.c`, `--wrap` malloc, poisoning allocator, two-thread stress).
 
 Platform (`make -C platform/glfw unit_tests`, or `ctest`):
 - `abyssal_platform_glfw_config_tests` = `tst/010_test_config_cli.c`.
@@ -755,10 +764,11 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   `engine/src/api/engine.c` (implementation); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/exceptions/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
 - Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_rendering,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
-- Not in the frame: `audio/audio_engine.{h,c}`, `core/threads_manager.{h,c}`; `resources/*` only through the asset calls (S8, §5.1).
+- Audio (Mission 0009): `engine/src/api/engine/audio.h` (public), `core/engine_audio.{h,c}` (owner side), `audio/audio_mixer.{h,c}` (render side); platform `platform/glfw/src/audio/glfw_audio.{h,c}` (OpenAL backend) and `platform/android/src/android_audio.{h,c}` (AAudio backend, other repository).
+- Not in the frame: `core/threads_manager.{h,c}`; `resources/*` only through the asset calls (S8, §5.1).
 - Assets (S8): `engine/src/core/engine_assets.{h,c}`, `resources/assets/asset_formats.{h,c}`, `asset_codecs.{h,c}`, `asset_codecs_none.c`, `resources/manager/*`, `resources/registry/asset_registry.{h,c}`; platform `platform/glfw/src/resources/file_loader.c` (file source); tests `tst/053_test_asset_formats.c`, `tst/054_test_assets.c`, `platform/glfw/tst/055_test_gpu_assets.c`.
 - Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`, `tst/049_test_pass_description.c`, `tst/051_test_s7_passes.c`,
-  Catch2 `tst/00[0-6]_*.cpp`, `tst/al*.c`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
+  `tst/061_test_audio_mixer.c`, `tst/062_test_audio.c`, Catch2 `tst/00[0-5]_*.cpp`; gates `tst/check_glfw_free.sh`, `tst/check_frame_alloc.sh`.
 - Platform: `src/window/glfw_{window,surface}.{h,c}`, `src/input/glfw_input.{h,c}`, `src/config/{config,cli}.{h,c}`, `src/runtime/glfw_main.c`, `src/resources/file_loader.c`, `demo/main.c`, `demo/shaders/*`; tests `tst/010_test_config_cli.c`, `tst/020_test_glfw_input.c`, `tst/030_test_gpu_pipelines.c` (run-time pipelines on a real GPU + validation negative control; exit 77 = skipped without window system / Vulkan GPU), `tst/052_test_gpu_passes.c` (S7 render targets and passes on a real GPU), `tst/smoke_pc.sh`.
 
 ## Mission-0003 summary
@@ -826,12 +836,15 @@ Open limits (the S8 limits, then the limits already documented above; §10 has t
   `frame_begin` (S6, §2), and the swapchain recreation paths (§5). The render pass and framebuffer
   creation at first use is therefore not the only frame-path allocation.
 - Assets (S8): synchronous loads only (no streaming, no async loader, no hot reload); no mesh format
-  beyond the raw AMSH (no glTF / OBJ); PNG and Ogg only in the PC build; audio assets are decoded but
-  not played (no audio backend in the frame API); PNG textures are always RGBA8_SRGB with a full mip
+  beyond the raw AMSH (no glTF / OBJ); PNG and Ogg only in the PC build (so no playable audio asset on
+  Android until a codec exists there); PNG textures are always RGBA8_SRGB with a full mip
   chain; the cache limit counts CPU and GPU bytes together.
 - Passes and targets (S7): no render graph (the application orders the passes); one sample (no MSAA);
   depth targets cannot be sampled; no stencil state; no `abyssal_engine_resize_texture` (fixed-size
   targets are recreated by the application).
-- Engine and platform (§10): no swapchain pre-rotation; `audio_engine` and `threads_manager` are not
+- Audio (Mission 0009): whole-file decode (a track costs frames x channels x 2 bytes of AUDIO while
+  loaded; streaming is a follow-up, engine-contract §8.21); no 3D / effects / buses; the Android
+  backend is source only (unbuilt, unverified) and not wired into `android_bridge.c`.
+- Engine and platform (§10): no swapchain pre-rotation; `threads_manager` is not
   wired into the frame; device waits remain on the rare paths listed in §10; only input events reach
   the fixed steps; the engine installs no data; the launcher and Android are separate repositories.

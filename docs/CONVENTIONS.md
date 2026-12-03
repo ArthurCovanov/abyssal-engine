@@ -124,14 +124,14 @@ Source trees (headers beside sources):
 ```
 engine/src/
 ├── api/              public API: engine.{c,h} (installed as abyssal_engine/engine.h)
-├── core/             engine_core, timing, threads_manager, return_codes, engine_buffers (S4), engine_assets (S8, asset layer)
+├── core/             engine_core, timing, threads_manager, return_codes, engine_buffers (S4), engine_assets (S8, asset layer), engine_audio (mixer owner side)
 │   ├── exceptions/   *_exceptions.h X-macro status tables (engine_exceptions.h,
 │   │                 graphics_description_exceptions.h, frame_exceptions.h,
 │   │                 gpu_resource_exceptions.h: aggregated last, in that order)
 │   └── frame/        engine_frame (frame state machine of the v10 primitives)
 ├── events/           event_queue (pending input)
 ├── memory/           allocator (host allocator hook + default), memory_accounting, arena (carves the central state)
-├── audio/            audio_engine (OpenAL)
+├── audio/            audio_mixer (render side of the software mixer: no device, no lock, no allocation)
 ├── rendering/
 │   ├── renderer.h
 │   ├── cmd/          command_encoder (validates and translates each command, no list)
@@ -205,7 +205,7 @@ tree and `engine/bld/Makefile_shaders` were removed with API v3.
 - `snake_case` for every C/C++ file and folder.
 - No `abyssal_` (or other project/brand) prefix in **file or folder names**: the
   repository already says which project it is. The name states the
-  responsibility, so a file title is clear on its own: `audio_engine.c`,
+  responsibility, so a file title is clear on its own: `audio_mixer.c`,
   `vulkan_renderer.c`, `main_window.c`, `configuration_window.c`.
 - Public API sources are `src/api/<module>.{c,h}` for the engine and platform
   (`engine`, `platform_glfw`); the launcher keeps `launcher_api`. Only the

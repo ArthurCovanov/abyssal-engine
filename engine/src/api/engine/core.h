@@ -97,7 +97,11 @@ extern "C"
  *  below). Appending a field to a public struct is no
  *  longer "safe because appended at the end": a caller struct built against
  *  an older header is protected only by the size it passes
- *  (docs/engine-contract.md §8.20). */
+ *  (docs/engine-contract.md §8.20). Still 16, additive (Mission 0009): the
+ *  audio mixer (engine/audio.h: audio_open / close / render / play / stop /
+ *  stop_all / pause / resume / set_volume / set_pan / set_pitch /
+ *  set_master_volume / voice_state / get_stats, play_desc_init), new types
+ *  only; v16 sources and binaries are unchanged. */
 #define ABYSSAL_ENGINE_API_VERSION 16
 
 /**

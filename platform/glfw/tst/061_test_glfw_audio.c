@@ -14,7 +14,7 @@
  *               to its end and buffers_processed > 0 is checked; otherwise
  *               this case is reported as SKIP (not a failure).
  *          The audio fixture is loaded through the platform file source, so
- *          the working directory must be the engine root (the test is
+ *          the working directory must be the repository root (the test is
  *          registered with WORKING_DIRECTORY = the repository root).
  *          Both modes also check real-time pacing: the one-shot must end
  *          after roughly its own duration (a stream that renders slower or

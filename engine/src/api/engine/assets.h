@@ -54,7 +54,8 @@ extern "C"
  *       AUDIO: Ogg Vorbis, 1 or 2 channels -> interleaved signed 16-bit PCM
  *         in host memory counted in the AUDIO category (builds with the
  *         Vorbis codec, i.e. the PC library; elsewhere
- *         ASSET_UNSUPPORTED_EXCEPTION). Nothing plays it yet.
+ *         ASSET_UNSUPPORTED_EXCEPTION). Played by the audio mixer
+ *         (audio.h).
  *       DATA: the bytes of the file as they are (HOST).
  *   - Memory: the bookkeeping of the layer and every CPU payload come from the
  *     host allocator (HOST, AUDIO for PCM), counted and refusable like any

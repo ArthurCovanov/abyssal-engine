@@ -37,7 +37,10 @@
  *          settings.debug and host.thread_id set, every entry point compares
  *          the calling thread with the engine thread and refuses a call from
  *          another one with ENGINE_THREAD_EXCEPTION (no check otherwise: zero
- *          cost). The steady-state frame path does not allocate.
+ *          cost). The steady-state frame path does not allocate. One
+ *          exception (Mission 0009): abyssal_engine_audio_render runs on the
+ *          host's audio thread; it takes the mixer stream, never the engine,
+ *          and touches no engine state (engine/audio.h).
  *
  *          Memory: every host byte of the engine state (central state, copies
  *          of descriptions, pools of run-time objects) is obtained from the

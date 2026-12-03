@@ -67,7 +67,7 @@ enum
 	RES_TEXT      = 2,     /**< NUL-terminated text (resource_text). / Texte terminé par NUL. */
 	RES_IMAGE     = 3,     /**< CPU pixels, RGBA8 (resource_image, PNG loader). / Pixels CPU RGBA8. */
 	RES_TEXTURE   = 4,     /**< GPU texture (GPU phase, no loader yet). / Texture GPU (phase GPU). */
-	RES_AUDIO     = 5,     /**< Decoded 16-bit PCM (resource_audio_pcm, OGG loader); OpenAL buffer later. / PCM 16 bits décodé. */
+	RES_AUDIO     = 5,     /**< Decoded 16-bit PCM (resource_audio_pcm, OGG loader); mixed by audio/audio_mixer.c. / PCM 16 bits décodé. */
 	RES_MODEL     = 6,     /**< Model (format undecided, no loader yet). / Modèle (format à décider). */
 	RES_SHADER    = 7,     /**< Validated SPIR-V words (resource_shader). / Mots SPIR-V validés. */
 	RES_FONT      = 8,     /**< TTF/OTF bytes + FreeType metadata (resource_font). / Octets TTF/OTF + métadonnées FreeType. */
