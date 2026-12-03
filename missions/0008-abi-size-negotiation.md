@@ -1,6 +1,6 @@
 # Mission 0008 - Output-struct size negotiation (ABI safety of engine-filled public structs)
 
-STATUS: DRAFT, NOT LAUNCHED (the user postponed the work to the next day; written 2026-12-02 evening). Do not start before claude launches it.
+STATUS: LAUNCHED 2026-12-03 (drafted the evening before). Dev Leader: dev-leader-opus first (user decision, exceptional), Astra only as relay via mission-resume.
 Owner: claude. Dev Leader: to decide when launching (default routing: dev-leader-astra first; the user chose Opus first for missions 0005-0007, ask again).
 Parent branch (when launched): `agent/claude/solid-abi-2` from the engine `main` after the Mission 0007 documentation pass is integrated. Repos concerned: engine (`abyssal-engine/`) and every call site: `platform/glfw`, `platform/android`, `launcher`, `apps/00`, `apps/01`.
 Sources: the two independent challenge reports below (advisor and reviewer, 2026-12-02) summarised here; originals are in the Hermes delegation transcripts deleg_605ba705.
@@ -40,7 +40,10 @@ Both agree: a negotiation mechanism is required, ALL engine-filled caller-owned 
 | `config` / `host` / `app` as inputs | - | already negotiated for reads |
 Nothing is negotiated on an output struct today. The advisor listed 5 of these (frame_stats, frame_info, asset_stats, memory_failure, gpu): the reviewer's table is the more complete one.
 
-## Open decisions for the user at launch time
+## Decisions taken at launch (claude; the user left them to the recommendations, challenge them in your spec if you find a better answer)
+1. Scope: ALL structs judged unsafe in the audit table, in one coherent change. 2. API version: stay inside unreleased v16 (nothing pushed); if you find a concrete reason to bump, argue it in the spec. 3. Signature style: `uint32_t struct_size` argument on each getter (reviewer's shape). The spec written first is validated by claude through your report; if it deviates from these decisions, say so explicitly.
+
+## Open decisions (original list, now resolved above)
 1. Scope: all unsafe output structs in one coherent change (recommended by both, "prevents partial ABI debt") or `memory_stats` first.
 2. API version: stay inside unreleased v16 (reviewer; nothing has been pushed) or bump to 17 (advisor). Because the getters' signatures change (compile-time break for every host), a single clean bump is also defensible: decide once and document why.
 3. Signature style: size argument (reviewer's preference) versus leading field plus init helper (advisor); the Dev Leader should challenge with the call-site count (tests, platform/glfw, platform/android, launcher, apps/00, apps/01).
