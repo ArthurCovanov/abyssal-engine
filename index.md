@@ -13,7 +13,7 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 
 ## Documentation technique
 
-- [docs/architecture.md](docs/architecture.md) — architecture du moteur tel qu'implémenté (couches, frontière hôte/moteur, frame walkthrough, modèle mémoire) ; le numéro d'API est dans [engine.h](engine/src/api/engine.h) : **v15** (`ABYSSAL_ENGINE_API_VERSION == 15`)
+- [docs/architecture.md](docs/architecture.md) — architecture du moteur tel qu'implémenté (couches, frontière hôte/moteur, frame walkthrough, modèle mémoire) ; le numéro d'API est dans [engine.h](engine/src/api/engine.h) : **v16** (`ABYSSAL_ENGINE_API_VERSION == 16`, voir [engine-contract.md §8.19](docs/engine-contract.md) pour l'API v16 de Mission 0007)
 - [docs/engine-contract.md](docs/engine-contract.md) — contrat externe (INI / CLI / bibliothèque) et API frame (§8.12), avec les contrats S1–S4 (§8.10 Vulkan 1.1, §8.11 allocateur hôte, §8.12 frame API, §8.13 cycle de vie et retrait différé, §8.14 buffers et allocateur GPU)
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — règles de codage et conventions
 - [docs/design/resource-manager.md](docs/design/resource-manager.md) — notes de conception (phase B, resource manager)
@@ -54,7 +54,7 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S7 | Cibles de rendu | terminé |
 | S8 | Assets | terminé |
 
-> **API v15** : toutes les étapes S1 à S8 de Mission-0003 sont terminées ; `ABYSSAL_ENGINE_API_VERSION == 15` (`engine/src/api/engine.h`).
+> **API v16** : étapes S1 à S8 de Mission-0003 (API v15) terminées, plus Mission 0007 (API v16, additive) ; `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`).
 
 ## Graphe de dépendances internes
 

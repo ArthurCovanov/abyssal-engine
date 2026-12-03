@@ -1,4 +1,4 @@
-# Doxyfile for scope: abyssal-engine/engine (C project, API v15).
+# Doxyfile for scope: abyssal-engine/engine (C project, API v16).
 # Maintained by the documentalist. All paths are relative to this file.
 # See AGENTS.md section 7 for the repo-wide Doxygen rules.
 #
@@ -9,8 +9,8 @@
 #---------------------------------------------------------------------------
 DOXYFILE_ENCODING      = UTF-8
 PROJECT_NAME           = "Abyssal Engine"
-PROJECT_NUMBER         = 15
-PROJECT_BRIEF          = "Passive Vulkan game engine library (libabyssal_engine), API v15."
+PROJECT_NUMBER         = 16
+PROJECT_BRIEF          = "Passive Vulkan game engine library (libabyssal_engine), API v16."
 PROJECT_LOGO           =
 OUTPUT_DIRECTORY       = .
 CREATE_SUBDIRS         = NO

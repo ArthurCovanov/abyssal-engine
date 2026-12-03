@@ -58,6 +58,8 @@ The public API is `engine/src/api/engine.h`, installed as
 || `abyssal_engine_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes` | API v15 typed accessors on a held asset (no allocation). |
 || `abyssal_engine_get_asset_stats` / `_unload_unused_assets` / `_set_asset_cache_limit` | API v15 asset statistics, eviction of every cached (unreferenced) asset, cache limit changed at run time. |
 
+**ABI / struct size (known weakness, fix scheduled for Mission 0008):** `abyssal_engine_memory_stats` has **no** `struct_size` field; its four API v16 anomaly counters are appended at the end of the struct. A binary compiled against API v15 that calls `abyssal_engine_get_memory_stats` would have the engine write 32 bytes past its object. This is deliberately not documented as a permanent "v15 binaries must be rebuilt" rule: size negotiation (`struct_size`, never writing beyond the caller's size) is planned for Mission 0008. Until then the static library is rebuilt with its host, as for every previous version; v15 sources compile unchanged against v16.
+
 Removed in API v10: `config.graphics_pipeline`, `abyssal_engine_render`, `abyssal_engine_state_hash`,
 `abyssal_engine_render_extract_size` and the render extracts; the engine pushes no constant and
 draws nothing by itself. Thread contract: one engine thread, checked with `settings.debug` through

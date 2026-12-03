@@ -7,7 +7,7 @@
  *          asset_codecs.c (PC library: libpng and vorbisfile, through the
  *          built-in loaders of resources/loader) and asset_codecs_none.c
  *          (builds without those libraries, e.g. Android: decode returns
- *          ASSET_UNSUPPORTED_EXCEPTION). No #ifdef: the build picks the file.
+ *          ASSET_UNSUPPORTED_EXCEPTION). No preprocessor conditional: the build selects
  *          The vtables are used for decode + destroy only (no finalize, no
  *          placeholder): the asset layer calls them with its own loader
  *          context, so their allocations go through the engine allocator.

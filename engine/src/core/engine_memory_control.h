@@ -13,9 +13,9 @@
  *          Refusal sequence of a public creation call (api/engine.c):
  *
  *            mark = engine_memory_mark(engine)
- *            status = <creation>                       // rolls back on failure
+ *            status = \<creation>                       // rolls back on failure
  *            if(engine_memory_try_reclaim(engine, status, mark))
- *                status = <creation>                   // retried ONCE
+ *                status = \<creation>                   // retried ONCE
  *            return engine_memory_finish(engine, status, mark)
  *
  *          Reclaimers run only at that point, where no creation is in progress

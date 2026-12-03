@@ -2,7 +2,7 @@
  * @file    engine.h
  * @brief   Public contract of libabyssal_engine (the only engine API).
  *
- * @details Installed as <prefix>/include/abyssal_engine/engine.h together with
+ * @details Installed as \<prefix\>/include/abyssal_engine/engine.h together with
  *          core/return_codes.h and the core X-macro exception tables.
  *          Consumers compile with `pkg-config --cflags abyssal_engine` and
  *          write `#include <abyssal_engine/engine.h>`.
