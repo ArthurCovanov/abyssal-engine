@@ -7,7 +7,24 @@ apps/01, platform/android (from their `main`: 738175f, 04887fa, a28661c, 3565ecb
 
 ## Step 0 - baseline (before any change)
 
-See the report section "Baseline gate" below (filled when the run ends).
+Branch at 9872435 + the state file only (2bd5205), `GATE_UBSAN=1 GATE_HARDENING=1 GATE_REQUIRE_GPU=1 GATE_LAUNCHER=1`,
+probe: validation layer loaded, 2 physical devices. First run: FAIL, `abyssal_launcher_test_unit` (cmake-debug) asserts
+on `fopen("tst/out/test_config.ini")`: a fresh launcher worktree has no `tst/out/` (gitignored; the launcher Makefile
+creates it, its CMake test path does not). Environment fix only (`mkdir launcher/tst/out`, nothing committed; latent
+launcher test bug reported). Second run:
+
+```
+  cmake-debug      PASS     49s  build ok, warnings=0; ctest total=62 passed=62 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  cmake-release    PASS     53s  build ok, warnings=0; ctest total=62 passed=62 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  make-debug       PASS     32s  build ok, warnings=0; unit_tests rc=0, pass lines=42, skipped=0 (platform-only=0); validation lines=0
+  make-release     PASS     36s  build ok, warnings=0; unit_tests rc=0, pass lines=42, skipped=0 (platform-only=0); validation lines=0
+  checks           PASS     12s  check_glfw_free OK (archive lib/libabyssal_engine.a), check_frame_alloc OK, validation filter self-test OK, msys2_env.sh copies: launcher OK, apps/00_Abyssal_Engine_Demo OK, apps/01_Abysm_Labyrinth_of_Despair OK
+  ubsan            PASS     61s  build ok, warnings=0; ctest total=62 passed=62 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  cmake-hardening  PASS     62s  build ok, warnings=0; ctest total=62 passed=62 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  make-hardening   PASS     35s  build ok, warnings=0; unit_tests rc=0, pass lines=42, skipped=0 (platform-only=0); validation lines=0
+  launcher         PASS      6s  build ok, warnings=0; check rc=0: All tests passed
+GATE: PASS (9 lanes: cmake-debug cmake-release make-debug make-release checks ubsan cmake-hardening make-hardening launcher)
+```
 
 ## Step 1 - audit of the table, verified in source (9872435)
 
@@ -145,10 +162,39 @@ Run in every gate lane (UBSan and hardening included).
 
 ## Progress
 
-- [x] Step 0 baseline (see report)
-- [x] Step 1 audit + spec
-- [ ] Step 2 engine implementation + static asserts
-- [ ] Step 3 call-site migration (engine tests, glfw, android, apps build)
-- [ ] Step 4 tests 060
-- [ ] Step 5 docs
-- [ ] Final full gate
+- [x] Step 0 baseline
+- [x] Step 1 audit + spec (2bd5205)
+- [x] Step 2 engine implementation + static asserts (67b8e11)
+- [x] Step 3 call-site migration: engine tests + platform/glfw (21809db, 232 calls by script, 2 function-pointer
+      types by hand), platform/android f13726f, apps/00 432aaae, apps/01 ed7523e (one `list_gpus` each); launcher: none
+- [x] Step 4 tests 060 (4db99d9)
+- [x] Step 5 docs (5f14f86): engine-contract §8.20 + v16 history + §8.19, core.h history, engine README, architecture;
+      Doxygen engine scope 67 warnings before (9872435) / 67 after, identical list
+- [x] Final full gate: PASS 9 lanes (below)
+
+## Evidence
+
+- Negative control: with `get_memory_stats` temporarily restored to the pre-0008 write (`engine_memory_fill_stats(engine,
+  stats)`, not committed), 060 fails: every refused size of get_memory_stats written, and the old-layout TU reports
+  "v15 memory_stats size (616) not refused" + "struct or canary written (legacy fill)" (the 32-byte overflow).
+- Stale object: a TU with the old two-argument prototype of `abyssal_engine_get_memory_stats` linked against the new
+  library: `undefined reference to 'abyssal_engine_get_memory_stats'`; `nm` shows only the nine `_v16` symbols.
+- Hosts: apps/00 and apps/01 built (rc=0, 0 warnings) against a staged copy of the worktree headers and libs (no
+  install into /usr/local); `main.exe --list-gpus` lists the 2 devices through `abyssal_engine_list_gpus` (new stride
+  path). platform/android: source only (no NDK here), one call.
+
+## Final gate (5f14f86)
+
+```
+  cmake-debug      PASS     61s  build ok, warnings=0; ctest total=63 passed=63 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  cmake-release    PASS     64s  build ok, warnings=0; ctest total=63 passed=63 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  make-debug       PASS     35s  build ok, warnings=0; unit_tests rc=0, pass lines=43, skipped=0 (platform-only=0); validation lines=0
+  make-release     PASS     37s  build ok, warnings=0; unit_tests rc=0, pass lines=43, skipped=0 (platform-only=0); validation lines=0
+  checks           PASS     12s  check_glfw_free OK (archive lib/libabyssal_engine.a), check_frame_alloc OK, validation filter self-test OK, msys2_env.sh copies: launcher OK, apps/00_Abyssal_Engine_Demo OK, apps/01_Abysm_Labyrinth_of_Despair OK
+  ubsan            PASS     60s  build ok, warnings=0; ctest total=63 passed=63 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  cmake-hardening  PASS     65s  build ok, warnings=0; ctest total=63 passed=63 failed=0 skipped=0 (platform-only=0); validation lines unexpected=0 (all=44)
+  make-hardening   PASS     36s  build ok, warnings=0; unit_tests rc=0, pass lines=43, skipped=0 (platform-only=0); validation lines=0
+  launcher         PASS      6s  build ok, warnings=0; check rc=0: All tests passed
+GATE: PASS (9 lanes: cmake-debug cmake-release make-debug make-release checks ubsan cmake-hardening make-hardening launcher)
+```
+060 ("All ABI size tests passed") ran in the 7 test lanes (ctest: cmake-debug, cmake-release, ubsan, cmake-hardening; Makefile unit_tests: debug, release, hardening).
