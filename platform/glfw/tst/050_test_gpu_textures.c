@@ -246,7 +246,7 @@ static uint32_t frame(gpu_test* t, frame_plan* plan, abyssal_engine_frame_stats*
 	abyssal_engine_cmd* cmd = NULL;
 	const abyssal_engine_binding_set set = (0u != plan->set.id) ? plan->set : t->set;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, &(t->info));
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, &(t->info), sizeof(t->info));
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
 	plan->extra_data = NULL;
 	if(ABYSSAL_FRAME_RENDERED == skip && RETURN_SUCCESS == abyssal_engine_pass_begin(acquired, NULL, &cmd))
@@ -274,7 +274,7 @@ static uint32_t frame(gpu_test* t, frame_plan* plan, abyssal_engine_frame_stats*
 		}
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats);
+	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	t->frames++;
 	if(RETURN_SUCCESS != status)
 	{
@@ -416,7 +416,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_texture_status(engine, t->texture) && RETURN_SUCCESS == abyssal_engine_sampler_status(engine, t->sampler)
 	      && RETURN_SUCCESS == abyssal_engine_binding_set_status(engine, t->set), "texture, sampler, binding set created before the device are READY");
 	CHECK(2u * 32u <= stats.transient_used && 0u == stats.transient_refused, "ring: two blocks per frame, nothing refused");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats");
 	CHECK(1u == memory.live[ABYSSAL_RESOURCE_TEXTURE] && 1u == memory.live[ABYSSAL_RESOURCE_SAMPLER] && 1u == memory.live[ABYSSAL_RESOURCE_BINDING_SET],
 	      "one live texture, sampler, binding set");
 	CHECK(1u == memory.set_layouts && 1u == memory.descriptor_sets && 1u == memory.descriptor_pools,
@@ -469,7 +469,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 	CHECK(idle_before == renderer_idle_count(r), "no device wait in steady state");
 	CHECK(0u == t->frame_errors, "no frame error before the refusal scenarios");
 	/* S6 measurement (DESIGN-0003 A.5): ring use and image blocks in steady state on this device */
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats for the measurement");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats for the measurement");
 	fprintf(stderr, "  measure: unified %u, ring segment %" PRIu64 " x %u, high water %" PRIu64 " bytes/frame, grows %" PRIu64
 	        "; GPU committed %" PRIu64 " used %" PRIu64 " blocks %u dedicated %u; STAGING committed %" PRIu64 " used %" PRIu64
 	        " blocks %u; driver allocations %u\n",
@@ -486,7 +486,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 
 	/* 3. Ring overflow: refused whole, growth at the next frame_begin */
 	{
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the overflow");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the overflow");
 		const uint64_t segment = memory.transient_segment_bytes;
 		const uint64_t grows = memory.transient_grow_count;
 		frame_plan plan;
@@ -503,7 +503,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 		CHECK(RETURN_SUCCESS == stats.command_error && 1u == stats.transient_grew && NULL != plan.extra_data,
 		      "grown at the next frame_begin: the same frame succeeds");
 		CHECK(RETURN_SUCCESS == t->info.transient_status, "frame_info.transient_status success after the growth");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && grows + 1u == memory.transient_grow_count
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && grows + 1u == memory.transient_grow_count
 		      && memory.transient_segment_bytes > segment, "one growth, larger segments");
 		frames(t, 4, &stats);
 		CHECK(RETURN_SUCCESS == stats.command_error && 1u == stats.rendered, "frames after the growth (old ring retired by serial)");
@@ -511,7 +511,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 
 	/* 4. Growth refused by the STAGING budget, then granted after a raise */
 	{
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the budget");
 		const uint64_t segment = memory.transient_segment_bytes;
 		const uint64_t staging = memory.category[ABYSSAL_MEMORY_STAGING].current;
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(engine, ABYSSAL_MEMORY_STAGING, staging), "STAGING budget set to its current use");
@@ -534,7 +534,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 
 	/* 5. Texture refused by the GPU budget: nothing kept */
 	{
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the GPU budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the GPU budget");
 		const uint64_t gpu = memory.category[ABYSSAL_MEMORY_GPU].current;
 		const uint32_t live = memory.live[ABYSSAL_RESOURCE_TEXTURE];
 		renderer_get_gpu_memory_counters(r, &counters);
@@ -545,7 +545,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(engine, &desc, &refused) && 0u == refused.id,
 		      "texture over the GPU budget refused: MEMORY_BUDGET_EXCEEDED_EXCEPTION, no handle");
 		renderer_get_gpu_memory_counters(r, &counters);
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && gpu == memory.category[ABYSSAL_MEMORY_GPU].current
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && gpu == memory.category[ABYSSAL_MEMORY_GPU].current
 		      && live == memory.live[ABYSSAL_RESOURCE_TEXTURE] && device_allocations == counters.device_allocations,
 		      "nothing kept (GPU use, live textures, device allocations)");
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(engine, ABYSSAL_MEMORY_GPU, ABYSSAL_MEMORY_UNLIMITED), "GPU budget lifted");
@@ -593,7 +593,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 		frames(t, 4, &stats);
 		CHECK(VK_NULL_HANDLE == gpu_texture(engine, spare)->image, "released once its serial completed");
 		CHECK(idle == renderer_idle_count(r), "no vkDeviceWaitIdle from destroy to release");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 1u == memory.live[ABYSSAL_RESOURCE_TEXTURE]
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && 1u == memory.live[ABYSSAL_RESOURCE_TEXTURE]
 		      && 1u == memory.descriptor_sets, "live counts back (one texture, one descriptor set)");
 	}
 
@@ -629,15 +629,15 @@ static void scenario_textures(gpu_test* t, int* failures)
 		const uint64_t idle = renderer_idle_count(r);
 		entries[1].texture = other;
 		CHECK(RETURN_SUCCESS == abyssal_engine_update_binding_set(engine, live_set, entries, 2), "update while the frame is in flight");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 3u == memory.descriptor_sets,
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && 3u == memory.descriptor_sets,
 		      "a new descriptor set written, the old one kept for the frame in flight");
 		(void)frame(t, &plan, &stats);
 		CHECK(1u == stats.rendered && RETURN_SUCCESS == stats.command_error, "next frame draws with the updated set");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the reserve");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the reserve");
 		const uint64_t grows = memory.transient_grow_count;
 		CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(engine, memory.transient_segment_bytes * 2u),
 		      "reserve_transient at IDLE while frames are in flight");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && grows + 1u == memory.transient_grow_count,
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && grows + 1u == memory.transient_grow_count,
 		      "reserve counted as one growth");
 		frames(t, 4, &stats);
 		plan.set = live_set;
@@ -647,7 +647,7 @@ static void scenario_textures(gpu_test* t, int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(engine, live_set) && RETURN_SUCCESS == abyssal_engine_destroy_texture(engine, other),
 		      "updatable set and second texture destroyed");
 		frames(t, 4, &stats);
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && 1u == memory.descriptor_sets,
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && 1u == memory.descriptor_sets,
 		      "every retired descriptor set released (one left: the main set)");
 	}
 

@@ -302,7 +302,7 @@ static void pregrow_pool(world* w);
 static void frame_begin(world* w)
 {
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 }
 
 static abyssal_engine_acquired_frame* frame_acquire(world* w)
@@ -315,7 +315,7 @@ static abyssal_engine_acquired_frame* frame_acquire(world* w)
 
 static abyssal_engine_status frame_end(world* w, abyssal_engine_frame_stats* stats)
 {
-	return abyssal_engine_frame_end(w->engine, stats);
+	return abyssal_engine_frame_end(w->engine, stats, sizeof(*stats));
 }
 
 /** n frames without pass (frame_end adds the default clear pass). */
@@ -1048,18 +1048,18 @@ static void test_zero_allocation(int* failures)
 		{
 			now += STEP_NS;
 			if(0 == mode)
-				(void)abyssal_engine_frame(w.engine, now, NULL, 0, NULL);
+				(void)abyssal_engine_frame(w.engine, now, NULL, 0, NULL, 0);
 			else
 			{
 				abyssal_engine_acquired_frame* frame = NULL;
 				abyssal_engine_frame_skip skip;
-				(void)abyssal_engine_frame_begin(w.engine, now, NULL, 0, NULL);
+				(void)abyssal_engine_frame_begin(w.engine, now, NULL, 0, NULL, 0);
 				q.frames++;
 				const float x = (float)q.frames;
 				(void)abyssal_engine_update_buffer(w.engine, q.vertices, 0, &x, sizeof(x));
 				if(RETURN_SUCCESS == abyssal_engine_frame_acquire(w.engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip)
 					quad_draw(&q, frame);
-				(void)abyssal_engine_frame_end(w.engine, NULL);
+				(void)abyssal_engine_frame_end(w.engine, NULL, 0);
 			}
 		}
 		renderer_gpu_memory_counters before;
@@ -1075,17 +1075,17 @@ static void test_zero_allocation(int* failures)
 			abyssal_engine_status status = RETURN_SUCCESS;
 			now += STEP_NS;
 			if(0 == mode)
-				status = abyssal_engine_frame(w.engine, now, NULL, 0, &stats);
+				status = abyssal_engine_frame(w.engine, now, NULL, 0, &stats, sizeof(stats));
 			else
 			{
 				abyssal_engine_acquired_frame* frame = NULL;
 				abyssal_engine_frame_skip skip;
-				(void)abyssal_engine_frame_begin(w.engine, now, NULL, 0, NULL);
+				(void)abyssal_engine_frame_begin(w.engine, now, NULL, 0, NULL, 0);
 				const float x = (float)i;
 				(void)abyssal_engine_update_buffer(w.engine, q.vertices, 0, &x, sizeof(x));
 				if(RETURN_SUCCESS == abyssal_engine_frame_acquire(w.engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip)
 					quad_draw(&q, frame);
-				status = abyssal_engine_frame_end(w.engine, &stats);
+				status = abyssal_engine_frame_end(w.engine, &stats, sizeof(stats));
 			}
 			if(RETURN_SUCCESS != status && RETURN_SUCCESS == failed)
 				failed = status;

@@ -227,7 +227,7 @@ static uint32_t frame(gpu_test* t, abyssal_engine_buffer draw_vertices, int rest
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	abyssal_engine_cmd* cmd = NULL;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	const float wave = (float)(t->frames % 100u) * 0.004f;
 	const float offsets[4] = { -0.4f + wave, 0.0f, 0.4f - wave, 0.0f };
 	abyssal_engine_status status = abyssal_engine_update_buffer(t->engine, t->instances, 0, offsets, sizeof(offsets));
@@ -254,7 +254,7 @@ static uint32_t frame(gpu_test* t, abyssal_engine_buffer draw_vertices, int rest
 		abyssal_engine_cmd_draw_indexed(cmd, 6, 2, 0, 0, 0);
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	status = abyssal_engine_frame_end(t->engine, stats);
+	status = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	t->frames++;
 	if(RETURN_SUCCESS != status)
 	{

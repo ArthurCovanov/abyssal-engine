@@ -231,7 +231,7 @@ static void test_host_allocator(int* failures)
 	      "HOST accounting holds the central state");
 	int i = 0;
 	for(i = 0; i < 100; i++)
-		(void)abyssal_engine_frame(engine, 1000u + (uint64_t)i * 16666667u, NULL, 0, &stats);
+		(void)abyssal_engine_frame(engine, 1000u + (uint64_t)i * 16666667u, NULL, 0, &stats, sizeof(stats));
 	CHECK(1u == allocator.calls, "100 headless frames allocate nothing");
 	abyssal_engine_destroy(engine);
 	CHECK(1u == allocator.releases && 0u == allocator.live_blocks && 0u == allocator.live_bytes, "destroy releases the central state: balance 0");
@@ -322,20 +322,20 @@ static void test_headless_success(int* failures)
 
 	abyssal_engine_frame_stats stats;
 	memset(&stats, 0xFF, sizeof(stats));
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame 0 success");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, NULL, 0, &stats, sizeof(stats)), "frame 0 success");
 	CHECK(0 == stats.frame_index, "frame 0 index");
 	CHECK(0 == stats.rendered && 0 == stats.has_surface && 0 == stats.quit_requested, "frame 0 headless flags");
 	CHECK(ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason, "frame 0 skip_reason HEADLESS");
 	CHECK(RETURN_SUCCESS == abyssal_engine_last_error(engine).code, "no error after frame 0");
 
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame 1 success");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats, sizeof(stats)), "frame 1 success");
 	CHECK(1 == stats.frame_index, "frame 1 index");
 	CHECK(0 == stats.rendered && 0 == stats.has_surface, "frame 1 headless flags");
 
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, NULL, 0, NULL), "frame with NULL stats");
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(engine, 4000, NULL, 1, &stats), "event_count 1 with NULL events");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, NULL, 0, NULL, 0), "frame with NULL stats");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(engine, 4000, NULL, 1, &stats, sizeof(stats)), "event_count 1 with NULL events");
 
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, NULL, 0, &stats) && ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, NULL, 0, &stats, sizeof(stats)) && ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason
 	      && 0 == stats.rendered, "headless frame skips rendering (skip_reason HEADLESS)");
 	CHECK(NULL != engine && 0 == strcmp("1.0.0", engine->config.settings.version) && 0 == strcmp("Intel", engine->config.settings.gpu),
 	      "copied settings intact after the host buffers were overwritten");
@@ -355,9 +355,9 @@ static void test_quit_event(int* failures)
 	memset(&quit, 0, sizeof(quit));
 	quit.type = ABYSSAL_EV_QUIT;
 	abyssal_engine_frame_stats stats;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, &quit, 1, &stats), "frame with QUIT");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000, &quit, 1, &stats, sizeof(stats)), "frame with QUIT");
 	CHECK(1 == stats.quit_requested, "QUIT sets quit_requested");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame after QUIT");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats, sizeof(stats)), "frame after QUIT");
 	CHECK(1 == stats.quit_requested, "quit_requested stays 1");
 
 	abyssal_engine_destroy(engine);
@@ -379,9 +379,9 @@ static void test_surface_and_input_events(int* failures)
 	ev.type = ABYSSAL_EV_SURFACE_CREATED;
 	ev.data.surface.width_px = 1280;
 	ev.data.surface.height_px = 720;
-	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_frame(engine, 1000, &ev, 1, &stats), "SURFACE_CREATED headless refused");
+	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_frame(engine, 1000, &ev, 1, &stats, sizeof(stats)), "SURFACE_CREATED headless refused");
 	CHECK(INVALID_PARAMETER_EXCEPTION == abyssal_engine_last_error(engine).code, "last_error after refused surface");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats), "frame after refused surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, NULL, 0, &stats, sizeof(stats)), "frame after refused surface");
 	CHECK(0 == stats.has_surface && 0 == stats.rendered, "no surface after refused SURFACE_CREATED");
 
 	/* RESIZED / DESTROYED without a surface: nothing to do. */
@@ -389,16 +389,16 @@ static void test_surface_and_input_events(int* failures)
 	ev.type = ABYSSAL_EV_SURFACE_RESIZED;
 	ev.data.surface.width_px = 800;
 	ev.data.surface.height_px = 600;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, &ev, 1, &stats), "SURFACE_RESIZED without surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3000, &ev, 1, &stats, sizeof(stats)), "SURFACE_RESIZED without surface");
 	memset(&ev, 0, sizeof(ev));
 	ev.type = ABYSSAL_EV_SURFACE_DESTROYED;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, &ev, 1, &stats), "SURFACE_DESTROYED without surface");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, &ev, 1, &stats, sizeof(stats)), "SURFACE_DESTROYED without surface");
 
 	/* Input event: queued, success. */
 	memset(&ev, 0, sizeof(ev));
 	ev.type = ABYSSAL_EV_KEY_DOWN;
 	ev.data.key.key = ABYSSAL_KEY_A;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 5000, &ev, 1, &stats), "KEY_DOWN accepted");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 5000, &ev, 1, &stats, sizeof(stats)), "KEY_DOWN accepted");
 	CHECK(1 == stats.events_received, "events_received counts the batch");
 
 	abyssal_engine_destroy(engine);
@@ -428,8 +428,8 @@ static void test_present_never_called_headless(int* failures)
 
 	abyssal_engine_frame_stats stats;
 	for(int i = 0; i < 3; i++)
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000 + (uint64_t)i * 1000, NULL, 0, &stats), "frame with present callback");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, NULL, 0, &stats) && ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason,
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000 + (uint64_t)i * 1000, NULL, 0, &stats, sizeof(stats)), "frame with present callback");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4000, NULL, 0, &stats, sizeof(stats)) && ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason,
 	      "headless frame skipped with present callback");
 	CHECK(0 == ctx.present_calls, "present not called without surface");
 
@@ -455,11 +455,11 @@ static void test_destroy(int* failures)
 	abyssal_engine_destroy(engine);
 	CHECK(1u == allocator.releases && 0u == allocator.live_blocks && (void*)engine == allocator.kept, "destroy released the central state");
 	abyssal_engine_frame_stats stats;
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame on a released state refused");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(engine, 1000, NULL, 0, &stats, sizeof(stats)), "frame on a released state refused");
 	abyssal_engine_destroy(engine); /* released state: harmless, nothing released twice */
 	CHECK(1u == allocator.releases, "second destroy releases nothing");
 	abyssal_engine_destroy(NULL);   /* NULL: harmless */
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(NULL, 1000, NULL, 0, &stats), "frame NULL engine");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_frame(NULL, 1000, NULL, 0, &stats, sizeof(stats)), "frame NULL engine");
 	free(allocator.kept);
 	printf("  ok destroy semantics\n");
 }
@@ -1507,8 +1507,8 @@ static void test_graphics_pipeline_api(int* failures)
 	      && resource_pool_is_deferred(&(engine->pipelines.pool), 0u), "destroyed pipeline queued for retirement");
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_destroy_graphics_pipeline(engine, h1), "destroy pipeline 1 twice");
 	// Headless: nothing in flight, the next frame retires it / rien en vol : la frame suivante le retire
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL)
-	      && RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL), "one headless frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL, 0)
+	      && RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL, 0), "one headless frame");
 	CHECK(calls_before_destroy == allocator.calls && bytes_before_destroy - complex_size == allocator.live_bytes,
 	      "the frame released the copy and allocated nothing");
 	CHECK(NULL == pipeline_store_entry(&(engine->pipelines), 0u)->copy && 0u == engine->retire.count, "destroyed entry cleared");
@@ -1557,7 +1557,7 @@ static void test_graphics_pipeline_api(int* failures)
 	/* f) frames keep working; destroy with live pipelines: each destroyed and reported, every byte released */
 	abyssal_engine_frame_stats stats;
 	const unsigned calls_before_frames = allocator.calls;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000000ull, NULL, 0, &stats), "headless frame with run-time pipelines alive");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 1000000ull, NULL, 0, &stats, sizeof(stats)), "headless frame with run-time pipelines alive");
 	CHECK(calls_before_frames == allocator.calls, "frames allocate nothing");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(engine, h2), "destroy pipeline 2 before the engine");
 	const int warnings_before = logs.warnings;
@@ -1624,8 +1624,8 @@ static void test_graphics_pipeline_allocation_failures(int* failures)
 static void test_list_gpus_arguments(int* failures)
 {
 	size_t count = 0;
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 0, NULL), "list_gpus NULL count");
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 3, &count), "list_gpus NULL array with capacity");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 0, 0, NULL), "list_gpus NULL count");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_list_gpus(NULL, 0, 3, &count), "list_gpus NULL array with capacity");
 	printf("  ok list_gpus argument checks\n");
 }
 

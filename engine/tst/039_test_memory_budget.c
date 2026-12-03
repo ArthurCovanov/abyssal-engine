@@ -440,7 +440,7 @@ static abyssal_engine_memory_stats stats_of(const world* w)
 {
 	abyssal_engine_memory_stats s;
 	memset(&s, 0xA5, sizeof(s));
-	(void)abyssal_engine_get_memory_stats(w->engine, &s);
+	(void)abyssal_engine_get_memory_stats(w->engine, &s, sizeof(s));
 	return s;
 }
 
@@ -448,7 +448,7 @@ static abyssal_engine_memory_failure failure_of(const world* w)
 {
 	abyssal_engine_memory_failure f;
 	memset(&f, 0xA5, sizeof(f));
-	(void)abyssal_engine_last_memory_failure(w->engine, &f);
+	(void)abyssal_engine_last_memory_failure(w->engine, &f, sizeof(f));
 	return f;
 }
 
@@ -473,7 +473,7 @@ static abyssal_engine_buffer_desc buffer_desc(uint64_t size, abyssal_engine_upda
 static void frame_begin(world* w)
 {
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 }
 
 static abyssal_engine_acquired_frame* frame_acquire(world* w)
@@ -492,7 +492,7 @@ static void empty_frames(world* w, uint32_t n, abyssal_engine_frame_stats* last)
 	{
 		frame_begin(w);
 		(void)frame_acquire(w);
-		(void)abyssal_engine_frame_end(w->engine, &stats);
+		(void)abyssal_engine_frame_end(w->engine, &stats, sizeof(stats));
 	}
 	if(NULL != last)
 		*last = stats;
@@ -920,7 +920,7 @@ static void test_reclaimers(int* failures)
 	w.gpu->hold_fences = 1;
 	frame_begin(&w);
 	(void)frame_acquire(&w);
-	(void)abyssal_engine_frame_end(w.engine, NULL);
+	(void)abyssal_engine_frame_end(w.engine, NULL, 0);
 	/* 1. The reclaimer frees enough: the request is rescued (deferred destruction released by a device wait) */
 	probe.victim = victim;
 	const uint64_t idle = w.gpu->idle_waits;
@@ -942,7 +942,7 @@ static void test_reclaimers(int* failures)
 	frame_begin(&w);
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_buffer(w.engine, &d, &r), "rescued in the update phase of a frame");
 	(void)frame_acquire(&w);
-	(void)abyssal_engine_frame_end(w.engine, NULL);
+	(void)abyssal_engine_frame_end(w.engine, NULL, 0);
 	CHECK(3u == probe.calls, "third call");
 	/* 4. A creation inside the reclaimer is never rescued itself (no recursion) */
 	probe.nested_create = 1;
@@ -1161,9 +1161,9 @@ static void test_stats(int* failures)
 	world w;
 	world_open(&w, ABYSSAL_MEMORY_POLICY_CONTROLLED, 1, failures);
 	abyssal_engine_memory_stats s;
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_memory_stats(w.engine, NULL), "NULL stats");
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_memory_stats(NULL, &s), "NULL engine");
-	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_last_memory_failure(w.engine, NULL), "NULL failure");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_memory_stats(w.engine, NULL, 0), "NULL stats");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_memory_stats(NULL, &s, sizeof(s)), "NULL engine");
+	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_last_memory_failure(w.engine, NULL, 0), "NULL failure");
 	CHECK(ABYSSAL_MEMORY_FAILURE_NONE == failure_of(&w).reason && 0u == failure_of(&w).sequence, "no failure yet");
 	// API v16: the accounting anomaly counters (028 / 035 test the saturation itself) are copied to the stats
 	s = stats_of(&w);
@@ -1315,8 +1315,8 @@ static void test_steady_state_zero_allocation(int* failures)
 				(void)abyssal_engine_pass_end(cmd);
 			}
 		}
-		(void)abyssal_engine_frame_end(w.engine, &fs);
-		(void)abyssal_engine_get_memory_stats(w.engine, &ms);
+		(void)abyssal_engine_frame_end(w.engine, &fs, sizeof(fs));
+		(void)abyssal_engine_get_memory_stats(w.engine, &ms, sizeof(ms));
 		rendered += fs.rendered;
 		masked += (uint32_t)(((1u << ABYSSAL_MEMORY_GPU) | ABYSSAL_MEMORY_TOTAL_BIT) == (fs.over_budget_mask & ((1u << ABYSSAL_MEMORY_GPU) | ABYSSAL_MEMORY_TOTAL_BIT)));
 	}

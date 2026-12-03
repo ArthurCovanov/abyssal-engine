@@ -149,7 +149,7 @@ static void world_open(world* w, int* failures)
 	CHECK(4u == frame_test_count(w->gpu, "build 0x"), "four pipelines built on the existing swapchain");
 	w->now = 1000;
 	// First frame (no steps) so later frames are regular / première frame, sans pas
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w->engine, w->now, NULL, 0, NULL), "warm-up frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w->engine, w->now, NULL, 0, NULL, 0), "warm-up frame");
 	fake_gpu_clear_trace(w->gpu);
 }
 
@@ -167,7 +167,7 @@ static abyssal_engine_acquired_frame* world_acquire(world* w, int* failures)
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	w->now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL), "frame_begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0), "frame_begin");
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(w->engine, &frame, &skip), "frame_acquire");
 	CHECK(ABYSSAL_FRAME_RENDERED == skip && NULL != frame, "frame acquired");
 	return frame;
@@ -205,19 +205,19 @@ static void test_invalid_sequences(int* failures)
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_acquire(w.engine, &frame, &skip), "acquire without begin refused");
 	CHECK(NULL == frame && ABYSSAL_FRAME_SKIP_ERROR == skip, "refused acquire: frame NULL, skip ERROR");
 	memset(&stats, 0xAB, sizeof(stats));
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end without begin refused");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end without begin refused");
 	CHECK(0xABu == ((unsigned char*)&stats)[0] && 0xABu == ((unsigned char*)&stats)[sizeof(stats) - 1u], "refused frame_end leaves stats untouched");
 	CHECK(0u == w.gpu->trace_length, "refused calls reach no GPU function");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_last_error(w.engine).code, "refusal recorded as last error");
 
 	/* Inside a frame (UPDATING) */
 	w.now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL), "frame_begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0), "frame_begin");
 	size_t mark = w.gpu->trace_length;
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL), "frame_begin twice refused");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0), "frame_begin twice refused");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_handle_events(w.engine, NULL, 0), "handle_events inside a frame refused");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_step(w.engine, NULL, 0), "step inside a frame refused");
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(w.engine, w.now, NULL, 0, NULL), "engine-driven frame inside an open frame refused");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame(w.engine, w.now, NULL, 0, NULL, 0), "engine-driven frame inside an open frame refused");
 	CHECK(mark == w.gpu->trace_length, "refusals inside a frame reach no GPU function");
 
 	/* ACQUIRED */
@@ -234,7 +234,7 @@ static void test_invalid_sequences(int* failures)
 	CHECK(NULL == frame, "refused acquire gives no frame");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_pass_begin(NULL, NULL, &cmd), "pass_begin NULL frame");
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_pass_end(NULL), "pass_end NULL encoder");
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns the first refusal of the frame");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end returns the first refusal of the frame");
 	CHECK(1u == stats.rendered && 1u == stats.passes, "the frame was still presented (default pass)");
 	world_close(&w);
 
@@ -249,7 +249,7 @@ static void test_invalid_sequences(int* failures)
 	abyssal_engine_cmd_bind_pipeline(cmd, w.plain);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(mark == w.gpu->trace_length, "commands after pass_end reach no GPU function");
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end reports the misuse");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end reports the misuse");
 	CHECK(1u == frame_test_count(w.gpu, "pass_begin") && 0u == frame_test_count(w.gpu, "draw"), "one pass, no draw recorded");
 	CHECK(0u == stats.commands, "stale commands are not counted as commands of a pass");
 	mark = w.gpu->trace_length;
@@ -264,7 +264,7 @@ static void test_invalid_sequences(int* failures)
 	frame = world_acquire(&w, failures);
 	abyssal_engine_frame_extent(frame, &width, &height);
 	CHECK(800u == width && 600u == height, "extent of the acquired image");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.rendered, "clean frame after the misuses");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 1u == stats.rendered, "clean frame after the misuses");
 	world_close(&w);
 	printf("  ok invalid sequences\n");
 }
@@ -305,7 +305,7 @@ static void test_valid_pass_trace(int* failures)
 	abyssal_engine_cmd_set_scissor(cmd, 1, 2, 3, 4);
 	abyssal_engine_cmd_draw(cmd, 3, 2, 1, 5);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end: no command error");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end");
 
 	for(int i = 0; i < 4; i++)
 		float_hex(target.clear[i], c[i]);
@@ -457,7 +457,7 @@ static void test_encoder_rules(int* failures)
 		for(i = 0; i < c->op_count; i++)
 			run_op(&w, cmd, &(c->ops[i]), stale);
 		const abyssal_engine_status pass_status = abyssal_engine_pass_end(cmd);
-		const abyssal_engine_status frame_status = abyssal_engine_frame_end(w.engine, &stats);
+		const abyssal_engine_status frame_status = abyssal_engine_frame_end(w.engine, &stats, sizeof(stats));
 		snprintf(msg, sizeof(msg), "%s: pass_end status", c->name);
 		CHECK(c->expected == pass_status, msg);
 		snprintf(msg, sizeof(msg), "%s: frame_end status", c->name);
@@ -499,7 +499,7 @@ static void test_encoder_rules(int* failures)
 		abyssal_engine_cmd_bind_pipeline(cmd, w.plain);
 		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass 2 clean");
-		CHECK(GRAPHICS_COMMAND_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end: first error of the frame");
+		CHECK(GRAPHICS_COMMAND_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end: first error of the frame");
 		CHECK(2u == stats.passes && 3u == stats.commands && 0u == stats.command_error_index, "two passes, three commands, error at 0");
 		CHECK(1u == frame_test_count(w.gpu, "draw 3 1 0 0"), "the draw of pass 2 was recorded");
 	}
@@ -519,7 +519,7 @@ static void test_passes(int* failures)
 	world_open(&w, failures);
 
 	(void)world_acquire(&w, failures);
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame without a pass");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame without a pass");
 	CHECK(1u == frame_test_count(w.gpu, "pass_begin 0x0000000000000000 0x0000000000000000 0x0000000000000000 0x000000003f800000\n"),
 	      "default pass clears to opaque black");
 	CHECK(NULL != strstr(w.gpu->trace, "pass_end\nsubmit_present\n") && 1u == stats.passes && 1u == stats.rendered, "default pass ended before submit");
@@ -528,7 +528,7 @@ static void test_passes(int* failures)
 	abyssal_engine_acquired_frame* frame = world_acquire(&w, failures);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "pass_begin");
 	abyssal_engine_cmd_bind_pipeline(cmd, w.plain);
-	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "pass left open: frame_end reports it");
+	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "pass left open: frame_end reports it");
 	CHECK(NULL != strstr(w.gpu->trace, "pass_end\nsubmit_present\n") && 1u == stats.rendered, "pass closed by frame_end, frame presented");
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(0u == frame_test_count(w.gpu, "draw"), "encoder closed by frame_end");
@@ -575,7 +575,7 @@ static void test_passes(int* failures)
 		size_t mark = w.gpu->trace_length;
 		CHECK(expected[i] == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL == cmd, "invalid pass description refused with its status");
 		CHECK(mark == w.gpu->trace_length, "refused pass records nothing");
-		CHECK(expected[i] == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns the pass refusal");
+		CHECK(expected[i] == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end returns the pass refusal");
 		CHECK(1u == stats.passes, "only the default pass was recorded");
 	}
 
@@ -591,7 +591,7 @@ static void test_passes(int* failures)
 		frame = world_acquire(&w, failures);
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "swapchain pass with KEEP / DONT_CARE accepted");
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.passes && 1u == stats.rendered,
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 1u == stats.passes && 1u == stats.rendered,
 		      "one application pass on the swapchain image, no default pass added");
 		CHECK(1u == frame_test_count(w.gpu, "pass_targets 1 ") && 0u == frame_test_count(w.gpu, "pass_begin "),
 		      "recorded as an application pass on the swapchain image");
@@ -610,11 +610,11 @@ static abyssal_engine_frame_skip begin_acquire_end(world* w, abyssal_engine_stat
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_RENDERED;
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, ev, n, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, ev, n, NULL, 0);
 	*acquire_status = abyssal_engine_frame_acquire(w->engine, &frame, &skip);
 	if(ABYSSAL_FRAME_RENDERED != skip && NULL != frame)
 		skip = (abyssal_engine_frame_skip)99; /* a skipped frame must give no frame */
-	*end_status = abyssal_engine_frame_end(w->engine, stats);
+	*end_status = abyssal_engine_frame_end(w->engine, stats, sizeof(*stats));
 	return skip;
 }
 
@@ -676,8 +676,8 @@ static void test_skipped_frames(int* failures)
 	      "SUBOPTIMAL: presented then recreated");
 
 	w.now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL), "begin without acquire");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && ABYSSAL_FRAME_SKIP_NOT_ACQUIRED == stats.skip_reason
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0), "begin without acquire");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && ABYSSAL_FRAME_SKIP_NOT_ACQUIRED == stats.skip_reason
 	      && 0u == stats.rendered && 0u == stats.passes, "frame_end without acquire: SKIP_NOT_ACQUIRED");
 	world_close(&w);
 	printf("  ok skipped frames (headless, no surface, minimized, recreated, error, not acquired)\n");
@@ -706,11 +706,11 @@ static void test_deferred_build_failure(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(w.engine, &(w.plain_desc.desc), &bad), "bad pipeline before the surface");
 	w.gpu->fail_builds = 1;
 	abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 320, 200);
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, 1000, &ev, 1, &stats), "the frame that builds them succeeds");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, 1000, &ev, 1, &stats, sizeof(stats)), "the frame that builds them succeeds");
 	CHECK(GRAPHICS_SHADER_EXCEPTION == stats.pipeline_failure && bad.id == stats.failed_pipeline.id, "failure reported in the stats with its handle");
 	CHECK(1u == stats.rendered, "frame rendered anyway");
 	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_last_error(w.engine).code, "failure in last_error");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, 2000, NULL, 0, &stats) && RETURN_SUCCESS == stats.pipeline_failure
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, 2000, NULL, 0, &stats, sizeof(stats)) && RETURN_SUCCESS == stats.pipeline_failure
 	      && 0u == stats.failed_pipeline.id, "reported once");
 	CHECK(GRAPHICS_SHADER_EXCEPTION == abyssal_engine_graphics_pipeline_status(w.engine, bad), "status of the failed pipeline");
 	CHECK(RETURN_SUCCESS == abyssal_engine_graphics_pipeline_status(w.engine, good), "status of the built pipeline");
@@ -724,7 +724,7 @@ static void test_deferred_build_failure(int* failures)
 	abyssal_engine_cmd_bind_pipeline(cmd, bad);
 	abyssal_engine_cmd_bind_pipeline(cmd, good);
 	CHECK(GRAPHICS_PIPELINE_UNBUILT_EXCEPTION == abyssal_engine_pass_end(cmd), "binding the unbuilt pipeline: UNBUILT");
-	CHECK(GRAPHICS_PIPELINE_UNBUILT_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "returned by frame_end");
+	CHECK(GRAPHICS_PIPELINE_UNBUILT_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "returned by frame_end");
 	CHECK(0u == frame_test_count(w.gpu, "bind "), "nothing bound");
 
 	/* Build failure while the swapchain exists: create fails, nothing kept */
@@ -784,7 +784,7 @@ static void test_thread_check(int* failures)
 		abyssal_engine_graphics_pipeline q = { 0 };
 		CHECK(expected == abyssal_engine_create_graphics_pipeline(engine, &(desc.desc), &q), "create_graphics_pipeline from another thread");
 		CHECK(expected == abyssal_engine_handle_events(engine, NULL, 0), "handle_events from another thread");
-		CHECK(expected == abyssal_engine_frame(engine, 1000, NULL, 0, &stats), "frame from another thread");
+		CHECK(expected == abyssal_engine_frame(engine, 1000, NULL, 0, &stats, sizeof(stats)), "frame from another thread");
 		uint8_t lost = 7u;
 		CHECK(expected == abyssal_engine_get_device_lost(engine, &lost) && (debug ? 7u : 0u) == lost,
 		      "get_device_lost from another thread (API v16)");
@@ -795,7 +795,7 @@ static void test_thread_check(int* failures)
 			abyssal_engine_frame_skip skip;
 			abyssal_engine_cmd* cmd = NULL;
 			ctx->current = 11;
-			CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 2000, NULL, 0, NULL), "begin");
+			CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 2000, NULL, 0, NULL, 0), "begin");
 			CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip), "acquire");
 			CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "pass");
 			ctx->current = 22;
@@ -803,7 +803,7 @@ static void test_thread_check(int* failures)
 			CHECK(ENGINE_THREAD_EXCEPTION == abyssal_engine_pass_end(cmd), "pass_end from another thread refused");
 			ctx->current = 11;
 			CHECK(ENGINE_THREAD_EXCEPTION == abyssal_engine_pass_end(cmd), "the command from another thread is the pass error");
-			CHECK(ENGINE_THREAD_EXCEPTION == abyssal_engine_frame_end(engine, &stats) && 0u == frame_test_count((fake_gpu*)block, "bind "),
+			CHECK(ENGINE_THREAD_EXCEPTION == abyssal_engine_frame_end(engine, &stats, sizeof(stats)) && 0u == frame_test_count((fake_gpu*)block, "bind "),
 			      "frame_end returns it, nothing bound");
 			CHECK(0u < ctx->calls, "thread_id called in debug");
 		}
@@ -880,17 +880,17 @@ static void test_fault_injection(int* failures)
 
 	w.gpu->fence_error = GRAPHICS_DEVICE_LOST_EXCEPTION;
 	w.now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL), "fence error: the frame still opens");
-	CHECK(GRAPHICS_DEVICE_LOST_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "fence error returned by frame_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0), "fence error: the frame still opens");
+	CHECK(GRAPHICS_DEVICE_LOST_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "fence error returned by frame_end");
 	CHECK(RETURN_SUCCESS == abyssal_engine_get_device_lost(w.engine, &lost) && 1u == lost, "get_device_lost: LOST renderer reported");
 	w.gpu->device_lost = 0; // the fake keeps rendering: back to a healthy renderer for the next cases
 
 	w.gpu->present_error = GRAPHICS_RENDER_EXCEPTION;
 	w.now += STEP_NS;
-	CHECK(GRAPHICS_RENDER_EXCEPTION == abyssal_engine_frame(w.engine, w.now, NULL, 0, &stats) && 1u == stats.rendered,
+	CHECK(GRAPHICS_RENDER_EXCEPTION == abyssal_engine_frame(w.engine, w.now, NULL, 0, &stats, sizeof(stats)) && 1u == stats.rendered,
 	      "present error returned, the frame was submitted");
 	w.now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, w.now, NULL, 0, &stats) && 1u == stats.rendered, "next frame clean");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(w.engine, w.now, NULL, 0, &stats, sizeof(stats)) && 1u == stats.rendered, "next frame clean");
 	world_close(&w);
 
 	/* Renderer init failure on SURFACE_CREATED, then a retry */
@@ -904,9 +904,9 @@ static void test_fault_injection(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine), "create");
 		gpu->fail_init = 1;
 		abyssal_engine_event ev = frame_test_event(ABYSSAL_EV_SURFACE_CREATED, 100, 100);
-		CHECK(GRAPHICS_INIT_EXCEPTION == abyssal_engine_frame(engine, 1000, &ev, 1, &stats), "init failure returned by the frame");
+		CHECK(GRAPHICS_INIT_EXCEPTION == abyssal_engine_frame(engine, 1000, &ev, 1, &stats, sizeof(stats)), "init failure returned by the frame");
 		CHECK(ABYSSAL_FRAME_SKIP_NO_SURFACE == stats.skip_reason && 0u == stats.has_surface, "no surface after the failure");
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, &ev, 1, &stats) && 1u == stats.rendered, "retry succeeds");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 2000, &ev, 1, &stats, sizeof(stats)) && 1u == stats.rendered, "retry succeeds");
 		abyssal_engine_destroy(engine);
 		free(gpu);
 	}
@@ -1035,7 +1035,7 @@ static void draw_frame(draw_app* app, abyssal_engine_acquired_frame* frame)
 
 		abyssal_engine_asset_stats astats;
 		memset(&astats, 0, sizeof(astats));
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_asset_stats(app->engine, &astats), "get_asset_stats inside frame");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_asset_stats(app->engine, &astats, sizeof(astats)), "get_asset_stats inside frame");
 
 		CHECK(RETURN_SUCCESS == abyssal_engine_retain_asset(app->engine, app->asset), "retain asset inside frame");
 		CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(app->engine, app->asset), "release asset inside frame");
@@ -1112,16 +1112,16 @@ static void test_steps_and_quit(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_step(engine, NULL, 0) && 2u == ctx.updates && 1u == ctx.last_index && 1u == ctx.inputs,
 	      "step: inputs released after their step");
 	/* Frames: first frame 0 steps, then 3 steps; indices continue after the steps */
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, &key, 1, &stats) && 0u == stats.steps && 2u == ctx.updates, "frame 0: no step");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3 * STEP_NS, NULL, 0, &stats) && 3u == stats.steps && 5u == ctx.updates
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, &key, 1, &stats, sizeof(stats)) && 0u == stats.steps && 2u == ctx.updates, "frame 0: no step");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 3 * STEP_NS, NULL, 0, &stats, sizeof(stats)) && 3u == stats.steps && 5u == ctx.updates
 	      && 4u == ctx.last_index && 2u == ctx.inputs, "frame 1: 3 updates, indices 2..4, the kept input on the first one");
 	CHECK(0u == ctx.renders && ABYSSAL_FRAME_SKIP_HEADLESS == stats.skip_reason, "headless: render never called");
 	ctx.quit_at = 6;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4 * STEP_NS, NULL, 0, &stats) && 1u == stats.quit_requested,
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 4 * STEP_NS, NULL, 0, &stats, sizeof(stats)) && 1u == stats.quit_requested,
 	      "request_quit from update: quit_requested in the same frame's stats");
 	abyssal_engine_frame_info info;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 5 * STEP_NS, NULL, 0, &info) && 1u == info.quit_requested, "quit is sticky");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL), "frame_end with NULL stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, 5 * STEP_NS, NULL, 0, &info, sizeof(info)) && 1u == info.quit_requested, "quit is sticky");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL, 0), "frame_end with NULL stats");
 	abyssal_engine_destroy(engine);
 	printf("  ok steps, step indices, quit request\n");
 }
@@ -1283,16 +1283,16 @@ static void test_zero_allocation(int* failures)
 		ctx.asset = asset;
 		ctx.failures = failures;
 		if(0 == mode)
-			CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL), "warm-up frame");
+			CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, NULL, 0), "warm-up frame");
 		else
 		{
 			/* Warm-up with the same passes as the counted frames (the app callbacks are not wired in this mode) */
 			abyssal_engine_acquired_frame* warm = NULL;
 			abyssal_engine_frame_skip warm_skip;
-			(void)abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL);
+			(void)abyssal_engine_frame_begin(engine, 0, NULL, 0, NULL, 0);
 			if(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &warm, &warm_skip) && ABYSSAL_FRAME_RENDERED == warm_skip)
 				draw_frame(&ctx, warm);
-			CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL), "warm-up frame");
+			CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, NULL, 0), "warm-up frame");
 		}
 		CHECK(1u == gpu->pass_combinations && 1u == gpu->target_passes, "warm-up frame recorded the offscreen pass (cache entry created)");
 		const uint32_t target_passes_before = gpu->target_passes;
@@ -1325,16 +1325,16 @@ static void test_zero_allocation(int* failures)
 				g_counting = 1;
 			}
 			if(0 == mode)
-				status = abyssal_engine_frame(engine, (uint64_t)i * STEP_NS, &input, 1, &stats);
+				status = abyssal_engine_frame(engine, (uint64_t)i * STEP_NS, &input, 1, &stats, sizeof(stats));
 			else
 			{
 				abyssal_engine_frame_info info;
 				abyssal_engine_acquired_frame* frame = NULL;
 				abyssal_engine_frame_skip skip;
-				(void)abyssal_engine_frame_begin(engine, (uint64_t)i * STEP_NS, &input, 1, &info);
+				(void)abyssal_engine_frame_begin(engine, (uint64_t)i * STEP_NS, &input, 1, &info, sizeof(info));
 				if(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip)
 					draw_frame(&ctx, frame);
-				status = abyssal_engine_frame_end(engine, &stats);
+				status = abyssal_engine_frame_end(engine, &stats, sizeof(stats));
 			}
 			if(RETURN_SUCCESS != status && RETURN_SUCCESS == failed)
 				failed = status;
@@ -1439,9 +1439,9 @@ static void test_ring_growth_allocation(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(engine, &(desc.base.desc), &(ctx.pipeline)), "pipeline");
 	s6_resources_create(engine, &ctx, &res, failures);
 	for(int i = 0; i < 4; i++)
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, now += STEP_NS, NULL, 0, NULL), "warm-up frames");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, now += STEP_NS, NULL, 0, NULL, 0), "warm-up frames");
 	const uint32_t buffers_steady = gpu->buffers_live;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 0u == mem.transient_grow_count
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem, sizeof(mem)) && 0u == mem.transient_grow_count
 	      && 256u == mem.transient_segment_bytes, "ring of 256 bytes, never grown");
 	CHECK(0u == mem.transient_high_water, "high water 0: the warm-up frames used no ring byte");
 
@@ -1452,20 +1452,20 @@ static void test_ring_growth_allocation(int* failures)
 	alloc_marks start = marks_now(&allocator);
 	void* data = &ctx;
 	uint32_t offset = 0;
-	(void)abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info);
+	(void)abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info, sizeof(info));
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "frame N acquired");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "frame N pass");
 	abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
 	CHECK(NULL == data, "frame N: overflow refused whole (data NULL)");
 	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_pass_end(cmd), "frame N: pass_end reports the refusal");
-	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_frame_end(engine, &stats), "frame N: frame_end reports the refusal");
+	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == abyssal_engine_frame_end(engine, &stats, sizeof(stats)), "frame N: frame_end reports the refusal");
 	CHECK(1024u == stats.transient_refused && 0u == stats.transient_grew, "frame N: refused bytes counted, no growth yet");
 	alloc_marks n = marks_since(&allocator, start);
 	CHECK(0u == n.libc_allocs && 0u == n.libc_frees && 0u == n.hook, "frame N: 0 allocation");
 
 	/* Frame N+1: growth inside frame_begin only */
 	start = marks_now(&allocator);
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info), "frame N+1 begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info, sizeof(info)), "frame N+1 begin");
 	alloc_marks begin = marks_since(&allocator, start);
 	start = marks_now(&allocator);
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "frame N+1 acquired");
@@ -1474,13 +1474,13 @@ static void test_ring_growth_allocation(int* failures)
 	abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
 	CHECK(NULL != data && 0u == offset % 256u, "frame N+1: the same request fits the grown ring");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "frame N+1 pass_end");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats), "frame N+1 frame_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats, sizeof(stats)), "frame N+1 frame_end");
 	alloc_marks rest = marks_since(&allocator, start);
 	CHECK(1u == stats.transient_grew, "frame N+1: the ring grew at frame_begin");
 	CHECK(0u < begin.libc_allocs + begin.hook, "frame N+1: the growth allocated (fake buffer storage / GPU allocator)");
 	CHECK(0u == begin.libc_frees, "frame N+1: the old ring is not freed while a frame may read it");
 	CHECK(0u == rest.libc_allocs && 0u == rest.libc_frees && 0u == rest.hook, "frame N+1: 0 allocation after frame_begin");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem) && 1u == mem.transient_grow_count
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &mem, sizeof(mem)) && 1u == mem.transient_grow_count
 	      && 1024u <= mem.transient_segment_bytes, "one growth, segment holds the request");
 	CHECK(1024u == mem.transient_high_water, "high water: the 1024 bytes of frame N+1 (a refused request never counts)");
 	CHECK(buffers_steady + 1u == gpu->buffers_live, "old and new rings coexist until the old one retires");
@@ -1489,14 +1489,14 @@ static void test_ring_growth_allocation(int* failures)
 	start = marks_now(&allocator);
 	for(int i = 0; i < 8; i++)
 	{
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info), "later frame begin");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(engine, now += STEP_NS, NULL, 0, &info, sizeof(info)), "later frame begin");
 		if(RETURN_SUCCESS == abyssal_engine_frame_acquire(engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip
 		   && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
 		{
 			abyssal_engine_cmd_transient_alloc(cmd, 1024, &data, &offset);
 			(void)abyssal_engine_pass_end(cmd);
 		}
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats) && 0u == stats.transient_grew, "later frame, no growth");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats, sizeof(stats)) && 0u == stats.transient_grew, "later frame, no growth");
 	}
 	g_counting = 0;
 	alloc_marks later = marks_since(&allocator, start);

@@ -336,8 +336,8 @@ static void test_frame_replay_identical(const event_log* log, int* failures)
 	{
 		abyssal_engine_frame_stats sa, sb;
 		const uint32_t inputs_before = a->app.inputs;
-		abyssal_engine_status ra = abyssal_engine_frame(a->engine, now[k], log->ev[k], log->n[k], &sa);
-		abyssal_engine_status rb = abyssal_engine_frame(b->engine, now[k], log->ev[k], log->n[k], &sb);
+		abyssal_engine_status ra = abyssal_engine_frame(a->engine, now[k], log->ev[k], log->n[k], &sa, sizeof(sa));
+		abyssal_engine_status rb = abyssal_engine_frame(b->engine, now[k], log->ev[k], log->n[k], &sb, sizeof(sb));
 		if(RETURN_SUCCESS != ra || RETURN_SUCCESS != rb)
 		{
 			fprintf(stderr, "  frame %u status %d/%d\n", k, (int)ra, (int)rb);

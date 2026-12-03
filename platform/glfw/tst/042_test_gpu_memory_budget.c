@@ -237,7 +237,7 @@ static uint32_t run_frame(gpu_test* t, int draw, abyssal_engine_frame_stats* sta
 	abyssal_engine_status status = RETURN_SUCCESS;
 	const float wave = (float)(t->frames % 100u) * 0.004f;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	if(draw)
 	{
 		const float offsets[4] = { -0.4f + wave, 0.0f, 0.4f - wave, 0.0f };
@@ -266,7 +266,7 @@ static uint32_t run_frame(gpu_test* t, int draw, abyssal_engine_frame_stats* sta
 		}
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	status = abyssal_engine_frame_end(t->engine, stats);
+	status = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	t->frames++;
 	if(RETURN_SUCCESS != status)
 	{
@@ -293,13 +293,13 @@ static abyssal_engine_buffer_desc buffer_desc(uint64_t size, uint32_t usage, aby
 static int memory_stats(const abyssal_engine* engine, abyssal_engine_memory_stats* stats)
 {
 	memset(stats, 0, sizeof(*stats));
-	return RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, stats);
+	return RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, stats, sizeof(*stats));
 }
 
 static int last_failure(const abyssal_engine* engine, abyssal_engine_memory_failure* failure)
 {
 	memset(failure, 0, sizeof(*failure));
-	return RETURN_SUCCESS == abyssal_engine_last_memory_failure(engine, failure);
+	return RETURN_SUCCESS == abyssal_engine_last_memory_failure(engine, failure, sizeof(*failure));
 }
 
 /** Quad pipeline of 041 (vertex attributes: binding 0 per vertex, binding 1 per instance). */

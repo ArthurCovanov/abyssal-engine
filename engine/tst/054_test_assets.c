@@ -305,7 +305,7 @@ static abyssal_engine_acquired_frame* begin_frame(world* w)
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 	(void)abyssal_engine_frame_acquire(w->engine, &frame, &skip);
 	return (ABYSSAL_FRAME_RENDERED == skip) ? frame : NULL;
 }
@@ -315,7 +315,7 @@ static void empty_frames(world* w, uint32_t n)
 	for(uint32_t i = 0; i < n; i++)
 	{
 		(void)begin_frame(w);
-		(void)abyssal_engine_frame_end(w->engine, NULL);
+		(void)abyssal_engine_frame_end(w->engine, NULL, 0);
 	}
 }
 
@@ -350,7 +350,7 @@ static abyssal_engine_asset_stats asset_stats(const world* w)
 {
 	abyssal_engine_asset_stats stats;
 	memset(&stats, 0, sizeof(stats));
-	(void)abyssal_engine_get_asset_stats(w->engine, &stats);
+	(void)abyssal_engine_get_asset_stats(w->engine, &stats, sizeof(stats));
 	return stats;
 }
 
@@ -584,7 +584,7 @@ static void test_contract_errors(int* failures)
 		CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_release_asset(engine, a), "release without asset layer");
 		abyssal_engine_asset_stats stats;
 		memset(&stats, 0xAB, sizeof(stats));
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_asset_stats(engine, &stats) && 0u == stats.loads && 0u == stats.cached
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_asset_stats(engine, &stats, sizeof(stats)) && 0u == stats.loads && 0u == stats.cached
 		      && 0u == stats.cache_max_bytes, "stats zero without asset layer");
 		abyssal_engine_destroy(engine);
 		free(gpu);
@@ -619,7 +619,7 @@ static void test_contract_errors(int* failures)
 	CHECK(NULL != frame, "frame acquired");
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "a.bin", &a) && 0u == a.id,
 	      "load inside an acquired frame");
-	(void)abyssal_engine_frame_end(w.engine, NULL);
+	(void)abyssal_engine_frame_end(w.engine, NULL, 0);
 
 	// Accessors: wrong type, NULL, stale
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "a.bin", &a), "data loaded");
@@ -684,7 +684,7 @@ static void test_mesh_assets(int* failures)
 	before_first = w.gpu->buffers_live;
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/quad.amsh", &quad_a) && 0u != quad_a.id,
 	      "indexed mesh loaded");
-	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, quad_a, &mesh), "mesh of the indexed asset");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, quad_a, &mesh, sizeof(mesh)), "mesh of the indexed asset");
 	CHECK(12u == mesh.vertex_stride && 4u == mesh.vertex_count && 6u == mesh.index_count
 	      && ABYSSAL_INDEX_TYPE_UINT16 == mesh.index_type, "indexed mesh description");
 	CHECK(0u != mesh.vertex_buffer.id && 0u != mesh.index_buffer.id && mesh.vertex_buffer.id != mesh.index_buffer.id,
@@ -710,7 +710,7 @@ static void test_mesh_assets(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/tri.amsh", &tri_a) && 0u != tri_a.id,
 	      "not indexed mesh loaded");
 	mesh = (abyssal_engine_mesh_asset){ 0 };
-	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, tri_a, &mesh) && 16u == mesh.vertex_stride && 3u == mesh.vertex_count
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, tri_a, &mesh, sizeof(mesh)) && 16u == mesh.vertex_stride && 3u == mesh.vertex_count
 	      && 0u == mesh.index_count && 0u == mesh.index_buffer.id && 0u != mesh.vertex_buffer.id, "not indexed mesh description");
 	empty_frames(&w, 1);
 	bytes = fake_buffer_bytes(buffer_backend(&w, mesh.vertex_buffer), 0);
@@ -724,7 +724,7 @@ static void test_mesh_assets(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "mesh/u32.amsh", &u32_a) && 0u != u32_a.id,
 	      "UINT32 mesh loaded");
 	mesh = (abyssal_engine_mesh_asset){ 0 };
-	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, u32_a, &mesh) && 8u == mesh.vertex_stride && 5u == mesh.vertex_count
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, u32_a, &mesh, sizeof(mesh)) && 8u == mesh.vertex_stride && 5u == mesh.vertex_count
 	      && 7u == mesh.index_count && ABYSSAL_INDEX_TYPE_UINT32 == mesh.index_type && 0u != mesh.index_buffer.id,
 	      "UINT32 mesh description");
 	empty_frames(&w, 1);
@@ -754,7 +754,7 @@ static void test_mesh_assets(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_DATA, "blob.bin", &blob_a) && 0u != blob_a.id,
 	      "data loaded");
 	memset(&mesh, 0xAB, sizeof(mesh));
-	CHECK(RESOURCE_TYPE_EXCEPTION == abyssal_engine_asset_mesh(w.engine, blob_a, &mesh)
+	CHECK(RESOURCE_TYPE_EXCEPTION == abyssal_engine_asset_mesh(w.engine, blob_a, &mesh, sizeof(mesh))
 	      && 0 == memcmp(&mesh, &zero_mesh, sizeof(mesh)), "mesh of a DATA asset refused, out zeroed");
 
 	// 7. Release everything: the four assets are cached, then the limit 0 evicts them all at once
@@ -863,7 +863,7 @@ static void test_shader_data_audio(int* failures)
 	audio0 = account(&w, MEMORY_CATEGORY_AUDIO)->current;
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_AUDIO, "snd/a.ogg", &au) && 0u != au.id, "Ogg loaded as AUDIO");
 	audio_delta = account(&w, MEMORY_CATEGORY_AUDIO)->current - audio0;
-	CHECK(RETURN_SUCCESS == abyssal_engine_asset_audio(w.engine, au, &pcm), "audio accessor");
+	CHECK(RETURN_SUCCESS == abyssal_engine_asset_audio(w.engine, au, &pcm, sizeof(pcm)), "audio accessor");
 	CHECK(1u == pcm.channels && 44100u == pcm.sample_rate && 47232u == pcm.frames && NULL != pcm.samples, "audio: 1 channel, 44100 Hz, 47232 frames, samples");
 	CHECK(94520u == audio_delta, "AUDIO delta: 94464 bytes of PCM (47232 x 1 x 2) + 56 bytes of bookkeeping");
 
@@ -882,7 +882,7 @@ static void test_shader_data_audio(int* failures)
 	// 4. Release: the audio stays cached (PCM alive), then unload_unused evicts the cached assets
 	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, au), "release audio");
 	CHECK(audio0 + audio_delta == account(&w, MEMORY_CATEGORY_AUDIO)->current, "released audio stays cached with its PCM");
-	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_asset_audio(w.engine, au, &pcm) && NULL == pcm.samples && 0u == pcm.frames,
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_asset_audio(w.engine, au, &pcm, sizeof(pcm)) && NULL == pcm.samples && 0u == pcm.frames,
 	      "audio accessor after its last release");
 	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, a), "release shader a");
 	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(w.engine, b), "release shader b");
@@ -1081,7 +1081,7 @@ static void probe_reclaimer(void* user, abyssal_engine* engine, const abyssal_en
 	abyssal_engine_asset_stats stats;
 	memset(&stats, 0, sizeof(stats));
 	probe->calls++;
-	(void)abyssal_engine_get_asset_stats(engine, &stats);
+	(void)abyssal_engine_get_asset_stats(engine, &stats, sizeof(stats));
 	probe->cached_seen = stats.cached;
 	probe->category_seen = need->category;
 	probe->requested_seen = need->requested;
@@ -1158,7 +1158,7 @@ static void test_budget_eviction(int* failures)
 	      "c refused: nothing evictable");
 	CHECK(refusals + 1u == account(&w, MEMORY_CATEGORY_GPU)->refusals, "the final refusal counted once");
 	CHECK(stats.failures + 1u == asset_stats(&w).failures, "the failed load counted");
-	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure)
+	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure, sizeof(failure))
 	      && ABYSSAL_MEMORY_FAILURE_BUDGET == failure.reason && ABYSSAL_MEMORY_GPU == failure.category && one == failure.requested,
 	      "last failure: GPU budget, requested = one texture");
 	CHECK(RETURN_SUCCESS == abyssal_engine_asset_texture(w.engine, b, &tb) && NULL != texture_entry_of(&w, tb), "b still usable");
@@ -1424,7 +1424,7 @@ static void test_failure_injection(int* failures)
 		      "refused mesh: nothing kept, one failure counted");
 		CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w.engine, ABYSSAL_ASSET_MESH, "f/m.amsh", &a) && 0u != a.id,
 		      "next mesh load succeeds");
-		CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, a, &m) && 4u == m.vertex_count && 12u == m.vertex_stride
+		CHECK(RETURN_SUCCESS == abyssal_engine_asset_mesh(w.engine, a, &m, sizeof(m)) && 4u == m.vertex_count && 12u == m.vertex_stride
 		      && 6u == m.index_count && ABYSSAL_INDEX_TYPE_UINT16 == m.index_type, "mesh description of the retried load");
 		empty_frames(&w, 1);
 		CHECK(0 == memcmp(fake_buffer_bytes(buffer_backend(&w, m.vertex_buffer), 0), amsh + 32, 48u), "vertex bytes uploaded exactly");

@@ -86,11 +86,11 @@ int main()
 
 	/* Take addresses of all new v12 API functions within extern "C" */
 	/* A missing extern "C" would cause undefined reference errors in C++ */
-	abyssal_engine_status (*get_stats_fn)(const abyssal_engine*, abyssal_engine_memory_stats*) = &abyssal_engine_get_memory_stats;
+	abyssal_engine_status (*get_stats_fn)(const abyssal_engine*, abyssal_engine_memory_stats*, uint32_t) = &abyssal_engine_get_memory_stats;
 	abyssal_engine_status (*reset_peaks_fn)(abyssal_engine*) = &abyssal_engine_reset_memory_peaks;
 	abyssal_engine_status (*set_budget_fn)(abyssal_engine*, abyssal_engine_memory_category, uint64_t) = &abyssal_engine_set_memory_budget;
 	abyssal_engine_status (*set_total_budget_fn)(abyssal_engine*, uint64_t) = &abyssal_engine_set_memory_total_budget;
-	abyssal_engine_status (*last_fail_fn)(const abyssal_engine*, abyssal_engine_memory_failure*) = &abyssal_engine_last_memory_failure;
+	abyssal_engine_status (*last_fail_fn)(const abyssal_engine*, abyssal_engine_memory_failure*, uint32_t) = &abyssal_engine_last_memory_failure;
 	abyssal_engine_status (*add_reclaim_fn)(abyssal_engine*, abyssal_engine_memory_reclaimer, void*) = &abyssal_engine_add_memory_reclaimer;
 	abyssal_engine_status (*remove_reclaim_fn)(abyssal_engine*, abyssal_engine_memory_reclaimer, void*) = &abyssal_engine_remove_memory_reclaimer;
 
@@ -107,7 +107,7 @@ int main()
 	{
 		abyssal_engine_memory_stats s;
 		std::memset(&s, 0, sizeof(s));
-		abyssal_engine_status status = abyssal_engine_get_memory_stats(NULL, &s);
+		abyssal_engine_status status = abyssal_engine_get_memory_stats(NULL, &s, sizeof(s));
 		if(status != NULL_POINTER_EXCEPTION)
 		{
 			std::fprintf(stderr, "  FAIL get_memory_stats(NULL) expected NULL_POINTER_EXCEPTION, got %d\n", (int)status);
@@ -144,7 +144,7 @@ int main()
 
 	/* Run a frame to trigger memory checks */
 	abyssal_engine_frame_stats stats;
-	if(RETURN_SUCCESS != abyssal_engine_frame(engine, 1000u, nullptr, 0u, &stats) || 0u != stats.frame_index)
+	if(RETURN_SUCCESS != abyssal_engine_frame(engine, 1000u, nullptr, 0u, &stats, sizeof(stats)) || 0u != stats.frame_index)
 	{
 		std::fprintf(stderr, "  FAIL headless frame from C++\n");
 		failures++;
@@ -153,7 +153,7 @@ int main()
 	/* last_memory_failure test */
 	{
 		abyssal_engine_memory_failure failure;
-		abyssal_engine_status last_status = abyssal_engine_last_memory_failure(engine, &failure);
+		abyssal_engine_status last_status = abyssal_engine_last_memory_failure(engine, &failure, sizeof(failure));
 		if(RETURN_SUCCESS != last_status)
 		{
 			std::fprintf(stderr, "  FAIL last_memory_failure returned %d\n", (int)last_status);
@@ -180,7 +180,7 @@ int main()
 	/* set_memory_budget test (for a specific category) */
 	abyssal_engine_status budget_status = abyssal_engine_set_memory_budget(engine, ABYSSAL_MEMORY_HOST, 0);
 	abyssal_engine_memory_stats memory;
-	if(RETURN_SUCCESS != budget_status || RETURN_SUCCESS != abyssal_engine_get_memory_stats(engine, &memory)
+	if(RETURN_SUCCESS != budget_status || RETURN_SUCCESS != abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory))
 	   || ABYSSAL_MEMORY_POLICY_CONTROLLED != memory.policy || 1024u != memory.category[ABYSSAL_MEMORY_GPU].budget
 	   || 0u == memory.category[ABYSSAL_MEMORY_HOST].infra_current)
 	{
@@ -214,7 +214,7 @@ int main()
 		const abyssal_engine_status load_status = abyssal_engine_load_asset(engine, ABYSSAL_ASSET_TEXTURE, "a.atex", &asset);
 		if(32u != sizeof(texture_header) || 32u != sizeof(mesh_header) || nullptr == source.read || nullptr == source.release
 		   || ENGINE_STATE_EXCEPTION != load_status || 0u != asset.id
-		   || RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &asset_stats) || 0u != asset_stats.loads
+		   || RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &asset_stats, sizeof(asset_stats)) || 0u != asset_stats.loads
 		   || RETURN_SUCCESS == ASSET_UNSUPPORTED_EXCEPTION || 255u != ABYSSAL_ASSET_PATH_MAX)
 		{
 			std::fprintf(stderr, "  FAIL asset layer from C++ (load without source returned %d)\n", (int)load_status);

@@ -185,7 +185,7 @@ static void fa_asset_frame(fa_app* app, abyssal_engine* engine)
 		app->asset_errors++;
 	if(RETURN_SUCCESS != abyssal_engine_asset_bytes(engine, app->assets[1], &data, &size) || (uint64_t)sizeof(fa_file_b) != size)
 		app->asset_errors++;
-	if(RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &stats))
+	if(RETURN_SUCCESS != abyssal_engine_get_asset_stats(engine, &stats, sizeof(stats)))
 		app->asset_errors++;
 	if(RETURN_SUCCESS != abyssal_engine_retain_asset(engine, app->assets[0]))
 		app->asset_errors++;
@@ -288,13 +288,13 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 		events[n].data.key.key = (i % 3u == 0u) ? ABYSSAL_KEY_RIGHT : ABYSSAL_KEY_LEFT;
 		n++;
 		if(0 == mode)
-			status = abyssal_engine_frame(engine, (uint64_t)i * FA_STEP_NS, events, n, &stats);
+			status = abyssal_engine_frame(engine, (uint64_t)i * FA_STEP_NS, events, n, &stats, sizeof(stats));
 		else
 		{
 			abyssal_engine_frame_info info;
 			abyssal_engine_acquired_frame* frame = NULL;
 			abyssal_engine_frame_skip skip = ABYSSAL_FRAME_RENDERED;
-			status = abyssal_engine_frame_begin(engine, (uint64_t)i * FA_STEP_NS, events, n, &info);
+			status = abyssal_engine_frame_begin(engine, (uint64_t)i * FA_STEP_NS, events, n, &info, sizeof(info));
 			if(RETURN_SUCCESS == status)
 			{
 				uint32_t s = 0;
@@ -310,7 +310,7 @@ static void test_frame_path_no_allocation(int mode, int* failures)
 				}
 				(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
 				fa_asset_frame(&app, engine);
-				status = abyssal_engine_frame_end(engine, &stats);
+				status = abyssal_engine_frame_end(engine, &stats, sizeof(stats));
 			}
 		}
 		if(RETURN_SUCCESS != status && RETURN_SUCCESS == failed_status)

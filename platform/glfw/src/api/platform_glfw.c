@@ -374,7 +374,7 @@ abyssal_engine_status abyssal_platform_glfw_run(abyssal_platform_glfw* platform,
 		abyssal_platform_glfw_poll_events(platform, events, 256u, &n);
 		memset(&stats, 0, sizeof(stats));
 		t0 = abyssal_platform_glfw_now_ns();
-		status = abyssal_engine_frame(engine, t0, events, n, &stats);
+		status = abyssal_engine_frame(engine, t0, events, n, &stats, sizeof(stats));
 		t1 = abyssal_platform_glfw_now_ns();
 
 		sum->frames += 1ull;
@@ -482,7 +482,7 @@ int abyssal_platform_glfw_print_gpus(FILE* out)
 	if(NULL == out)
 		out = stdout;
 
-	status = abyssal_engine_list_gpus(gpus, 64u, &count);
+	status = abyssal_engine_list_gpus(gpus, sizeof(gpus[0]), 64u, &count);
 	if(RETURN_SUCCESS != status)
 		return 1;
 

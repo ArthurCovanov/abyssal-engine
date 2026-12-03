@@ -325,7 +325,7 @@ static abyssal_engine_acquired_frame* begin_frame(world* w)
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 	(void)abyssal_engine_frame_acquire(w->engine, &frame, &skip);
 	return (ABYSSAL_FRAME_RENDERED == skip) ? frame : NULL;
 }
@@ -335,7 +335,7 @@ static void empty_frames(world* w, uint32_t n)
 	for(uint32_t i = 0; i < n; i++)
 	{
 		(void)begin_frame(w);
-		(void)abyssal_engine_frame_end(w->engine, NULL);
+		(void)abyssal_engine_frame_end(w->engine, NULL, 0);
 	}
 }
 
@@ -408,7 +408,7 @@ static void test_offscreen_then_swapchain(int* failures)
 		abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 0, NULL);
 		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 		CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "swapchain pass_end");
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end");
 		CHECK(2u == stats.passes && 1u == stats.rendered, "two passes, no default pass added, frame presented");
 		CHECK(2u == frame_test_count(w.gpu, "draw"), "both draws recorded");
 		const char* first = strstr(w.gpu->trace, "pass_targets 1 32x16");
@@ -426,7 +426,7 @@ static void test_offscreen_then_swapchain(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "offscreen-only pass_end");
 	const unsigned char red_kept[4] = { 0xFF, 0x00, 0x00, 0xFF };
 	CHECK(texels_equal(&w, rt, 32, 16, red_kept), "DONT_CARE pass does not clear (fake keeps the bytes)");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered,
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 2u == stats.passes && 1u == stats.rendered,
 	      "offscreen-only frame: the default swapchain pass is added and presented");
 	CHECK(1u == frame_test_count(w.gpu, "pass_begin 0x0000000000000000 0x0000000000000000 0x0000000000000000 0x000000003f800000\n"),
 	      "default pass clears the swapchain image to opaque black");
@@ -456,7 +456,7 @@ static abyssal_engine_status bind_in_pass(world* w, const abyssal_engine_pass_de
 		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 		status = abyssal_engine_pass_end(cmd);
 	}
-	*frame_status = abyssal_engine_frame_end(w->engine, NULL);
+	*frame_status = abyssal_engine_frame_end(w->engine, NULL, 0);
 	*draws = frame_test_count(w->gpu, "draw");
 	return status;
 }
@@ -572,7 +572,7 @@ static void test_mrt_and_depth(int* failures)
 	abyssal_engine_cmd_bind_pipeline(cmd, p);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "MRT pass_end");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes, "MRT frame (+ default pass)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 2u == stats.passes, "MRT frame (+ default pass)");
 	CHECK(3u == w.gpu->last_target_count && 1u == w.gpu->last_has_depth && 8u == w.gpu->last_target_width && 4u == w.gpu->last_target_height,
 	      "renderer got 3 colours + depth, 8x4");
 	const unsigned char green[4] = { 0x00, 0xFF, 0x00, 0xFF };
@@ -613,7 +613,7 @@ static void test_mrt_and_depth(int* failures)
 		const size_t mark = w.gpu->trace_length;
 		CHECK(refused[i].expected == abyssal_engine_pass_begin(frame, &(refused[i].pass), &cmd) && NULL == cmd, refused[i].what);
 		CHECK(mark == w.gpu->trace_length, "refused pass records nothing");
-		CHECK(refused[i].expected == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.passes, "frame_end returns the refusal, default pass only");
+		CHECK(refused[i].expected == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 1u == stats.passes, "frame_end returns the refusal, default pass only");
 	}
 	world_close(&w, failures);
 
@@ -629,7 +629,7 @@ static void test_mrt_and_depth(int* failures)
 	CHECK(GRAPHICS_PASS_EXCEPTION == abyssal_engine_pass_begin(frame, &three, &cmd), "3 colour targets above maxColorAttachments 2 refused");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &two, &cmd), "2 colour targets at maxColorAttachments accepted");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
-	CHECK(GRAPHICS_PASS_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end keeps the first error of the frame");
+	CHECK(GRAPHICS_PASS_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end keeps the first error of the frame");
 	world_close(&w, failures);
 	printf("  ok several colour targets + depth, target rules\n");
 }
@@ -690,7 +690,7 @@ static void test_swapchain_sized(int* failures)
 		}
 		CHECK(NULL != depth_bytes && 0.25f == first && 0.25f == last, "D32 depth target cleared to the clear_depth of the pass (0.25)");
 	}
-	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL), "frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL, 0), "frame");
 
 	/* Resize: both targets follow, the binding set naming the colour target is rewritten */
 	/* A plain sampled texture and a set naming it: never rewritten by a resize */
@@ -721,7 +721,7 @@ static void test_swapchain_sized(int* failures)
 	abyssal_engine_cmd_bind_pipeline(cmd, sampling);
 	abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 0, NULL);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
-	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL),
+	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd) && RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, NULL, 0),
 	      "the rewritten set samples the resized target");
 
 	/* Created while the surface is gone, the swapchain coming back with the SAME extent: built then */
@@ -749,7 +749,7 @@ static void test_swapchain_sized(int* failures)
 	abyssal_engine_cmd_bind_binding_set(cmd, 0, set, 0, NULL);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_pass_end(cmd), "set naming the target without image refused: GRAPHICS_RESOURCE_UNREADY_EXCEPTION");
-	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL), "frame_end returns it");
+	CHECK(GRAPHICS_RESOURCE_UNREADY_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL, 0), "frame_end returns it");
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, 0), "GPU budget lifted");
 	ev = frame_test_event(ABYSSAL_EV_SURFACE_RESIZED, 100, 50);
 	CHECK(RETURN_SUCCESS == abyssal_engine_handle_events(w.engine, &ev, 1), "SURFACE_RESIZED 100x50 again");
@@ -839,14 +839,14 @@ static void test_host_alloc_pass_cache(int* failures)
 	CHECK(MEMORY_ALLOCATION_EXCEPTION == status && NULL == cmd, "new combination: host refusal gives MEMORY_ALLOCATION_EXCEPTION, cmd NULL");
 	CHECK(combinations_before == w.gpu->pass_combinations, "new combination: no combination cached");
 	CHECK(trace_mark == w.gpu->trace_length, "new combination refused: nothing recorded");
-	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns MEMORY_ALLOCATION_EXCEPTION");
+	CHECK(MEMORY_ALLOCATION_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end returns MEMORY_ALLOCATION_EXCEPTION");
 
 	/* Next frame: the same pass succeeds and caches its combination once */
 	frame = begin_frame(&w);
 	CHECK(NULL != frame, "next frame acquired");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "same pass_begin succeeds on the next frame");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
 	CHECK(combinations_before + 1u == w.gpu->pass_combinations, "one combination added by the successful pass");
 	const unsigned char red[4] = { 0xFF, 0x00, 0x00, 0xFF };
 	CHECK(texels_equal(&w, rt, 16, 16, red), "clear colour written by the pass after the refusal");
@@ -870,14 +870,14 @@ static void test_backend_pass_refusal(int* failures)
 	w.gpu->fail_pass_begins = 1;
 	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL == cmd, "backend refusal: GPU_OUT_OF_MEMORY_EXCEPTION, cmd NULL");
 	CHECK(0u == w.gpu->fail_pass_begins, "backend refusal consumed by the pass_begin");
-	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns GPU_OUT_OF_MEMORY_EXCEPTION");
+	CHECK(GPU_OUT_OF_MEMORY_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end returns GPU_OUT_OF_MEMORY_EXCEPTION");
 	CHECK(1u == stats.passes && 1u == stats.rendered, "frame stats: default pass only, frame presented");
 
 	frame = begin_frame(&w);
 	CHECK(NULL != frame, "next frame acquired");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &pass, &cmd) && NULL != cmd, "next frame: same pass_begin succeeds");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 2u == stats.passes && 1u == stats.rendered, "next frame presented");
 	world_close(&w, failures);
 }
 
@@ -959,7 +959,7 @@ static void test_render_target_budget(int* failures)
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w.engine, &fixed, &refused) && 0u == refused.id,
 	      "render target one byte over the GPU budget refused, handle {0}");
 	CHECK(base == gpu_resources(&w) && live_before == w.gpu->textures_live, "refusal leaves GPU bytes and textures_live unchanged");
-	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure), "last memory failure readable");
+	CHECK(RETURN_SUCCESS == abyssal_engine_last_memory_failure(w.engine, &failure, sizeof(failure)), "last memory failure readable");
 	CHECK(ABYSSAL_MEMORY_FAILURE_BUDGET == failure.reason && ABYSSAL_MEMORY_GPU == failure.category, "failure: GPU budget refusal");
 	CHECK(size == failure.requested && total + size - 1u == failure.budget && total == failure.used && 0 == failure.infra_over_budget,
 	      "failure: requested = L, used = GPU total, budget = the ceiling set, not infrastructure alone");
@@ -1005,7 +1005,7 @@ static void test_render_target_budget(int* failures)
 	cmd = (abyssal_engine_cmd*)1;
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_pass_begin(frame, &screen_pass, &cmd) && NULL == cmd,
 	      "pass naming the refused target returns MEMORY_BUDGET_EXCEEDED_EXCEPTION, no encoder");
-	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.passes && 1u == stats.rendered,
+	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 1u == stats.passes && 1u == stats.rendered,
 	      "frame_end returns the refusal; default pass only, presented");
 
 	/* 3. Recovery: budget lifted, resize accepted */
@@ -1023,7 +1023,7 @@ static void test_render_target_budget(int* failures)
 	cmd = NULL;
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, &screen_pass, &cmd) && NULL != cmd, "pass on the recovered target");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "recovered pass_end");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats) && 2u == stats.passes && 1u == stats.rendered, "recovered frame presented");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 2u == stats.passes && 1u == stats.rendered, "recovered frame presented");
 	CHECK(96u == w.gpu->last_target_width && 96u == w.gpu->last_target_height, "renderer got the 96x96 target");
 	const unsigned char black[4] = { 0x00, 0x00, 0x00, 0xFF }; /* the pass clears to (0, 0, 0, 1) */
 	CHECK(texels_equal(&w, screen, 96, 96, black), "every texel of the recovered target holds the clear colour");
@@ -1060,7 +1060,7 @@ static void test_destroy_in_flight(int* failures)
 	abyssal_engine_cmd_bind_pipeline(cmd, offscreen);
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end on rt");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end of the render frame");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end of the render frame");
 	CHECK(texels_equal(&w, rt, 16, 16, green), "rt holds its clear colour before the destroy");
 	const uint32_t live = w.gpu->textures_live;
 	const uint64_t gpu_with_rt = gpu_resources(&w);
@@ -1075,7 +1075,7 @@ static void test_destroy_in_flight(int* failures)
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(1u == frame_test_count(w.gpu, "draw"), "draw after the destroy still recorded (one draw in the trace)");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "pass_end after the destroy");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats), "frame_end after the destroy");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end after the destroy");
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(w.engine, rt), "handle dead at once: texture_status RESOURCE_INVALID_HANDLE_EXCEPTION");
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_destroy_texture(w.engine, rt), "second destroy: RESOURCE_INVALID_HANDLE_EXCEPTION");
 	CHECK(live == w.gpu->textures_live, "image not released yet (frame in flight): textures_live unchanged");
@@ -1090,7 +1090,7 @@ static void test_destroy_in_flight(int* failures)
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_begin(frame, &green_pass, &cmd) && NULL == cmd,
 	      "pass_begin naming the dead handle: RESOURCE_INVALID_HANDLE_EXCEPTION, cmd NULL");
 	CHECK(mark == w.gpu->trace_length, "refused pass records nothing");
-	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
 
 	/* 4. Once the GPU is done with the frames, the image is released and its bytes leave the GPU category */
 	empty_frames(&w, 4);
@@ -1115,7 +1115,7 @@ static void test_destroy_in_flight(int* failures)
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_pass_end(cmd), "pass_end: set naming the destroyed target gives RESOURCE_INVALID_HANDLE_EXCEPTION");
 	CHECK(0u == frame_test_count(w.gpu, "draw"), "the refused draw is not recorded");
-	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
+	CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, NULL, 0), "frame_end returns RESOURCE_INVALID_HANDLE_EXCEPTION");
 	world_close(&w, failures);
 	printf("  ok destroy in flight (handle dead at once, image released later, set on a destroyed target)\n");
 }

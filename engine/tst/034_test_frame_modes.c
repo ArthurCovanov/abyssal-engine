@@ -199,7 +199,7 @@ static abyssal_engine_status app_driven_frame(abyssal_engine* engine, sim_app* a
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	uint32_t s = 0;
-	abyssal_engine_status status = abyssal_engine_frame_begin(engine, now, ev, n, &info);
+	abyssal_engine_status status = abyssal_engine_frame_begin(engine, now, ev, n, &info, sizeof(info));
 	if(RETURN_SUCCESS != status)
 		return status;
 	for(s = 0; s < info.steps; s++)
@@ -218,7 +218,7 @@ static abyssal_engine_status app_driven_frame(abyssal_engine* engine, sim_app* a
 	(void)abyssal_engine_frame_acquire(engine, &frame, &skip);
 	if(ABYSSAL_FRAME_RENDERED == skip)
 		app_render(app, engine, frame, info.alpha);
-	return abyssal_engine_frame_end(engine, stats);
+	return abyssal_engine_frame_end(engine, stats, sizeof(*stats));
 }
 
 static void run(const frame_script* script, run_mode mode, run_result* out, int* failures)
@@ -256,7 +256,7 @@ static void run(const frame_script* script, run_mode mode, run_result* out, int*
 		script_faults(gpu, f);
 		fake_gpu_clear_trace(gpu);
 		if(RUN_ENGINE_DRIVEN == mode)
-			out->status[f] = abyssal_engine_frame(engine, script->now_ns[f], script->events[f], script->count[f], &(out->stats[f]));
+			out->status[f] = abyssal_engine_frame(engine, script->now_ns[f], script->events[f], script->count[f], &(out->stats[f]), sizeof(out->stats[f]));
 		else
 			out->status[f] = app_driven_frame(engine, app, script->now_ns[f], script->events[f], script->count[f], &(out->stats[f]),
 			                                  RUN_APP_DRIVEN_WRONG == mode);

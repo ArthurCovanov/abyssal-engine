@@ -164,7 +164,7 @@ static abyssal_engine_status run_frame(abyssal_engine* engine, uint64_t now_ns,
                                        abyssal_engine_frame_stats* stats,
                                        headless_counters* counters)
 {
-	abyssal_engine_status status = abyssal_engine_frame(engine, now_ns, events, count, stats);
+	abyssal_engine_status status = abyssal_engine_frame(engine, now_ns, events, count, stats, sizeof(*stats));
 	if(0 != stats->rendered)
 		counters->rendered_frames++;
 	if(0 != stats->has_surface)
@@ -335,7 +335,7 @@ static void test_device_lost_headless(int* failures, headless_counters* counters
 	lost = 7u;
 	CHECK(NULL_POINTER_EXCEPTION == abyssal_engine_get_device_lost(NULL, &lost) && 7u == lost, "get_device_lost NULL engine, lost untouched");
 	memset(&mem, 0xA5, sizeof(mem));
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(e, &mem), "memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(e, &mem, sizeof(mem)), "memory stats");
 	CHECK(0u == mem.over_release_count && 0u == mem.over_release_bytes && 0u == mem.retire_underflow_count
 	      && 0u == mem.retire_underflow_bytes, "accounting anomaly counters 0 (API v16)");
 	destroy_headless(e, failures, counters);
@@ -397,8 +397,8 @@ static void test_headless_without_shaders(int* failures, headless_counters* coun
 	CHECK(NULL == config.app, "default config has no application");
 	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &engine) && NULL != engine,
 	      "headless create without application");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, &st), "headless frame without application");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, HL_STEP_NS, NULL, 0, &st) && 1u == st.steps, "steps without application");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, 0, NULL, 0, &st, sizeof(st)), "headless frame without application");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame(engine, HL_STEP_NS, NULL, 0, &st, sizeof(st)) && 1u == st.steps, "steps without application");
 	CHECK(0 == counters->presents, "no present (headless)");
 	destroy_headless(engine, failures, counters);
 	printf("  ok headless create without application\n");

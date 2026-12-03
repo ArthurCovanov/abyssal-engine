@@ -440,7 +440,7 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 	abyssal_engine_status first = RETURN_SUCCESS;
 	queue_updates(t, f);
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
 	const int rendered = (ABYSSAL_FRAME_RENDERED == skip);
 	if(rendered)
@@ -490,7 +490,7 @@ static int frame(gpu_test* t, abyssal_engine_frame_stats* stats)
 		}
 		first = (RETURN_SUCCESS == first) ? status : first;
 	}
-	const abyssal_engine_status end = abyssal_engine_frame_end(t->engine, stats);
+	const abyssal_engine_status end = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	first = (RETURN_SUCCESS == first) ? end : first;
 	if(RETURN_SUCCESS != first)
 	{
@@ -611,7 +611,7 @@ static void scenario_anisotropy(gpu_test* t, int* failures)
 		CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == first && 0u == sampler.id,
 		      "anisotropy 16 without samplerAnisotropy: GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION, no handle");
 	/* The refusal path on this device: caps forced to "no feature" (white box) */
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the forced refusal");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the forced refusal");
 	const uint32_t live = memory.live[ABYSSAL_RESOURCE_SAMPLER];
 	const uint64_t blocks = t->alloc->live_blocks;
 	const uint8_t saved = engine->caps.sampler.anisotropy;
@@ -620,7 +620,7 @@ static void scenario_anisotropy(gpu_test* t, int* failures)
 	CHECK(GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION == abyssal_engine_create_sampler(engine, &desc, &sampler) && 0u == sampler.id,
 	      "caps without samplerAnisotropy: GRAPHICS_SAMPLER_UNSUPPORTED_EXCEPTION, no handle");
 	engine->caps.sampler.anisotropy = saved;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && live == memory.live[ABYSSAL_RESOURCE_SAMPLER]
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && live == memory.live[ABYSSAL_RESOURCE_SAMPLER]
 	      && blocks == t->alloc->live_blocks, "refusal kept nothing (live samplers, host blocks)");
 }
 

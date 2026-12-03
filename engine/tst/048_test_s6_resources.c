@@ -217,7 +217,7 @@ static uint64_t gpu_resources(const world* w)
 static void frame_begin(world* w)
 {
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 }
 
 static abyssal_engine_acquired_frame* frame_acquire(world* w)
@@ -230,7 +230,7 @@ static abyssal_engine_acquired_frame* frame_acquire(world* w)
 
 static abyssal_engine_status frame_end(world* w, abyssal_engine_frame_stats* stats)
 {
-	return abyssal_engine_frame_end(w->engine, stats);
+	return abyssal_engine_frame_end(w->engine, stats, sizeof(*stats));
 }
 
 static void empty_frames(world* w, uint32_t n)
@@ -262,9 +262,9 @@ static void lifecycle_frame(world* w, int* failures)
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	w->now += STEP_NS;
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL), "lifecycle frame_begin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0), "lifecycle frame_begin");
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(w->engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "lifecycle frame acquired");
-	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w->engine, NULL), "lifecycle frame_end");
+	CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(w->engine, NULL, 0), "lifecycle frame_end");
 }
 
 static void test_texture_lifecycle(int* failures)
@@ -561,7 +561,7 @@ static kept_snapshot kept_take(const world* w)
 	k.host_blocks = w->allocator.live_blocks;
 	k.gpu = account(w, MEMORY_CATEGORY_GPU)->current;
 	k.staging = account(w, MEMORY_CATEGORY_STAGING)->current;
-	if(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem))
+	if(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem, sizeof(mem)))
 		memcpy(k.live, mem.live, sizeof(k.live));
 	return k;
 }
@@ -677,7 +677,7 @@ static void test_device_arrival_failures(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_sampler(w3.engine, s3), "destroy sampler before device");
 	CHECK(retire_before == w3.engine->retire.count, "destroy before device: released at once (retire count unchanged)");
 	abyssal_engine_memory_stats stats;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats after destroy before device");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats, sizeof(stats)), "memory stats after destroy before device");
 	CHECK(0u == stats.live[ABYSSAL_RESOURCE_TEXTURE] && 0u == stats.live[ABYSSAL_RESOURCE_SAMPLER], "texture and sampler live back to 0");
 	CHECK(gpu_before == stats.category[ABYSSAL_MEMORY_GPU].current, "GPU category back to its value before the create");
 
@@ -685,7 +685,7 @@ static void test_device_arrival_failures(int* failures)
 	abyssal_engine_texture k = { 0 };
 	abyssal_engine_texture_desc tdk = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "budget-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_texture(w3.engine, &tdk, &k) && 0u != k.id, "create texture K before device");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats before budget");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats, sizeof(stats)), "memory stats before budget");
 	const uint64_t gpu_used = stats.category[ABYSSAL_MEMORY_GPU].current;
 	CHECK(gpu_before + 64u == gpu_used, "texture K reserves its 64-byte estimate before device");
 	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE], "texture K live before the budget refusal");
@@ -693,7 +693,7 @@ static void test_device_arrival_failures(int* failures)
 	abyssal_engine_texture over = { 0 };
 	abyssal_engine_texture_desc tdo = { ABYSSAL_FORMAT_RGBA8_UNORM, 4, 4, 1, ABYSSAL_TEXTURE_USAGE_SAMPLED, 0, NULL, "over-tex", ABYSSAL_TEXTURE_SIZE_FIXED};
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(w3.engine, &tdo, &over) && 0u == over.id, "create texture over GPU budget before device refused");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats), "memory stats after budget refusal");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w3.engine, &stats, sizeof(stats)), "memory stats after budget refusal");
 	CHECK(1u == stats.live[ABYSSAL_RESOURCE_TEXTURE] && gpu_used == stats.category[ABYSSAL_MEMORY_GPU].current, "live textures and GPU use unchanged by the refusal");
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_texture(w3.engine, k), "destroy texture K");
 	world_close(&w3, failures);
@@ -818,7 +818,7 @@ static void test_budget_refusal(int* failures)
 	pregrow_pools(&w);
 	/* Set GPU budget equal to current usage */
 	abyssal_engine_memory_stats stats;
-	abyssal_engine_get_memory_stats(w.engine, &stats);
+	abyssal_engine_get_memory_stats(w.engine, &stats, sizeof(stats));
 	abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_GPU, stats.category[ABYSSAL_MEMORY_GPU].current);
 
 	abyssal_engine_texture t = { 0 };
@@ -837,7 +837,7 @@ static void test_set_layout_cache(int* failures)
 
 	/* Pipeline with set 0 layout */
 	abyssal_engine_memory_stats stats1, stats2;
-	abyssal_engine_get_memory_stats(w.engine, &stats1);
+	abyssal_engine_get_memory_stats(w.engine, &stats1, sizeof(stats1));
 	CHECK(stats1.set_layouts == 1, "pipeline set layout already cached");
 
 	abyssal_engine_binding_set_entry entries[2];
@@ -847,12 +847,12 @@ static void test_set_layout_cache(int* failures)
 	bsd_init(&w, &bsd, entries, &tex, &samp);
 	abyssal_engine_binding_set bs1 = { 0 }, bs2 = { 0 };
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs1), "binding set 1 created");
-	abyssal_engine_get_memory_stats(w.engine, &stats2);
+	abyssal_engine_get_memory_stats(w.engine, &stats2, sizeof(stats2));
 	CHECK(stats2.set_layouts == 1 && w.gpu->set_layouts_live == 1, "set layout cached (1)");
 
 	/* Second binding set with identical layout shares it */
 	CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &bs2), "binding set 2 created");
-	abyssal_engine_get_memory_stats(w.engine, &stats1);
+	abyssal_engine_get_memory_stats(w.engine, &stats1, sizeof(stats1));
 	CHECK(stats1.set_layouts == 1, "set layout count remains 1 (shared)");
 
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_binding_set(w.engine, bs1), "destroy bs1");
@@ -860,7 +860,7 @@ static void test_set_layout_cache(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, w.pipeline), "destroy pipeline");
 	empty_frames(&w, 3);
 
-	abyssal_engine_get_memory_stats(w.engine, &stats2);
+	abyssal_engine_get_memory_stats(w.engine, &stats2, sizeof(stats2));
 	CHECK(stats2.set_layouts == 0 && w.gpu->set_layouts_live == 0, "set layouts 0 after destroy and retire");
 
 	world_close(&w, failures);
@@ -935,7 +935,7 @@ static void test_descriptor_pool_reuse(int* failures)
 		CHECK(RETURN_SUCCESS == abyssal_engine_create_binding_set(w.engine, &bsd, &sets[i]), "reuse: create set (2P+1)");
 	}
 	CHECK(3u == w.gpu->descriptor_pools_live, "reuse: 3 pools live for 2P+1 sets");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reuse: memory stats after create");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "reuse: memory stats after create");
 	CHECK(3u == mem.descriptor_pools, "reuse: memory_stats.descriptor_pools 3");
 
 	/* 2. All destroyed and retired: the empty pools beyond the kept count are destroyed */
@@ -945,7 +945,7 @@ static void test_descriptor_pool_reuse(int* failures)
 	}
 	empty_frames(&w, 3);
 	CHECK(pools_kept == w.gpu->descriptor_pools_live, "reuse: live pools equal the empty pools kept after retire");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reuse: memory stats after retire");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "reuse: memory stats after retire");
 	CHECK(0u == mem.descriptor_sets, "reuse: memory_stats.descriptor_sets 0 after retire");
 
 	/* 3. One set into the kept pool: reused, no new pool created */
@@ -1287,7 +1287,7 @@ static abyssal_engine_status bind_offset_frame(world* w, abyssal_engine_binding_
 static uint64_t ring_total_bytes(const world* w, int* failures)
 {
 	abyssal_engine_memory_stats mem;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats for ring total");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem, sizeof(mem)), "memory stats for ring total");
 	return mem.transient_segment_bytes * mem.transient_segments;
 }
 
@@ -1403,7 +1403,7 @@ static void test_encoder_bind_rules(int* failures)
 static uint32_t live_binding_set_stat(const world* w, int* failures)
 {
 	abyssal_engine_memory_stats stats;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &stats), "memory_stats readable");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &stats, sizeof(stats)), "memory_stats readable");
 	return stats.live[ABYSSAL_RESOURCE_BINDING_SET];
 }
 
@@ -1613,9 +1613,9 @@ static void test_binding_set_edge_paths(int* failures)
 	for(int i = 0; i < 5; i++)
 		CHECK(RETURN_SUCCESS == abyssal_engine_update_binding_set(w.engine, set, entries, 2), "update");
 	abyssal_engine_memory_stats mem;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem) && 6u == mem.descriptor_sets, "five old descriptor sets waiting for the GPU");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)) && 6u == mem.descriptor_sets, "five old descriptor sets waiting for the GPU");
 	empty_frames(&w, 3);
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem) && 1u == mem.descriptor_sets, "old descriptor sets given back to the pool");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)) && 1u == mem.descriptor_sets, "old descriptor sets given back to the pool");
 
 	/* 5. A set destroyed while bound in an open pass: the next draw is refused */
 	{
@@ -1743,7 +1743,7 @@ static void test_update_binding_set(int* failures)
 static abyssal_engine_status transient_begin(world* w, abyssal_engine_frame_info* info)
 {
 	w->now += STEP_NS;
-	return abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, info);
+	return abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, info, sizeof(*info));
 }
 
 /* One pass with count transient allocs of sizes[i]; returns the pass_end status (first command error). */
@@ -1762,7 +1762,7 @@ static abyssal_engine_status transient_pass(world* w, uint32_t count, const uint
 static uint64_t transient_grows(world* w, int* failures)
 {
 	abyssal_engine_memory_stats mem;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem, sizeof(mem)), "memory stats");
 	return mem.transient_grow_count;
 }
 
@@ -1965,7 +1965,7 @@ static void test_transient_ring(int* failures)
 	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "frame 3 begin");
 	CHECK(RETURN_SUCCESS == info.transient_status, "frame 3 transient_status success after growth");
 	CHECK(1u == transient_grows(&w, failures), "frame 3 grow count 1");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "frame 3 memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "frame 3 memory stats");
 	CHECK(1024u == mem.transient_segment_bytes, "frame 3 segment grown to 1024");
 	CHECK(RETURN_SUCCESS == transient_pass(&w, 1, size_1024, data, offsets), "1024 alloc succeeds after growth");
 	CHECK(NULL != data[0], "1024 alloc after growth got data");
@@ -2001,7 +2001,7 @@ static void test_transient_ring(int* failures)
 	/* 4. reserve_transient: sizes the segments at IDLE; refused inside a frame */
 	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
 	CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(w.engine, 4096), "reserve 4096 at IDLE success");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "memory stats after reserve");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "memory stats after reserve");
 	CHECK(4096u == mem.transient_segment_bytes, "segment 4096 after reserve");
 	CHECK(1u == mem.transient_grow_count, "reserve counted as one growth");
 	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "reserved frame begin");
@@ -2236,13 +2236,13 @@ static void test_transient_ring_refused_growth(int* failures)
 	(void)frame_acquire(&w);
 	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "ceiling frame 2 end success");
 	CHECK(0u == stats.transient_grew, "ceiling frame 2 transient_grew 0");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "ceiling memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "ceiling memory stats");
 	CHECK(512u == mem.transient_segment_bytes, "ceiling: segment stays 512");
 	world_close(&w, failures);
 
 	/* 2. STAGING budget set to the current STAGING use: the growth (512 -> 1024) is refused by the budget */
 	world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "budget memory stats");
 	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
 	      "budget: STAGING set to current use");
 	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 1 begin");
@@ -2250,12 +2250,12 @@ static void test_transient_ring_refused_growth(int* failures)
 	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == transient_pass(&w, 1, size_1024, data, offsets), "budget: 1024 over 512 refused at pass_end");
 	CHECK(NULL == data[0], "budget: refused alloc data NULL");
 	CHECK(TRANSIENT_RING_EXHAUSTED_EXCEPTION == frame_end(&w, &stats), "budget frame 1 end returns the command error");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats before refused growth");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "budget memory stats before refused growth");
 	const uint64_t refusals_before = mem.category[ABYSSAL_MEMORY_STAGING].refusals;
 	CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 2 begin");
 	CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == info.transient_status, "budget frame 2 transient_status MEMORY_BUDGET_EXCEEDED");
 	CHECK(0u == transient_grows(&w, failures), "budget frame 2 grow count 0");
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget memory stats after refused growth");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "budget memory stats after refused growth");
 	CHECK(refusals_before + 1u == mem.category[ABYSSAL_MEMORY_STAGING].refusals, "budget: STAGING refusals +1 for the refused growth");
 	(void)frame_acquire(&w);
 	CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "budget frame 2 end success");
@@ -2272,7 +2272,7 @@ static void test_transient_ring_refused_growth(int* failures)
 	/* A new episode after a successful growth warns again (one WARNING per episode, not per ring) */
 	{
 		const uint32_t size_4096[1] = { 4096 };
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "budget: memory stats before the second episode");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "budget: memory stats before the second episode");
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
 		      "budget: STAGING set to current use again");
 		CHECK(RETURN_SUCCESS == transient_begin(&w, &info), "budget frame 4 begin");
@@ -2331,7 +2331,7 @@ static void tweak_alignment_64(abyssal_engine_config* config, fake_gpu* gpu)
 static uint64_t staging_refusals(world* w, int* failures)
 {
 	abyssal_engine_memory_stats mem;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats (refusals)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem, sizeof(mem)), "memory stats (refusals)");
 	return mem.category[ABYSSAL_MEMORY_STAGING].refusals;
 }
 
@@ -2347,7 +2347,7 @@ static void test_transient_ring_retry_and_alignment(int* failures)
 		uint32_t offsets[1] = { 0 };
 
 		world_open_custom(&w, 1, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "retry case: memory stats before the budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "retry case: memory stats before the budget");
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_STAGING, mem.category[ABYSSAL_MEMORY_STAGING].current),
 		      "retry case: STAGING budget set to its current use");
 		const uint64_t refusals0 = staging_refusals(&w, failures);
@@ -2399,7 +2399,7 @@ static void test_transient_ring_retry_and_alignment(int* failures)
 
 		world_open_custom(&w, 0 /* no surface: no device yet */, 512, ABYSSAL_TRANSIENT_GROWTH_AUTO, failures);
 		CHECK(RETURN_SUCCESS == abyssal_engine_reserve_transient(w.engine, 4096), "reserve before the device: success");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reserve before the device: memory stats");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "reserve before the device: memory stats");
 		CHECK(1u == mem.transient_grow_count, "reserve before the device: transient_grow_count 1");
 		/* transient_segment_bytes is not checked here: engine.h documents it only for a ring (0 without ring) and the
 		 * engine reports it only once the ring buffer exists (device), so the 4096 is checked after the first frame. */
@@ -2414,7 +2414,7 @@ static void test_transient_ring_retry_and_alignment(int* failures)
 		CHECK(RETURN_SUCCESS == frame_end(&w, &stats), "reserve before the device: frame end");
 		CHECK(0u == stats.transient_grew, "reserve before the device: stats.transient_grew 0 (no growth)");
 		CHECK(4096u == stats.transient_used, "reserve before the device: stats.transient_used 4096");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem), "reserve before the device: memory stats after frame");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w.engine, &mem, sizeof(mem)), "reserve before the device: memory stats after frame");
 		CHECK(1u == mem.transient_grow_count, "reserve before the device: still one growth (the reserve)");
 		CHECK(4096u == mem.transient_segment_bytes, "reserve before the device: transient_segment_bytes 4096 with the device ring");
 		world_close(&w, failures);
@@ -2883,7 +2883,7 @@ static aniso_snapshot aniso_take(const world* w, int* failures)
 	s.host_blocks = w->allocator.live_blocks;
 	s.host_bytes = w->allocator.live_bytes;
 	s.host_current = account(w, MEMORY_CATEGORY_HOST)->current;
-	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem), "memory stats (aniso snapshot)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(w->engine, &mem, sizeof(mem)), "memory stats (aniso snapshot)");
 	s.live_samplers = mem.live[ABYSSAL_RESOURCE_SAMPLER];
 	return s;
 }

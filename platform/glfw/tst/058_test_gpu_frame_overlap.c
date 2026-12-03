@@ -188,7 +188,7 @@ static int frame(gpu_test* t)
 	abyssal_engine_cmd* cmd = NULL;
 	abyssal_engine_frame_stats stats;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
 	if(ABYSSAL_FRAME_RENDERED == skip && RETURN_SUCCESS == abyssal_engine_pass_begin(acquired, NULL, &cmd))
 	{
@@ -202,7 +202,7 @@ static int frame(gpu_test* t)
 		abyssal_engine_cmd_draw_indexed(cmd, 6, t->instance_count, 0, 0, 0);
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, &stats);
+	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, &stats, sizeof(stats));
 	if(RETURN_SUCCESS != status)
 	{
 		if(0u == t->frame_errors)

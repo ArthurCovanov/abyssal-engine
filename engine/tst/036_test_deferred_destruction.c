@@ -136,7 +136,7 @@ static abyssal_engine_status world_frame(world* w, abyssal_engine_graphics_pipel
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	abyssal_engine_cmd* cmd = NULL;
 	w->now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w->engine, w->now, NULL, 0, NULL, 0);
 	(void)abyssal_engine_frame_acquire(w->engine, &frame, &skip);
 	if(ABYSSAL_FRAME_RENDERED == skip && 0u != bound.id && RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd))
 	{
@@ -144,7 +144,7 @@ static abyssal_engine_status world_frame(world* w, abyssal_engine_graphics_pipel
 		abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	return abyssal_engine_frame_end(w->engine, stats);
+	return abyssal_engine_frame_end(w->engine, stats, sizeof(*stats));
 }
 
 static void world_close(world* w, int* failures)
@@ -206,7 +206,7 @@ static void test_inside_pass(int* failures)
 	const abyssal_engine_graphics_pipeline p = w.pipelines[2];
 	const uint64_t idle = w.gpu->idle_waits;
 	w.now += STEP_NS;
-	(void)abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0);
 	CHECK(RETURN_SUCCESS == abyssal_engine_frame_acquire(w.engine, &frame, &skip) && ABYSSAL_FRAME_RENDERED == skip, "acquired");
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "pass open");
 	abyssal_engine_cmd_bind_pipeline(cmd, p);
@@ -215,7 +215,7 @@ static void test_inside_pass(int* failures)
 	abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
 	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_pass_end(cmd), "draw after destroy: GRAPHICS_PIPELINE_HANDLE_EXCEPTION");
 	CHECK(1u == frame_test_count(w.gpu, "draw 3 1 0 0"), "only the draw before the destroy was recorded");
-	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats) && 1u == stats.rendered, "frame submitted");
+	CHECK(GRAPHICS_PIPELINE_HANDLE_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 1u == stats.rendered, "frame submitted");
 	CHECK(0u == w.gpu->releases && 1u == w.engine->retire.count, "not released by its own frame");
 	CHECK(RETURN_SUCCESS == world_frame(&w, w.pipelines[0], &stats), "next frame");
 	CHECK(RETURN_SUCCESS == world_frame(&w, w.pipelines[0], &stats), "frame after");
@@ -365,14 +365,14 @@ static void test_failed_submit(int* failures)
 	abyssal_engine_acquired_frame* frame = NULL;
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	abyssal_engine_cmd* cmd = NULL;
-	(void)abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL);
+	(void)abyssal_engine_frame_begin(w.engine, w.now, NULL, 0, NULL, 0);
 	(void)abyssal_engine_frame_acquire(w.engine, &frame, &skip);
 	CHECK(RETURN_SUCCESS == abyssal_engine_pass_begin(frame, NULL, &cmd), "pass");
 	abyssal_engine_cmd_bind_pipeline(cmd, w.pipelines[1]);
 	(void)abyssal_engine_pass_end(cmd);
 	CHECK(RETURN_SUCCESS == abyssal_engine_destroy_graphics_pipeline(w.engine, w.pipelines[1]), "destroy in the failing frame");
 	const uint64_t serial = w.engine->serials.recording;
-	CHECK(GRAPHICS_RENDER_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats) && 0u == stats.rendered, "submit failed");
+	CHECK(GRAPHICS_RENDER_EXCEPTION == abyssal_engine_frame_end(w.engine, &stats, sizeof(stats)) && 0u == stats.rendered, "submit failed");
 	CHECK(submitted == w.engine->serials.submitted && 1u == w.engine->retire.count, "nothing submitted, entry queued");
 	CHECK(RETURN_SUCCESS == world_frame(&w, w.pipelines[0], &stats), "next frame");
 	CHECK(serial <= w.engine->serials.completed && 1u == released(&w, w.pipelines[1]), "failed frame's serial consumed: released");

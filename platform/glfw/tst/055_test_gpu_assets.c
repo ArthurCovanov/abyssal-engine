@@ -316,7 +316,7 @@ static uint32_t frame(gpu_test* t, abyssal_engine_binding_set set, abyssal_engin
 	abyssal_engine_cmd* cmd = NULL;
 	const abyssal_engine_binding_set bound_set = (0u != set.id) ? set : t->set;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
 	if(ABYSSAL_FRAME_RENDERED == skip && RETURN_SUCCESS == abyssal_engine_pass_begin(acquired, NULL, &cmd))
 	{
@@ -335,7 +335,7 @@ static uint32_t frame(gpu_test* t, abyssal_engine_binding_set set, abyssal_engin
 		}
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats);
+	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	t->frames++;
 	if(RETURN_SUCCESS != status)
 	{
@@ -404,7 +404,7 @@ static abyssal_engine_asset_stats asset_stats(gpu_test* t)
 {
 	abyssal_engine_asset_stats stats;
 	memset(&stats, 0, sizeof(stats));
-	(void)abyssal_engine_get_asset_stats(t->engine, &stats);
+	(void)abyssal_engine_get_asset_stats(t->engine, &stats, sizeof(stats));
 	return stats;
 }
 
@@ -461,7 +461,7 @@ static void scenario_assets(gpu_test* t, abyssal_engine_asset texture_asset, aby
 		const abyssal_engine_texture spare_texture = texture_of(t, spare);
 		frames(t, 2, &stats);
 		CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(engine, spare) && 1u == asset_stats(t).cached, "spare released: cached");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the budget");
 		const uint64_t gpu = memory.category[ABYSSAL_MEMORY_GPU].current;
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(engine, ABYSSAL_MEMORY_GPU, gpu), "GPU budget set to its current use");
 		const uint64_t evictions = asset_stats(t).budget_evictions;
@@ -469,7 +469,7 @@ static void scenario_assets(gpu_test* t, abyssal_engine_asset texture_asset, aby
 		      "load under the budget succeeds by evicting the cached asset");
 		CHECK(evictions + 1u == asset_stats(t).budget_evictions && 0u == asset_stats(t).cached, "one budget eviction, cache empty");
 		CHECK(RESOURCE_INVALID_HANDLE_EXCEPTION == abyssal_engine_texture_status(engine, spare_texture), "evicted texture handle stale");
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && memory.category[ABYSSAL_MEMORY_GPU].current <= gpu,
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && memory.category[ABYSSAL_MEMORY_GPU].current <= gpu,
 		      "GPU use within the budget");
 		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_load_asset(engine, ABYSSAL_ASSET_TEXTURE, t->paths.spare, &refused) && 0u == refused.id,
 		      "referenced assets are never evicted: MEMORY_BUDGET_EXCEEDED_EXCEPTION");
@@ -694,7 +694,7 @@ int main(int argc, char** argv)
 
 		created = (RETURN_SUCCESS == abyssal_engine_create_graphics_pipeline(t.engine, &desc, &(t.pipeline)));
 		created &= (RETURN_SUCCESS == abyssal_engine_load_asset(t.engine, ABYSSAL_ASSET_MESH, t.paths.mesh, &(t.mesh)));
-		created &= (RETURN_SUCCESS == abyssal_engine_asset_mesh(t.engine, t.mesh, &(t.quad)));
+		created &= (RETURN_SUCCESS == abyssal_engine_asset_mesh(t.engine, t.mesh, &(t.quad), sizeof(t.quad)));
 		created &= (RETURN_SUCCESS == abyssal_engine_load_asset(t.engine, ABYSSAL_ASSET_TEXTURE, t.paths.atex, &texture_asset));
 		created &= (RETURN_SUCCESS == abyssal_engine_load_asset(t.engine, ABYSSAL_ASSET_TEXTURE, t.paths.png, &png_asset));
 		created &= (RETURN_SUCCESS == abyssal_engine_create_sampler(t.engine, &sdesc, &(t.sampler)));

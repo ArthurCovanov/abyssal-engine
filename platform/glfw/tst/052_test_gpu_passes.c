@@ -268,7 +268,7 @@ static uint32_t frame(gpu_test* t, frame_plan* plan, abyssal_engine_frame_stats*
 	abyssal_engine_frame_skip skip = ABYSSAL_FRAME_SKIP_ERROR;
 	abyssal_engine_cmd* cmd = NULL;
 	abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+	(void)abyssal_engine_frame_begin(t->engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 	(void)abyssal_engine_frame_acquire(t->engine, &acquired, &skip);
 	plan->pass_status = RETURN_SUCCESS;
 	if(ABYSSAL_FRAME_RENDERED == skip && 0u != plan->target.id)
@@ -305,7 +305,7 @@ static uint32_t frame(gpu_test* t, frame_plan* plan, abyssal_engine_frame_stats*
 		}
 		(void)abyssal_engine_pass_end(cmd);
 	}
-	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats);
+	const abyssal_engine_status status = abyssal_engine_frame_end(t->engine, stats, sizeof(*stats));
 	t->frames++;
 	if(RETURN_SUCCESS != status)
 	{
@@ -534,12 +534,12 @@ static void scenario_passes(gpu_test* t, int* failures)
 		colors[1].clear[3] = 1.0f; /* yellow: 0xFF00FFFF */
 		const abyssal_engine_pass_desc pass = { colors, 2, NULL };
 		abyssal_platform_glfw_poll_events(t->platform, events, 64, &count);
-		(void)abyssal_engine_frame_begin(engine, abyssal_platform_glfw_now_ns(), events, count, NULL);
+		(void)abyssal_engine_frame_begin(engine, abyssal_platform_glfw_now_ns(), events, count, NULL, 0);
 		(void)abyssal_engine_frame_acquire(engine, &acquired, &skip);
 		CHECK(ABYSSAL_FRAME_RENDERED == skip && RETURN_SUCCESS == abyssal_engine_pass_begin(acquired, &pass, &cmd), "pass on two colour targets");
 		if(NULL != cmd)
 			CHECK(RETURN_SUCCESS == abyssal_engine_pass_end(cmd), "MRT pass_end");
-		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats) && 2u == stats.passes, "MRT frame (+ default pass) presented");
+		CHECK(RETURN_SUCCESS == abyssal_engine_frame_end(engine, &stats, sizeof(stats)) && 2u == stats.passes, "MRT frame (+ default pass) presented");
 		CHECK(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL == gpu_texture(engine, mrt[0])->layout, "unsampled target stays in COLOR_ATTACHMENT_OPTIMAL");
 		CHECK(target_equals(t, mrt[0], MRT_SIZE, MRT_SIZE, NULL, 0xFFFF0000u), "colour target 0 cleared to blue");
 		CHECK(target_equals(t, mrt[1], MRT_SIZE, MRT_SIZE, NULL, 0xFF00FFFFu), "colour target 1 cleared to yellow");
@@ -639,7 +639,7 @@ static void scenario_passes(gpu_test* t, int* failures)
 
 	/* 7. A render target over the GPU budget is refused, nothing kept */
 	{
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory), "memory stats before the GPU budget");
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)), "memory stats before the GPU budget");
 		const uint64_t gpu = memory.category[ABYSSAL_MEMORY_GPU].current;
 		const uint32_t live = memory.live[ABYSSAL_RESOURCE_TEXTURE];
 		renderer_gpu_memory_counters counters;
@@ -652,7 +652,7 @@ static void scenario_passes(gpu_test* t, int* failures)
 		CHECK(MEMORY_BUDGET_EXCEEDED_EXCEPTION == abyssal_engine_create_texture(engine, &desc, &refused) && 0u == refused.id,
 		      "render target over the GPU budget refused: MEMORY_BUDGET_EXCEEDED_EXCEPTION, no handle");
 		renderer_get_gpu_memory_counters(r, &counters);
-		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory) && gpu == memory.category[ABYSSAL_MEMORY_GPU].current
+		CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &memory, sizeof(memory)) && gpu == memory.category[ABYSSAL_MEMORY_GPU].current
 		      && live == memory.live[ABYSSAL_RESOURCE_TEXTURE] && device_allocations == counters.device_allocations,
 		      "nothing kept (GPU use, live textures, device allocations)");
 		CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(engine, ABYSSAL_MEMORY_GPU, ABYSSAL_MEMORY_UNLIMITED), "GPU budget lifted");
