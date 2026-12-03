@@ -1,0 +1,257 @@
+#ifndef ABYSSAL_ENGINE_API_AUDIO_H
+#define ABYSSAL_ENGINE_API_AUDIO_H
+
+#include "assets.h"
+
+#if defined(__cplusplus) && !defined(_INC_ABYSSAL_ENGINE_H_)
+extern "C"
+{
+#endif
+/* ------------------------------------------------------------------ */
+/* Audio (API v16, additive: Mission 0009)                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The engine owns a software MIXER; the host owns the audio DEVICE.
+ *   - The host opens the mixer (abyssal_engine_audio_open) with the output
+ *     rate of its device, then calls abyssal_engine_audio_render from its
+ *     audio thread (device callback or stream thread) to pull interleaved
+ *     stereo signed 16-bit PCM. Without a device the host keeps running
+ *     silently (it may pump render and discard the result); the engine never
+ *     touches a device, a thread or a clock.
+ *   - The application plays AUDIO assets (abyssal_engine_load_asset) on
+ *     voices: one-shot or looped, volume, stereo pan, pitch, pause, stop, a
+ *     master volume. A one-shot voice ends by itself at its last frame.
+ *   - Threads: render runs on ONE host thread at a time (never two
+ *     concurrently), any thread; it touches only the stream (no engine
+ *     state), never allocates, never locks, never waits. Every other function
+ *     here is an [engine thread] function like the rest of the API. Each
+ *     voice slot is a lock-free mailbox between the two sides (C11 atomics,
+ *     release / acquire, docs/engine-contract.md §8.21): parameter changes
+ *     are seen by the next render call, the last value wins.
+ *   - Voices: at most max_voices voices are live (playing or paused). When
+ *     they are all live, a new play stops the live voice of the LOWEST
+ *     priority that is not above its own (ties: the oldest started) and takes
+ *     its place (voice stealing); when every live voice has a higher priority
+ *     the play is refused (AUDIO_PLAYING_EXCEPTION).
+ *   - Asset lifetime: a voice holds a reference to its asset from play until
+ *     the render side has acknowledged its end (natural end, stop, steal,
+ *     close). Releasing the application's reference does not stop the voice;
+ *     unload_unused_assets, the cache limit and the budget eviction never free
+ *     an asset a voice may still read. The render path never reads freed PCM.
+ *   - Rate and format: assets are 1 or 2 channel S16 at any rate; the mixer
+ *     converts with linear interpolation (step = asset rate / output rate x
+ *     pitch, 32.32 fixed point). Gains: a mono asset is panned with the
+ *     constant-power law (left = sqrt((1 - pan) / 2), right = sqrt((1 + pan)
+ *     / 2): 0.7071 each at the centre), a stereo asset with the balance law
+ *     (pan < 0 lowers the right channel to 1 + pan, pan > 0 the left one to
+ *     1 - pan), then x volume, x master volume. The mix is integer (Q16
+ *     gains): the same output on every platform. The output is saturated to
+ *     [-32768, 32767] (counted in abyssal_engine_audio_stats.clipped_samples).
+ *   - Memory: abyssal_engine_audio_open makes ONE allocation in the AUDIO
+ *     category (voice tables, refusable by the CONTROLLED budget);
+ *     abyssal_engine_audio_close (or abyssal_engine_destroy) frees it. Play,
+ *     the setters, stop and render allocate nothing.
+ *   - The application's init callback runs inside abyssal_engine_create,
+ *     before the host can open the mixer: start sounds from update.
+ *   - Whole-file decode only (no streaming): a long track costs
+ *     frames x channels x 2 bytes of AUDIO memory while loaded.
+ */
+
+/** Voice handle: slot index (low 32 bits) and generation (high 32 bits, never
+ *  0); id 0 is never valid. */
+typedef struct abyssal_engine_voice
+{
+	uint64_t id;
+} abyssal_engine_voice;
+
+/** Render side of the mixer (abyssal_engine_audio_open): the only object the
+ *  host audio thread uses. Valid until abyssal_engine_audio_close or
+ *  abyssal_engine_destroy. */
+typedef struct abyssal_engine_audio_stream abyssal_engine_audio_stream;
+
+/** Output channels of abyssal_engine_audio_render (interleaved, left first). */
+#define ABYSSAL_AUDIO_CHANNELS 2u
+/** Lowest output rate accepted by abyssal_engine_audio_open, Hz. */
+#define ABYSSAL_AUDIO_MIN_SAMPLE_RATE 8000u
+/** Highest output rate accepted by abyssal_engine_audio_open, Hz. */
+#define ABYSSAL_AUDIO_MAX_SAMPLE_RATE 192000u
+/** Highest abyssal_engine_audio_desc.max_voices. */
+#define ABYSSAL_AUDIO_MAX_VOICES 256u
+/** Highest voice or master volume (1 = unity gain). */
+#define ABYSSAL_AUDIO_MAX_VOLUME 4.0f
+/** Lowest pitch factor (1 = original speed). */
+#define ABYSSAL_AUDIO_MIN_PITCH 0.125f
+/** Highest pitch factor. */
+#define ABYSSAL_AUDIO_MAX_PITCH 8.0f
+
+/** Parameters of abyssal_engine_audio_open (all zero = defaults). Input
+ *  struct, frozen at 16 bytes. */
+typedef struct abyssal_engine_audio_desc
+{
+	uint32_t sample_rate;   /**< Output rate in Hz, the rate of the host device; 0 = 48000, else
+	                             [ABYSSAL_AUDIO_MIN_SAMPLE_RATE, ABYSSAL_AUDIO_MAX_SAMPLE_RATE]. */
+	uint32_t max_voices;    /**< Voices live at once (playing or paused); 0 = 32, else [1, ABYSSAL_AUDIO_MAX_VOICES]. */
+	uint32_t reserved[2];   /**< 0. */
+} abyssal_engine_audio_desc;
+
+/** How a voice plays (abyssal_engine_audio_play). Fill it with
+ *  abyssal_engine_play_desc_init, then change what differs. Input struct,
+ *  frozen at 16 bytes. */
+typedef struct abyssal_engine_play_desc
+{
+	float volume;       /**< [0, ABYSSAL_AUDIO_MAX_VOLUME], 1 = unity. */
+	float pan;          /**< [-1, 1]: -1 left, 0 centre, 1 right. */
+	float pitch;        /**< [ABYSSAL_AUDIO_MIN_PITCH, ABYSSAL_AUDIO_MAX_PITCH], 1 = original speed. */
+	uint8_t loop;       /**< 1 = loop until stopped, 0 = one-shot (ends by itself). */
+	uint8_t paused;     /**< 1 = start paused (abyssal_engine_audio_resume starts it). */
+	uint8_t priority;   /**< Voice stealing: a voice of higher priority is never stolen by a lower one. */
+	uint8_t reserved;   /**< 0. */
+} abyssal_engine_play_desc;
+
+/** State of a voice (abyssal_engine_audio_voice_state). */
+typedef enum abyssal_engine_voice_state
+{
+	ABYSSAL_VOICE_STOPPED = 0,  /**< Ended, stopped, stolen or never valid: the handle is stale. */
+	ABYSSAL_VOICE_PLAYING,      /**< Live and playing. */
+	ABYSSAL_VOICE_PAUSED        /**< Live and paused. */
+} abyssal_engine_voice_state;
+
+/** Counters of the mixer (abyssal_engine_audio_get_stats). */
+typedef struct abyssal_engine_audio_stats
+{
+	uint32_t sample_rate;       /**< Output rate; 0 = audio not open (then every field is 0). */
+	uint32_t max_voices;        /**< Voices live at once at most. */
+	uint32_t active_voices;     /**< Live voices now (playing or paused). */
+	uint32_t pending_voices;    /**< Voices stopped or ended whose acknowledgement by the render side is pending
+	                                 (they still hold their asset reference). */
+	uint64_t voices_started;    /**< Successful plays since open. */
+	uint64_t voices_ended;      /**< One-shot voices that reached their end. */
+	uint64_t voices_stopped;    /**< Voices stopped by stop, stop_all or a steal (steals included). */
+	uint64_t voices_stolen;     /**< Part of voices_stopped stopped by voice stealing. */
+	uint64_t plays_refused;     /**< Plays refused for lack of a voice (AUDIO_PLAYING_EXCEPTION). */
+	uint64_t render_calls;      /**< abyssal_engine_audio_render calls since open. */
+	uint64_t frames_rendered;   /**< Output frames rendered since open. */
+	uint64_t clipped_samples;   /**< Output samples saturated to [-32768, 32767] since open. */
+} abyssal_engine_audio_stats;
+
+/** Fill desc with the defaults: volume 1, pan 0, pitch 1, one-shot, not
+ *  paused, priority 0. NULL = no-op. Any thread (touches only desc). */
+void abyssal_engine_play_desc_init(abyssal_engine_play_desc* desc);
+
+/**
+ * [engine thread, outside an acquired frame: IDLE, or inside the update phase
+ * of a frame] Open the mixer of engine: one allocation in the AUDIO category.
+ * desc NULL = defaults. *stream (stream may be NULL) receives the render side
+ * to hand to the host audio thread. Errors: NULL_POINTER_EXCEPTION (engine),
+ * ENGINE_STATE_EXCEPTION (already open, inside an acquired frame, destroyed
+ * engine), ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION (sample_rate,
+ * max_voices, reserved not 0), MEMORY_BUDGET_EXCEEDED_EXCEPTION (after the
+ * reclaimers), MEMORY_ALLOCATION_EXCEPTION. On error *stream is NULL and
+ * nothing is kept.
+ */
+abyssal_engine_status abyssal_engine_audio_open(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                                abyssal_engine_audio_stream** stream);
+
+/**
+ * [engine thread, any state] Close the mixer: every voice is stopped, its
+ * asset reference released, the allocation freed. PRECONDITION: the host no
+ * longer calls abyssal_engine_audio_render on its stream (device stopped,
+ * stream thread joined). abyssal_engine_destroy closes an open mixer itself
+ * (same precondition). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
+ * (not open, destroyed engine), ENGINE_THREAD_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine);
+
+/**
+ * [host audio thread: one thread at a time, between open and close] Mix
+ * frame_count frames into out (frame_count x ABYSSAL_AUDIO_CHANNELS samples,
+ * interleaved, left first, at the open sample rate): changes made by the
+ * engine thread before the call are applied at its start. Never allocates,
+ * never locks, never waits, touches no engine state: safe in a real-time
+ * device callback. Silence (zeros) when no voice plays. Errors:
+ * NULL_POINTER_EXCEPTION (stream, or out with frame_count > 0),
+ * INVALID_PARAMETER_EXCEPTION (not a stream of abyssal_engine_audio_open).
+ */
+abyssal_engine_status abyssal_engine_audio_render(abyssal_engine_audio_stream* stream, int16_t* out, uint32_t frame_count);
+
+/**
+ * [engine thread, any state] Play an AUDIO asset on a new voice (see "Audio"
+ * above for stealing and asset lifetime). desc NULL = defaults
+ * (abyssal_engine_play_desc_init). *voice (voice may be NULL: fire and forget)
+ * receives the handle. Never allocates. Errors: NULL_POINTER_EXCEPTION
+ * (engine), ENGINE_STATE_EXCEPTION (audio not open, destroyed engine),
+ * ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION (a desc value out of
+ * range or NaN, reserved not 0), RESOURCE_INVALID_HANDLE_EXCEPTION (asset
+ * not referenced by the caller), RESOURCE_TYPE_EXCEPTION (not an AUDIO
+ * asset), RESOURCE_REFCOUNT_EXCEPTION (reference count overflow),
+ * AUDIO_PLAYING_EXCEPTION (no voice available: every live voice has a higher
+ * priority, or the render side has not acknowledged the voices stopped since
+ * its last call). On error *voice is { 0 } and nothing changed.
+ */
+abyssal_engine_status abyssal_engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                const abyssal_engine_play_desc* desc, abyssal_engine_voice* voice);
+
+/** [engine thread, any state] Stop a voice now (the next render call does not
+ *  mix it). A well-formed handle of a voice that already ended is not an error
+ *  (RETURN_SUCCESS, nothing done). Errors: NULL_POINTER_EXCEPTION,
+ *  ENGINE_STATE_EXCEPTION (audio not open, destroyed engine),
+ *  ENGINE_THREAD_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION (id 0,
+ *  generation 0, slot out of range). */
+abyssal_engine_status abyssal_engine_audio_stop(abyssal_engine* engine, abyssal_engine_voice voice);
+
+/** [engine thread, any state] Stop every live voice. Errors as
+ *  abyssal_engine_audio_stop (no handle error). */
+abyssal_engine_status abyssal_engine_audio_stop_all(abyssal_engine* engine);
+
+/** [engine thread, any state] Pause a live voice (its position is kept);
+ *  pausing a paused voice does nothing. Errors as abyssal_engine_audio_stop,
+ *  and RESOURCE_INVALID_HANDLE_EXCEPTION for a voice that is not live. */
+abyssal_engine_status abyssal_engine_audio_pause(abyssal_engine* engine, abyssal_engine_voice voice);
+
+/** [engine thread, any state] Resume a paused voice where it was. Errors as
+ *  abyssal_engine_audio_pause. */
+abyssal_engine_status abyssal_engine_audio_resume(abyssal_engine* engine, abyssal_engine_voice voice);
+
+/** [engine thread, any state] Volume of a live voice, [0,
+ *  ABYSSAL_AUDIO_MAX_VOLUME]. Errors as abyssal_engine_audio_pause, and
+ *  INVALID_PARAMETER_EXCEPTION (out of range or NaN). */
+abyssal_engine_status abyssal_engine_audio_set_volume(abyssal_engine* engine, abyssal_engine_voice voice, float volume);
+
+/** [engine thread, any state] Pan of a live voice, [-1, 1]. Errors as
+ *  abyssal_engine_audio_set_volume. */
+abyssal_engine_status abyssal_engine_audio_set_pan(abyssal_engine* engine, abyssal_engine_voice voice, float pan);
+
+/** [engine thread, any state] Pitch of a live voice, [ABYSSAL_AUDIO_MIN_PITCH,
+ *  ABYSSAL_AUDIO_MAX_PITCH]. Errors as abyssal_engine_audio_set_volume. */
+abyssal_engine_status abyssal_engine_audio_set_pitch(abyssal_engine* engine, abyssal_engine_voice voice, float pitch);
+
+/** [engine thread, any state] Master volume applied to the whole mix, [0,
+ *  ABYSSAL_AUDIO_MAX_VOLUME] (1 at open). Errors: NULL_POINTER_EXCEPTION,
+ *  ENGINE_STATE_EXCEPTION (audio not open, destroyed engine),
+ *  ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION (out of range or NaN). */
+abyssal_engine_status abyssal_engine_audio_set_master_volume(abyssal_engine* engine, float volume);
+
+/** [engine thread, any state] State of a voice: PLAYING, PAUSED, or STOPPED
+ *  for a voice that ended, was stopped or stolen (a stale handle is not an
+ *  error). Errors: NULL_POINTER_EXCEPTION (engine, state),
+ *  ENGINE_STATE_EXCEPTION (audio not open, destroyed engine),
+ *  ENGINE_THREAD_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION (id 0,
+ *  generation 0, slot out of range). On error *state is STOPPED. */
+abyssal_engine_status abyssal_engine_audio_voice_state(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                       abyssal_engine_voice_state* state);
+
+/** [engine thread, any state] Counters of the mixer (all zero when audio is
+ *  not open). Never allocates. stats_size is the caller's sizeof(*stats),
+ *  negotiated as in abyssal_engine_get_memory_stats (§8.20). Errors, checked
+ *  in this order before any write: NULL_POINTER_EXCEPTION (engine),
+ *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
+ *  NULL_POINTER_EXCEPTION (stats), INVALID_PARAMETER_EXCEPTION (stats_size). */
+abyssal_engine_status abyssal_engine_audio_get_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats,
+                                                     uint32_t stats_size);
+
+#if defined(__cplusplus) && !defined(_INC_ABYSSAL_ENGINE_H_)
+}
+#endif
+
+#endif /* ABYSSAL_ENGINE_API_AUDIO_H */

@@ -1,0 +1,62 @@
+/**
+ * @file    engine_audio.h
+ * @brief   INTERNAL: owner side of the audio mixer (engine thread): open /
+ *          close, voices, asset pinning, voice stealing, statistics.
+ *
+ * @details The public layer (api/engine.c) checks the engine, the thread and
+ *          the pointers, then forwards here. One AUDIO allocation per open
+ *          mixer holds this state, the owner slot table and the render stream
+ *          (audio/audio_mixer.h). The render side is reached only through the
+ *          audio_mixer_* mailbox functions. Each voice holds one asset
+ *          reference until the renderer acknowledged its end (done_gen); the
+ *          acknowledged slots are reclaimed by every call here and by
+ *          frame_begin (engine_audio_collect). Nothing here allocates after
+ *          open.
+ *
+ * @par Français
+ *          Côté propriétaire du mélangeur (thread engine) : ouverture,
+ *          voix, épinglage des assets, vol de voix, statistiques. Une seule
+ *          allocation AUDIO par mélangeur ouvert.
+ *
+ * @note    Abyssal Engine
+ */
+
+#ifndef _INC_ENGINE_AUDIO_H_
+#define _INC_ENGINE_AUDIO_H_
+
+#include <stdint.h>
+
+#include "api/engine.h"
+
+/** Owner state of an open mixer (inside its AUDIO allocation). */
+typedef struct engine_audio engine_audio;
+
+/** Open the mixer (desc already non-NULL or NULL = defaults; validated here). One allocation; nothing kept on error. */
+abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                        abyssal_engine_audio_stream** stream);
+
+/** Close an open mixer (every voice released). No-op when not open. The renderer must be stopped. */
+void engine_audio_close(abyssal_engine* engine);
+
+/** 1 when the mixer is open. */
+int engine_audio_is_open(const abyssal_engine* engine);
+
+/** Reclaim the slots acknowledged by the renderer (asset references released). No-op when not open. Never allocates. */
+void engine_audio_collect(abyssal_engine* engine);
+
+/** Voice operations (see api/engine/audio.h); the mixer is open (checked by the caller). Never allocate. */
+abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset, const abyssal_engine_play_desc* desc,
+                                        abyssal_engine_voice* voice);
+abyssal_engine_status engine_audio_stop(abyssal_engine* engine, abyssal_engine_voice voice);
+void engine_audio_stop_all(abyssal_engine* engine);
+abyssal_engine_status engine_audio_set_paused(abyssal_engine* engine, abyssal_engine_voice voice, uint32_t paused);
+abyssal_engine_status engine_audio_set_volume(abyssal_engine* engine, abyssal_engine_voice voice, float volume);
+abyssal_engine_status engine_audio_set_pan(abyssal_engine* engine, abyssal_engine_voice voice, float pan);
+abyssal_engine_status engine_audio_set_pitch(abyssal_engine* engine, abyssal_engine_voice voice, float pitch);
+abyssal_engine_status engine_audio_set_master_volume(abyssal_engine* engine, float volume);
+abyssal_engine_status engine_audio_voice_state(abyssal_engine* engine, abyssal_engine_voice voice, abyssal_engine_voice_state* state);
+
+/** Counters (all zero when not open). Never allocates. */
+void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats);
+
+#endif /* _INC_ENGINE_AUDIO_H_ */

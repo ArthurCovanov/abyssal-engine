@@ -24,6 +24,7 @@
 
 #include "api/engine.h"
 #include "core/engine_abi.h"
+#include "core/engine_audio.h"
 #include "core/engine_bindings.h"
 #include "core/engine_buffers.h"
 #include "core/engine_core.h"
@@ -951,5 +952,160 @@ abyssal_engine_status abyssal_engine_set_asset_cache_limit(abyssal_engine* engin
 	if(NULL == engine->assets)
 		return ENGINE_STATE_EXCEPTION;
 	engine_assets_set_cache_limit(engine, bytes);
+	return RETURN_SUCCESS;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Audio (API v16, additive: Mission 0009)                              */
+/* ------------------------------------------------------------------ */
+
+void abyssal_engine_play_desc_init(abyssal_engine_play_desc* desc)
+{
+	if(NULL == desc)
+		return;
+	memset(desc, 0, sizeof(*desc));
+	desc->volume = 1.0f;
+	desc->pan = 0.0f;
+	desc->pitch = 1.0f;
+}
+
+/** Engine checks of an audio call on an open mixer. */
+static abyssal_engine_status audio_check(abyssal_engine* engine)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_is_open(engine) ? RETURN_SUCCESS : ENGINE_STATE_EXCEPTION;
+}
+
+abyssal_engine_status abyssal_engine_audio_open(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                                abyssal_engine_audio_stream** stream)
+{
+	if(NULL != stream)
+		*stream = NULL;
+	abyssal_engine_status status = creation_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	// One refusal sequence around the allocation (budget, reclaimers) / une séquence de refus autour de l'allocation
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_audio_open(engine, desc, stream);
+	if(engine_memory_try_reclaim(engine, status, mark))
+		status = engine_audio_open(engine, desc, stream);
+	return engine_memory_finish(engine, status, mark);
+}
+
+abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	engine_audio_close(engine);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                const abyssal_engine_play_desc* desc, abyssal_engine_voice* voice)
+{
+	if(NULL != voice)
+		voice->id = 0;
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_play(engine, asset, desc, voice);
+}
+
+abyssal_engine_status abyssal_engine_audio_stop(abyssal_engine* engine, abyssal_engine_voice voice)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_stop(engine, voice);
+}
+
+abyssal_engine_status abyssal_engine_audio_stop_all(abyssal_engine* engine)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	engine_audio_stop_all(engine);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_audio_pause(abyssal_engine* engine, abyssal_engine_voice voice)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_paused(engine, voice, 1u);
+}
+
+abyssal_engine_status abyssal_engine_audio_resume(abyssal_engine* engine, abyssal_engine_voice voice)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_paused(engine, voice, 0u);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_volume(abyssal_engine* engine, abyssal_engine_voice voice, float volume)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_volume(engine, voice, volume);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_pan(abyssal_engine* engine, abyssal_engine_voice voice, float pan)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_pan(engine, voice, pan);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_pitch(abyssal_engine* engine, abyssal_engine_voice voice, float pitch)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_pitch(engine, voice, pitch);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_master_volume(abyssal_engine* engine, float volume)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_master_volume(engine, volume);
+}
+
+abyssal_engine_status abyssal_engine_audio_voice_state(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                       abyssal_engine_voice_state* state)
+{
+	if(NULL != state)
+		*state = ABYSSAL_VOICE_STOPPED;
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == state)
+		return NULL_POINTER_EXCEPTION;
+	return engine_audio_voice_state(engine, voice, state);
+}
+
+abyssal_engine_status abyssal_engine_audio_get_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats,
+                                                     uint32_t stats_size)
+{
+	abyssal_engine_audio_stats filled;
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == stats)
+		return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_stats, stats_size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_audio_stats(engine, &filled);
+	engine_abi_copy_out(stats, &filled, bytes);
 	return RETURN_SUCCESS;
 }

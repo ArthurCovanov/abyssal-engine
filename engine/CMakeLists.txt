@@ -171,6 +171,8 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_bindings.c
 	src/core/engine_transient.c
 	src/core/engine_assets.c
+	src/core/engine_audio.c
+	src/audio/audio_mixer.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
@@ -263,6 +265,7 @@ install(FILES
 	src/api/engine/memory.h
 	src/api/engine/frame_commands.h
 	src/api/engine/assets.h
+	src/api/engine/audio.h
 	src/api/engine/frame_loop.h
 	src/api/engine/utilities.h
 	DESTINATION include/abyssal_engine/engine)
@@ -570,6 +573,8 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/engine_bindings.c
 		src/core/engine_transient.c
 		src/core/engine_assets.c
+		src/core/engine_audio.c
+		src/audio/audio_mixer.c
 		${ABYSSAL_RESOURCE_CORE_SOURCES}
 		src/resources/assets/asset_formats.c
 		src/resources/assets/asset_codecs_none.c

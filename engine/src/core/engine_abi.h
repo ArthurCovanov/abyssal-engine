@@ -115,6 +115,11 @@ _Static_assert(sizeof(abyssal_engine_sampler) == sizeof(uint64_t), "handle layou
 _Static_assert(sizeof(abyssal_engine_binding_set) == sizeof(uint64_t), "handle layout is frozen");
 _Static_assert(sizeof(abyssal_engine_graphics_pipeline) == sizeof(uint64_t), "handle layout is frozen");
 _Static_assert(sizeof(abyssal_engine_asset) == sizeof(uint64_t), "handle layout is frozen");
+_Static_assert(sizeof(abyssal_engine_voice) == sizeof(uint64_t), "handle layout is frozen");
+// Audio inputs (Mission 0009): read with this layout only, so frozen; they carry reserved fields for later use
+// Entrées audio : lues avec cette disposition seulement, donc figées ; champs réservés pour plus tard
+_Static_assert(sizeof(abyssal_engine_audio_desc) == 16, "audio_desc (input, no size argument) is frozen");
+_Static_assert(sizeof(abyssal_engine_play_desc) == 16, "play_desc (input, no size argument) is frozen");
 // abyssal_engine_last_error returns it BY VALUE (written by the callee into caller storage): frozen on every ABI
 // Retournée par valeur (écrite par l'appelé chez l'appelant) : figée sur toutes les ABI
 _Static_assert(sizeof(AbyssalReturnInfo) == 4u * sizeof(void*), "AbyssalReturnInfo (returned by value) is frozen");
@@ -132,6 +137,7 @@ _Static_assert(sizeof(abyssal_engine_asset_stats) == 64, "v16 size: add a snapsh
 _Static_assert(sizeof(abyssal_engine_mesh_asset) == 32, "v16 size: add a snapshot before changing it");
 _Static_assert(sizeof(abyssal_engine_audio_asset) == 24, "v16 size: add a snapshot before changing it");
 _Static_assert(sizeof(abyssal_engine_gpu) == 264, "v16 size: add a snapshot before changing it");
+_Static_assert(sizeof(abyssal_engine_audio_stats) == 80, "v16 size (Mission 0009): add a snapshot before changing it");
 // No size argument: config_init writes sizeof(config), create reads it after the api_version check
 // Sans argument de taille : config_init écrit sizeof(config), create la lit après api_version
 _Static_assert(sizeof(abyssal_engine_config) == 208, "config has no size argument: frozen (negotiate before growing it)");

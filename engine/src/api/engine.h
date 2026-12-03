@@ -102,6 +102,7 @@ extern "C"
 #include "engine/memory.h"
 #include "engine/frame_commands.h"
 #include "engine/assets.h"
+#include "engine/audio.h"
 #include "engine/frame_loop.h"
 #include "engine/utilities.h"
 

@@ -30,6 +30,7 @@
 
 #include "api/engine.h"
 #include "core/engine_assets.h"
+#include "core/engine_audio.h"
 #include "core/engine_memory_control.h"
 #include "core/engine_tuning.h"
 #include "core/frame/frame_serial.h"
@@ -161,6 +162,8 @@ struct abyssal_engine
 	uint64_t idle_seen;                       /**< renderer_idle_count when last checked (engine_retire_after_idle). */
 	/* Asset layer (API v15, DESIGN-0003 S8) */
 	engine_assets* assets;                    /**< NULL without config.assets.source.read (core/engine_assets.h). */
+	/* Audio mixer (Mission 0009) */
+	engine_audio* audio;                      /**< NULL until abyssal_engine_audio_open (core/engine_audio.h). */
 
 	uint8_t retire_immediately;               /**< TEST ONLY, white box (never set by the API): destroy releases
 	                                               at once, the unsafe behaviour the GPU negative control needs. */

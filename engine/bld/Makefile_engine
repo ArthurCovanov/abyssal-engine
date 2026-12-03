@@ -49,7 +49,8 @@ RESOURCES_POOL_OBJS = $(ENGINE_ODIR)/resource_pool.o $(ENGINE_ODIR)/retire_queue
 RESOURCES_ASSETS_OBJS = $(ENGINE_ODIR)/asset_formats.o
 CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENGINE_ODIR)/engine_tuning.o $(ENGINE_ODIR)/timing.o                 $(ENGINE_ODIR)/engine_frame.o $(ENGINE_ODIR)/frame_serial.o \
                 $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o $(ENGINE_ODIR)/engine_textures.o \
-                $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o $(ENGINE_ODIR)/engine_assets.o
+                $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o $(ENGINE_ODIR)/engine_assets.o \
+                $(ENGINE_ODIR)/engine_audio.o $(ENGINE_ODIR)/audio_mixer.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -295,6 +296,15 @@ $(ENGINE_ODIR)/engine_transient.o: $(SDIR)/core/engine_transient.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_assets.o: $(SDIR)/core/engine_assets.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+# Audio mixer (Mission 0009): owner side + render side (no device, no thread, no allocation on render)
+$(ENGINE_ODIR)/engine_audio.o: $(SDIR)/core/engine_audio.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/audio_mixer.o: $(SDIR)/audio/audio_mixer.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

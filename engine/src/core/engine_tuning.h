@@ -77,6 +77,10 @@ typedef struct engine_tuning
 	                                             frame (not a frame failure: an occluded window is not a GPU failure). */
 	uint32_t renderer_lost_acquire_timeouts; /**< Consecutive acquires without an image that make the renderer LOST
 	                                             (start: 15, i.e. 30 s with the default bound; minimum 1). */
+	/* Audio mixer (Mission 0009): used when abyssal_engine_audio_desc leaves the field 0 */
+	uint32_t audio_sample_rate;             /**< Output rate of abyssal_engine_audio_open, Hz (start: 48000, the usual
+	                                             device rate). */
+	uint32_t audio_max_voices;              /**< Voices live at once (start: 32). */
 	uint32_t renderer_lost_failures;        /**< Consecutive frame failures (record, submit, present, fence timeout)
 	                                             that make the renderer LOST (start: 3, minimum 1); DEVICE_LOST does
 	                                             it at once. */

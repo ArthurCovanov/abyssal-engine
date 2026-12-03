@@ -224,6 +224,9 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	// destructions différées dont le numéro est terminé, bornées par frame
 	frame_serial_fences(&(engine->serials), signalled);
 	(void)engine_retire_collect(engine, engine->tuning.retire_per_frame);
+	// Voices acknowledged by the audio renderer give their asset reference back (no allocation)
+	// Les voix acquittées par le rendu audio rendent leur référence d'asset (aucune allocation)
+	engine_audio_collect(engine);
 
 	// 5. the DYNAMIC copy of this slot catches up with the copy written last (no allocation)
 	// la copie DYNAMIC de ce créneau rattrape la dernière écrite (aucune allocation)
