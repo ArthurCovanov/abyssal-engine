@@ -235,9 +235,12 @@ and sampled by a later one), application passes with their targets, and the rend
 size modes; **15** (S8, §8.18) added the asset layer (`config.assets`, load / retain / release by
 path, typed accessors, a cache with budget-aware eviction, the raw texture and mesh file formats) and the status
 ASSET_UNSUPPORTED_EXCEPTION; **16** (Mission 0007, §8.19) added `abyssal_engine_get_device_lost` and the accounting
-anomaly counters of `abyssal_engine_memory_stats`. All are additive: v10 sources compile unchanged with v11, v11 with
-v12, v12 with v13, v13 with v14, v14 with v15, v15 with v16 (new struct fields are appended at the end; the static
-library is rebuilt with its host, as for every version).
+anomaly counters of `abyssal_engine_memory_stats`, and (Mission 0008, §8.20) the size negotiation of every
+caller-owned struct the engine fills. v11 to v15 were additive (v10 sources compiled unchanged with v11, ..., v14 with
+v15). v16 is NOT: the nine getters of §8.20 take the caller's `sizeof` of their output struct, so v15 sources add
+that argument, and an object file compiled against an earlier header no longer links (the `_v16` link names).
+Appending a field at the end of a public struct is no longer considered safe by itself: a caller struct is only
+protected by the size it passes (§8.20).
 `abyssal_engine_config.api_version` must match (checked first by create).
 
 > **Français** : depuis l'API v10 le moteur est une bibliothèque sans jeu : pas de
@@ -834,7 +837,7 @@ Public API and build/install instructions: see the
 abyssal_engine_frame_info info;
 abyssal_engine_acquired_frame* frame = NULL;
 abyssal_engine_frame_skip skip;
-abyssal_engine_frame_begin(engine, now_ns, events, n, &info);    /* events, scheduler */
+abyssal_engine_frame_begin(engine, now_ns, events, n, &info, sizeof info); /* events, scheduler */
 for(uint32_t s = 0; s < info.steps; s++)                         /* the app's fixed steps */
     my_update(info.first_step_index + s, info.step_ns, 0 == s ? info.inputs : NULL, 0 == s ? info.input_count : 0);
 abyssal_engine_frame_acquire(engine, &frame, &skip);
@@ -847,11 +850,11 @@ if(ABYSSAL_FRAME_RENDERED == skip)
     abyssal_engine_cmd_draw(cmd, 3, 1, 0, 0);
     abyssal_engine_pass_end(cmd);                                /* first command error of the pass */
 }
-abyssal_engine_frame_end(engine, &stats);                        /* ALWAYS: submit + present */
+abyssal_engine_frame_end(engine, &stats, sizeof stats);          /* ALWAYS: submit + present */
 ```
 
 **Engine-driven mode.** `config.app` = `abyssal_engine_app { user, init, update, render,
-shutdown }`; `abyssal_engine_frame(engine, now_ns, events, n, &stats)` is written in
+shutdown }`; `abyssal_engine_frame(engine, now_ns, events, n, &stats, sizeof stats)` is written in
 `api/engine.c` with the public primitives above only (begin; `update` per step with the
 inputs on the first step; acquire; `render(user, engine, frame, alpha)` when not skipped;
 end), so both modes give the same backend commands and statistics (test 034).
@@ -1173,11 +1176,11 @@ API **v12**, additive (v11 sources compile unchanged).
 | Item | Rule |
 |---|---|
 | `config.memory` | `abyssal_engine_memory_config { policy, budget[HOST, GPU, STAGING, AUDIO], total_budget }`, all zero = FREE without ceiling. A policy other than FREE / CONTROLLED: `INVALID_PARAMETER_EXCEPTION` at create. 0 or `ABYSSAL_MEMORY_UNLIMITED` = no ceiling. In FREE the budgets are stored and reported, never enforced. |
-| `abyssal_engine_get_memory_stats(engine, &stats)` | Any state, never allocates. Logical bytes per category, totals, over-budget state, physical device memory apart (§ Statistics). |
+| `abyssal_engine_get_memory_stats(engine, &stats, sizeof stats)` | Any state, never allocates (size negotiated, §8.20). Logical bytes per category, totals, over-budget state, physical device memory apart (§ Statistics). |
 | `abyssal_engine_reset_memory_peaks(engine)` | Any state. Every logical peak (category, infrastructure, total) back to its current value. |
 | `abyssal_engine_set_memory_budget(engine, category, bytes)` | Any state. Never frees (see decision 3). Category out of range: `INVALID_PARAMETER_EXCEPTION`. |
 | `abyssal_engine_set_memory_total_budget(engine, bytes)` | Any state. Same as the budget of a category, for `total_budget`. |
-| `abyssal_engine_last_memory_failure(engine, &failure)` | Any state. Detail of the last refused or failed request; `sequence` changes on every new one; `reason` NONE when there was none. |
+| `abyssal_engine_last_memory_failure(engine, &failure, sizeof failure)` | Any state (size negotiated, §8.20). Detail of the last refused or failed request; `sequence` changes on every new one; `reason` NONE when there was none. |
 | `abyssal_engine_add_memory_reclaimer(engine, reclaimer, user)` | Outside a pass. The same pair twice: `INVALID_PARAMETER_EXCEPTION`. Its record is HOST memory and can be refused (no reclaim pass for it). |
 | `abyssal_engine_remove_memory_reclaimer(engine, reclaimer, user)` | Any state, a reclaimer included (the removed one is never called again). Never allocates. Pair not registered: `INVALID_PARAMETER_EXCEPTION`. |
 | `frame_stats.over_budget_mask` | CONTROLLED, set at `frame_end`: bit k = category k above its budget, `ABYSSAL_MEMORY_TOTAL_BIT` = the total. Set on every frame while the overrun lasts; 0 in FREE. |
@@ -1633,8 +1636,8 @@ ENGINE_STATE_EXCEPTION, and get_asset_stats returns zeros.
 | `abyssal_engine_load_asset(engine, type, path, &asset)` | Engine thread, IDLE or the update phase of a frame; **refused inside an acquired frame** (`ENGINE_STATE_EXCEPTION`), like every creation. Path already loaded or cached: same handle, one more reference, no read (`reuses`). Otherwise read, decode and create (synchronous). Invalid type, empty or longer than `ABYSSAL_ASSET_PATH_MAX` (255 bytes) → INVALID_PARAMETER_EXCEPTION; path loaded with another type → RESOURCE_TYPE_EXCEPTION; FILE_NOT_FOUND_EXCEPTION or the error of read; RESOURCE_DECODE_EXCEPTION (corrupt, truncated or invalid content); ASSET_UNSUPPORTED_EXCEPTION (no codec for that content in this build, or content not usable as that type); the errors of create_texture / create_buffer; MEMORY_BUDGET_EXCEEDED_EXCEPTION (after the cache eviction and the reclaimers); MEMORY_ALLOCATION_EXCEPTION; GPU_OUT_OF_MEMORY_EXCEPTION. On error `*asset` is `{ 0 }` and nothing is kept: a failed load is not cached, the next load reads the file again. |
 | `abyssal_engine_retain_asset(engine, asset)` | Any state, even inside a pass. One more reference; never allocates. RESOURCE_INVALID_HANDLE_EXCEPTION (invalid handle, or every reference already released), RESOURCE_REFCOUNT_EXCEPTION (count overflow). |
 | `abyssal_engine_release_asset(engine, asset)` | Any state, even inside a pass. One reference less. At 0 the asset enters the cache and the cache is trimmed to its limit. Never waits, never allocates. Errors as retain. |
-| `abyssal_engine_asset_texture / _asset_mesh / _asset_audio / _asset_bytes (engine, asset, out)` | Any state. The data is valid while a reference is held. **Never allocate** (usable on the frame path). RESOURCE_INVALID_HANDLE_EXCEPTION, RESOURCE_TYPE_EXCEPTION (another type); `*out` zeroed on error. `asset_bytes` gives the SPIR-V words of a SHADER (4-byte aligned, size a multiple of 4) or the file of a DATA asset. |
-| `abyssal_engine_get_asset_stats(engine, &stats)` | Any state. Counters, all zero without a layer. Never allocates. |
+| `abyssal_engine_asset_texture / _asset_mesh / _asset_audio / _asset_bytes (engine, asset, out)` | Any state; `asset_mesh` / `asset_audio` take `sizeof *out` after `out` (§8.20). The data is valid while a reference is held. **Never allocate** (usable on the frame path). RESOURCE_INVALID_HANDLE_EXCEPTION, RESOURCE_TYPE_EXCEPTION (another type); `*out` zeroed on error. `asset_bytes` gives the SPIR-V words of a SHADER (4-byte aligned, size a multiple of 4) or the file of a DATA asset. |
+| `abyssal_engine_get_asset_stats(engine, &stats, sizeof stats)` | Any state (size negotiated, §8.20). Counters, all zero without a layer. Never allocates. |
 | `abyssal_engine_unload_unused_assets(engine, count)` | Any state. Evicts every cached asset now (deferred destruction). `count` (may be NULL) receives the number. ENGINE_STATE_EXCEPTION without a layer. |
 | `abyssal_engine_set_asset_cache_limit(engine, bytes)` | Any state. New limit (0 = keep no unreferenced asset; ABYSSAL_MEMORY_UNLIMITED = none); evicts what is over it now. |
 
@@ -1812,7 +1815,7 @@ validation negative control).
 
 ### 8.19 Device lost state and accounting anomalies (API v16)
 
-API **v16**, additive (v15 sources compile unchanged). Declarations: `engine.h` (`api/engine/lifecycle.h`,
+API **v16** (this part additive; v16 as a whole is not since Mission 0008, §8.20). Declarations: `engine.h` (`api/engine/lifecycle.h`,
 `api/engine/memory_types.h`).
 
 - `abyssal_engine_status abyssal_engine_get_device_lost(const abyssal_engine* engine, uint8_t* lost)`
@@ -1828,4 +1831,62 @@ API **v16**, additive (v15 sources compile unchanged). Declarations: `engine.h` 
   engine: any other value is an engine accounting bug to report. Never reset (`reset_memory_peaks` keeps them).
 - Not exposed (user decision): the LOST thresholds and wait bounds stay internal defaults (2 s, 3 failures, 15
   acquire timeouts). The deprecated v13 aliases (`abyssal_engine_color_format`, `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`) are unchanged.
-- **ABI / struct size (known weakness, fix scheduled for Mission 0008):** `abyssal_engine_memory_stats` has **no** `struct_size` field and its new fields are appended at the end. A binary compiled against API v15 that calls `abyssal_engine_get_memory_stats` would have the engine write 32 bytes past its object. This is deliberately NOT documented as a permanent rule ("v15 binaries must be rebuilt"): size negotiation (`struct_size`, never writing beyond the caller's size) is planned for Mission 0008. Until then the static library is rebuilt with its host, as for every previous version (v15 sources compile unchanged against v16).
+- **ABI / struct size:** the weakness described here before Mission 0008 (a v15 caller of
+  `abyssal_engine_get_memory_stats` overwritten by 32 bytes) is fixed by the size negotiation of §8.20, which also covers
+  every other engine-filled caller-owned struct.
+
+### 8.20 Size negotiation of the caller-owned output structs (API v16, Mission 0008)
+
+Every public function that fills a struct owned by the caller takes the caller's `sizeof` of that struct, as a
+`uint32_t` placed right after the pointer. Declarations: `engine.h` (`memory.h`, `frame_commands.h`, `frame_loop.h`,
+`assets.h`, `utilities.h`); rule and frozen layouts: `engine/src/core/engine_abi.h`.
+
+| Function | Size argument |
+|---|---|
+| `abyssal_engine_get_memory_stats(engine, stats, stats_size)` | `sizeof *stats` |
+| `abyssal_engine_last_memory_failure(engine, failure, failure_size)` | `sizeof *failure` |
+| `abyssal_engine_frame_begin(engine, now_ns, events, n, info, info_size)` | `sizeof *info`, ignored when `info` is NULL |
+| `abyssal_engine_frame_end(engine, stats, stats_size)` | `sizeof *stats`, ignored when `stats` is NULL |
+| `abyssal_engine_frame(engine, now_ns, events, n, stats, stats_size)` | `sizeof *stats`, ignored when `stats` is NULL |
+| `abyssal_engine_get_asset_stats(engine, stats, stats_size)` | `sizeof *stats` |
+| `abyssal_engine_asset_mesh(engine, asset, out, out_size)` / `abyssal_engine_asset_audio(...)` | `sizeof *out` |
+| `abyssal_engine_list_gpus(gpus, gpu_size, capacity, count)` | `sizeof gpus[0]`: element `i` is at `(char*)gpus + i * gpu_size`; ignored when `capacity` is 0 |
+
+Rules:
+
+1. **Accepted sizes.** A size `>= sizeof(the engine's struct)` receives the engine's struct and the bytes after it stay
+   untouched (a newer, bigger caller struct keeps its tail). A **published snapshot** size receives exactly that prefix
+   of the current layout. Anything else returns `INVALID_PARAMETER_EXCEPTION` and writes **nothing**: 0, 1..3, a size
+   inside a field or between two fields, or a layout older than v16. `0` never means "legacy": no clamping, never a
+   partial field.
+2. **Snapshots start at v16** (the version that introduced the argument). In v16 every negotiated struct has a single
+   accepted layout (its v16 size, or bigger). A later version that appends fields adds the previous size (the offset of
+   its first new field) to the snapshot list of that struct and keeps serving it. Pre-v16 layouts (v15
+   `memory_stats`, v12 `frame_info`, ...) are refused on purpose: no pre-v16 caller passes a size, so accepting them
+   could only produce a wrong "legacy" fill (test 060 proves the refusal from a separate translation unit with
+   hand-copied v15 / v12 structs).
+3. **Order of the checks**, all before any write and before any state change: the engine (`NULL_POINTER_EXCEPTION`,
+   `ENGINE_STATE_EXCEPTION` for a destroyed instance, `ENGINE_THREAD_EXCEPTION`), the NULL checks of the call, then the
+   size. A NULL output where it is legal (`frame_begin` info, `frame_end` / `frame` stats) means "no output", its size
+   is not read. `frame_begin`: a refused info size opens no frame. `frame_end`: a refused stats size leaves the frame
+   OPEN (call `frame_end` again with a valid size). `frame`: the stats size is checked before the frame is opened.
+   `asset_mesh` / `asset_audio`: a refused call writes nothing (they used to zero `*out` before checking the engine);
+   a handle or type error still zeroes the accepted prefix. `list_gpus`: the element size is checked before Vulkan is
+   touched.
+4. **Link names.** The nine functions are exported as `<name>_v16` (object-like macros in `core.h`); sources, function
+   pointers and C++ use the documented names. An object file compiled against an earlier header (two-argument
+   `get_memory_stats`, ...) fails to link instead of passing a leftover register as the size.
+5. **Frozen layouts** (`_Static_assert` in `core/engine_abi.h`): the nested `abyssal_engine_memory_category_stats` /
+   `abyssal_engine_memory_physical_stats` and the counts of their arrays (`ABYSSAL_MEMORY_CATEGORY_COUNT` 4,
+   `ABYSSAL_RESOURCE_KIND_COUNT` 5): a top-level size cannot re-layout the middle of `memory_stats`;
+   `ABYSSAL_ENGINE_GPU_NAME_SIZE` 256; every handle (one `uint64_t`); `AbyssalReturnInfo`, returned **by value** by
+   `abyssal_engine_last_error` (written by the callee into caller storage: 4 pointers on every ABI); and on 64-bit
+   targets (all shipped ABIs) the v16 size of each negotiated struct. Changing one of them fails the build until its
+   snapshot entry is added.
+6. **Not negotiated, documented:** `abyssal_engine_config_init` (void) writes `sizeof(abyssal_engine_config)` and
+   `abyssal_engine_create` reads the config only after the `api_version` check; `abyssal_engine_host` has no size of
+   its own. Both sizes are frozen (208 / 56 bytes on 64-bit): growing either requires a negotiation first. Input
+   descriptions (`*_desc`, events) are read with the layout of the host-wide `api_version` only.
+
+Migration: pass `sizeof` of the object you hand over (`&stats` -> `sizeof stats`, a pointer `p` -> `sizeof *p`, an array
+element -> `sizeof gpus[0]`, a NULL output -> 0). No other behaviour change.

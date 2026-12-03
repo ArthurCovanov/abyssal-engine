@@ -176,14 +176,18 @@ Dependency rule: `engine/` includes and links neither GLFW nor NDK headers
 ## 3. Frame walkthrough
 
 Engine API v10: the application drives the frame with the primitives (application-driven
-mode) or `abyssal_engine_frame(engine, now_ns, events, event_count, stats)` drives it with
+mode) or `abyssal_engine_frame(engine, now_ns, events, event_count, stats, stats_size)` drives it with
 the same primitives and the `config.app` callbacks (engine-driven mode, `api/engine.c`).
+Since API v16 (Mission 0008) every engine-filled caller-owned struct (frame info / stats, memory and
+asset statistics, mesh / audio accessors, GPU list) comes with the caller's `sizeof`: the public entry
+checks it before any state change and copies only the accepted prefix (`core/engine_abi.h`,
+engine-contract §8.20).
 Every primitive first checks the engine (live, thread in debug, state of the frame state
 machine in `core/frame/engine_frame.c`); a call out of sequence returns
 `ENGINE_STATE_EXCEPTION` with no effect.
 
 ```
-frame_begin(now_ns, events, n, info)                     IDLE -> UPDATING
+frame_begin(now_ns, events, n, info, info_size)          IDLE -> UPDATING
   1. engine_process_events, in order:
        SURFACE_CREATED(w,h)   store size; surface_changed = 1; headless -> INVALID_PARAMETER
                               renderer_init (instance) if needed; renderer_create_resources
@@ -216,7 +220,7 @@ frame_acquire(&frame, &skip)                             UPDATING -> ACQUIRED
                                  first error kept, later commands of the pass ignored
   pass_end(cmd)                  renderer_pass_end: every SAMPLED colour target -> SHADER_READ_ONLY_OPTIMAL;
                                  returns the first error (command error, or GRAPHICS_PASS_INCOMPATIBLE_EXCEPTION)
-frame_end(stats)                                         any open state -> IDLE
+frame_end(stats, stats_size)                             any open state -> IDLE
      open pass closed (misuse reported); no pass of the frame wrote the swapchain image -> black default pass;
      renderer_frame_end: end command buffer, submit (serial of the slot recorded), vkQueuePresentKHR; SUBOPTIMAL /
      OUT_OF_DATE after present -> swapchain rebuilt (stats.surface_changed = 1);
