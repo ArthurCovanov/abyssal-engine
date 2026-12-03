@@ -11,9 +11,9 @@
   "9": "platform_glfw.h",
   "10": "041_test_gpu_buffers.c",
   "11": "040_test_gpu_lifecycle.c",
-  "12": "058_test_gpu_frame_overlap.c",
+  "12": "stdlib",
   "13": "smoke_pc.sh",
   "14": "build_win.sh",
   "15": "run_gpu_set.sh",
-  "16": "glfw_window_params"
+  "16": "glfw_window.c"
 }
