@@ -40,7 +40,7 @@ CPPFLAGS = $(CFLAGS_COMMON) $(WARN_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-
 PKGCMD   = pkg-config --dont-define-prefix
 PKGLOCAL = /usr/local/pkgconfig
 
-PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags vulkan openal`
+PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags vulkan`
 PKGCCFLAGS_LOCAL     = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags c_utils vulkan_utils`
 PKGCCFLAGS_THIRD_PARTY = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags sqlite inih`
 PKGCCFLAGS = ${PKGCCFLAGS_INSTALLED} ${PKGCCFLAGS_LOCAL} $(PKGCCFLAGS_THIRD_PARTY)
@@ -48,9 +48,9 @@ PKGPPFLAGS = ${PKGCCFLAGS}
 PKGPPFLAGS = `${PKGCMD} --cflags vulkan`
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `${PKGCMD} --libs vulkan openal vorbis ogg vorbisfile cairo freetype2 x11` -lpng -lz -lfontconfig
+	PKGCLIBS   = `${PKGCMD} --libs vulkan vorbis ogg vorbisfile cairo freetype2 x11` -lpng -lz -lfontconfig
 else
-	PKGCLIBS   = `${PKGCMD} --libs vulkan openal vorbis ogg vorbisfile cairo freetype2`     -lpng -lz -lgdi32
+	PKGCLIBS   = `${PKGCMD} --libs vulkan vorbis ogg vorbisfile cairo freetype2`     -lpng -lz -lgdi32
 endif
 PKGCLIBS_LOCAL =  -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs c_utils vulkan_utils`
 PKGCLIBS_THIRD_PARTY = -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs sqlite inih`
@@ -131,7 +131,7 @@ includedir=\$${prefix}/$(INCDIR)/$(LIB_TARGET)\n\
 Name: $(LIB_TARGET)\n\
 Description: Abyssal Engine library (platform-independent frame API + Vulkan renderer)\n\
 Version: $(VERSION)\n\
-Requires.private: vulkan openal vorbisfile vorbis ogg cairo freetype2 libpng zlib\n\
+Requires.private: vulkan vorbisfile vorbis ogg cairo freetype2 libpng zlib\n\
 Cflags: -I\$${prefix}/include -I\$${prefix}/include/$(LIB_TARGET)\n\
 Libs: -L\$${libdir} -l$(LIB_TARGET)\n\
 Libs.private: -lvulkan_utils -lc_utils -linih -lsqlite -lstdc++\n" > $@

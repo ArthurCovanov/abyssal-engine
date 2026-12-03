@@ -59,7 +59,9 @@ set(ABYSSAL_LOCAL_PREFIX "${_abyssal_default_prefix}" CACHE PATH
 # ---------------------------------------------------------------------------
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ABYSSAL_VULKAN REQUIRED IMPORTED_TARGET GLOBAL vulkan)
-pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET GLOBAL openal vorbisfile vorbis ogg)
+# Audio CODEC only (Ogg Vorbis decode of AUDIO assets): the engine opens no audio device, so no OpenAL
+# (the device backends live in the platforms: platform/glfw links OpenAL, platform/android AAudio).
+pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET GLOBAL vorbisfile vorbis ogg)
 pkg_check_modules(ABYSSAL_IMAGE  REQUIRED IMPORTED_TARGET GLOBAL cairo freetype2 libpng zlib)
 
 # Locally installed static libraries (no usable .pc on Windows: build_win.sh
@@ -180,7 +182,6 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/threads_manager.c
 	${ABYSSAL_RESOURCE_CORE_SOURCES}
 	${ABYSSAL_RESOURCE_LOADER_SOURCES}
-	src/audio/audio_engine.c
 	src/rendering/vulkan/vulkan_renderer.c
 	src/rendering/vulkan/renderer/renderer_instance.c
 	src/rendering/vulkan/renderer/renderer_device.c

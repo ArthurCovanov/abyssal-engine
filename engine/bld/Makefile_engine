@@ -19,7 +19,7 @@ RESOURCES_OBJS = $(RESOURCES_CORE_OBJS) $(RESOURCES_LOADER_OBJS)
 # Headers of the decoder libraries (already linked by PKGCLIBS)
 PKGCCFLAGS_RESOURCES = `${PKGCMD} --cflags libpng vorbisfile freetype2`
 PKGCLIBS_RESOURCES   = `${PKGCMD} --libs libpng vorbisfile vorbis ogg freetype2`
-ENGINES_OBJS  = $(ENGINE_ODIR)/audio_engine.o $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
+ENGINES_OBJS  = $(ENGINE_ODIR)/vulkan_renderer.o $(ENGINE_ODIR)/vulkan_shader.o \
                 $(ENGINE_ODIR)/renderer_instance.o $(ENGINE_ODIR)/renderer_device.o $(ENGINE_ODIR)/renderer_swapchain.o \
                 $(ENGINE_ODIR)/renderer_pipelines.o $(ENGINE_ODIR)/renderer_frame.o $(ENGINE_ODIR)/renderer_commands.o \
                 $(ENGINE_ODIR)/vulkan_pipeline_layout.o $(ENGINE_ODIR)/vulkan_vertex_input.o $(ENGINE_ODIR)/vulkan_pipeline_state.o \
@@ -174,10 +174,6 @@ $(ENGINE_ODIR)/resource_builtin_loaders.o: $(SDIR)/resources/loader/builtin/reso
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
-	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
-
-$(ENGINE_ODIR)/audio_engine.o: $(SDIR)/audio/audio_engine.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
 

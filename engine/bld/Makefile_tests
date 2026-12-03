@@ -13,8 +13,6 @@ TSTMAIN	= $(TST_ODIR)/000_test_main.o
 TESTS	= $(TST_ODIR)/001_test_factorial.o $(TST_ODIR)/003_test_cario.o $(TST_ODIR)/004_test_cario_freetype.o $(TST_ODIR)/005_test_libpng.o #$(TSTMAIN)
 TEST	= $(TST_TDIR)/test.exe
 
-OPENAL  =  al.exe
-
 # Plain C unit tests: GPU selection only (config/cli live in platform/glfw)
 UNIT_ODIR	= $(ODIR)/unit
 UNIT_TEST	= $(TST_TDIR)/unit_tests
@@ -586,12 +584,7 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TE
 	# S8 asset layer on the fake renderer (054, run from engine/: Ogg fixture in res/)
 	$(ASSETS_TEST)
 
-al.exe: $(TST_SDIR)/al.c
-	mkdir -p $(TST_ODIR)
-	$(GCC) -o $(TST_SDIR)/$@ $^ $(PKGCCFLAGS) $(PKGCLIBS)
-
-
-test: $(TEST) $(OPENAL)
+test: $(TEST)
 	$(TEST) --success --order lex
 
 clean_tests:
