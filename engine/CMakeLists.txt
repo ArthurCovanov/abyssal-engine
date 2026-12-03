@@ -330,6 +330,19 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_test(NAME abyssal_engine_api_tests COMMAND abyssal_engine_api_tests)
 	endif()
 
+	# Size negotiation of the output structs (060, Mission 0008): public API + an old-layout TU (no engine header)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/060_test_abi_sizes.c")
+		add_executable(abyssal_engine_abi_sizes_tests tst/060_test_abi_sizes.c tst/060_test_abi_sizes_old.c)
+		target_include_directories(abyssal_engine_abi_sizes_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src"
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/api"
+			"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+		target_link_libraries(abyssal_engine_abi_sizes_tests PRIVATE abyssal_engine)
+		set_target_properties(abyssal_engine_abi_sizes_tests PROPERTIES LINKER_LANGUAGE CXX)
+		target_compile_options(abyssal_engine_abi_sizes_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_abi_sizes_tests COMMAND abyssal_engine_abi_sizes_tests)
+	endif()
+
 	# C++ consumer of the public headers (extern "C" guards): compiled as C++, linked to the library
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/032_test_cxx_headers.cpp")
 		add_executable(abyssal_engine_cxx_headers_tests tst/032_test_cxx_headers.cpp)

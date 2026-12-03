@@ -76,6 +76,21 @@ $(API_TEST): $(UNIT_ODIR)/011_test_api.o $(LDIR)/libabyssal_engine.a
 	mkdir -p $(TST_TDIR)
 	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
 
+# Size negotiation of the output structs (060, Mission 0008): public API + an old-layout TU without engine header
+ABI_SIZES_TEST	= $(TST_TDIR)/abi_sizes_tests
+
+$(UNIT_ODIR)/060_test_abi_sizes.o: $(TST_SDIR)/060_test_abi_sizes.c $(TST_SDIR)/060_test_abi_sizes.h $(IDIR)/core/engine_abi.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(IDIR) -I $(IDIR)/api -I $(TST_SDIR)
+
+$(UNIT_ODIR)/060_test_abi_sizes_old.o: $(TST_SDIR)/060_test_abi_sizes_old.c $(TST_SDIR)/060_test_abi_sizes.h
+	mkdir -p $(UNIT_ODIR)
+	$(GCC) -o $@ -c $< -I $(TST_SDIR)
+
+$(ABI_SIZES_TEST): $(UNIT_ODIR)/060_test_abi_sizes.o $(UNIT_ODIR)/060_test_abi_sizes_old.o $(LDIR)/libabyssal_engine.a
+	mkdir -p $(TST_TDIR)
+	$(GPP) -o $@ $^ $(PKGCLIBS) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) `${PKGCMD} --libs vulkan`
+
 # C++ consumer of the public headers (extern "C" guards): compiled as C++, linked to the library
 CXX_HEADERS_TEST	= $(TST_TDIR)/cxx_headers_tests
 
@@ -510,10 +525,12 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
+	# Size negotiation of the output structs (060)
+	$(ABI_SIZES_TEST)
 	$(CXX_HEADERS_TEST)
 	# B3 replay / headless / frame allocation (014-016)
 	$(DET_TEST)
@@ -584,7 +601,7 @@ clean_tests:
 	find $(TST_ODIR) -name "*.o" -not -name "$(TSTMAIN)" -exec rm {} +
 	rm -f tst/*.exe
 	rm -rf $(UNIT_ODIR) tst/out
-	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(CXX_HEADERS_TEST)
+	rm -f $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(CXX_HEADERS_TEST)
 	rm -f $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST)
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
