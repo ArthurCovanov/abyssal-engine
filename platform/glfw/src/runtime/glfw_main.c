@@ -50,6 +50,7 @@ typedef struct platform_cli
 	int resizable;
 	int resize_test;
 	int stats;
+	int no_audio;        /**< --no-audio seen while scanning: run without an audio device. */
 	int help;       /**< --help seen while scanning (also left for cli). */
 	int list_gpus;  /**< --list-gpus seen while scanning. */
 	int usage_error;
@@ -161,8 +162,9 @@ static void print_platform_options(FILE* out)
 		"  --resizable             Resizable window (implies --windowed)\n"
 		"  --surface-cycle N|=N    Debug: destroy/recreate surface every N frames\n"
 		"  --resize-test           Debug: scripted resize/iconify (implies windowed+resizable)\n"
-		"  --stats                 Print a run summary line on stdout\n");
-}
+		"  --stats                 Print a run summary line on stdout\n"
+		"  --no-audio              Run without an audio device (silent mixer)\n");
+	}
 
 /**
  * @brief   Split argv into platform flags and engine/cli flags.
@@ -295,6 +297,17 @@ static int extract_platform_options(int argc, char** argv, platform_cli* plat,
 				return -1;
 			}
 			plat->stats = 1;
+			continue;
+		}
+		if(0 == strcmp(name, "no-audio"))
+		{
+			if(NULL != value)
+			{
+				fprintf(stderr, "Error: option '--no-audio' takes no value.\n");
+				plat->usage_error = 1;
+				return -1;
+			}
+			plat->no_audio = 1;
 			continue;
 		}
 
@@ -485,6 +498,19 @@ int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_
 		return EXIT_FAILURE;
 	}
 
+	/* The host owns the audio device: start the backend after the engine exists.
+	 * --no-audio / missing device => silent mode, the game keeps running. */
+	abyssal_platform_glfw_audio_config acfg;
+	abyssal_platform_glfw_audio_config_init(&acfg);
+	acfg.silent = plat.no_audio;
+	abyssal_platform_glfw_audio* audio = NULL;
+	status = abyssal_platform_glfw_audio_start(engine, &acfg, &audio);
+	if(RETURN_SUCCESS != status)
+	{
+		fprintf(stderr, "Audio start failed: %s\n", abyssal_engine_status_string(status));
+		audio = NULL;
+	}
+
 	memset(&run_opts, 0, sizeof(run_opts));
 	run_opts.max_frames = plat.max_frames;
 	run_opts.surface_cycle = plat.surface_cycle;
@@ -494,7 +520,27 @@ int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_
 
 	status = abyssal_platform_glfw_run(platform, engine, &run_opts, &summary);
 
-	// app->shutdown runs inside destroy, before the window goes / app->shutdown dans destroy, avant la fenêtre
+	/* app->shutdown runs inside destroy, before the window goes /
+	 * app->shutdown dans destroy, avant la fenêtre. Stop the audio backend
+	 * before destroying the engine (that is what closes the mixer). */
+	if(NULL != audio)
+	{
+		if(plat.stats)
+		{
+			abyssal_platform_glfw_audio_stats astats;
+			abyssal_platform_glfw_audio_get_stats(audio, &astats);
+			printf("audio: device=%d name=\"%s\" rate=%u queued=%llu processed=%llu underruns=%llu frames=%llu\n",
+				astats.device_open, astats.device_name,
+				(unsigned)astats.sample_rate,
+				(unsigned long long)astats.buffers_queued,
+				(unsigned long long)astats.buffers_processed,
+				(unsigned long long)astats.underruns,
+				(unsigned long long)astats.frames_rendered);
+			fflush(stdout);
+		}
+		abyssal_platform_glfw_audio_stop(audio);
+	}
+
 	abyssal_engine_destroy(engine);
 	abyssal_platform_glfw_shutdown(platform);
 	abyssal_platform_glfw_free_settings(&settings);
