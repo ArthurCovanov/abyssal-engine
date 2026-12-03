@@ -37,35 +37,35 @@
 /** Opaque-to-users backend state (the full definition lives here). */
 struct abyssal_platform_glfw_audio
 {
-    abyssal_engine* engine;             /**< Engine instance (mixer client). */
-    abyssal_engine_audio_stream* stream; /**< Render side of the opened mixer. */
+	abyssal_engine* engine;             /**< Engine instance (mixer client). */
+	abyssal_engine_audio_stream* stream; /**< Render side of the opened mixer. */
 
-    pthread_t thread;                   /**< Stream thread (always created on start). */
-    atomic_int stop;                    /**< 1 = the stream thread must finish. */
+	pthread_t thread;                   /**< Stream thread (always created on start). */
+	atomic_int stop;                    /**< 1 = the stream thread must finish. */
 
-    /* OpenAL (NULL / 0 when silent). Touched only by the stream thread,
+	/* OpenAL (NULL / 0 when silent). Touched only by the stream thread,
      * torn down on the calling thread after the join. */
-    ALCdevice* device;
-    ALCcontext* context;
-    ALuint source;
-    ALuint* buffers;                    /**< buffer_count names, or NULL. */
-    uint32_t buffer_count;
-    uint32_t buffer_frames;
-    uint32_t sample_rate;
-    int device_open;                    /**< 1 = device open, 0 = silent. */
-    char device_name[256];              /**< Device name, "" when silent. */
+	ALCdevice* device;
+	ALCcontext* context;
+	ALuint source;
+	ALuint* buffers;                    /**< buffer_count names, or NULL. */
+	uint32_t buffer_count;
+	uint32_t buffer_frames;
+	uint32_t sample_rate;
+	int device_open;                    /**< 1 = device open, 0 = silent. */
+	char device_name[256];              /**< Device name, "" when silent. */
 
-    int16_t* scratch;                   /**< buffer_frames x 2 samples, allocated at start. */
+	int16_t* scratch;                   /**< buffer_frames x 2 samples, allocated at start. */
 
-    /* Silent-mode real-time pacing (touched by the stream thread only). */
-    uint64_t silent_due_ns;             /**< Next render deadline (monotonic ns), 0 = not armed. */
+	/* Silent-mode real-time pacing (touched by the stream thread only). */
+	uint64_t silent_due_ns;             /**< Next render deadline (monotonic ns), 0 = not armed. */
 
-    /* Counters: single writer (stream thread), relaxed readers (engine thread);
+	/* Counters: single writer (stream thread), relaxed readers (engine thread);
      * the join at stop gives happens-before. */
-    atomic_uint_least64_t buffers_queued;
-    atomic_uint_least64_t buffers_processed;
-    atomic_uint_least64_t underruns;
-    atomic_uint_least64_t frames_rendered;
+	atomic_uint_least64_t buffers_queued;
+	atomic_uint_least64_t buffers_processed;
+	atomic_uint_least64_t underruns;
+	atomic_uint_least64_t frames_rendered;
 };
 
 #endif /* _INC_GLFW_AUDIO_H_ */

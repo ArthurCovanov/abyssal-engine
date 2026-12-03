@@ -164,7 +164,7 @@ static void print_platform_options(FILE* out)
 		"  --resize-test           Debug: scripted resize/iconify (implies windowed+resizable)\n"
 		"  --stats                 Print a run summary line on stdout\n"
 		"  --no-audio              Run without an audio device (silent mixer)\n");
-	}
+}
 
 /**
  * @brief   Split argv into platform flags and engine/cli flags.

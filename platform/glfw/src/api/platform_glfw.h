@@ -194,23 +194,23 @@ typedef struct abyssal_platform_glfw_audio abyssal_platform_glfw_audio; /**< Opa
 /** Configuration of the audio backend: fill with abyssal_platform_glfw_audio_config_init. */
 typedef struct abyssal_platform_glfw_audio_config
 {
-    uint32_t sample_rate; /**< Output rate in Hz; 0 = 48000. */
-    uint32_t max_voices;  /**< Voices live at once; 0 = engine default (32). */
-    uint32_t buffer_frames; /**< Frames per OpenAL buffer; 0 = 1024. */
-    uint32_t buffer_count;  /**< OpenAL buffers queued on the source; 0 = 4 (min 2). */
-    int silent;           /**< 1 = never open a device (run the mixer silently). */
+	uint32_t sample_rate; /**< Output rate in Hz; 0 = 48000. */
+	uint32_t max_voices;  /**< Voices live at once; 0 = engine default (32). */
+	uint32_t buffer_frames; /**< Frames per OpenAL buffer; 0 = 1024. */
+	uint32_t buffer_count;  /**< OpenAL buffers queued on the source; 0 = 4 (min 2). */
+	int silent;           /**< 1 = never open a device (run the mixer silently). */
 } abyssal_platform_glfw_audio_config;
 
 /** Counters of the audio backend (filled by abyssal_platform_glfw_audio_get_stats). */
 typedef struct abyssal_platform_glfw_audio_stats
 {
-    int device_open;          /**< 1 = an OpenAL device is open, 0 = silent. */
-    char device_name[256];    /**< Name of the OpenAL device, "" when silent. */
-    uint32_t sample_rate;     /**< Mixer rate in Hz. */
-    uint64_t buffers_queued;  /**< OpenAL buffers queued on the source (prime + refills). */
-    uint64_t buffers_processed; /**< OpenAL buffers consumed by the device. */
-    uint64_t underruns;       /**< Source restarted after running out of queued buffers. */
-    uint64_t frames_rendered; /**< Frames the backend asked the mixer to render. */
+	int device_open;          /**< 1 = an OpenAL device is open, 0 = silent. */
+	char device_name[256];    /**< Name of the OpenAL device, "" when silent. */
+	uint32_t sample_rate;     /**< Mixer rate in Hz. */
+	uint64_t buffers_queued;  /**< OpenAL buffers queued on the source (prime + refills). */
+	uint64_t buffers_processed; /**< OpenAL buffers consumed by the device. */
+	uint64_t underruns;       /**< Source restarted after running out of queued buffers. */
+	uint64_t frames_rendered; /**< Frames the backend asked the mixer to render. */
 } abyssal_platform_glfw_audio_stats;
 
 /** Fill config with the defaults (sample_rate 48000, max_voices engine
