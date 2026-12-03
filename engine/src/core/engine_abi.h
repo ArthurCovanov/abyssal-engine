@@ -26,9 +26,16 @@
  *          re-layout (nested structs, the counts of their arrays, handles, the
  *          by-value AbyssalReturnInfo, config / host which have no size
  *          argument) and the v16 sizes of the negotiated structs on 64-bit
- *          targets (every shipped ABI): changing a layout fails the build
- *          until the snapshot list (or, for config / host, a negotiation) is
- *          updated.
+ *          targets (every shipped ABI): they document the frozen layouts,
+ *          they are 64-bit only, and the build does not consult the
+ *          published-snapshot list — `ENGINE_ABI_OUT_SIZE` passes `NULL, 0`,
+ *          so getters accept any size `>= sizeof(current struct)` and refuse
+ *          the rest; a missing snapshot entry never fails the build.
+ *          When a struct is appended to, the next append must pass a per-type
+ *          snapshot table into `ENGINE_ABI_OUT_SIZE` and add the previous
+ *          size (offset of its first new field) to that type's list; the
+ *          `_v16` link suffix stays — compatibility is kept by the `_v16`
+ *          suffix, not by a v17 rename.
  *
  * @par Français
  *          Négociation de taille des structures de sortie fournies par

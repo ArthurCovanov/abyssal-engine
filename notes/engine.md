@@ -352,7 +352,7 @@ Intention du moteur : une bibliothèque **passive** en C (Vulkan) qu'un hôte pi
 
 ## Statut
 
-API **v16** (étapes S1 à S8 de Mission-0003 = API v15, plus Mission 0007 = API v16, additive) :
+API **v16** (étapes S1 à S8 de Mission-0003 = API v15, plus Mission 0007 — `abyssal_engine_get_device_lost` et les quatre compteurs d'anomalie, additifs — et Mission 0008 — négociation de taille des neuf getters, **non additive**) :
 
 - **S1** (API v9) : allocateur hôte + comptabilité par catégorie (HOST, GPU, STAGING, AUDIO), politique FREE.
 - **S2** (API v10) : pool de handles 64 bits + magasin de pipelines ; Vulkan 1.1 plancher ; primitives de frame + encodeur de commandes ; deux modes (application conduite / engine conduite).
@@ -363,6 +363,7 @@ API **v16** (étapes S1 à S8 de Mission-0003 = API v15, plus Mission 0007 = API
 - **S7** (API v14) : cibles de rendu et passes applicatives (couleur, profondeur, jusqu'à 8 cibles couleur), cache de render passes / framebuffers, barrières, signature de compatibilité pipeline / passe.
 - **S8** (API v15) : couche assets (chargement par path, formats ATEX / AMSH, références, cache borné, éviction, ownership des textures/buffers d'un asset).
 - **Mission 0007** (API v16, additive) : `abyssal_engine_get_device_lost` (état LOST collant du renderer) et les quatre compteurs d'anomalie de comptabilité de `abyssal_engine_memory_stats` (`over_release_count` / `_bytes`, `retire_underflow_count` / `_bytes`).
+- **Mission 0008** (API v16, **non additive**) : `abyssal_engine_get_memory_stats`, `abyssal_engine_last_memory_failure`, `abyssal_engine_frame_begin/_end/_frame`, `abyssal_engine_get_asset_stats`, `abyssal_engine_asset_mesh`, `abyssal_engine_asset_audio` et `abyssal_engine_list_gpus` prennent un argument `uint32_t` taille (le `sizeof` du struct de l'appelant) ; refus `INVALID_PARAMETER_EXCEPTION` et rien n'écrit sinon. Exportés sous `_v16` par macros dans `core.h` : le suffixe `_v16` est le mécanisme de compatibilité (décision D1), pas un renommage en v17.
 
 Versions d'API atteintes : 9 (S1), 10 (S2, conservé par S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007). La version finale de l'API engine est `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`, incluse par `engine.h`).
 
@@ -375,12 +376,12 @@ Quand le renderer passe à l'état `LOST` (timeout d'attente GPU, `VK_ERROR_DEVI
 - attente réussie : arrêt normal, tous les objets Vulkan détruits ;
 - timeout ou `VK_ERROR_DEVICE_LOST` : le device est **abandonné** — aucun appel `vkDestroy*` / `vkFreeMemory` / `vkWaitFor*` n'est fait sur lui (swapchain, images, pipelines, pipeline cache, tampons, sémaphores, clôtures, device, surface, instance laissés au driver). Toute la mémoire hôte est néanmoins libérée (comptabilité moteur à zéro). L'état LOST est collant jusqu'à `abyssal_engine_destroy`. La fuite des objets Vulkan est intentionnelle : sur un GPU vraiment bloqué, détruire ces objets peut bloquer dans le driver ; ils sont récupérés à la sortie du processus (ou par le driver après un reset de device).
 
-### API v16 (additive, pas de casse de code v15 en source)
+### API v16 (additive pour la partie Mission 0007 : `abyssal_engine_get_device_lost` + quatre compteurs ; **non additive depuis Mission 0008** : les neuf getters prennent un argument `uint32_t` taille, symboles liés `_v16`) :
 - `abyssal_engine_get_device_lost(engine, &lost)` : `*lost` = 1 une fois le renderer LOST, 0 sinon. Thread engine, n'alloue jamais (autorisé sur le chemin de frame). Erreurs : `NULL_POINTER_EXCEPTION`, `ENGINE_STATE_EXCEPTION`, `ENGINE_THREAD_EXCEPTION`.
 - `abyssal_engine_memory_stats` gagne, à sa fin, quatre compteurs d'anomalie de comptabilité : `over_release_count` / `over_release_bytes` et `retire_underflow_count` / `retire_underflow_bytes`. Toujours 0 dans un moteur correct ; toute autre valeur est un bug de comptabilité à signaler. Jamais remis à zéro par `abyssal_engine_reset_memory_peaks`.
 
-### Faiblesse ABI connue (planifiée Mission 0008)
-`abyssal_engine_memory_stats` n'a **pas** de champ `struct_size` : un binaire compilé contre l'API v15 qui appelle `abyssal_engine_get_memory_stats` écrirait 32 octets au-delà de son objet. Ce n'est **pas** documenté comme une règle permanente ("les binaires v15 doivent être recompilés") : la négociation de taille (`struct_size`) doit être ajoutée à la Mission 0008. En attendant, la bibliothèque statique est reconstruite avec son hôte, comme pour chaque version.
+### Faiblesse ABI connue — corrigée à la Mission 0008
+`abyssal_engine_memory_stats` n'a **pas** de champ `struct_size` : un binaire compilé contre l'API v15 qui appelle `abyssal_engine_get_memory_stats` écrirait 32 octets au-delà de son objet. C'est **pourquoi** la Mission 0008 a ajouté la négociation de taille : chaque getter prend maintenant un `uint32_t` taille (`sizeof` du struct de l'appelant) et est exporté sous `_v16` ; un objet compilé contre l'ancien en-tête ne lie plus (`undefined reference`), au lieu d'écraser la mémoire du client. Les instantanés publiés (table par type passée à `ENGINE_ABI_OUT_SIZE`) restent à ajouter à la prochaine extension d'un de ces structs ; le suffixe `_v16` est conservé : c'est lui le mécanisme de compatibilité, pas un renommage en v17.
 
 ### `VkPipelineCache` (Mission 0007)
 Un `VkPipelineCache` par device, transmis à chaque `vkCreateGraphicsPipelines`, détruit à l'arrêt (sauf quand le device est abandonné, cf. ci-dessus). Une échec de création dégrade vers "pas de cache" (`VK_NULL_HANDLE`, une ligne sur `stderr`, compteur `pipelineCacheFailures` incrémenté), jamais vers un échec de création de pipeline. La persistance sur disque (get/set du blob) reste un suivi additif (le moteur ne fait pas d'IO fichier).

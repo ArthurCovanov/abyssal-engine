@@ -83,6 +83,9 @@ uint32_t pass_target_count(const abyssal_engine_pass_desc* pass);
  * @par Français
  *          Règles sur les cibles résolues d'une passe valide.
  *
+ * @param pass                 Pass description whose resolved targets are checked.
+ * @param targets              Resolved targets (colour entries, then depth).
+ * @param max_color_attachments  Maximum colour targets allowed.
  * @param[out] width, height  Size of the targets on success (may be NULL).
  * @return  RETURN_SUCCESS or the status of the first broken rule.
  */

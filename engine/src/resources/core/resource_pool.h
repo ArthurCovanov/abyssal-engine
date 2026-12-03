@@ -85,6 +85,7 @@ void resource_pool_init(resource_pool* pool, engine_memory* memory, size_t paylo
  * @par Français
  *          Prend un emplacement libre, en ajoutant un bloc s'il n'y en a pas.
  *
+ * @param pool  Pool to allocate the slot from.
  * @param[out] index  Slot index.
  * @return  RETURN_SUCCESS or MEMORY_ALLOCATION_EXCEPTION (chunk or directory
  *          allocation failed, or 2^32 - 1 slots reached); the pool is then

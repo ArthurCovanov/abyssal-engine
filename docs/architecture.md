@@ -795,10 +795,10 @@ Steps (what each one delivered; section references are to this file):
   reclaimers, codecs chosen by build, the GLFW and Android file sources, raw ATEX / AMSH formats
   (§5.1).
 
-API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007).
+API versions reached: 9 (S1), 10 (S2, kept by S3), 11 (S4), 12 (S5), 13 (S6), 14 (S7), 15 (S8), 16 (Mission 0007 device_lost + anomaly counters; Mission 0008 size negotiation of the nine getters, not additive).
 The current engine API version is `ABYSSAL_ENGINE_API_VERSION` 16 (`engine/src/api/engine/core.h`, included by `engine.h`).
 
-Mission 0007 (solid base, API v16, additive): `abyssal_engine_get_device_lost` (sticky LOST state of the renderer)
+Mission 0007 (solid base, additive within v16): `abyssal_engine_get_device_lost` (sticky LOST state of the renderer)
 and the accounting anomaly counters in `abyssal_engine_memory_stats` (engine-contract §8.19); teardown of a LOST
 renderer without any Vulkan destroy / free / wait call when its device is not idle within one bound (the device is
 abandoned, host memory still released: `vkr_settleLostDevice`, `vulkan_destroy_device`,
@@ -806,6 +806,17 @@ abandoned, host memory still released: `vkr_settleLostDevice`, `vulkan_destroy_d
 (creation failure = no cache). Decision recorded: the `vkr_*` symbols of the static library stay visible (no
 `-fvisibility=hidden`, no `ld -r` + `objcopy` pass): the `vkr_` prefix is the namespace of the backend's
 cross-file helpers, as in other C Vulkan libraries; hiding them would cost build complexity for no reported clash.
+
+Mission 0008 (API v16 size negotiation, NOT additive — engine-contract §8.20): the nine getters that fill a
+caller-owned struct (`abyssal_engine_get_memory_stats`, `abyssal_engine_last_memory_failure`, `abyssal_engine_frame_begin`,
+`abyssal_engine_frame_end`, `abyssal_engine_frame`, `abyssal_engine_get_asset_stats`, `abyssal_engine_asset_mesh`,
+`abyssal_engine_asset_audio`, `abyssal_engine_list_gpus`) take a trailing `uint32_t` size (the caller's `sizeof` of
+the output struct); a size that is neither `>= sizeof(current struct)` nor a published snapshot is refused with
+`INVALID_PARAMETER_EXCEPTION` and nothing is written. They are exported as `<name>_v16` through object-like macros in
+`engine/src/api/engine/core.h`: a stale object file compiled against an earlier header fails to link instead of being
+silently overwritten. The `_v16` link suffix is the compatibility mechanism — there is no v17 rename (decision D1).
+`engine_abi_out_size()` / `ENGINE_ABI_OUT_SIZE` (engine/src/core/engine_abi.h) implement the rule; the _Static_asserts
+freeze the nested layouts and the v16 sizes on 64-bit targets (all shipped ABIs).
 
 Open limits (the S8 limits, then the limits already documented above; §10 has the full list):
 

@@ -124,6 +124,10 @@ uint64_t texture_estimate_bytes(const abyssal_engine_texture_desc* desc);
  * @par Français
  *          Résout (NULL = tout le niveau 0) et contrôle une région de mise à jour.
  *
+ * @param region  Region of the texture level to update (NULL = whole level 0).
+ * @param width         Texture width in pixels.
+ * @param height        Texture height in pixels.
+ * @param mip_count     Number of mip levels of the texture.
  * @param[out] out  The resolved region (unchanged on error).
  * @return  RETURN_SUCCESS or GRAPHICS_TEXTURE_EXCEPTION.
  */

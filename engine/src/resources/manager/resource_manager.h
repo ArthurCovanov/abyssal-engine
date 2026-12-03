@@ -189,6 +189,7 @@ asset_registry* resource_manager_registry(resource_manager* manager);
  *          chemin -> même handle (pas de double chargement). Sans RES_SYNC,
  *          l'état peut rester LOADING jusqu'au prochain update.
  *
+ * @param[in] manager  Resource manager owning the entries.
  * @param[in] type   Expected type (RES_NONE = declared type).
  * @param[in] path   Logical path.
  * @param[in] flags  RES_SYNC | RES_PERMANENT | RES_NO_FALLBACK. RES_PERMANENT
@@ -281,7 +282,10 @@ int resource_is_degraded(const resource_manager* manager, resource_handle handle
  *          Erreur conservée par une entrée FAILED.
  *
  * @param[out] info    Optional.
+ * @param manager       Resource manager owning the entry.
+ * @param handle        Handle of the FAILED entry whose error is kept.
  * @param[out] detail  Optional text "path: reason".
+ * @param detail_cap    Size of the detail buffer.
  * @return  RETURN_SUCCESS, NULL_POINTER_EXCEPTION, RESOURCE_INVALID_HANDLE_EXCEPTION.
  */
 AbyssalReturnCode resource_error(const resource_manager* manager, resource_handle handle, AbyssalReturnInfo* info,

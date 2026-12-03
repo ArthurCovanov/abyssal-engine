@@ -54,7 +54,7 @@ Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce c
 | S7 | Cibles de rendu | terminé |
 | S8 | Assets | terminé |
 
-> **API v16** : étapes S1 à S8 de Mission-0003 (API v15) terminées, plus Mission 0007 (API v16, additive) ; `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`).
+> **API v16** : étapes S1 à S8 de Mission-0003 (API v15) terminées, plus Mission 0007 (`abyssal_engine_get_device_lost` + quatre compteurs d'anomalie, additifs) et Mission 0008 (négociation de taille des neuf getters : argument `uint32_t` taille, symboles liés `_v16`, **non additive**) ; `ABYSSAL_ENGINE_API_VERSION == 16` (`engine/src/api/engine/core.h`).
 
 ## Graphe de dépendances internes
 

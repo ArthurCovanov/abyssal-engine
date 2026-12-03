@@ -209,6 +209,9 @@ AbyssalReturnCode asset_registry_resolve(asset_registry* registry, resource_type
  *          Analyse un manifeste en mémoire. Passe 1 : syntaxe (rien n'est
  *          déclaré en cas d'erreur) ; passe 2 : déclarations.
  *
+ * @param registry      Asset registry the declarations are added to.
+ * @param text          Manifest text in memory.
+ * @param size          Size of text in bytes.
  * @param[out] error_line  Optional: 1-based line of the first error, 0 if none.
  * @return  RETURN_SUCCESS, INVALID_PARAMETER_EXCEPTION (syntax or wrong header
  *          line), EMPTY_DATAS_EXCEPTION (no header at all), or the
@@ -244,6 +247,9 @@ AbyssalReturnCode asset_registry_load_manifest(asset_registry* registry, const f
  *          Un fichier non déclarable est ignoré (WARNING) ; registre plein ou
  *          erreur de list : arrêt.
  *
+ * @param registry      Asset registry to declare into.
+ * @param fs            File system used to list the files below root.
+ * @param root          Directory root of the scan.
  * @param[out] skipped  Optional: number of skipped files. / Optionnel : fichiers ignorés.
  * @return  RETURN_SUCCESS (even with skipped files), NULL_POINTER_EXCEPTION,
  *          INVALID_PARAMETER_EXCEPTION (fs->list missing),

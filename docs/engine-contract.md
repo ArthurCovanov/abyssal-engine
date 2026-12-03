@@ -1881,12 +1881,28 @@ Rules:
    `ABYSSAL_RESOURCE_KIND_COUNT` 5): a top-level size cannot re-layout the middle of `memory_stats`;
    `ABYSSAL_ENGINE_GPU_NAME_SIZE` 256; every handle (one `uint64_t`); `AbyssalReturnInfo`, returned **by value** by
    `abyssal_engine_last_error` (written by the callee into caller storage: 4 pointers on every ABI); and on 64-bit
-   targets (all shipped ABIs) the v16 size of each negotiated struct. Changing one of them fails the build until its
-   snapshot entry is added.
+   targets (all shipped ABIs) the v16 size of each negotiated struct. These asserts document the frozen layouts — they
+   are 64-bit only and the build does **not** gate on a snapshot entry: `ENGINE_ABI_OUT_SIZE` passes `NULL, 0`, so the
+   getters never consult the published-snapshot list and a missing snapshot entry never fails the build. Changing a
+   layout fails the build via these asserts (64-bit targets only). When a struct is appended to, the next append must
+   pass a per-type snapshot table into `ENGINE_ABI_OUT_SIZE` and add the previous size (offset of its first new field)
+   to that type's list; the `_v16` link suffix stays — compatibility is kept by the `_v16` suffix, not by a v17 rename
+   (decision D1, Mission 0008).
 6. **Not negotiated, documented:** `abyssal_engine_config_init` (void) writes `sizeof(abyssal_engine_config)` and
    `abyssal_engine_create` reads the config only after the `api_version` check; `abyssal_engine_host` has no size of
    its own. Both sizes are frozen (208 / 56 bytes on 64-bit): growing either requires a negotiation first. Input
    descriptions (`*_desc`, events) are read with the layout of the host-wide `api_version` only.
+
+**Points to watch.**
+- Input descriptions (`*_desc`, `pass_desc`, events) are inputs, not negotiated outputs: they are read with only
+  `config.api_version` gating (checked first by `create`). The engine reads the caller's fields within its own layout
+  for that api_version, so a caller-owned input struct grown beyond the engine's layout is read only up to the
+  engine's layout — no overflow today, but an over-read risk. Before any caller-owned input struct grows, give it
+  the same size-argument treatment or freeze it with a `_Static_assert` (as `config` 208 and `host` 56 bytes on
+  64-bit are frozen).
+- Test 060 (`tst/060_test_abi_sizes.c`): its success path only checks that the struct prefix is *not* intact
+  (that something was written). A one-byte write would pass; it does not compare the written bytes against the
+  expected content. Strengthen it before relying on it for a shipped layout.
 
 Migration: pass `sizeof` of the object you hand over (`&stats` -> `sizeof stats`, a pointer `p` -> `sizeof *p`, an array
 element -> `sizeof gpus[0]`, a NULL output -> 0). No other behaviour change.

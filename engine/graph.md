@@ -24,3 +24,5 @@ du backend Vulkan (`rendering/vulkan/`) et des tests.
 | `rendering/vulkan/` | `vulkan_renderer.c` (état + cycle de vie) + `renderer/` (`renderer_instance.c`, `renderer_device.c`, `renderer_swapchain.c`, `renderer_frame.c`, `renderer_pipelines.c`, `renderer_commands.c`, `renderer_internal.h`) | `rendering/description/`, `rendering/pipeline/` | Vulkan, loader |
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
+
+**Graphe actuel** : 3879 nœuds · 12895 arêtes · 138 communautés (généré le 2026-12-03 depuis le commit `81e7ac7`, branche `agent/documentalist/doc-mission-0008`). Construit avec `graphify update` (incrémental) ; répertoires de build et bibliothèques externes (Vulkan, Catch2, …) exclus. Rafraîchir avec `graphify update .` après des changements de code.

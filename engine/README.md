@@ -3,7 +3,7 @@
 ## Architecture
 
 Full description (layers, frame walkthrough, surface lifecycle, memory model,
-headless/determinism, GLFW-free gate): [docs/architecture.md](../docs/architecture.md).
+headless/determinism, GLFW-free gate): <a href="../docs/architecture.md">docs/architecture.md</a>.
 
 The engine is a passive library (`libabyssal_engine`) driven frame by frame by a
 host. The PC host is `platform/glfw`; an Android host is not in this tree. The engine
@@ -24,7 +24,7 @@ encoder, either driving the frame itself (frame primitives) or through callbacks
 
 The public API is `engine/src/api/engine.h`, installed as
 `<prefix>/include/abyssal_engine/engine.h` (with `core/return_codes.h` and `core/exceptions/*_exceptions.h`).
-`ABYSSAL_ENGINE_API_VERSION` is **16** (library without game: frame primitives, command encoder, engine-driven callbacks, see [docs/engine-contract.md §8.12](../docs/engine-contract.md); since v11 vertex / index buffers on the engine GPU memory allocator, [§8.14](../docs/engine-contract.md); since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, [§8.15](../docs/engine-contract.md); since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, [§8.16](../docs/engine-contract.md); since v14 render targets and application-defined passes, see [Render targets and passes (API v14)](#render-targets-and-passes-api-v14); since v15 the asset layer, see [Assets (API v15)](#assets-api-v15); since v16 `abyssal_engine_get_device_lost` and the accounting anomaly counters of the memory statistics, [§8.19](../docs/engine-contract.md)).
+`ABYSSAL_ENGINE_API_VERSION` is **16** (library without game: frame primitives, command encoder, engine-driven callbacks, see <a href="../docs/engine-contract.md">docs/engine-contract.md §8.12</a>; since v11 vertex / index buffers on the engine GPU memory allocator, <a href="../docs/engine-contract.md">§8.14</a>; since v12 the memory policy `config.memory`: FREE or CONTROLLED budgets per category and in total, explicit refusals, reclaimers, memory statistics, <a href="../docs/engine-contract.md">§8.15</a>; since v13 textures, samplers, binding sets with a set layout cache and extensible descriptor pools, and the transient uniform ring, <a href="../docs/engine-contract.md">§8.16</a>; since v14 render targets and application-defined passes, see <a href="#render-targets-and-passes-api-v14">Render targets and passes (API v14)</a>; since v15 the asset layer, see <a href="#assets-api-v15">Assets (API v15)</a>; since v16 `abyssal_engine_get_device_lost` and the accounting anomaly counters of the memory statistics (Mission 0007), <a href="../docs/engine-contract.md">§8.19</a>; Mission 0008 added the size negotiation of the nine engine-filled getters (trailing `uint32_t` size, `_v16` link names, not additive), <a href="../docs/engine-contract.md">§8.20</a>).
 
 | Function | Purpose |
 |---|---|
@@ -54,7 +54,7 @@ The public API is `engine/src/api/engine.h`, installed as
 | `abyssal_engine_list_gpus(gpus, sizeof gpus[0], capacity, count)` | Enumerates the Vulkan physical devices (plain instance, no surface). |
 | `abyssal_engine_version()` | Library version string, `"1.0.0"`. |
 | `abyssal_engine_get_memory_stats` / `_reset_memory_peaks` / `_set_memory_budget` / `_set_memory_total_budget` / `_last_memory_failure` / `_add_memory_reclaimer` / `_remove_memory_reclaimer` | API v12 memory policy (`config.memory`): logical bytes per category (HOST, GPU, STAGING, AUDIO) with peaks, `pending_release`, infrastructure part and refusal counters, physical device memory apart; budgets changed at run time (never frees); detail of the last refusal; reclaimer callbacks asked to release memory before a refusal is final; since API v16 the accounting anomaly counters `over_release_count` / `_bytes` and `retire_underflow_count` / `_bytes` (always 0 in a correct engine). Contract §8.15, §8.19. |
-|| `abyssal_engine_load_asset(engine, type, path, out)` / `_retain_asset` / `_release_asset` | API v15 asset layer (`config.assets`): load a file of the host file source by path as a TEXTURE, MESH, SHADER, AUDIO or DATA asset; the same path is the same asset (one more reference, no second read); synchronous, refused inside an acquired frame. See [Assets (API v15)](#assets-api-v15). |
+|| `abyssal_engine_load_asset(engine, type, path, out)` / `_retain_asset` / `_release_asset` | API v15 asset layer (`config.assets`): load a file of the host file source by path as a TEXTURE, MESH, SHADER, AUDIO or DATA asset; the same path is the same asset (one more reference, no second read); synchronous, refused inside an acquired frame. See <a href="#assets-api-v15">Assets (API v15)</a>. |
 || `abyssal_engine_asset_texture` / `_asset_mesh` / `_asset_audio` / `_asset_bytes` | API v15 typed accessors on a held asset (no allocation). |
 || `abyssal_engine_get_asset_stats` / `_unload_unused_assets` / `_set_asset_cache_limit` | API v15 asset statistics, eviction of every cached (unreferenced) asset, cache limit changed at run time. |
 
@@ -68,7 +68,7 @@ draws nothing by itself. Thread contract: one engine thread, checked with `setti
 **Graphics pipeline description (API v8):** `abyssal_engine_graphics_pipeline_desc` = `shaders` /
 `shader_count`, `layout`, `vertex_input`, `state`, `attachments` (colour formats; only
 `ABYSSAL_COLOR_FORMAT_SWAPCHAIN`, at most 1). Capacities and lifetimes:
-[docs/engine-contract.md §8.9](../docs/engine-contract.md).
+<a href="../docs/engine-contract.md">docs/engine-contract.md §8.9</a>.
 
 **Shaders (API v4):** `desc.shaders` points to `shader_count` `abyssal_engine_shader_desc`
 (`stage`, `code`, `size_bytes`, `entry_point`). Stages: VERTEX, FRAGMENT, COMPUTE, GEOMETRY,
@@ -76,7 +76,7 @@ TESSELLATION_CONTROL, TESSELLATION_EVALUATION; only VERTEX and FRAGMENT are supp
 others are rejected (`GRAPHICS_SHADER_STAGE_UNSUPPORTED_EXCEPTION`). Valid code: non-NULL,
 ≥ 20 bytes, multiple of 4, SPIR-V magic `0x07230203`; entry point mandatory (< 64 bytes) and declared by an `OpEntryPoint` of the module for that stage.
 Each stage once, VERTEX + FRAGMENT required. Rules in detail:
-[docs/engine-contract.md §8.2](../docs/engine-contract.md). Pipeline shape:
+<a href="../docs/engine-contract.md">docs/engine-contract.md §8.2</a>. Pipeline shape:
 "INTERFACE CONTRACT of the graphics pipeline" in `engine.h` (no vertex buffer command yet:
 drawable pipelines use `gl_VertexIndex`; push constant values come from the application).
 
@@ -88,7 +88,7 @@ count ≥ 1, stage mask). Translated when the pipeline is built to `VkDescriptor
 `VkPipelineLayout`; descriptor counts above the GPU limits → `GRAPHICS_PIPELINE_LAYOUT_LIMIT_EXCEPTION`
 (when the pipeline is built). The engine pushes nothing: push constant values come from
 `abyssal_engine_cmd_push_constants` (typical app: one range `{VERTEX, 0, 8}`). No descriptor set is allocated or bound yet.
-Rules: [docs/engine-contract.md §8.6](../docs/engine-contract.md).
+Rules: <a href="../docs/engine-contract.md">§8.6</a>.
 
 **Vertex input (API v6):** `desc.vertex_input` = `bindings` (`binding` < 16 and unique,
 `stride`, `input_rate` `ABYSSAL_VERTEX_INPUT_RATE_{VERTEX,INSTANCE}`) + `attributes` (`location`
@@ -97,7 +97,7 @@ float / uint / sint x1-4 or `UNORM8X4`, `offset` + format size <= stride). All z
 input (`gl_VertexIndex`). Translated to the pipeline vertex input state; strides / offsets above
 the GPU limits → `GRAPHICS_VERTEX_INPUT_LIMIT_EXCEPTION` when the pipeline is built. No vertex
 buffer is bound yet: a pipeline with attributes is built but not drawn. Rules:
-[docs/engine-contract.md §8.7](../docs/engine-contract.md).
+<a href="../docs/engine-contract.md">§8.7</a>.
 
 **Pipeline states (API v7):** `desc.state` = `topology` (triangle list/strip, line
 list/strip, point list), `rasterization` (polygon mode, cull mode, front face, rasterizer
@@ -107,8 +107,8 @@ attachment: blend enable, factors, operations, write mask; empty = no blending, 
 pipeline (triangle list, fill, cull back, clockwise, no depth test, no blending, 1 sample).
 Declared but rejected (`GRAPHICS_PIPELINE_STATE_UNSUPPORTED_EXCEPTION`): polygon modes LINE /
 POINT, rasterizer discard, depth test (no depth attachment yet), sample counts above 1. Rules:
-[docs/engine-contract.md §8.8](../docs/engine-contract.md). Intermediate state
-and remaining limitations: [docs/engine-contract.md §8.5](../docs/engine-contract.md).
+<a href="../docs/engine-contract.md">§8.8</a>. Intermediate state
+and remaining limitations: <a href="../docs/engine-contract.md">§8.5</a>.
 
 **Threading:** every function of an engine instance must be called from the same thread
 (the host thread that delivers the surface events and owns the graphics context).
@@ -202,7 +202,7 @@ Source: `src/core/engine_assets.{c,h}` (one asset layer per engine instance, no 
 - Frame path: the accessors and `get_asset_stats` allocate nothing. `load_asset` is refused inside an acquired frame (ENGINE_STATE_EXCEPTION): load between frames or before the first one. Before the device exists, textures and buffers keep their CPU copy until the first surface, as for `create_*`.
 - Thread: the engine thread only, like every `abyssal_engine_*` call. The file source callbacks run on that thread, synchronously, inside `load_asset`.
 - Leaks: assets still referenced at `abyssal_engine_destroy` are listed, one WARNING each ("asset layer: resource '<path>' still referenced at shutdown (<n> reference(s))"), then destroyed with the cached ones.
-- Platforms: PC `abyssal_platform_glfw_file_source` (paths relative to the current directory, the game directory under `run_app`; see [platform/glfw/README.md](../platform/glfw/README.md)). Android `android_assets_file_source` (APK assets/, installed by the Android bridge; the Android host is a separate repository).
+- Platforms: PC `abyssal_platform_glfw_file_source` (paths relative to the current directory, the game directory under `run_app`; see <a href="../platform/glfw/README.md">platform/glfw/README.md</a>). Android `android_assets_file_source` (APK assets/, installed by the Android bridge; the Android host is a separate repository).
 - Known limits (S8): loads are synchronous (no asynchronous or streamed loading); no mesh format besides the raw AMSH (no glTF / OBJ); PNG and Ogg only on the PC build; audio assets are decoded but nothing plays them (no audio backend in the frame API yet); no hot reload; the cache limit counts CPU and GPU bytes together.
 
 ## Usage (PC host)
@@ -269,7 +269,7 @@ int main(int argc, char** argv)
 Application-driven: the host calls the primitives itself each frame (`abyssal_engine_frame_begin`,
 its fixed steps, `abyssal_engine_frame_acquire`, passes when `skip == ABYSSAL_FRAME_RENDERED`,
 then `abyssal_engine_frame_end` ALWAYS); see the example in the header comment of the frame
-section of `engine.h` and [docs/engine-contract.md §8.12](../docs/engine-contract.md). Both
+section of `engine.h` and <a href="../docs/engine-contract.md">docs/engine-contract.md §8.12</a>. Both
 modes share one implementation (`abyssal_engine_frame` is written with the primitives only).
 
 `abyssal_platform_glfw_run` is the platform's loop: `poll_events`, then
@@ -305,7 +305,7 @@ libraries it lists, next to the executable or in `PATH`.
 
 ## Graphe des dépendances internes
 
-Le fichier [`graph.md`](graph.md) présente les dépendances entre les modules **de ce
+Le fichier [<a href="graph.md">graph.md</a>] présente les dépendances entre les modules **de ce
 dossier uniquement** (code sur lequel on travaille). Les bibliothèques externes
 (Vulkan, Catch2, …) n'y sont pas graphées : elles constituent la limite d'interface
 du backend Vulkan (`rendering/vulkan/`) et des tests.
