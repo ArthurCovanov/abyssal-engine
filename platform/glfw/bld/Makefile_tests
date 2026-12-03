@@ -1,7 +1,7 @@
 # Build AND run each test when its source is present; a failing test fails unit_tests.
 TESTS_ODIR = obj/tests
 
-unit_tests: config_tests input_tests gpu_tests
+unit_tests: config_tests input_tests audio_tests gpu_tests
 
 config_tests:
 	@set -e; if [ -f tst/010_test_config_cli.c ]; then \
@@ -28,6 +28,17 @@ input_tests:
 		$(TDIR)/020_test_glfw_input.exe || { echo "FAILED: $(TDIR)/020_test_glfw_input.exe"; exit 1; }; \
 	else \
 		echo "skip input_tests (tst/020_test_glfw_input.c absent)"; \
+	fi
+
+audio_tests:
+	@set -e; if [ -f tst/061_test_glfw_audio.c ]; then \
+	mkdir -p $(TESTS_ODIR) $(TDIR); \
+	$(GCC) -o $(TESTS_ODIR)/061_test_glfw_audio.o -c tst/061_test_glfw_audio.c $(INCLUDES) $(PKGCCFLAGS); \
+	$(GPP) -o $(TDIR)/061_test_glfw_audio.exe $(TESTS_ODIR)/061_test_glfw_audio.o $(LIB_STATIC) $(ENGINE_LIB) $(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) -lpthread `${PKGCMD} --libs vulkan`; \
+	echo "built $(TDIR)/061_test_glfw_audio.exe"; \
+	$(TDIR)/061_test_glfw_audio.exe || { echo "FAILED: $(TDIR)/061_test_glfw_audio.exe"; exit 1; }; \
+	else \
+	echo "skip audio_tests (tst/061_test_glfw_audio.c absent)"; \
 	fi
 
 # GPU test of the run-time graphics pipelines (window + Vulkan GPU, validation layer
@@ -111,5 +122,5 @@ gpu_tests: lib shaders
 
 clean_tests:
 	rm -rf $(TESTS_ODIR)
-	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE) $(GPU_TEXTURES_TEST_EXE) $(GPU_PASSES_TEST_EXE) \
+	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(TDIR)/061_test_glfw_audio.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE) $(GPU_TEXTURES_TEST_EXE) $(GPU_PASSES_TEST_EXE) \
 		$(GPU_ASSETS_TEST_EXE) $(GPU_SYNC_TEST_EXE) $(GPU_OVERLAP_TEST_EXE)

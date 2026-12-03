@@ -14,7 +14,7 @@ DEMO_OBJS = $(DEMO_ODIR)/main.o $(DEMO_ODIR)/triangle_scene.o
 $(TDIR)/main.exe: $(DEMO_OBJS) $(LIB_STATIC) $(ENGINE_LIB)
 	mkdir -p $(TDIR)
 	$(GPP) -o $@ $(DEMO_OBJS) $(LIB_STATIC) $(ENGINE_LIB) \
-		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) `${PKGCMD} --libs vulkan`
+		$(PKGCLIBS_LOCAL) $(PKGCLIBS_THIRD_PARTY) $(PKGCLIBS) -lpthread `${PKGCMD} --libs vulkan`
 
 clean_demo:
 	rm -rf $(DEMO_ODIR)
