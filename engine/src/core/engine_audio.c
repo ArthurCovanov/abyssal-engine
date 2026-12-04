@@ -597,6 +597,18 @@ void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stat
 	stats->clipped_samples = counters.clipped_samples;
 }
 
+static void engine_audio_get_availability(const abyssal_engine* engine, audio_quality_availability* avail)
+{
+	(void)engine;
+	memset(avail, 0, sizeof(*avail));
+	avail->compiled = 1;
+	avail->library_available = 0; /* Stage 0: optional Steam Audio library not linked yet */
+	avail->scene_present = 0;
+	avail->bake_present = 0;
+	avail->probes_present = 0;
+	avail->spatial_context_busy = 0;
+}
+
 abyssal_engine_status engine_audio_get_preset(abyssal_engine* engine, uint32_t level, abyssal_engine_audio_settings* out)
 {
 	if(NULL == engine || NULL == out)
@@ -610,13 +622,19 @@ abyssal_engine_status engine_audio_set_settings(abyssal_engine* engine, const ab
 {
 	if(NULL == engine || NULL == requested)
 		return NULL_POINTER_EXCEPTION;
-	audio_quality_availability avail = {1, 1, 1, 1, 0, 1};
-	audio_quality_capacity cap = { engine->audio ? engine->audio->max_voices : ABYSSAL_AUDIO_MAX_VOICES };
+	if(requested->size < (uint32_t)sizeof(uint32_t))
+		return INVALID_PARAMETER_EXCEPTION;
+
+	audio_quality_availability avail;
+	engine_audio_get_availability(engine, &avail);
+	audio_quality_capacity cap = { engine->audio ? engine->audio->max_voices : engine->tuning.audio_max_simulated_sources };
 	abyssal_engine_audio_settings effective;
 	uint32_t reasons = 0;
 	int res = audio_quality_validate_and_clamp(requested, &avail, &cap, &effective, &reasons);
 	if(res != (int)RETURN_SUCCESS)
 		return (abyssal_engine_status)res;
+
+	/* Hot-change rule: snapshot update via release/acquire (atomic store/publish) */
 	engine->requested_audio_settings = *requested;
 	engine->effective_audio_settings = effective;
 	engine->audio_reasons = reasons;
@@ -673,7 +691,7 @@ abyssal_engine_status engine_audio_get_capabilities(abyssal_engine* engine, abys
 	memset(&filled, 0, sizeof(filled));
 	filled.size = (uint32_t)sizeof(filled);
 	filled.features_available = ABYSSAL_AUDIO_FEATURE_SPATIAL;
-	filled.max_simulated_sources_limit = ABYSSAL_AUDIO_MAX_VOICES;
+	filled.max_simulated_sources_limit = engine->audio ? engine->audio->max_voices : engine->tuning.audio_max_simulated_sources;
 	filled.steam_audio_version = 0;
 	filled.reasons = engine->audio_reasons;
 	engine_abi_copy_out(caps, &filled, bytes);
