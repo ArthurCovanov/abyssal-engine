@@ -171,3 +171,31 @@ CMake 81/81 x4 with 071 run with the library, 0 skips, 0 warnings, 0 unexpected 
 lines x3; launcher all passed; checks incl. gate rules self-test. Focused: no-SDK cmake-debug lane PASS with the 071
 skip reported as allowed; three stripped-environment hops refused (exit 2). A065 (003036c9, Android 16 / API 36):
 030, 031, 070, 071 all exit 0 (071 with libphonon.so 4.8.1: create-failure cases, binaural, forced exhaustion).
+
+## Correction cycle 2 (Opus, re-review of engine `bffd3d7` / Android `0579571`: one MEDIUM)
+
+Engine `4aa1f9f` (fix + tests + contract), then this state section (missions/ only); Android `be62644`.
+
+1. MEDIUM fixed: a close that could not drain lost the only handle on the pinned generation (engine->audio set to
+   NULL, mixer block not freed, the public close then refused with ENGINE_STATE_EXCEPTION since the mixer was
+   closed, so no retry, destroy left the library pinned and the slot busy). Now: the closed mixer block is kept in
+   `engine->audio_pinned` (only the block the generation reads, `holds_generation`); `abyssal_engine_audio_close` is
+   accepted while something is pinned and retries the drain; once it drains, the generation is retired and the
+   pinned block freed (also when the audio was reopened meanwhile: that open got SPATIAL_CONTEXT_BUSY). Destroy makes
+   the same retry; still undrained, the generation is abandoned like a quarantined device (one WARNING, arena +
+   mixer block + library kept and reported as live AUDIO memory, slot busy for the rest of the process). Contract
+   8.23 and the `abyssal_engine_audio_close` header updated.
+2. 071 stub-SDK cases (no SDK needed): (a) undrained close: AUDIO_PLAYING_EXCEPTION, not retired, block reachable,
+   retry while held refused; (b) after `steam_alloc_leave` the second close succeeds, unpins, frees, AUDIO back;
+   (c) the next open claims the slot (no BUSY); variant with a reopen while pinned; (d) destroy after an undrained
+   close: drained -> no host block left, slot free; still held -> one WARNING, slot busy for a later engine, only
+   the arena and mixer block kept (freed by the test). Mutation in a scratch copy: bffd3d7 close/destroy/API
+   restored -> 25 failed checks across (a)-(d), then the test crashes (SegFault) in the abandoned-destroy case; only
+   the old API check restored -> 8 failures; block pointer not kept -> 25 failed checks, then the same crash;
+   unmutated copy -> pass.
+3. Android 030: failures counted through an `int*` (same pattern as 031).
+
+Tests run: full gate on `4aa1f9f` (GATE_UBSAN/HARDENING/REQUIRE_GPU/LAUNCHER=1 as arguments, SDK dir exported):
+**PASS, 9 lanes**, CMake 81/81 x4 with 071 run with the library, 0 skips, 0 warnings, 0 unexpected validation lines;
+Makefile 52 pass lines x3; checks; launcher all passed. A065 (003036c9): 030, 031, 070, 071 all exit 0 (071 with
+libphonon.so 4.8.1 including the new stub cases); Android build warnings 0 in the audio path (pre-existing elsewhere).
