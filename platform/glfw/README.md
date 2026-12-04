@@ -55,27 +55,21 @@ skipped frames and a deferred pipeline build failure (one warning, `pipeline_fai
 the summary) do not stop it. An application-driven host calls `poll_events` and the engine
 frame primitives itself.
 
-## Audio (Mission 0009)
+## Audio (Mission 0010)
 
-The host owns the audio device: `abyssal_platform_glfw_audio_start()` (OpenAL backend,
-`src/audio/glfw_audio.{c,h}`) opens the engine mixer and the default OpenAL device,
-then runs one stream thread that feeds `abyssal_engine_audio_render` output
-(interleaved stereo S16) to OpenAL. With no device (`alcOpenDevice` failure) or with
-`--no-audio` / `config.silent`, the mixer is still pumped in real time into a discarded
-scratch buffer: voices progress and end exactly as with a device, output silent, no
-OpenAL call. One log line on success (`stdout`) or on failure (`stderr`);
-`RETURN_SUCCESS` in both modes, so the engine and the application never see the
-difference. `abyssal_platform_glfw_audio_stop()` joins the thread and tears down
-OpenAL on the calling thread (engine thread, before `abyssal_engine_destroy`);
-the engine mixer stays open until destroy.
+The platform requests playback with `abyssal_platform_glfw_audio_start()`.
+The engine opens the system endpoint and drives its mixer through miniaudio.
+When device initialization fails, or `--no-audio` / `config.silent` is set,
+the platform opens the manual mixer and discards PCM on a clocked worker.
+Silent mode advances voices without opening a playback device.
 
-`abyssal_platform_glfw_audio_get_stats()` reports `device_open`, `device_name`,
-`sample_rate`, `buffers_queued`, `buffers_processed`, `underruns` and
-`frames_rendered`. The demo run prints them with `--stats`:
+On the owner thread, call `abyssal_platform_glfw_audio_stop()` before engine
+teardown. This drains the engine-owned callbacks or joins the manual worker.
+The mixer stays open for the application shutdown callback.
 
-```
-audio: device=1 name="OpenAL Soft on ..." rate=48000 queued=56 processed=52 underruns=0 frames=57344
-```
+`--stats` reports the endpoint name, client sample rate and mixer frames rendered.
+The session API retains the old queue and underrun fields for compatibility;
+they return zero because the platform no longer measures them.
 
 ## Public API
 
@@ -87,5 +81,5 @@ audio: device=1 name="OpenAL Soft on ..." rate=48000 queued=56 processed=52 unde
 ## Graphe des dépendances internes
 
 Le fichier [`graph.md`](graph.md) présente les dépendances entre les modules **de ce
-dossier uniquement**. Les bibliothèques externes (GLFW, Vulkan, OpenAL) n'y sont
+dossier uniquement**. Les bibliothèques externes (GLFW, Vulkan) n'y sont
 pas graphées : elles constituent la limite d'interface du runtime PC.

@@ -14,7 +14,7 @@ endif()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ABYSSAL_GLFW REQUIRED IMPORTED_TARGET GLOBAL glfw3)
-pkg_check_modules(ABYSSAL_OPENAL REQUIRED IMPORTED_TARGET GLOBAL openal)
+
 find_package(Threads REQUIRED)
 
 set(ABYSSAL_PLATFORM_GLFW_SOURCES
@@ -37,7 +37,7 @@ target_include_directories(abyssal_platform_glfw
 		"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
 # engine/src and engine/src/api come from abyssal_engine (PUBLIC include dirs)
 target_link_libraries(abyssal_platform_glfw
-	PUBLIC abyssal_engine PkgConfig::ABYSSAL_GLFW PkgConfig::ABYSSAL_OPENAL abyssal::inih Threads::Threads)
+	PUBLIC abyssal_engine PkgConfig::ABYSSAL_GLFW abyssal::inih Threads::Threads)
 if(WIN32)
 	target_link_libraries(abyssal_platform_glfw PUBLIC gdi32)
 endif()
@@ -310,22 +310,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/058_test_gpu_frame_overlap.c")
 		PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300)
 endif()
 
-# Headless audio backend test (OpenAL device or silent fallback): no window, no GPU.
-# The engine dir is the working directory so the audio asset fixture
-# (engine/res/audio/sounds/WEAPSwrd_Epee (ID 0129)_LS.ogg) loads by relative path.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/061_test_glfw_audio.c")
-	add_executable(abyssal_platform_glfw_audio_tests
-		tst/061_test_glfw_audio.c)
-	target_include_directories(abyssal_platform_glfw_audio_tests PRIVATE
-		"${CMAKE_CURRENT_SOURCE_DIR}/src"
-		"${CMAKE_CURRENT_SOURCE_DIR}/src/api")
-	target_link_libraries(abyssal_platform_glfw_audio_tests PRIVATE
-		abyssal_platform_glfw PkgConfig::ABYSSAL_OPENAL Threads::Threads)
-	target_compile_options(abyssal_platform_glfw_audio_tests PRIVATE -Wall -fmessage-length=0)
-	add_test(NAME abyssal_platform_glfw_audio_tests
-		COMMAND abyssal_platform_glfw_audio_tests
-		WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-endif()
 
 # Opt-in PC smoke test (needs a display and a GPU): tst/smoke_pc.sh on the demo.
 option(ABYSSAL_PLATFORM_GLFW_SMOKE "Register the PC smoke ctest (window + GPU required)" OFF)

@@ -21,15 +21,15 @@ ENGINE_LIB = $(ENGINE_DIR)/lib/libabyssal_engine.a
 PKGCMD   = pkg-config --dont-define-prefix
 PKGLOCAL = /usr/local/pkgconfig
 
-PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags vulkan openal glfw3`
+PKGCCFLAGS_INSTALLED = `${PKGCMD} --cflags vulkan glfw3`
 PKGCCFLAGS_LOCAL     = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags c_utils vulkan_utils`
 PKGCCFLAGS_THIRD_PARTY = `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --cflags sqlite inih`
 PKGCCFLAGS = ${PKGCCFLAGS_INSTALLED} ${PKGCCFLAGS_LOCAL} $(PKGCCFLAGS_THIRD_PARTY)
 
 ifeq ($(UNAME_S), Linux)
-	PKGCLIBS   = `${PKGCMD} --libs vulkan openal vorbis ogg vorbisfile cairo freetype2 x11 glfw3` -lpng -lz -lfontconfig
+	PKGCLIBS   = `${PKGCMD} --libs vulkan vorbis ogg vorbisfile cairo freetype2 x11 glfw3` -lpng -lz -lfontconfig
 else
-	PKGCLIBS   = `${PKGCMD} --libs vulkan openal vorbis ogg vorbisfile cairo freetype2 glfw3`     -lpng -lz -lgdi32
+	PKGCLIBS   = `${PKGCMD} --libs vulkan vorbis ogg vorbisfile cairo freetype2 glfw3`     -lpng -lz -lgdi32
 endif
 PKGCLIBS_LOCAL =  -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs c_utils vulkan_utils`
 PKGCLIBS_THIRD_PARTY = -Wl,-Bstatic `PKG_CONFIG_PATH=${PKGLOCAL} ${PKGCMD} --libs sqlite inih`
@@ -92,7 +92,8 @@ Version: $(VERSION)\n\
 Requires: abyssal_engine\n\
 Requires.private: glfw3 vulkan\n\
 Cflags: -I\$${prefix}/include -I\$${prefix}/include/abyssal_platform_glfw\n\
-Libs: -L\$${libdir} -l$(LIB_TARGET)\n" > $@
+Libs: -L\$${libdir} -l$(LIB_TARGET)\n\
+Libs.private: -lpthread\n" > $@
 
 lib: $(LIB_STATIC) $(PC_FOLD)/$(PC_FILE)
 
