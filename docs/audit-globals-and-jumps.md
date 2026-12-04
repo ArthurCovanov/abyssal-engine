@@ -80,7 +80,8 @@ user pointer of the callback (`host.user`, ...). Output and exit codes unchanged
 
 ## 4. Status (2026-11-26, branch `agent/devl/no-goto-globals` in every repo)
 
-All items G1-G5, A1-A7 and T1-T8 are fixed and integrated; only X1-X5 remain.
+All items G1-G5, A1-A7 and T1-T8 are fixed and integrated; only the accepted exceptions remain: X1-X5, plus X6 and
+X8 added by Mission 0011 (X7, a C++ shim, was withdrawn before implementation).
 
 | item | fix | commit (repo) |
 |------|-----|---------------|

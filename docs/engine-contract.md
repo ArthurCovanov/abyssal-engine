@@ -2107,8 +2107,8 @@ Levels: OFF 0 (default at create), LOW 1 (SPATIAL), MEDIUM 2 (+ HRTF, direct sim
 
 **Effective = requested AND available**, recomputed at `frame_begin`, by the setters, at audio open / close and when
 the overflow latches; a change republishes every live voice (adopted at the next render, relaxed mailboxes). Reasons:
-NOT_COMPILED, LIBRARY_MISSING, SPATIAL_CONTEXT_BUSY (one spatial context per process), BUDGET, and
-SPATIAL_MEMORY_OVERFLOW (owner engine only). Features of later stages (occlusion, reflections, reverb, pathing) are
+NOT_COMPILED, LIBRARY_MISSING, SPATIAL_CONTEXT_BUSY (one spatial context per process), BUDGET,
+SPATIAL_MEMORY_OVERFLOW (owner engine only) and SPATIAL_INIT_FAILED (library loaded, an SDK create failed at open). Features of later stages (occlusion, reflections, reverb, pathing) are
 NOT_COMPILED in 0011: unprobed Steam Audio paths are never created.
 
 **OFF / LOW.** OFF ignores poses: `abyssal_engine_play_spatial` renders exactly like `abyssal_engine_audio_play` with the
@@ -2120,8 +2120,11 @@ both folded into the voice's Q16 gains (integer render path).
 `AUDIO_STEAM=1` (default `audio_steam_none.c`). It **loads** `phonon.dll` / `libphonon.so` at run time (never linked; the
 application ships the library next to it); only the Apache-2.0 headers 4.8.1 are vendored (`src/audio/steam/vendor`).
 At audio open with HRTF requested: one budget-admitted AUDIO arena (`engine_tuning.audio_steam_arena_bytes_{16,32,64}`,
-18 / 20 / 24 MiB from the measured 48 kHz / 512-frame peaks), then context, default HRTF and min(sources, voices)
-bilinear binaural effects. Render: a binaural voice is resampled to mono float per 512-frame block, rendered by
+18 / 20 / 24 MiB: rounded-up ceilings of the measured 48 kHz / 512-frame peaks, `engine/tst/probes/steam_audio_sdk.md`),
+then context, default HRTF and min(sources, voices) bilinear binaural effects. A failed SDK create (library loaded)
+gives SPATIAL_INIT_FAILED, never LIBRARY_MISSING: drained, the partial generation is released and retired; if a
+callback is still inside the allocator gate it is pinned instead (reported as SPATIAL_CONTEXT_BUSY) and released by
+`abyssal_engine_audio_close` once it drains. Render: a binaural voice is resampled to mono float per 512-frame block, rendered by
 `iplBinauralEffectApply`, converted back to the int32 accumulator (one block of latency; float on this path: not
 bit-exact across CPUs). Rule 7: `tst/check_audio_render.sh` allows `{memset} U {ipl*Apply}` only.
 
@@ -2132,7 +2135,14 @@ failed.` and aborts. Spill bytes are charged to AUDIO by SAMPLING (frame_begin, 
 reset, open / close): never vetoed, never a second charge; an overrun they start has the cause `spill` and
 `last_overrun_infra` stays NONE. The first sampled spill latches, for the rest of that spatial generation, the
 field-identical LOW (SPATIAL requested) or OFF bundle with SPATIAL_MEMORY_OVERFLOW and one WARNING line; both setters
-stay degraded until the audio is closed. `abyssal_engine_memory_stats` gains, at its end, `spatial_overflow_current_bytes`,
+stay degraded until the audio is closed.
+
+**OPEN POINT (spill sampling vs. CONTROLLED admission).** `engine_audio_sample_spill` runs at the sampling points
+above, not on ordinary allocations: a spill made on another thread between two samples is not yet in AUDIO / total
+when `memory_reserve` admits a CONTROLLED allocation, so that admission can succeed against a stale AUDIO / total.
+Latent for the probed HRTF path (every create, hence every spill, runs on the owner thread inside audio open, which
+samples right after). It must be solved (e.g. sample the ledger inside `memory_reserve` for AUDIO and total) before
+any SDK path that allocates off the owner thread is enabled (reflections / simulation, stage 4). `abyssal_engine_memory_stats` gains, at its end, `spatial_overflow_current_bytes`,
 `_peak_bytes`, `_total_bytes`, `_allocations`, `_frees` (688 bytes; the first v16 layout, 648 bytes, stays an accepted
 published snapshot, §8.20).
 
@@ -2141,3 +2151,7 @@ committed mutants as negative controls), 071 (real library, skipped with 77 when
 `ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` is given to CMake or the environment), Android `run_device_tests.sh` (030, 031, 070,
 071 with `libphonon.so` pushed when `ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` is set), and the SDK probe
 `tst/probes/run_steam_audio_sdk.py` (sizes, alignments 16..4096, size 0, NULL / malloc-failure child processes).
+Quality Gate (`engine/tst/run_gate.sh`, `docs/CONVENTIONS.md` section 5): the 071 skip is an allowed optional-SDK skip,
+even with `GATE_REQUIRE_GPU=1`, only when no library directory is configured; the summary then states that the Steam
+Audio SDK lane was SKIPPED (SDK absent). With `ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` configured, a skip or failure of 071
+fails the gate.

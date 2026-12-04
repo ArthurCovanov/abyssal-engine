@@ -256,7 +256,12 @@ GPU tests with the validation layer. Run it from the repository root (any bash, 
 engine/tst/run_gate.sh                       # or: make -C engine gate
 GATE_REQUIRE_GPU=1 GATE_UBSAN=1 GATE_HARDENING=1 GATE_LAUNCHER=1 engine/tst/run_gate.sh   # full gate
 GATE_LANES="cmake-release checks" engine/tst/run_gate.sh                   # a subset
+engine/tst/run_gate.sh GATE_REQUIRE_GPU=1 GATE_UBSAN=1                    # settings as arguments
+ABYSSAL_STEAM_AUDIO_LIBRARY_DIR=<sdk>/lib/windows-x64 GATE_REQUIRE_GPU=1 ... engine/tst/run_gate.sh   # with the Steam Audio SDK lane
 ```
+
+`NAME=VALUE` arguments (`GATE_*`, `ABYSSAL_*`, `VK_*`, `VULKAN_*`, `MSYS2_ROOT` only) are exported exactly
+like the variables; anything else is refused (exit 2).
 
 Lanes, in order, stopping at the first failure:
 
@@ -264,7 +269,7 @@ Lanes, in order, stopping at the first failure:
 |---|---|
 | `cmake-debug` / `cmake-release` | `cmake -DCMAKE_BUILD_TYPE=Debug` / `Release`, `-DABYSSAL_WERROR=ON`, full build + `ctest -V` |
 | `make-debug` / `make-release` | engine `clean clean_all_tests`, then `MODE=debug` / `release`, `WERROR=1`, lib + `unit_tests` |
-| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` + `tst/check_validation_filter.sh` (fixture self-test of the validation-message scanner) + `tst/check_helper_copy.sh` (byte-exact launcher, apps/00 and apps/01 copies of `msys2_env.sh`; SKIP per missing checkout, `ABYSSAL_LAUNCHER_DIR` / `ABYSSAL_APPS_DIR`) |
+| `checks` | `tst/check_glfw_free.sh` + `tst/check_frame_alloc.sh` + `tst/check_validation_filter.sh` (fixture self-test of the validation-message scanner) + `tst/check_gate_rules.sh` (self-test of `tst/gate_rules.sh`: optional-SDK skip verdicts, `NAME=VALUE` arguments, stripped-environment refusal end to end on Windows) + `tst/check_helper_copy.sh` (byte-exact launcher, apps/00 and apps/01 copies of `msys2_env.sh`; SKIP per missing checkout, `ABYSSAL_LAUNCHER_DIR` / `ABYSSAL_APPS_DIR`) |
 | `ubsan` (`GATE_UBSAN=1`) | CMake Debug `-DABYSSAL_SANITIZE=ubsan` (trap mode) + ctest |
 | `cmake-hardening` / `make-hardening` (`GATE_HARDENING=1`) | CMake Release `-DABYSSAL_SANITIZE=hardening` + ctest; Makefile `MODE=release SANITIZE=hardening WERROR=1` lib + `unit_tests` |
 | `launcher` (`GATE_LAUNCHER=1`) | launcher Makefile `clean`, `build`, `check` (unit tests against the stub engine), 0 warnings; `GATE_LAUNCHER=1` also builds and tests the nested launcher in the CMake lanes (`-DABYSSAL_BUILD_LAUNCHER=ON`, OFF otherwise so the engine gate does not need gtk4) |
@@ -281,8 +286,18 @@ output or its captured logs fails the lane.
 With `GATE_REQUIRE_GPU=1`, the gate uses the Vulkan loader before running any lane (including on
 Linux) to create an instance with `VK_LAYER_KHRONOS_validation` and enumerate physical devices.
 This uses the existing Vulkan build dependencies, not `vulkaninfo`. The test lanes still fail on
-skips (e.g. no window system or usable test device); the sole exception is the known Win32-only
-engine fault test (`059`) on non-Windows hosts. The gate reports this skip but does not fail on it.
+skips (e.g. no window system or usable test device). Two skips are allowed (rules in
+`tst/gate_rules.sh`, self-tested by `tst/check_gate_rules.sh`); the gate reports them but does not fail:
+
+- platform-only: the known Win32-only engine fault test (`059`) on non-Windows hosts;
+- optional SDK: the Steam Audio test `071` (`abyssal_engine_steam_audio_tests`, CMake lanes only, the
+  Makefile lanes do not build it) exits 77 when the Steam Audio library is absent. The skip is allowed
+  only when no library directory was configured (`ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` neither exported nor in
+  the CMake cache) and 071 printed its `library absent` line; the summary then says `Steam Audio SDK lane
+  (071) SKIPPED - SDK absent ... the real-SDK cases did NOT run`, also on the `GATE: PASS` line. With a
+  configured directory 071 is required: a skip, a missing library or a failure fails the gate. A gate
+  that must cover the real SDK exports `ABYSSAL_STEAM_AUDIO_LIBRARY_DIR=<sdk>/lib/windows-x64`.
+
 The script ends with a summary table (counts, durations) and `GATE: PASS` / `GATE: FAIL - <lane>:
 <reason>`, exit code 0 / 1 (2: environment error). Build trees and logs go to `build-gate/`
 (`GATE_OUT`, gitignored by `build-*/`); `GATE_KEEP_BUILD=1` reuses the CMake trees and `GATE_JOBS=N`
@@ -310,6 +325,13 @@ fails when the two copies differ: edit the engine file, then copy it. Git for Wi
   of `pacman`/`gcc` (`command -v`, `where.exe`), else the parent chain of the script and of the current
   directory. The two msys runtimes do not share the environment: only `GATE_*`, `ABYSSAL_*`, `VK_*`,
   `VULKAN_*` and `MSYS2_ROOT` are forwarded (never `MSYS2_ARG_CONV_EXCL` / `MSYS_NO_PATHCONV`);
+- stripped environment (`run_gate.sh` only): an MSYS2 program started from Git Bash (for instance
+  `<msys2>/usr/bin/bash.exe engine/tst/run_gate.sh`, or MSYS2's `/usr/bin` first in `PATH`) receives
+  only `PATH`, `HOME`, `MSYSTEM`, `TERM` and the Windows system directories, so every `GATE_*` export is
+  lost before the script starts and it would run its 5 default lanes and print PASS. The gate detects the
+  hop (no `COMSPEC` and no `USERPROFILE`, which Windows always defines, outside its own re-execution) and
+  refuses (exit 2, `REFUSED - stripped environment`) unless the settings are passed as `NAME=VALUE`
+  arguments. The summary prints the `GATE_*` settings it actually received;
 - no MSYS2 found: exit 2 with the fix (open the MSYS2 UCRT64 shell, or set `MSYS2_ROOT`);
 - Linux and other systems: unchanged, native tools, no re-exec.
 
@@ -369,7 +391,7 @@ Standing rules for our own C/C++ (engine, platform, launcher, apps, libs) — pr
 1. **No `goto`.** Prefer early returns and status codes; one cleanup helper per owned resource, safe on zero/partial init (`if (status != OK) { cleanup(&ctx); return status; }`).
 2. **No mutable global / file-scope state**, and no non-const `static` locals used as hidden mutable state. Allowed: `static const` tables, X-macro tables, `#define`, `static` functions. Callbacks that need data take a `void*` user pointer.
 3. **Status vocabulary** is `AbyssalReturnCode` / `abyssal_engine_status` from `core/return_codes.h` and the `*_exceptions.h` X-macro tables (`RETURN_SUCCESS` and the exception enumerators). Do not invent parallel error enums on the frame path.
-4. **Accepted exceptions** (platform/framework forced state, wrap-malloc test gate, Catch2/GObject generated statics, process-wide C locale/fds) are listed and confined in [audit-globals-and-jumps.md](audit-globals-and-jumps.md) (X1–X5). New exceptions need an in-place comment and an audit row.
+4. **Accepted exceptions** (platform/framework forced state, wrap-malloc test gate, Catch2/GObject generated statics, process-wide C locale/fds) are listed and confined in [audit-globals-and-jumps.md](audit-globals-and-jumps.md) (X1–X6 and X8; X7, a C++ shim, was withdrawn). New exceptions need an in-place comment and an audit row.
 5. **Classic render pass code only in `rendering/vulkan/vulkan_rendering.c`** (S7): the `VkRenderPass`, framebuffer and render target barrier code of the Vulkan backend lives there alone; a dynamic rendering switch replaces that file only.
 6. **Engine raw file formats are little-endian and parsed byte by byte** (S8, `resources/assets/asset_formats.c`: the `ATEX` texture and `AMSH` mesh headers, 32 bytes, version 1). Every field is read from unsigned bytes with shifts, never by casting the buffer to a struct; the file size is checked exactly against the header and the declared sizes before any payload is read, and index values are range-checked against the vertex count. The same parser runs on every platform.
 7. **Codecs are selected by the build file, never by `#ifdef`**: `CMakeLists.txt` and `bld/Makefile_engine` compile either `resources/assets/asset_codecs.c` (PC: libpng, vorbisfile) or `asset_codecs_none.c` (Android and the fake-renderer frame tests: PNG and Ogg refused with `ASSET_UNSUPPORTED_EXCEPTION`). The source files contain no codec `#ifdef`; a new codec is a new file in both build systems.
