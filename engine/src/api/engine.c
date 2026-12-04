@@ -995,6 +995,41 @@ abyssal_engine_status abyssal_engine_audio_open(abyssal_engine* engine, const ab
 	return engine_memory_finish(engine, status, mark);
 }
 
+abyssal_engine_status abyssal_engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc, uint32_t backend)
+{
+	abyssal_engine_status status = creation_check(engine);
+	if(status != RETURN_SUCCESS) return status;
+	const uint64_t mark = engine_memory_mark(engine);
+	status = engine_audio_open_device(engine, desc, backend);
+	if(engine_memory_try_reclaim(engine,status,mark)) status = engine_audio_open_device(engine,desc,backend);
+	return engine_memory_finish(engine,status,mark);
+}
+
+abyssal_engine_status abyssal_engine_audio_get_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info, uint32_t size)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(status != RETURN_SUCCESS) return status;
+	if(!info) return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_device_info,size);
+	if(!bytes) return INVALID_PARAMETER_EXCEPTION;
+	abyssal_engine_audio_device_info filled;
+	engine_audio_device_info(engine,&filled);
+	engine_abi_copy_out(info,&filled,bytes);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status abyssal_engine_audio_device_suspend(abyssal_engine* engine)
+{
+	abyssal_engine_status status = creation_check(engine);
+	return status != RETURN_SUCCESS ? status : engine_audio_device_running(engine, 0u);
+}
+
+abyssal_engine_status abyssal_engine_audio_device_resume(abyssal_engine* engine)
+{
+	abyssal_engine_status status = creation_check(engine);
+	return status != RETURN_SUCCESS ? status : engine_audio_device_running(engine, 1u);
+}
+
 abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine)
 {
 	abyssal_engine_status status = audio_check(engine);

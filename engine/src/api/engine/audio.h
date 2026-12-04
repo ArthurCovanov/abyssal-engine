@@ -117,6 +117,82 @@ typedef enum abyssal_engine_voice_state
 	ABYSSAL_VOICE_PAUSED        /**< Live and paused. */
 } abyssal_engine_voice_state;
 
+/* ------------------------------------------------------------------ */
+/* Engine-owned playback device (Mission 0010, additive, API v16)       */
+/* ------------------------------------------------------------------ */
+
+/** Audio backends (abyssal_engine_audio_device_info.backend). MANUAL is selected only by
+ *  abyssal_engine_audio_open (the host pulls with abyssal_engine_audio_render). */
+enum
+{
+	ABYSSAL_AUDIO_BACKEND_MANUAL = 0, /**< Host-pulled stream (abyssal_engine_audio_open), no device. */
+	ABYSSAL_AUDIO_BACKEND_SYSTEM = 1, /**< Engine-owned physical output (miniaudio; never falls back to NULL). */
+	ABYSSAL_AUDIO_BACKEND_NULL   = 2  /**< Engine-owned clocked null device (tests, headless), no endpoint. */
+};
+/** Sticky, advisory device notifications since open (abyssal_engine_audio_device_info.events). */
+enum
+{
+	ABYSSAL_AUDIO_DEVICE_LOST     = 1u, /**< The device stopped or was interrupted while running. */
+	ABYSSAL_AUDIO_DEVICE_REROUTED = 2u  /**< The backend moved the stream to another endpoint (default device change). */
+};
+/** Size of abyssal_engine_audio_device_info.name (bytes, NUL included). */
+#define ABYSSAL_AUDIO_DEVICE_NAME_SIZE 256
+
+/** Current audio selection and capabilities (abyssal_engine_audio_get_device_info).
+ *  sample_rate 0 means no audio stream is open. */
+typedef struct abyssal_engine_audio_device_info
+{
+	uint32_t backend;        /**< ABYSSAL_AUDIO_BACKEND_*, chosen at open. */
+	uint32_t sample_rate;    /**< Mixer rate (stereo S16), the negotiated device client rate when owned. */
+	uint32_t has_device;     /**< 1 when a physical endpoint is open (SYSTEM), 0 for NULL / MANUAL. */
+	uint32_t events;         /**< ABYSSAL_AUDIO_DEVICE_* bits, sticky since open. */
+	uint32_t backend_mask;   /**< Backends compiled in (bit k = backend k), not hardware availability. */
+	char name[ABYSSAL_AUDIO_DEVICE_NAME_SIZE]; /**< NUL-terminated device name, open-time snapshot ("" when MANUAL). */
+} abyssal_engine_audio_device_info;
+
+/**
+ * [engine thread, outside a frame] Open the mixer AND an engine-owned playback
+ * device, then start it. The device format is negotiated first (stereo S16,
+ * desc->sample_rate requested, 0 = device default), the mixer is created at
+ * the ACTUAL rate, then the device thread starts calling the mixer render. No
+ * stream is returned: the host never calls abyssal_engine_audio_render on an
+ * owned device. No implicit fallback: a missing device fails and the host
+ * chooses (e.g. abyssal_engine_audio_open + its own clock, silent mode).
+ * Close with abyssal_engine_audio_close (drains the device before freeing).
+ * @param engine  Engine instance.
+ * @param desc    Same frozen descriptor as abyssal_engine_audio_open (NULL = defaults).
+ * @param backend ABYSSAL_AUDIO_BACKEND_SYSTEM or ABYSSAL_AUDIO_BACKEND_NULL.
+ * @return RETURN_SUCCESS; INVALID_PARAMETER_EXCEPTION (backend, desc); ENGINE_STATE_EXCEPTION
+ *         (audio already open); MEMORY_* (AUDIO budget or allocator refusal, nothing left open);
+ *         AUDIO_INIT_EXCEPTION (no usable device, or start failed; nothing left open).
+ */
+abyssal_engine_status abyssal_engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                                       uint32_t backend);
+/**
+ * [engine thread] Stop the owned device and wait until no render callback is
+ * in flight (voices keep their positions). Idempotent.
+ * @param engine Engine instance.
+ * @return RETURN_SUCCESS; ENGINE_STATE_EXCEPTION when no owned device is open.
+ */
+abyssal_engine_status abyssal_engine_audio_device_suspend(abyssal_engine* engine);
+/**
+ * [engine thread] Restart a suspended owned device. Idempotent when running.
+ * @param engine Engine instance.
+ * @return RETURN_SUCCESS; ENGINE_STATE_EXCEPTION when no owned device is open; AUDIO_INIT_EXCEPTION.
+ */
+abyssal_engine_status abyssal_engine_audio_device_resume(abyssal_engine* engine);
+/**
+ * [engine thread, any state] Fill the current audio selection. size is the
+ * caller's sizeof(*info), negotiated as in abyssal_engine_get_memory_stats
+ * (§8.20); a refused size writes nothing.
+ * @param engine Engine instance.
+ * @param info   Output.
+ * @param size   sizeof(*info).
+ * @return RETURN_SUCCESS; NULL_POINTER_EXCEPTION; ENGINE_STATE_EXCEPTION; INVALID_PARAMETER_EXCEPTION (size).
+ */
+abyssal_engine_status abyssal_engine_audio_get_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info,
+                                                           uint32_t size);
+
 /** Counters of the mixer (abyssal_engine_audio_get_stats). */
 typedef struct abyssal_engine_audio_stats
 {

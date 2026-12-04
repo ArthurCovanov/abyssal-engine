@@ -173,6 +173,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_assets.c
 	src/core/engine_audio.c
 	src/audio/audio_mixer.c
+	src/audio/device/audio_device.c
 	src/events/event_queue.c
 	src/memory/arena.c
 	src/memory/memory_accounting.c
@@ -560,6 +561,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 
 	# --- Frame primitives on the fake renderer (033 state machine + allocation gate, 034 mode equivalence) ---
 	# Engine sources WITHOUT the Vulkan backend + tst/fixture/fake_renderer.c (FRAME_CORE_OBJS of bld/Makefile_tests)
+	add_library(abyssal_device_test_object OBJECT src/audio/device/audio_device.c)
+	target_include_directories(abyssal_device_test_object PRIVATE src)
+	target_compile_options(abyssal_device_test_object PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 	set(ABYSSAL_ENGINE_FRAME_TEST_SOURCES
 		src/core/return_codes.c
 		src/core/engine_core.c
@@ -575,6 +579,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/engine_assets.c
 		src/core/engine_audio.c
 		src/audio/audio_mixer.c
+		$<TARGET_OBJECTS:abyssal_device_test_object>
 		${ABYSSAL_RESOURCE_CORE_SOURCES}
 		src/resources/assets/asset_formats.c
 		src/resources/assets/asset_codecs_none.c
@@ -701,6 +706,20 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_link_libraries(abyssal_engine_audio_tests PRIVATE Threads::Threads)
 		abyssal_engine_wrap_allocator(abyssal_engine_audio_tests tst/062_test_audio.c)
 		target_compile_options(abyssal_engine_audio_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		# Mission 0010: device adapter (063, private seam, clocked null backend), threaded PCM release
+		# stress (064), engine-owned device through the public API (065)
+		foreach(case IN ITEMS device:063_test_audio_device stress:064_test_audio_stress owned:065_test_audio_owned)
+			string(REPLACE ":" ";" pair "${case}")
+			list(GET pair 0 tag)
+			list(GET pair 1 source)
+			set(target abyssal_engine_audio_${tag}_tests)
+			add_executable(${target} tst/${source}.c ${ABYSSAL_AUDIO_TEST_SOURCES})
+			target_include_directories(${target} PRIVATE src tst)
+			target_compile_options(${target} PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+			target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+			add_test(NAME ${target} COMMAND ${target})
+			set_tests_properties(${target} PROPERTIES TIMEOUT 20)
+		endforeach()
 		add_test(NAME abyssal_engine_audio_tests COMMAND abyssal_engine_audio_tests)
 	endif()
 

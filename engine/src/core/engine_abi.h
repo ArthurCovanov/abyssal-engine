@@ -107,6 +107,8 @@ static inline void engine_abi_copy_out(void* out, const void* filled, uint32_t b
 _Static_assert((int)ABYSSAL_MEMORY_CATEGORY_COUNT == 4, "memory_stats.category[] / physical[] are frozen (API v16)");
 _Static_assert((int)ABYSSAL_RESOURCE_KIND_COUNT == 5, "memory_stats.live[] is frozen (API v16)");
 _Static_assert(ABYSSAL_ENGINE_GPU_NAME_SIZE == 256, "abyssal_engine_gpu.name is frozen (API v16)");
+_Static_assert(ABYSSAL_AUDIO_DEVICE_NAME_SIZE == 256, "abyssal_engine_audio_device_info.name is frozen (API v16)");
+_Static_assert(sizeof(abyssal_engine_audio_device_info) == 276, "abyssal_engine_audio_device_info v16 layout: grow only at the tail");
 // Handles written through create_* / load_asset / asset_texture: one 64-bit id, never negotiated
 // Poignées : un identifiant 64 bits, jamais négocié
 _Static_assert(sizeof(abyssal_engine_buffer) == sizeof(uint64_t), "handle layout is frozen");

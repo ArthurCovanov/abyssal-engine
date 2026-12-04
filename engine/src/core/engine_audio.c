@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "audio/audio_mixer.h"
+#include "audio/device/audio_device.h"
 #include "core/engine_assets.h"
 #include "core/engine_audio.h"
 #include "core/engine_core.h"
@@ -62,6 +63,8 @@ typedef struct audio_owner_slot
 
 struct engine_audio
 {
+	audio_device* device;
+	uint32_t backend, rate, running;
 	void* block;                       /**< The AUDIO allocation (this struct at its start). */
 	size_t block_size;
 	abyssal_engine_audio_stream* stream;
@@ -141,6 +144,7 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 		return MEMORY_ALLOCATION_EXCEPTION;
 	memset(block, 0, owner_bytes + slots_bytes);
 	engine_audio* audio = (engine_audio*)(void*)block;
+	audio->rate = resolved.sample_rate;
 	audio->block = block;
 	audio->block_size = size;
 	audio->slots = (audio_owner_slot*)(void*)(block + owner_bytes);
@@ -154,6 +158,62 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 	engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: mixer open (%u Hz, %u voices, %zu bytes)", resolved.sample_rate,
 	           resolved.max_voices, size);
 	return RETURN_SUCCESS;
+}
+
+static void device_pull(void* stream, int16_t* out, uint32_t frames)
+{
+	(void)abyssal_engine_audio_render(stream, out, frames);
+}
+
+abyssal_engine_status engine_audio_device_running(abyssal_engine* engine, uint32_t run)
+{
+	engine_audio* audio = engine->audio;
+	if(!audio || !audio->device) return ENGINE_STATE_EXCEPTION;
+	if(audio->running == run) return RETURN_SUCCESS;
+	if(run)
+	{
+		abyssal_engine_status status = audio_device_start(audio->device, device_pull, audio->stream);
+		if(status != RETURN_SUCCESS) return status;
+	}
+	else audio_device_stop_and_drain(audio->device);
+	audio->running = run;
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc, uint32_t backend)
+{
+	abyssal_engine_audio_desc resolved = {0};
+	if(desc) resolved = *desc;
+	if(engine->audio) return ENGINE_STATE_EXCEPTION;
+	if(resolved.reserved[0] || resolved.reserved[1] || resolved.max_voices > ABYSSAL_AUDIO_MAX_VOICES ||
+	   (resolved.sample_rate && (resolved.sample_rate < ABYSSAL_AUDIO_MIN_SAMPLE_RATE || resolved.sample_rate > ABYSSAL_AUDIO_MAX_SAMPLE_RATE)))
+		return INVALID_PARAMETER_EXCEPTION;
+	audio_device* device = NULL;
+	abyssal_engine_status status = audio_device_open(&engine->memory,backend,resolved.sample_rate,&device,&resolved.sample_rate);
+	if(status != RETURN_SUCCESS) return status;
+	status = engine_audio_open(engine,&resolved,NULL);
+	if(status != RETURN_SUCCESS) { audio_device_close(device); return status; }
+	engine->audio->device = device;
+	engine->audio->backend = backend;
+	status = engine_audio_device_running(engine,1u);
+	if(status != RETURN_SUCCESS) engine_audio_close(engine);
+	return status;
+}
+
+void engine_audio_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info)
+{
+	engine_audio* audio = engine->audio;
+	memset(info,0,sizeof(*info));
+	info->backend_mask = (1u << ABYSSAL_AUDIO_BACKEND_MANUAL) | (1u << ABYSSAL_AUDIO_BACKEND_SYSTEM) | (1u << ABYSSAL_AUDIO_BACKEND_NULL);
+	if(!audio) return;
+	info->backend = audio->backend;
+	info->sample_rate = audio->rate;
+	info->has_device = audio->backend == ABYSSAL_AUDIO_BACKEND_SYSTEM;
+	info->events = audio_device_events(audio->device);
+	const char* name = audio_device_name(audio->device);
+	size_t n = strlen(name);
+	if(n >= sizeof(info->name)) n = sizeof(info->name) - 1u;
+	memcpy(info->name,name,n);
 }
 
 /** Release the asset of a slot leaving LIVE / PENDING and mark it FREE. */
@@ -172,6 +232,7 @@ void engine_audio_close(abyssal_engine* engine)
 	uint32_t live = 0;
 	if(NULL == audio)
 		return;
+	audio_device_close(audio->device);
 	// The renderer is stopped (precondition): every slot can be released now
 	// Le rendu est arrêté (précondition) : toutes les cases peuvent être libérées
 	for(i = 0; i < audio->slot_count; i++)
