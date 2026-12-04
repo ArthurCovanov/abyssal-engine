@@ -1,12 +1,13 @@
-# 0011 — decision required; stopped before X6
 
-Engine branch `agent/dev-leader-astra/audio-quality-1`, base `852452b`. No engine changes integrated. Do not retry the mission on a different leader as a substitute for the allocator decision.
+## Windows shim feasibility, measured by claude (2026-12-04, scratch: dev-leader-astra/cache/scratch/sa-win-shim-0011)
 
-## Verification verdict
-
-**A′ failed the clean-exhaustion condition on the default Windows CPU backend.** The 4.8.1 release did not return control to the C host after the allocator could not supply memory on the first reflections run. The same setup without exhaustion completed five simulation/output cycles, with 122 allocations and 122 frees. The debugger log confirms a Windows C++ exception (`0xe06d7363`) from the SDK at the failed call. This is not a measured binaural-render failure. It invalidates the process-wide allocator contract requested for the spatial subsystem. Increasing the reservation changes the likelihood, not the failure semantics.
-
-Independent leader checks: matched the release DLL SHA-256 `ca3dbc01dbc24492717011e80f6a51404ca143ae344ca660971d2c983f1e058d`, inspected control and debugger logs. Separately built a UCRT64 allocator-capacity check with `-Wall -Wextra -Werror`: sufficient memory permitted context + default HRTF open/release; a zero-byte budget at context creation or limited capacity at HRTF creation returned status 2 and a null handle. These clean initialization failures do not extend to simulation. The simulator control reported only 64-byte-aligned requests on its calling thread; observed peak live payload 1,973,016 bytes, not a production budget. No inference about other backends or concurrency. Artifacts: `dev-senior-sol/cache/scratch/sa-simulator-0011/{control.log,deny112.log,deny112-gdb.log}` and `dev-leader-astra/cache/scratch/0011-budget-*.log`. No further fault runs, sizing, alignment stress, or X6 implementation after the stop.
+- The earlier Windows control crash (0xC0000409) was a probe bug, not an SDK result: **Steam Audio calls the allocate callback with bytes == 0** (backtrace: probe_alloc(bytes=0, alignment=64) from iplSimulatorCreate); the probe aborted on it. Contract fact for X6: the trampoline must accept size 0 and return a valid non-NULL pointer.
+- Fixed control on Windows (UCRT64 GCC/G++ 16.2.0, C host + C++ shim, same SDK DLL sha256 ca3dbc01...): five simulation outputs, 122 allocations / 122 frees, exit 0. Steady state shows no growth after the first reflections run (used = 1974152 on runs 2, 3, 4).
+- **Exhaustion with the GCC shim on Windows: catch(...) does NOT catch the SDK exception.** Arena cap 1973900 (denial during the first reflections run, alloc 118): the process dies with exit code 0xE06D7363 (MSVC C++ exception), the shim's catch(...) never runs; frame #8 is run_reflections_shim. The DLL is MSVC-built; the MinGW GCC personality does not handle MSVC exceptions.
+- Android arm64 (NDK, libc++): catch works (see section above).
+- Other denial points are clean: source creation denied returns status 2 and a null handle (cap <= 1970000).
+- Consequence: a GCC-compiled C++ shim cannot provide clean exhaustion on Windows. Options for the user are listed in the report to claude. No production code changed.
+igned requests on its calling thread; observed peak live payload 1,973,016 bytes, not a production budget. No inference about other backends or concurrency. Artifacts: `dev-senior-sol/cache/scratch/sa-simulator-0011/{control.log,deny112.log,deny112-gdb.log}` and `dev-leader-astra/cache/scratch/0011-budget-*.log`. No further fault runs, sizing, alignment stress, or X6 implementation after the stop.
 
 ## Handoff and effort (parallel task elapsed times, not additive)
 
