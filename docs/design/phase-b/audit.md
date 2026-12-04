@@ -19,7 +19,7 @@
 Baseline: `abyssal-engine` @ `f335fe5` (branch `agent/iago/phase-b`), nested repos
 `launcher/` and `platform/android/` and app `apps/01_Abysm_Labyrinth_of_Despair`
 read only. Everything below was checked in the code (grep + reading), not taken
-from the older `AUDIT-20261125.md` (paths and file names in it are obsolete).
+from the older `../../../docs/audits/AUDIT-20261125.md` (paths and file names in it are obsolete).
 
 Line counts: `engine/src` 6 187 lines C/H (of which `rendering/vulkan/vulkan_renderer.c`
 2 330), `platform/glfw` 495, tests 361.

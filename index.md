@@ -22,11 +22,11 @@ Les documents techniques vivent sous `docs/` (ils sont déjà à la racine du d�
 
 Documents à la racine du workspace `AbyssalEngine/` (liens relatifs depuis ce coffre) :
 
-- [../Mission-0003.txt](../Mission-0003.txt) — mission texte (étapes S1–S8, décisions A.1–A.6)
-- [../DESIGN-0003-phases6-8.md](../DESIGN-0003-phases6-8.md) — phases 6 à 8 de la conception (S5–S7 à venir, S8 fait)
-- [../REVIEW-0003-phases3-5-doc.md](../REVIEW-0003-phases3-5-doc.md) — revue documentaire des phases 3 à 5
-- [../REVIEW-0003-phases3-5-devl.md](../REVIEW-0003-phases3-5-devl.md) — revue de développement des phases 3 à 5
-- [../AUDIT-0003-phase0.md](../AUDIT-0003-phase0.md) — audit phase 0
+- [../missions/0003-evolution-progressive-architecture-graphique.md](../missions/0003-evolution-progressive-architecture-graphique.md) — mission texte (étapes S1–S8, décisions A.1–A.6)
+- [../docs/design/DESIGN-0003-phases6-8.md](../docs/design/DESIGN-0003-phases6-8.md) — phases 6 à 8 de la conception (S5–S7 à venir, S8 fait)
+- [../docs/reviews/REVIEW-0003-phases3-5-doc.md](../docs/reviews/REVIEW-0003-phases3-5-doc.md) — revue documentaire des phases 3 à 5
+- [../docs/reviews/REVIEW-0003-phases3-5-devl.md](../docs/reviews/REVIEW-0003-phases3-5-devl.md) — revue de développement des phases 3 à 5
+- [../docs/audits/AUDIT-0003-phase0.md](../docs/audits/AUDIT-0003-phase0.md) — audit phase 0
 
 ## S-steps (résumé)
 
