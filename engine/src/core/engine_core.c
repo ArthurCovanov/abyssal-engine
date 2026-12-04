@@ -189,6 +189,11 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	engine->host = *host;
 	engine->last_error = CREATE_RETURN_INFO(RETURN_SUCCESS);
 	engine_tuning_defaults(&(engine->tuning));
+	abyssal_engine_audio_settings off_preset;
+	audio_quality_get_preset(ABYSSAL_AUDIO_QUALITY_OFF, &(engine->tuning), &off_preset);
+	engine->requested_audio_settings = off_preset;
+	engine->effective_audio_settings = off_preset;
+	engine->audio_reasons = 0;
 	// The pool allocates nothing until the first created pipeline / rien n'est alloué avant le premier pipeline
 	pipeline_store_init(&(engine->pipelines), &(engine->memory), renderer_pipeline_size(), engine->tuning.pool_chunk_slots);
 	frame_serial_init(&(engine->serials));

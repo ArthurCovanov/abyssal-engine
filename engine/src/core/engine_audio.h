@@ -70,4 +70,12 @@ abyssal_engine_status engine_audio_voice_state(abyssal_engine* engine, abyssal_e
 /** Counters (all zero when not open). Never allocates. */
 void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats);
 
+/* Audio quality API (Mission 0011, Stage 0) */
+abyssal_engine_status engine_audio_get_preset(abyssal_engine* engine, uint32_t level, abyssal_engine_audio_settings* out);
+abyssal_engine_status engine_audio_set_settings(abyssal_engine* engine, const abyssal_engine_audio_settings* requested);
+abyssal_engine_status engine_audio_set_quality(abyssal_engine* engine, uint32_t level);
+abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested, abyssal_engine_audio_settings* effective);
+abyssal_engine_status engine_audio_get_quality(abyssal_engine* engine, uint32_t* level);
+abyssal_engine_status engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps, uint32_t size);
+
 #endif /* _INC_ENGINE_AUDIO_H_ */

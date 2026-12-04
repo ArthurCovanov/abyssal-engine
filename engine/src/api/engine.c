@@ -1143,3 +1143,71 @@ abyssal_engine_status abyssal_engine_audio_get_stats(abyssal_engine* engine, aby
 	engine_abi_copy_out(stats, &filled, bytes);
 	return RETURN_SUCCESS;
 }
+
+abyssal_engine_status abyssal_engine_audio_get_preset(abyssal_engine* engine, uint32_t level,
+                                                        abyssal_engine_audio_settings* out)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	return engine_audio_get_preset(engine, level, out);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_settings(abyssal_engine* engine,
+                                                        const abyssal_engine_audio_settings* requested)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == requested)
+		return NULL_POINTER_EXCEPTION;
+	return engine_audio_set_settings(engine, requested);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_quality(abyssal_engine* engine, uint32_t level)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_quality(engine, level);
+}
+
+abyssal_engine_status abyssal_engine_audio_get_settings(abyssal_engine* engine,
+                                                        abyssal_engine_audio_settings* requested,
+                                                        abyssal_engine_audio_settings* effective)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_get_settings(engine, requested, effective);
+}
+
+abyssal_engine_status abyssal_engine_audio_get_quality(abyssal_engine* engine, uint32_t* level)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == level)
+		return NULL_POINTER_EXCEPTION;
+	return engine_audio_get_quality(engine, level);
+}
+
+abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engine,
+                                                            abyssal_engine_audio_capabilities* caps,
+                                                            uint32_t size)
+{
+	abyssal_engine_status status = entry_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(NULL == caps)
+		return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_capabilities, size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	abyssal_engine_audio_capabilities filled;
+	engine_audio_get_capabilities(engine, &filled, sizeof(filled));
+	engine_abi_copy_out(caps, &filled, bytes);
+	return RETURN_SUCCESS;
+}
