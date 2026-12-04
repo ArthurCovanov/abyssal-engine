@@ -180,6 +180,11 @@ steam_claim_result steam_alloc_claim(void)
 	return STEAM_CLAIM_BUSY;
 }
 
+int steam_alloc_claimed(void)
+{
+	return 0u != atomic_load_explicit(&(g_steam_slot.claimed), memory_order_acquire);
+}
+
 void steam_alloc_release_claim(void)
 {
 	atomic_store_explicit(&(g_steam_slot.claimed), 0u, memory_order_release);
@@ -324,18 +329,17 @@ uint64_t steam_alloc_unpublished_faults(void)
 
 int steam_alloc_admit(steam_arena* arena)
 {
-	const uint_least32_t before = atomic_fetch_add_explicit(&(arena->gate), 1u, memory_order_acquire);
-	if(MUTANT_GATE != STEAM_ALLOC_TEST_MUTANT && 0u != (before & STEAM_GATE_CLOSED))
+	if(MUTANT_GATE == STEAM_ALLOC_TEST_MUTANT)
 	{
-		atomic_fetch_sub_explicit(&(arena->gate), 1u, memory_order_release);
-		return 0;
+		atomic_fetch_add_explicit(&(arena->gate), 1u, memory_order_acquire);
+		return 1;
 	}
-	return 1;
+	return steam_alloc_gate_enter(&(arena->gate));
 }
 
 void steam_alloc_leave(steam_arena* arena)
 {
-	atomic_fetch_sub_explicit(&(arena->gate), 1u, memory_order_release);
+	steam_alloc_gate_leave(&(arena->gate));
 }
 
 /* ------------------------------------------------------------------ */

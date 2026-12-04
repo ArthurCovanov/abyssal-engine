@@ -77,12 +77,47 @@ abyssal_engine_status engine_audio_voice_state(abyssal_engine* engine, abyssal_e
 /** Counters (all zero when not open). Never allocates. */
 void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats);
 
-/* Audio quality API (Mission 0011, Stage 0) */
+/* ------------------------------------------------------------------ */
+/* Quality (Mission 0011): requested / effective settings, spill        */
+/* ------------------------------------------------------------------ */
+
+/** Quality setters / getters behind api/engine/audio.h (engine checks done by the caller). Never allocate, except
+ *  that a request needing HRTF may load the optional Steam Audio library once (owner thread). */
 abyssal_engine_status engine_audio_get_preset(abyssal_engine* engine, uint32_t level, abyssal_engine_audio_settings* out);
 abyssal_engine_status engine_audio_set_settings(abyssal_engine* engine, const abyssal_engine_audio_settings* requested);
 abyssal_engine_status engine_audio_set_quality(abyssal_engine* engine, uint32_t level);
-abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested, abyssal_engine_audio_settings* effective);
-abyssal_engine_status engine_audio_get_quality(abyssal_engine* engine, uint32_t* level);
-abyssal_engine_status engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps, uint32_t size);
+abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested,
+                                                abyssal_engine_audio_settings* effective);
+/** Level derived from the effective settings. */
+uint32_t engine_audio_get_quality(const abyssal_engine* engine);
+/** Complete capabilities struct (the caller negotiates the copy). */
+void engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps);
+
+/** Binaural effects audio open must create for the recorded request (0 = no spatial context). */
+uint32_t engine_audio_open_effects(abyssal_engine* engine, uint32_t max_voices);
+
+/** Recompute the effective settings from the requested ones and the availability now (frame_begin, setters, open,
+ *  close, overflow latch); a change republishes every live voice (adopted at the next render). */
+void engine_audio_recompute(abyssal_engine* engine);
+
+/** Sample this engine's spill ledger: latch the sticky overflow (one log line per generation) and mirror the live
+ *  spill bytes into the AUDIO accounting (frame_begin, frame_end, memory peaks reset, audio open / close). */
+void engine_audio_sample_spill(abyssal_engine* engine);
+
+/** Spill breakdown of this engine (live sample + closed generations), for the memory statistics tail. */
+typedef struct engine_audio_spill
+{
+	uint64_t current;      /**< Live charged spill bytes now. */
+	uint64_t peak;         /**< Highest sampled since the last peak reset. */
+	uint64_t total;        /**< Cumulative charged bytes. */
+	uint64_t allocations;  /**< Successful spills. */
+	uint64_t frees;        /**< Spill frees. */
+	uint64_t failures;     /**< Failed spill mallocs (never observable: the process aborts). */
+	uint64_t mirrored;     /**< Live bytes mirrored into the AUDIO accounting at the last sample. */
+} engine_audio_spill;
+void engine_audio_spill_stats(const abyssal_engine* engine, engine_audio_spill* out);
+
+/** New spill peak epoch (abyssal_engine_reset_memory_peaks), seeded with the live charge. */
+void engine_audio_reset_spill_peak(abyssal_engine* engine);
 
 #endif /* _INC_ENGINE_AUDIO_H_ */

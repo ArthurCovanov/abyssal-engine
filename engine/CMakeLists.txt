@@ -97,6 +97,17 @@ set_property(TARGET abyssal::vulkan_utils APPEND PROPERTY INTERFACE_LINK_LIBRARI
 # Warning set (Mission 0005, same list as the Makefile WARN_COMMON / WARN_C): engine code and tests
 # build with 0 warnings. -DABYSSAL_WERROR=ON turns them into errors (on in the Quality Gate).
 option(ABYSSAL_WERROR "Treat engine warnings as errors" OFF)
+# Mission 0011 stage 2: optional Steam Audio backend (HRTF). OFF = audio/steam/audio_steam_none.c (NOT_COMPILED).
+# ON compiles audio/steam/audio_steam.c, which LOADS phonon.dll / libphonon.so at run time (nothing is linked; only
+# the Apache-2.0 headers are vendored in src/audio/steam/vendor). Goldens 061/062 never touch it either way.
+option(ABYSSAL_AUDIO_STEAM "Build the optional Steam Audio (HRTF) backend, loaded at run time" OFF)
+if(ABYSSAL_AUDIO_STEAM)
+	set(ABYSSAL_AUDIO_STEAM_SOURCE src/audio/steam/audio_steam.c)
+else()
+	set(ABYSSAL_AUDIO_STEAM_SOURCE src/audio/steam/audio_steam_none.c)
+endif()
+# Vendored Steam Audio headers: system headers (the engine warning set applies to our code only)
+include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/steam/vendor")
 set(ABYSSAL_ENGINE_WARNINGS -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wformat=2 -Wundef -Wvla
 	-Wpointer-arith -Wcast-qual -Wwrite-strings
 	$<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes> $<$<COMPILE_LANGUAGE:C>:-Wmissing-prototypes>)
@@ -175,6 +186,9 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/audio/audio_mixer.c
 	src/audio/audio_quality.c
 	src/audio/audio_spatial.c
+	src/audio/audio_spatial_render.c
+	src/audio/steam/audio_steam_alloc.c
+	${ABYSSAL_AUDIO_STEAM_SOURCE}
 	src/audio/device/audio_device.c
 	src/events/event_queue.c
 	src/memory/arena.c
@@ -229,6 +243,9 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/rendering/gpu/gpu_selection.c)
 
 add_library(abyssal_engine STATIC ${ABYSSAL_ENGINE_SOURCES})
+if(ABYSSAL_AUDIO_STEAM)
+	target_link_libraries(abyssal_engine PUBLIC ${CMAKE_DL_LIBS}) # dlopen of libphonon.so (Linux / Android)
+endif()
 target_compile_options(abyssal_engine PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 target_include_directories(abyssal_engine PUBLIC
 	"${CMAKE_CURRENT_SOURCE_DIR}/src"       # headers live next to their sources
@@ -583,6 +600,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/audio/audio_mixer.c
 		src/audio/audio_quality.c
 		src/audio/audio_spatial.c
+		src/audio/audio_spatial_render.c
+		src/audio/steam/audio_steam_alloc.c
+		${ABYSSAL_AUDIO_STEAM_SOURCE}
 		$<TARGET_OBJECTS:abyssal_device_test_object>
 		${ABYSSAL_RESOURCE_CORE_SOURCES}
 		src/resources/assets/asset_formats.c
@@ -692,6 +712,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		add_executable(abyssal_engine_audio_mixer_tests
 			tst/061_test_audio_mixer.c
 			src/audio/audio_mixer.c
+			src/audio/audio_spatial_render.c
 			src/core/return_codes.c)
 		target_include_directories(abyssal_engine_audio_mixer_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -715,6 +736,7 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			tst/068_test_audio_spatial.c
 			src/audio/audio_spatial.c
 			src/audio/audio_mixer.c
+			src/audio/audio_spatial_render.c
 			src/core/return_codes.c)
 		target_include_directories(abyssal_engine_audio_spatial_tests PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")

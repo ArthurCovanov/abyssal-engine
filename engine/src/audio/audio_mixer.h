@@ -65,6 +65,7 @@ typedef struct audio_slot
 	atomic_uint_least32_t paused;     /**< 1 = paused. */
 	atomic_uint_least64_t gains;      /**< Q16 left gain (low 32 bits) | Q16 right gain (high 32 bits). */
 	atomic_uint_least64_t step;       /**< Source frames per output frame, 32.32 fixed point. */
+	atomic_uint_least64_t spatial;    /**< Binaural word (audio_spatial_word; 0 = integer path, the default). */
 	/* Plain fields: written by the owner while the slot is free, read by the renderer when it adopts the voice */
 	const int16_t* samples;           /**< Interleaved PCM of the asset. */
 	uint64_t frames;                  /**< Frames of samples (1 .. AUDIO_MIXER_MAX_FRAMES). */
@@ -87,7 +88,10 @@ typedef struct audio_voice
 	uint64_t step;             /**< 32.32, read once per render call. */
 	uint32_t paused;           /**< Read once per render call. */
 	uint32_t reserved;
+	uint64_t spatial;          /**< Binaural word, read once per render call (0 = integer path). */
 } audio_voice;
+
+struct audio_spatial_stream;
 
 /** Render side of the mixer (public opaque type of api/engine/audio.h). */
 struct abyssal_engine_audio_stream
@@ -98,6 +102,9 @@ struct abyssal_engine_audio_stream
 	uint32_t reserved;
 	audio_slot* slots;                     /**< slot_count mailboxes. */
 	audio_voice* voices;                   /**< slot_count renderer states. */
+	struct audio_spatial_stream* spatial;  /**< Binaural hook (Mission 0011): set by the owner before the stream is
+	                                            handed out, NULL without a spatial context (then the render path is
+	                                            exactly the integer mixer). */
 	atomic_uint_least32_t master_gain;     /**< Q16. */
 	atomic_uint_least64_t render_calls;    /**< Renderer counters (single writer). */
 	atomic_uint_least64_t frames_rendered;
@@ -165,6 +172,9 @@ void audio_mixer_set_step(abyssal_engine_audio_stream* stream, uint32_t slot, ui
 
 /** @brief Owner: pause flag of a slot (relaxed). */
 void audio_mixer_set_paused(abyssal_engine_audio_stream* stream, uint32_t slot, uint32_t paused);
+
+/** @brief Owner: binaural word of a slot (relaxed; 0 = integer path). */
+void audio_mixer_set_spatial(abyssal_engine_audio_stream* stream, uint32_t slot, uint64_t word);
 
 /** @brief Owner: master gain, Q16 (relaxed). */
 void audio_mixer_set_master(abyssal_engine_audio_stream* stream, uint32_t gain);

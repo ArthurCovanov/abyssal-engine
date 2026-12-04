@@ -31,7 +31,9 @@ else ifeq ($(SANITIZE),hardening)
 else ifneq ($(SANITIZE),)
   $(error SANITIZE=$(SANITIZE) is not a verified configuration: use ubsan or hardening)
 endif
-CFLAGS   = $(CFLAGS_COMMON) $(WARN_COMMON) $(WARN_C) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS)
+# Vendored Steam Audio headers (Mission 0011): system headers, outside the warning set
+STEAM_VENDOR_FLAGS = -isystem src/audio/steam/vendor
+CFLAGS   = $(CFLAGS_COMMON) $(WARN_COMMON) $(WARN_C) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS) $(STEAM_VENDOR_FLAGS)
 CPPFLAGS = $(CFLAGS_COMMON) $(WARN_COMMON) $(CFLAGS_$(shell echo $(MODE) | tr a-z A-Z)) $(SAN_FLAGS) -std=c++14
 
 # The engine library is platform independent: no GLFW include, flag or link.

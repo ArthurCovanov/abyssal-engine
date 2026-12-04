@@ -130,6 +130,9 @@ typedef struct steam_spill_sample
 /** @brief Claim the process-wide slot (compare-exchange, no wait). @return STEAM_CLAIM_OK or STEAM_CLAIM_BUSY. */
 steam_claim_result steam_alloc_claim(void);
 
+/** @brief 1 while some owner (or a pinned generation) holds the process slot (acquire). */
+int steam_alloc_claimed(void);
+
 /** @brief Release a claimed slot that has nothing published (failed open before publish, or after unpublish). */
 void steam_alloc_release_claim(void);
 
@@ -195,6 +198,28 @@ uint64_t steam_alloc_unpublished_faults(void);
 /* ------------------------------------------------------------------ */
 /* Any thread                                                           */
 /* ------------------------------------------------------------------ */
+
+/**
+ * @brief   Gate entry shared by steam_alloc_admit and the render hook: entry and
+ *          count in ONE fetch_add, undone at once when admission is closed.
+ * @return  1 admitted, 0 closed.
+ */
+static inline int steam_alloc_gate_enter(atomic_uint_least32_t* gate)
+{
+	const uint_least32_t before = atomic_fetch_add_explicit(gate, 1u, memory_order_acquire);
+	if(0u != (before & STEAM_GATE_CLOSED))
+	{
+		atomic_fetch_sub_explicit(gate, 1u, memory_order_release);
+		return 0;
+	}
+	return 1;
+}
+
+/** @brief Gate exit (release: every use of generation storage happens before). */
+static inline void steam_alloc_gate_leave(atomic_uint_least32_t* gate)
+{
+	atomic_fetch_sub_explicit(gate, 1u, memory_order_release);
+}
 
 /**
  * @brief   Admit one call into arena's generation: entry and count in one

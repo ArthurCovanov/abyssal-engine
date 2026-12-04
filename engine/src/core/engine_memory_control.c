@@ -158,7 +158,8 @@ void engine_memory_report_overruns(abyssal_engine* engine)
 	if(0u == (started | ended))
 		return;
 	const uint32_t kind = (uint32_t)accounting->last_overrun_kind;
-	const char* cause = (kind < (uint32_t)ENGINE_INFRA_COUNT) ? k_infra_names[kind] : "?";
+	// A sampled Steam Audio spill is not infrastructure: its own cause, never "none (budget lowered)"
+	const char* cause = accounting->last_overrun_spill ? "spill" : (kind < (uint32_t)ENGINE_INFRA_COUNT) ? k_infra_names[kind] : "?";
 	for(c = 0; c <= (uint32_t)MEMORY_CATEGORY_COUNT; c++)
 	{
 		const uint32_t bit = 1u << c;
@@ -211,6 +212,38 @@ void engine_memory_fill_stats(const abyssal_engine* engine, abyssal_engine_memor
 	stats->total_overrun_episodes = accounting->total_overrun_episodes;
 	stats->over_budget_mask = accounting->over_mask;
 	stats->last_overrun_infra = (abyssal_engine_memory_infra)accounting->last_overrun_kind;
+
+	// Mission 0011: the Steam Audio spill, sampled ONCE here (no mutation of the engine): AUDIO and total carry the live
+	// spill exactly once (the mirrored part is replaced by the sample), the mask is recomputed from that same sample
+	engine_audio_spill spill;
+	engine_audio_spill_stats(engine, &spill);
+	if(spill.current != spill.mirrored)
+	{
+		abyssal_engine_memory_category_stats* audio = &(stats->category[MEMORY_CATEGORY_AUDIO]);
+		audio->current = audio->current - spill.mirrored + spill.current;
+		stats->total_current = stats->total_current - spill.mirrored + spill.current;
+		if(audio->current > audio->peak)
+			audio->peak = audio->current;
+		if(stats->total_current > stats->total_peak)
+			stats->total_peak = stats->total_current;
+		uint32_t mask = 0;
+		if(accounting->enforce)
+		{
+			for(c = 0; c < (uint32_t)MEMORY_CATEGORY_COUNT; c++)
+				if(memory_budget_limits(stats->category[c].budget) && stats->category[c].current > stats->category[c].budget)
+					mask |= 1u << c;
+			if(memory_budget_limits(stats->total_budget) && stats->total_current > stats->total_budget)
+				mask |= MEMORY_TOTAL_BIT;
+		}
+		stats->over_budget_mask = mask;
+	}
+	stats->category[MEMORY_CATEGORY_AUDIO].allocations += spill.allocations;
+	stats->category[MEMORY_CATEGORY_AUDIO].failures += spill.failures;
+	stats->spatial_overflow_current_bytes = spill.current;
+	stats->spatial_overflow_peak_bytes = spill.peak;
+	stats->spatial_overflow_total_bytes = spill.total;
+	stats->spatial_overflow_allocations = spill.allocations;
+	stats->spatial_overflow_frees = spill.frees;
 
 	// Physical device memory, apart from the logical sizes (Q9) / mémoire physique, à part
 	renderer_get_gpu_memory_counters(engine->renderer, &gpu);

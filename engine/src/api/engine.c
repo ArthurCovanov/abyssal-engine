@@ -262,7 +262,7 @@ abyssal_engine_status abyssal_engine_get_memory_stats(const abyssal_engine* engi
 	if(NULL == stats)
 		return NULL_POINTER_EXCEPTION;
 	// Caller's size checked before any write (API v16) / taille de l'appelant vérifiée avant toute écriture
-	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_memory_stats, stats_size);
+	const uint32_t bytes = ENGINE_ABI_MEMORY_STATS_SIZE(stats_size);
 	if(0u == bytes)
 		return INVALID_PARAMETER_EXCEPTION;
 	engine_memory_fill_stats(engine, &filled);
@@ -275,7 +275,10 @@ abyssal_engine_status abyssal_engine_reset_memory_peaks(abyssal_engine* engine)
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
+	// Mission 0011: the live spill is sampled first, so every peak is seeded with its combined current at the cut
+	engine_audio_sample_spill(engine);
 	memory_reset_peaks(&(engine->memory.accounting));
+	engine_audio_reset_spill_peak(engine);
 	return RETURN_SUCCESS;
 }
 
@@ -1182,6 +1185,8 @@ abyssal_engine_status abyssal_engine_audio_get_settings(abyssal_engine* engine,
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
+	if(NULL == requested && NULL == effective)
+		return NULL_POINTER_EXCEPTION;
 	return engine_audio_get_settings(engine, requested, effective);
 }
 
@@ -1192,12 +1197,12 @@ abyssal_engine_status abyssal_engine_audio_get_quality(abyssal_engine* engine, u
 		return status;
 	if(NULL == level)
 		return NULL_POINTER_EXCEPTION;
-	return engine_audio_get_quality(engine, level);
+	*level = engine_audio_get_quality(engine);
+	return RETURN_SUCCESS;
 }
 
 abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engine,
-                                                            abyssal_engine_audio_capabilities* caps,
-                                                            uint32_t size)
+                                                            abyssal_engine_audio_capabilities* caps, uint32_t size)
 {
 	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
@@ -1208,7 +1213,7 @@ abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engi
 	if(0u == bytes)
 		return INVALID_PARAMETER_EXCEPTION;
 	abyssal_engine_audio_capabilities filled;
-	engine_audio_get_capabilities(engine, &filled, sizeof(filled));
+	engine_audio_get_capabilities(engine, &filled);
 	engine_abi_copy_out(caps, &filled, bytes);
 	return RETURN_SUCCESS;
 }

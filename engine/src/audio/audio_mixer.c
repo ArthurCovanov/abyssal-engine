@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "audio/audio_mixer.h"
+#include "audio/audio_spatial_render.h"
 
 // Lock-free on every shipped target, else the render path could take a hidden lock
 // Sans verrou sur toutes les cibles, sinon le rendu pourrait prendre un verrou caché
@@ -69,6 +70,7 @@ abyssal_engine_audio_stream* audio_mixer_init(void* block, uint32_t sample_rate,
 		atomic_init(&(slot->paused), 0u);
 		atomic_init(&(slot->gains), 0u);
 		atomic_init(&(slot->step), 0u);
+		atomic_init(&(slot->spatial), 0u);
 	}
 	return stream;
 }
@@ -117,6 +119,11 @@ void audio_mixer_set_step(abyssal_engine_audio_stream* stream, uint32_t slot, ui
 void audio_mixer_set_paused(abyssal_engine_audio_stream* stream, uint32_t slot, uint32_t paused)
 {
 	atomic_store_explicit(&(stream->slots[slot].paused), paused, memory_order_relaxed);
+}
+
+void audio_mixer_set_spatial(abyssal_engine_audio_stream* stream, uint32_t slot, uint64_t word)
+{
+	atomic_store_explicit(&(stream->slots[slot].spatial), word, memory_order_relaxed);
 }
 
 void audio_mixer_set_master(abyssal_engine_audio_stream* stream, uint32_t gain)
@@ -250,6 +257,7 @@ static void read_mailboxes(abyssal_engine_audio_stream* stream)
 		voice->gain_right = (uint32_t)(gains >> 32);
 		voice->step = (uint64_t)atomic_load_explicit(&(slot->step), memory_order_relaxed);
 		voice->paused = (uint32_t)atomic_load_explicit(&(slot->paused), memory_order_relaxed);
+		voice->spatial = (uint64_t)atomic_load_explicit(&(slot->spatial), memory_order_relaxed);
 	}
 }
 
@@ -337,6 +345,9 @@ abyssal_engine_status abyssal_engine_audio_render(abyssal_engine_audio_stream* s
 		return INVALID_PARAMETER_EXCEPTION;
 	read_mailboxes(stream);
 	const uint32_t master = (uint32_t)atomic_load_explicit(&(stream->master_gain), memory_order_relaxed);
+	// Binaural voices need the spatial generation admitted for this call; else they take the integer path
+	// Les voix binaurales exigent l'admission de la génération spatiale ; sinon chemin entier
+	const int spatial = (NULL != stream->spatial) && audio_spatial_render_begin(stream->spatial);
 	while(done < frame_count)
 	{
 		const uint32_t frames = (frame_count - done < AUDIO_MIXER_CHUNK_FRAMES) ? frame_count - done : AUDIO_MIXER_CHUNK_FRAMES;
@@ -346,7 +357,9 @@ abyssal_engine_status abyssal_engine_audio_render(abyssal_engine_audio_stream* s
 			audio_voice* voice = &(stream->voices[i]);
 			if(0u == voice->active || 0u != voice->paused)
 				continue;
-			if(mix_voice(voice, acc, frames))
+			const int binaural = spatial && 0u != (voice->spatial & AUDIO_SPATIAL_EFFECT_MASK)
+			                     && (voice->spatial & AUDIO_SPATIAL_EFFECT_MASK) <= stream->spatial->effect_count;
+			if(binaural ? audio_spatial_render(stream->spatial, voice, acc, frames) : mix_voice(voice, acc, frames))
 			{
 				// Last read of this PCM done: the owner may release the asset after its acquire
 				// Dernière lecture de ce PCM : le propriétaire peut libérer l'asset après son acquire
@@ -357,6 +370,8 @@ abyssal_engine_status abyssal_engine_audio_render(abyssal_engine_audio_stream* s
 		clipped += write_chunk(acc, out + 2u * (size_t)done, 2u * frames, master);
 		done += frames;
 	}
+	if(spatial)
+		audio_spatial_render_end(stream->spatial);
 	atomic_fetch_add_explicit(&(stream->render_calls), 1u, memory_order_relaxed);
 	atomic_fetch_add_explicit(&(stream->frames_rendered), (uint64_t)frame_count, memory_order_relaxed);
 	atomic_fetch_add_explicit(&(stream->clipped_samples), clipped, memory_order_relaxed);

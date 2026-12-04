@@ -494,7 +494,8 @@ $(UNIT_ODIR)/061_test_audio_mixer.o: $(TST_SDIR)/061_test_audio_mixer.c
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(AUDIO_MIXER_TEST): $(UNIT_ODIR)/061_test_audio_mixer.o $(ENGINE_ODIR)/audio_mixer.o $(ENGINE_ODIR)/return_codes.o
+$(AUDIO_MIXER_TEST): $(UNIT_ODIR)/061_test_audio_mixer.o $(ENGINE_ODIR)/audio_mixer.o $(ENGINE_ODIR)/audio_spatial_render.o \
+                    $(ENGINE_ODIR)/return_codes.o
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
@@ -515,7 +516,8 @@ $(UNIT_ODIR)/068_test_audio_spatial.o: $(TST_SDIR)/068_test_audio_spatial.c
 	mkdir -p $(UNIT_ODIR)
 	$(GCC) -o $@ -c $< -I $(IDIR)
 
-$(AUDIO_SPATIAL_TEST): $(UNIT_ODIR)/068_test_audio_spatial.o $(ENGINE_ODIR)/audio_spatial.o $(ENGINE_ODIR)/audio_mixer.o $(ENGINE_ODIR)/return_codes.o
+$(AUDIO_SPATIAL_TEST): $(UNIT_ODIR)/068_test_audio_spatial.o $(ENGINE_ODIR)/audio_spatial.o $(ENGINE_ODIR)/audio_mixer.o \
+                      $(ENGINE_ODIR)/audio_spatial_render.o $(ENGINE_ODIR)/return_codes.o
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^ -lm
 

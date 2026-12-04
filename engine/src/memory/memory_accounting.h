@@ -117,6 +117,8 @@ typedef struct memory_accounting
 	uint32_t ended_mask;                 /**< Episodes ended and not taken yet. */
 	engine_infra_kind last_forced_kind;  /**< Kind of the last forced commit (cause of an episode it starts). */
 	engine_infra_kind last_overrun_kind; /**< Forced allocation that last started an episode (NONE: lowered budget). */
+	uint8_t last_overrun_spill;          /**< 1: the last episode was started by a sampled Steam Audio spill (cause
+	                                          "spill", not infrastructure: last_overrun_kind stays NONE). */
 	memory_failure last_failure;         /**< Last refused or failed request. */
 	uint64_t over_release_count;         /**< Times a release/cancel/commit subtracted more than held (saturated at 0). */
 	uint64_t over_release_bytes;         /**< Sum of excess bytes discarded by saturation (never wraps current below 0). */
@@ -213,6 +215,18 @@ uint64_t memory_total_infra(const memory_accounting* accounting);
 
 /** Peaks back to the current values. */
 void memory_reset_peaks(memory_accounting* accounting);
+
+/**
+ * @brief   Mirror an external, sampled charge into a category (Mission 0011:
+ *          the Steam Audio spill ledger). current moves by now - *mirrored
+ *          (never an allocation, never refused), peaks and the over-budget
+ *          state follow; an episode it starts has the cause "spill".
+ * @param   accounting  Accounting.
+ * @param   category    Category (AUDIO).
+ * @param   mirrored    In / out: bytes mirrored so far.
+ * @param   now         Bytes sampled now.
+ */
+void memory_external_update(memory_accounting* accounting, memory_category category, uint64_t* mirrored, uint64_t now);
 
 /**
  * @brief   Episodes started / ended since the last call (bit k = category k,

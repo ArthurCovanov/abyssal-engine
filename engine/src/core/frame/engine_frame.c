@@ -227,6 +227,10 @@ abyssal_engine_status engine_frame_begin(abyssal_engine* engine, uint64_t now_ns
 	// Voices acknowledged by the audio renderer give their asset reference back (no allocation)
 	// Les voix acquittées par le rendu audio rendent leur référence d'asset (aucune allocation)
 	engine_audio_collect(engine);
+	// Mission 0011: spill sample (sticky overflow latch, AUDIO mirror), then the effective audio settings follow the
+	// availability now (no allocation) / échantillon du débordement, puis réglages audio effectifs recalculés
+	engine_audio_sample_spill(engine);
+	engine_audio_recompute(engine);
 
 	// 5. the DYNAMIC copy of this slot catches up with the copy written last (no allocation)
 	// la copie DYNAMIC de ce créneau rattrape la dernière écrite (aucune allocation)
@@ -411,6 +415,8 @@ abyssal_engine_status engine_frame_end(abyssal_engine* engine, abyssal_engine_fr
 	if(0u < frame->info.steps)
 		engine_event_queue_clear(&(engine->pending));
 
+	// Mission 0011: the frame_stats mask comes from a spill sample taken at frame_end (spec §8.15 sampling)
+	engine_audio_sample_spill(engine);
 	if(NULL != stats)
 	{
 		// Filled whole, then the negotiated prefix copied (API v16) / remplie entière, puis le préfixe négocié copié

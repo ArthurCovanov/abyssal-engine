@@ -25,13 +25,16 @@
  * @note    Abyssal Engine
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "audio/audio_mixer.h"
 #include "audio/audio_quality.h"
 #include "audio/audio_spatial.h"
+#include "audio/audio_spatial_render.h"
 #include "audio/device/audio_device.h"
+#include "audio/steam/audio_steam.h"
 #include "core/engine_abi.h"
 #include "core/engine_assets.h"
 #include "core/engine_audio.h"
@@ -53,7 +56,7 @@ typedef struct audio_owner_slot
 	uint8_t state;              /**< audio_slot_state. */
 	uint8_t priority;
 	uint8_t paused;
-	uint8_t spatial;            /**< 1 = gains from listener + pose (LOW). */
+	uint8_t spatial;            /**< 1 = pose-driven voice (play_spatial / set_voice_pose). */
 	abyssal_engine_asset asset; /**< Pinned while LIVE or PENDING. */
 	uint64_t start_serial;      /**< Order of the plays (stealing: oldest first). */
 	uint32_t channels;          /**< Of the asset (gain law). */
@@ -62,6 +65,8 @@ typedef struct audio_owner_slot
 	float pan;
 	float pitch;
 	abyssal_engine_audio_pose pose; /**< Emitter pose when spatial. */
+	uint32_t effect;            /**< Binaural effect held (index + 1), 0 = none. */
+	uint32_t reserved;
 } audio_owner_slot;
 
 struct engine_audio
@@ -88,6 +93,13 @@ struct engine_audio
 	uint64_t voices_stopped;
 	uint64_t voices_stolen;
 	uint64_t plays_refused;
+	/* Binaural pool (Mission 0011 stage 2): carved in the same AUDIO block, NULL / 0 without a spatial context */
+	audio_spatial_stream* spatial;     /**< Render side (stream->spatial once the context is open). */
+	audio_spatial_effect* effects;     /**< Render-owned effect states. */
+	uint32_t* effect_owner;            /**< Owner: slot index + 1 holding each effect, 0 = free. */
+	uint64_t* effect_free_after;       /**< Owner: render_calls value after which a released effect may be reused. */
+	uint32_t effect_capacity;          /**< Effects carved (the open's request). */
+	uint32_t reserved2;
 };
 
 /** Alignment of the block and of every part of it (cache line: mailboxes apart from the owner state). */
@@ -144,7 +156,13 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 	const uint32_t slot_count = 2u * resolved.max_voices;
 	const size_t owner_bytes = align64(sizeof(engine_audio));
 	const size_t slots_bytes = align64(sizeof(audio_owner_slot) * (size_t)slot_count);
-	const size_t size = owner_bytes + slots_bytes + audio_mixer_size(slot_count);
+	// Open-time capacity of the binaural pool (spec §5): sized from the request recorded before open
+	const uint32_t effects = engine_audio_open_effects(engine, resolved.max_voices);
+	const size_t spatial_bytes = (0u == effects) ? 0u
+	                                             : align64(sizeof(audio_spatial_stream)) + align64(sizeof(audio_spatial_effect) * effects)
+	                                                   + align64(sizeof(uint32_t) * effects) + align64(sizeof(uint64_t) * effects);
+	const size_t mixer_bytes = align64(audio_mixer_size(slot_count));
+	const size_t size = owner_bytes + slots_bytes + mixer_bytes + spatial_bytes;
 	unsigned char* block = (unsigned char*)engine_memory_alloc(&(engine->memory), MEMORY_CATEGORY_AUDIO, size,
 	                                                           AUDIO_BLOCK_ALIGNMENT);
 	if(NULL == block)
@@ -168,6 +186,37 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 	}
 	audio_spatial_pose_init(&audio->listener);
 	engine->audio = audio;
+	engine->steam.open_reason = 0u;
+	if(0u != effects)
+	{
+		unsigned char* sp = block + owner_bytes + slots_bytes + mixer_bytes;
+		audio->spatial = (audio_spatial_stream*)(void*)sp;
+		sp += align64(sizeof(audio_spatial_stream));
+		audio->effects = (audio_spatial_effect*)(void*)sp;
+		sp += align64(sizeof(audio_spatial_effect) * effects);
+		audio->effect_owner = (uint32_t*)(void*)sp;
+		sp += align64(sizeof(uint32_t) * effects);
+		audio->effect_free_after = (uint64_t*)(void*)sp;
+		memset(audio->effect_owner, 0, sizeof(uint32_t) * effects);
+		memset(audio->effect_free_after, 0, sizeof(uint64_t) * effects);
+		const uint32_t reason = audio_steam_open(&(engine->steam), &(engine->memory), &(engine->tuning), resolved.sample_rate,
+		                                         effects, audio->spatial, audio->effects);
+		if(0u == reason)
+		{
+			audio->effect_capacity = effects;
+			audio->stream->spatial = audio->spatial; // before the stream is handed out: plain store is enough
+			engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: Steam Audio context open (%u binaural effects)", effects);
+		}
+		else
+		{
+			engine->steam.open_reason = reason;
+			audio->spatial = NULL;
+			engine_log(engine, ABYSSAL_LOG_INFO, "audio: Steam Audio context not opened (reason 0x%x), spatial voices stay LOW",
+			           reason);
+		}
+		engine_audio_sample_spill(engine);
+	}
+	engine_audio_recompute(engine);
 	if(NULL != stream)
 		*stream = audio->stream;
 	engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: mixer open (%u Hz, %u voices, %zu bytes)", resolved.sample_rate,
@@ -272,8 +321,12 @@ void engine_audio_device_info(abyssal_engine* engine, abyssal_engine_audio_devic
 }
 
 /** Release the asset of a slot leaving LIVE / PENDING and mark it FREE. */
+static void release_effect(engine_audio* audio, audio_owner_slot* slot);
+
 static void free_slot(abyssal_engine* engine, audio_owner_slot* slot)
 {
+	if(NULL != engine->audio)
+		release_effect(engine->audio, slot);
 	// A release never allocates; at 0 references the asset enters the cache / jamais d'allocation
 	(void)engine_assets_release(engine, slot->asset);
 	slot->asset.id = 0;
@@ -307,9 +360,21 @@ abyssal_engine_status engine_audio_close(abyssal_engine* engine)
 	}
 	if(0u < live)
 		engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: %u voice(s) still live at close stopped", live);
+	// Spatial generation: cut admission, drain, ordered release, unpublish, arena freed, slot released
+	engine_audio_sample_spill(engine);
+	const int spatial_closed = audio_steam_close(&(engine->steam), &(engine->memory), &(engine->tuning));
+	engine_audio_sample_spill(engine);
 	audio_mixer_shutdown(audio->stream);
 	engine->audio = NULL;
+	if(!spatial_closed)
+	{
+		// An admitted render call never left: the generation and the mixer block it reads stay pinned (counted)
+		engine_log(engine, ABYSSAL_LOG_WARNING, "audio: the spatial render did not drain; its storage is kept (pinned)");
+		engine_audio_recompute(engine);
+		return AUDIO_PLAYING_EXCEPTION;
+	}
 	engine_memory_free(&(engine->memory), MEMORY_CATEGORY_AUDIO, audio->block, audio->block_size, AUDIO_BLOCK_ALIGNMENT);
+	engine_audio_recompute(engine);
 	return device_status;
 }
 
@@ -411,24 +476,134 @@ static abyssal_engine_status check_play_desc(const abyssal_engine_play_desc* des
 	return RETURN_SUCCESS;
 }
 
-/** Owner: Q16 gains of a live slot (spatial uses pose; else explicit pan). */
-static uint64_t slot_gains(const engine_audio* audio, const audio_owner_slot* slot)
+/* ------------------------------------------------------------------ */
+/* Spatial rendering of a slot (owner side)                             */
+/* ------------------------------------------------------------------ */
+
+/** SPATIAL / HRTF bits of the effective settings. */
+static uint32_t effective_features(const abyssal_engine* engine)
 {
-	if(0u != slot->spatial)
-		return audio_spatial_gains(slot->channels, slot->volume, &audio->listener, &slot->pose, audio->spatial_min_distance,
-		                           audio->spatial_max_distance);
-	return audio_mixer_gains(slot->channels, slot->volume, slot->pan);
+	return engine->effective_audio_settings.features;
 }
 
-/** Owner: push current gains of every LIVE spatial slot (listener moved). */
-static void refresh_spatial_gains(engine_audio* audio)
+/** Give back the binaural effect of a slot; reusable only after two more render calls (no same-call sharing). */
+static void release_effect(engine_audio* audio, audio_owner_slot* slot)
+{
+	if(0u == slot->effect)
+		return;
+	audio_mixer_counters counters;
+	audio_mixer_read_counters(audio->stream, &counters);
+	audio->effect_owner[slot->effect - 1u] = 0u;
+	audio->effect_free_after[slot->effect - 1u] = counters.render_calls + 2u;
+	slot->effect = 0u;
+}
+
+/** A free binaural effect for slot index (index + 1), or 0 when the pool is exhausted (the voice stays LOW). */
+static uint32_t acquire_effect(engine_audio* audio, abyssal_engine* engine, uint32_t index)
+{
+	audio_mixer_counters counters;
+	uint32_t e = 0;
+	const uint32_t limit = engine->effective_audio_settings.max_simulated_sources;
+	uint32_t used = 0;
+	for(e = 0; e < audio->effect_capacity; e++)
+		used += (0u != audio->effect_owner[e]) ? 1u : 0u;
+	if(used >= limit)
+		return 0u;
+	audio_mixer_read_counters(audio->stream, &counters);
+	for(e = 0; e < audio->effect_capacity; e++)
+	{
+		if(0u == audio->effect_owner[e] && counters.render_calls >= audio->effect_free_after[e])
+		{
+			audio->effect_owner[e] = index + 1u;
+			return e + 1u;
+		}
+	}
+	return 0u;
+}
+
+/** Unit direction of the emitter in the listener frame (Steam Audio axes: +x right, +y up, -z ahead); distance out. */
+static float listener_direction(const abyssal_engine_audio_pose* listener, const abyssal_engine_audio_pose* emitter, float out[3])
+{
+	const float* f = listener->forward;
+	const float* u = listener->up;
+	const float right[3] = { f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0] };
+	const float to[3] = { emitter->position[0] - listener->position[0], emitter->position[1] - listener->position[1],
+		                  emitter->position[2] - listener->position[2] };
+	const float x = to[0] * right[0] + to[1] * right[1] + to[2] * right[2];
+	const float y = to[0] * u[0] + to[1] * u[1] + to[2] * u[2];
+	const float z = -(to[0] * f[0] + to[1] * f[1] + to[2] * f[2]);
+	const float distance = sqrtf(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+	const float len = sqrtf(x * x + y * y + z * z);
+	if(!(len > 1.0e-6f))
+	{
+		out[0] = 0.0f;
+		out[1] = 0.0f;
+		out[2] = -1.0f; // coincident: straight ahead
+		return distance;
+	}
+	out[0] = x / len;
+	out[1] = y / len;
+	out[2] = z / len;
+	return distance;
+}
+
+/**
+ * Owner: gains and binaural word of a LIVE slot from the effective settings.
+ * OFF: explicit pan / volume (no pose processing). LOW: pose to Q16 gains. HRTF: a binaural effect when one is
+ * free (distance attenuation in the gain, direction in the word), else LOW.
+ */
+static void slot_render_params(abyssal_engine* engine, engine_audio* audio, audio_owner_slot* slot, uint32_t index,
+                               uint64_t* gains, uint64_t* word)
+{
+	const uint32_t features = effective_features(engine);
+	*word = 0u;
+	if(0u == slot->spatial || 0u == (features & ABYSSAL_AUDIO_FEATURE_SPATIAL))
+	{
+		release_effect(audio, slot);
+		*gains = audio_mixer_gains(slot->channels, slot->volume, slot->pan);
+		return;
+	}
+	if(0u != (features & ABYSSAL_AUDIO_FEATURE_HRTF) && NULL != audio->stream->spatial)
+	{
+		if(0u == slot->effect)
+			slot->effect = acquire_effect(audio, engine, index);
+		if(0u != slot->effect)
+		{
+			float direction[3];
+			const float distance = listener_direction(&(audio->listener), &(slot->pose), direction);
+			float g = slot->volume * audio_spatial_distance_atten(distance, audio->spatial_min_distance, audio->spatial_max_distance);
+			if(g > ABYSSAL_AUDIO_MAX_VOLUME)
+				g = ABYSSAL_AUDIO_MAX_VOLUME;
+			const uint64_t q = audio_mixer_q16(g);
+			*gains = q | (q << 32); // mono gain into the effect (no pan law: the HRTF places the source)
+			*word = audio_spatial_word(slot->effect - 1u, direction[0], direction[1], direction[2]);
+			return;
+		}
+	}
+	release_effect(audio, slot);
+	*gains = audio_spatial_gains(slot->channels, slot->volume, &audio->listener, &slot->pose, audio->spatial_min_distance,
+	                             audio->spatial_max_distance);
+}
+
+/** Owner: publish the render parameters of a LIVE slot (relaxed mailboxes, adopted at the next render). */
+static void publish_slot(abyssal_engine* engine, engine_audio* audio, audio_owner_slot* slot, uint32_t index)
+{
+	uint64_t gains = 0;
+	uint64_t word = 0;
+	slot_render_params(engine, audio, slot, index, &gains, &word);
+	audio_mixer_set_spatial(audio->stream, index, word);
+	audio_mixer_set_gains(audio->stream, index, gains);
+}
+
+/** Owner: republish every LIVE slot (listener moved, effective settings changed). */
+static void refresh_slots(abyssal_engine* engine, engine_audio* audio)
 {
 	uint32_t i = 0;
 	for(i = 0; i < audio->slot_count; i++)
 	{
 		audio_owner_slot* slot = &(audio->slots[i]);
-		if(AUDIO_SLOT_LIVE == slot->state && 0u != slot->spatial)
-			audio_mixer_set_gains(audio->stream, i, slot_gains(audio, slot));
+		if(AUDIO_SLOT_LIVE == slot->state)
+			publish_slot(engine, audio, slot, i);
 	}
 }
 
@@ -482,6 +657,7 @@ abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_a
 	slot->priority = resolved.priority;
 	slot->paused = resolved.paused;
 	slot->spatial = 0u;
+	slot->effect = 0u;
 	slot->asset = asset;
 	slot->start_serial = ++audio->serial;
 	slot->channels = pcm.channels;
@@ -490,6 +666,7 @@ abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_a
 	slot->pan = resolved.pan;
 	slot->pitch = resolved.pitch;
 	audio_spatial_pose_init(&slot->pose);
+	audio_mixer_set_spatial(audio->stream, index, 0u); // the free slot's word of a previous voice: integer path
 	audio_mixer_publish_play(audio->stream, index, slot->gen, pcm.samples, pcm.frames, pcm.channels, resolved.loop,
 	                         audio_mixer_gains(pcm.channels, resolved.volume, resolved.pan),
 	                         audio_mixer_step(pcm.sample_rate, audio->stream->sample_rate, resolved.pitch), resolved.paused);
@@ -552,16 +729,21 @@ abyssal_engine_status engine_audio_play_spatial(abyssal_engine* engine, abyssal_
 	slot->priority = resolved.priority;
 	slot->paused = resolved.paused;
 	slot->spatial = 1u;
+	slot->effect = 0u;
 	slot->asset = asset;
 	slot->start_serial = ++audio->serial;
 	slot->channels = pcm.channels;
 	slot->asset_rate = pcm.sample_rate;
 	slot->volume = resolved.volume;
-	slot->pan = 0.0f; /* pose wins; kept only if set_pan later clears spatial */
+	slot->pan = resolved.pan; // used only while SPATIAL is not effective (OFF: no pose processing)
 	slot->pitch = resolved.pitch;
 	slot->pose = *pose;
+	uint64_t gains = 0;
+	uint64_t word = 0;
+	slot_render_params(engine, audio, slot, index, &gains, &word);
+	audio_mixer_set_spatial(audio->stream, index, word); // slot free: adopted with the play below (release)
 	audio_mixer_publish_play(audio->stream, index, slot->gen, pcm.samples, pcm.frames, pcm.channels, resolved.loop,
-	                         slot_gains(audio, slot),
+	                         gains,
 	                         audio_mixer_step(pcm.sample_rate, audio->stream->sample_rate, resolved.pitch), resolved.paused);
 	audio->live_count++;
 	audio->voices_started++;
@@ -619,7 +801,7 @@ abyssal_engine_status engine_audio_set_volume(abyssal_engine* engine, abyssal_en
 	if(!volume_ok(volume))
 		return INVALID_PARAMETER_EXCEPTION;
 	slot->volume = volume;
-	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
+	publish_slot(engine, audio, slot, index);
 	return RETURN_SUCCESS;
 }
 
@@ -634,8 +816,8 @@ abyssal_engine_status engine_audio_set_pan(abyssal_engine* engine, abyssal_engin
 	if(!pan_ok(pan))
 		return INVALID_PARAMETER_EXCEPTION;
 	slot->pan = pan;
-	slot->spatial = 0u; /* explicit pan clears LOW spatial mode */
-	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
+	slot->spatial = 0u; /* explicit pan clears spatial mode */
+	publish_slot(engine, audio, slot, index);
 	return RETURN_SUCCESS;
 }
 
@@ -674,7 +856,7 @@ abyssal_engine_status engine_audio_set_listener(abyssal_engine* engine, const ab
 		return INVALID_PARAMETER_EXCEPTION;
 	engine_audio_collect(engine);
 	audio->listener = *pose;
-	refresh_spatial_gains(audio);
+	refresh_slots(engine, audio);
 	return RETURN_SUCCESS;
 }
 
@@ -691,7 +873,7 @@ abyssal_engine_status engine_audio_set_voice_pose(abyssal_engine* engine, abyssa
 		return INVALID_PARAMETER_EXCEPTION;
 	slot->pose = *pose;
 	slot->spatial = 1u;
-	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
+	publish_slot(engine, audio, slot, index);
 	return RETURN_SUCCESS;
 }
 
@@ -732,103 +914,216 @@ void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stat
 	stats->clipped_samples = counters.clipped_samples;
 }
 
-static void engine_audio_get_availability(const abyssal_engine* engine, audio_quality_availability* avail)
+/* ------------------------------------------------------------------ */
+/* Quality (Mission 0011): requested vs effective, spill sampling       */
+/* ------------------------------------------------------------------ */
+
+/** Availability inputs of the effective computation (owner thread; probes the library only when HRTF is asked). */
+static void gather_availability(abyssal_engine* engine, const abyssal_engine_audio_settings* request,
+                                audio_quality_availability* avail)
 {
-	(void)engine;
 	memset(avail, 0, sizeof(*avail));
-	avail->compiled = 1;
-	avail->library_available = 0; /* Stage 0: optional Steam Audio library not linked yet */
-	avail->scene_present = 0;
-	avail->bake_present = 0;
-	avail->probes_present = 0;
-	avail->spatial_context_busy = 0;
+	avail->steam_compiled = audio_steam_compiled();
+	if(avail->steam_compiled && 0u != (request->features & ABYSSAL_AUDIO_FEATURE_HRTF))
+		avail->steam_library = audio_steam_probe(&(engine->steam));
+	else
+		avail->steam_library = engine->steam.library_ok;
+	avail->overflow_latched = engine->steam.overflow_latched;
+	avail->context_open = (NULL != engine->steam.arena) ? 1u : 0u;
+	avail->context_sources = engine->steam.effect_count;
+	// Busy: the process slot is held by someone else (another engine, or this engine's pinned generation)
+	avail->context_busy = (engine->steam.pinned || (!avail->context_open && steam_alloc_claimed())) ? 1u : 0u;
+	avail->audio_open = (NULL != engine->audio) ? 1u : 0u;
+	avail->open_reason = engine->steam.open_reason;
+	avail->max_voices = (NULL != engine->audio) ? engine->audio->max_voices : engine->tuning.audio_max_voices;
+	if(avail->max_voices > ABYSSAL_AUDIO_MAX_VOICES)
+		avail->max_voices = ABYSSAL_AUDIO_MAX_VOICES;
+}
+
+uint32_t engine_audio_open_effects(abyssal_engine* engine, uint32_t max_voices)
+{
+	audio_quality_availability avail;
+	const abyssal_engine_audio_settings* request = &(engine->requested_audio_settings);
+	gather_availability(engine, request, &avail);
+	avail.audio_open = 0u; // sizing the open itself
+	avail.max_voices = max_voices;
+	if(!audio_quality_needs_context(request, &avail))
+		return 0u;
+	return (request->max_simulated_sources < max_voices) ? request->max_simulated_sources : max_voices;
+}
+
+void engine_audio_recompute(abyssal_engine* engine)
+{
+	audio_quality_availability avail;
+	abyssal_engine_audio_settings effective;
+	uint32_t reasons = 0;
+	gather_availability(engine, &(engine->requested_audio_settings), &avail);
+	audio_quality_effective(&(engine->requested_audio_settings), &avail, &(engine->tuning), &effective, &reasons);
+	const int changed = 0 != memcmp(&effective, &(engine->effective_audio_settings), sizeof(effective));
+	engine->effective_audio_settings = effective;
+	engine->audio_reasons = reasons;
+	if(changed && NULL != engine->audio)
+		refresh_slots(engine, engine->audio); // adopted by the next render (relaxed mailboxes)
+}
+
+void engine_audio_sample_spill(abyssal_engine* engine)
+{
+	audio_steam_state* steam = &(engine->steam);
+	steam_spill_sample sample;
+	uint64_t live = 0;
+	if(NULL != steam->arena)
+	{
+		steam_alloc_sample(steam->arena, &sample);
+		live = sample.current;
+		if(sample.peak > steam->spill_peak)
+			steam->spill_peak = sample.peak;
+		if(sample.overflow && !steam->overflow_latched)
+		{
+			// Sticky for this generation: effects off at the next recompute, one log line per generation
+			steam->overflow_latched = 1u;
+			if(!steam->overflow_logged)
+			{
+				steam->overflow_logged = 1u;
+				engine_log(engine, ABYSSAL_LOG_WARNING, "Steam Audio arena overflow; disabling Steam Audio effects.");
+			}
+			engine_audio_recompute(engine);
+		}
+	}
+	else
+		steam->overflow_latched = 0u; // a closed generation: a later explicit open starts fresh
+	// Mirror the live spill into the AUDIO accounting (sampled: episodes per sampled crossing, cause "spill")
+	if(live != steam->spill_mirrored)
+		memory_external_update(&(engine->memory.accounting), MEMORY_CATEGORY_AUDIO, &(steam->spill_mirrored), live);
+}
+
+void engine_audio_spill_stats(const abyssal_engine* engine, engine_audio_spill* out)
+{
+	const audio_steam_state* steam = &(engine->steam);
+	memset(out, 0, sizeof(*out));
+	out->total = steam->closed_total;
+	out->allocations = steam->closed_allocations;
+	out->frees = steam->closed_frees;
+	out->failures = steam->closed_failures;
+	out->peak = steam->spill_peak;
+	out->mirrored = steam->spill_mirrored;
+	if(NULL != steam->arena)
+	{
+		steam_spill_sample sample;
+		steam_alloc_sample(steam->arena, &sample);
+		out->current = sample.current;
+		out->total += sample.total;
+		out->allocations += sample.allocations;
+		out->frees += sample.frees;
+		out->failures += sample.failures;
+		if(sample.peak > out->peak)
+			out->peak = sample.peak;
+	}
+	if(out->current > out->peak)
+		out->peak = out->current;
+}
+
+void engine_audio_reset_spill_peak(abyssal_engine* engine)
+{
+	audio_steam_state* steam = &(engine->steam);
+	if(NULL != steam->arena)
+		steam_alloc_reset_peak(steam->arena);
+	steam->spill_peak = 0u;
+	if(NULL != steam->arena)
+	{
+		steam_spill_sample sample;
+		steam_alloc_sample(steam->arena, &sample);
+		steam->spill_peak = sample.current; // seeded with the live charge at the cut
+	}
+}
+
+/** Output size of a settings getter: the caller's out->size (§8.20 rules). */
+static uint32_t settings_out_size(const abyssal_engine_audio_settings* out)
+{
+	return ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_settings, out->size);
 }
 
 abyssal_engine_status engine_audio_get_preset(abyssal_engine* engine, uint32_t level, abyssal_engine_audio_settings* out)
 {
-	if(NULL == engine || NULL == out)
-		return NULL_POINTER_EXCEPTION;
-	if(!audio_quality_get_preset(level, &(engine->tuning), out))
+	abyssal_engine_audio_settings preset;
+	const uint32_t bytes = settings_out_size(out);
+	if(0u == bytes)
 		return INVALID_PARAMETER_EXCEPTION;
+	if(!audio_quality_get_preset(level, &(engine->tuning), &preset))
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_abi_copy_out(out, &preset, bytes);
 	return RETURN_SUCCESS;
 }
 
 abyssal_engine_status engine_audio_set_settings(abyssal_engine* engine, const abyssal_engine_audio_settings* requested)
 {
-	if(NULL == engine || NULL == requested)
-		return NULL_POINTER_EXCEPTION;
-	if(requested->size < (uint32_t)sizeof(uint32_t))
-		return INVALID_PARAMETER_EXCEPTION;
-
+	abyssal_engine_audio_settings request;
 	audio_quality_availability avail;
-	engine_audio_get_availability(engine, &avail);
-	audio_quality_capacity cap = { engine->audio ? engine->audio->max_voices : engine->tuning.audio_max_simulated_sources };
-	abyssal_engine_audio_settings effective;
-	uint32_t reasons = 0;
-	int res = audio_quality_validate_and_clamp(requested, &avail, &cap, &effective, &reasons);
-	if(res != (int)RETURN_SUCCESS)
-		return (abyssal_engine_status)res;
-
-	/* Hot-change rule: snapshot update via release/acquire (atomic store/publish) */
-	engine->requested_audio_settings = *requested;
-	engine->effective_audio_settings = effective;
-	engine->audio_reasons = reasons;
+	int status = audio_quality_read_request(requested, &(engine->requested_audio_settings), &request);
+	if((int)RETURN_SUCCESS == status)
+		status = audio_quality_validate(&request);
+	if((int)RETURN_SUCCESS != status)
+	{
+		engine_log(engine, ABYSSAL_LOG_WARNING, "audio: quality settings refused (invalid combination), nothing changed");
+		return (abyssal_engine_status)status;
+	}
+	audio_quality_resolve(&request, &(engine->tuning));
+	gather_availability(engine, &request, &avail);
+	if(avail.audio_open && audio_quality_needs_context(&request, &avail))
+	{
+		// Open-time only (spec §5): the context, the HRTF and the effect pool are created by audio open
+		const uint32_t asked = (request.max_simulated_sources < avail.max_voices) ? request.max_simulated_sources : avail.max_voices;
+		if(!avail.context_open || asked > avail.context_sources)
+			return ENGINE_STATE_EXCEPTION;
+	}
+	engine->requested_audio_settings = request;
+	engine_audio_recompute(engine);
 	return RETURN_SUCCESS;
 }
 
 abyssal_engine_status engine_audio_set_quality(abyssal_engine* engine, uint32_t level)
 {
-	if(NULL == engine)
-		return NULL_POINTER_EXCEPTION;
 	abyssal_engine_audio_settings preset;
 	if(!audio_quality_get_preset(level, &(engine->tuning), &preset))
 		return INVALID_PARAMETER_EXCEPTION;
 	return engine_audio_set_settings(engine, &preset);
 }
 
-abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested, abyssal_engine_audio_settings* effective)
+abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested,
+                                                abyssal_engine_audio_settings* effective)
 {
-	if(NULL == engine)
-		return NULL_POINTER_EXCEPTION;
+	const uint32_t req_bytes = (NULL != requested) ? settings_out_size(requested) : 1u;
+	const uint32_t eff_bytes = (NULL != effective) ? settings_out_size(effective) : 1u;
+	if(0u == req_bytes || 0u == eff_bytes)
+		return INVALID_PARAMETER_EXCEPTION; // both sizes checked before any write
 	if(NULL != requested)
-	{
-		const uint32_t req_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_settings, requested->size);
-		if(req_bytes == 0)
-			return INVALID_PARAMETER_EXCEPTION;
 		engine_abi_copy_out(requested, &(engine->requested_audio_settings), req_bytes);
-	}
 	if(NULL != effective)
-	{
-		const uint32_t eff_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_settings, effective->size);
-		if(eff_bytes == 0)
-			return INVALID_PARAMETER_EXCEPTION;
 		engine_abi_copy_out(effective, &(engine->effective_audio_settings), eff_bytes);
-	}
 	return RETURN_SUCCESS;
 }
 
-abyssal_engine_status engine_audio_get_quality(abyssal_engine* engine, uint32_t* level)
+uint32_t engine_audio_get_quality(const abyssal_engine* engine)
 {
-	if(NULL == engine || NULL == level)
-		return NULL_POINTER_EXCEPTION;
-	*level = audio_quality_derive_level(&(engine->effective_audio_settings), &(engine->tuning));
-	return RETURN_SUCCESS;
+	return audio_quality_derive_level(&(engine->effective_audio_settings), &(engine->tuning));
 }
 
-abyssal_engine_status engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps, uint32_t size)
+void engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps)
 {
-	if(NULL == engine || NULL == caps)
-		return NULL_POINTER_EXCEPTION;
-	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_capabilities, size);
-	if(0u == bytes)
-		return INVALID_PARAMETER_EXCEPTION;
-	abyssal_engine_audio_capabilities filled;
-	memset(&filled, 0, sizeof(filled));
-	filled.size = (uint32_t)sizeof(filled);
-	filled.features_available = ABYSSAL_AUDIO_FEATURE_SPATIAL;
-	filled.max_simulated_sources_limit = engine->audio ? engine->audio->max_voices : engine->tuning.audio_max_simulated_sources;
-	filled.steam_audio_version = 0;
-	filled.reasons = engine->audio_reasons;
-	engine_abi_copy_out(caps, &filled, bytes);
-	return RETURN_SUCCESS;
+	audio_quality_availability avail;
+	abyssal_engine_audio_settings all;
+	abyssal_engine_audio_settings effective;
+	uint32_t reasons = 0;
+	memset(caps, 0, sizeof(*caps));
+	caps->size = (uint32_t)sizeof(*caps);
+	// What would an all-features request get now? (probes the library once)
+	(void)audio_quality_get_preset((uint32_t)ABYSSAL_AUDIO_QUALITY_ULTRA, &(engine->tuning), &all);
+	all.max_simulated_sources = (0u != engine->requested_audio_settings.max_simulated_sources)
+	                                ? engine->requested_audio_settings.max_simulated_sources
+	                                : all.max_simulated_sources;
+	gather_availability(engine, &all, &avail);
+	audio_quality_effective(&all, &avail, &(engine->tuning), &effective, &reasons);
+	caps->features_available = effective.features;
+	caps->max_simulated_sources_limit = avail.max_voices;
+	caps->steam_audio_version = engine->steam.library_ok ? engine->steam.version : 0u;
+	caps->reasons = reasons | engine->audio_reasons;
 }

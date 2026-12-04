@@ -3,7 +3,13 @@ ENGINE_ODIR	= obj/abyssal_engine
 MANAGERS_OBJS = $(ENGINE_ODIR)/threads_manager.o
 # Resource manager. Portable core (no external library, no thread): registry, manager, placeholders,
 # text / data / shader loaders.
-RESOURCES_CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
+RESOURCES_AUDIO_STEAM ?= 0
+ifeq ($(AUDIO_STEAM),1)
+AUDIO_STEAM_OBJ = audio_steam.o
+else
+AUDIO_STEAM_OBJ = audio_steam_none.o
+endif
+CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
                  $(ENGINE_ODIR)/resource_deps.o $(ENGINE_ODIR)/resource_placeholders.o \
                  $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o \
                  $(ENGINE_ODIR)/loader_shader.o $(ENGINE_ODIR)/spirv_module.o
@@ -51,7 +57,8 @@ CORE_OBJS     = $(ENGINE_ODIR)/return_codes.o $(ENGINE_ODIR)/engine_core.o $(ENG
                 $(ENGINE_ODIR)/engine_buffers.o $(ENGINE_ODIR)/engine_memory_control.o $(ENGINE_ODIR)/engine_textures.o \
                 $(ENGINE_ODIR)/engine_bindings.o $(ENGINE_ODIR)/engine_transient.o $(ENGINE_ODIR)/engine_assets.o \
                 $(ENGINE_ODIR)/engine_audio.o $(ENGINE_ODIR)/audio_mixer.o $(ENGINE_ODIR)/audio_quality.o \
-                $(ENGINE_ODIR)/audio_spatial.o $(ENGINE_ODIR)/audio_device.o
+                $(ENGINE_ODIR)/audio_spatial.o $(ENGINE_ODIR)/audio_spatial_render.o $(ENGINE_ODIR)/audio_steam_alloc.o \
+                $(ENGINE_ODIR)/$(AUDIO_STEAM_OBJ) $(ENGINE_ODIR)/audio_device.o
 # Command encoder (validation + immediate translation through rendering/renderer.h, no Vulkan type)
 RENDERING_CMD_OBJS = $(ENGINE_ODIR)/command_encoder.o
 EVENTS_OBJS   = $(ENGINE_ODIR)/event_queue.o
@@ -318,6 +325,24 @@ $(ENGINE_ODIR)/audio_quality.o: $(SDIR)/audio/audio_quality.c
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_spatial.o: $(SDIR)/audio/audio_spatial.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+# Mission 0011 stage 2: binaural render hook, Steam Audio allocator bridge (X6 / X8), optional backend (AUDIO_STEAM=1:
+# audio_steam.c loads the library at run time; default audio_steam_none.c, NOT_COMPILED)
+$(ENGINE_ODIR)/audio_spatial_render.o: $(SDIR)/audio/audio_spatial_render.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/audio_steam_alloc.o: $(SDIR)/audio/steam/audio_steam_alloc.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/audio_steam.o: $(SDIR)/audio/steam/audio_steam.c
+	mkdir -p $(ENGINE_ODIR)
+	$(GCC) -o $@ -c $^ -I $(IDIR)
+
+$(ENGINE_ODIR)/audio_steam_none.o: $(SDIR)/audio/steam/audio_steam_none.c
 	mkdir -p $(ENGINE_ODIR)
 	$(GCC) -o $@ -c $^ -I $(IDIR)
 

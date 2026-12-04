@@ -85,6 +85,15 @@ typedef struct engine_tuning
 	uint32_t audio_simulation_rate_hz;      /**< Default simulation rate Hz (start: 20). */
 	uint32_t audio_reflection_rays;         /**< Default reflection rays (start: 4096). */
 	uint32_t audio_reflection_bounces;      /**< Default reflection bounces (start: 2). */
+	/* Steam Audio arena (Mission 0011 stage 2), usable bytes per binaural pool size. Measured bump peaks, default
+	   HRTF, 44.1 / 48 kHz, 512-frame blocks (engine/tst/probes/steam_audio_sdk.md): 16 effects 16,471,760 B
+	   (Windows) / 16,557,392 B (A065); 32: 17,754,448 B; 64: 20,148,560 B (A065). Above these the arena spills
+	   (counted, then Steam Audio is turned off for the generation): never a crash. */
+	uint32_t audio_steam_arena_bytes_16;    /**< Up to 16 effects (start: 18 MiB). */
+	uint32_t audio_steam_arena_bytes_32;    /**< Up to 32 effects (start: 20 MiB). */
+	uint32_t audio_steam_arena_bytes_64;    /**< Up to 64 effects (start: 24 MiB). */
+	uint32_t audio_steam_drain_polls;       /**< In-flight polls of a spatial close before the generation is pinned
+	                                             (start: 1 << 20; the renderer is stopped by then, so 0 in flight). */
 	/* LOW spatial (Mission 0011 stage 1): owner-thread distance model, metres */
 	float audio_spatial_min_distance;       /**< Full volume within this radius (start: 1 m). */
 	float audio_spatial_max_distance;       /**< Silence at and beyond (start: 50 m, must be > min). */

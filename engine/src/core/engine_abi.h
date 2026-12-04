@@ -51,6 +51,7 @@
 #ifndef _INC_ENGINE_ABI_H_
 #define _INC_ENGINE_ABI_H_
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -95,6 +96,15 @@ static inline void engine_abi_copy_out(void* out, const void* filled, uint32_t b
 	memcpy(out, filled, bytes);
 }
 
+/** Published snapshots of abyssal_engine_memory_stats: its first v16 layout (before the Mission 0011 tail). */
+#define ENGINE_ABI_MEMORY_STATS_SNAPSHOT_COUNT 1u
+static const uint32_t k_engine_abi_memory_stats_snapshots[ENGINE_ABI_MEMORY_STATS_SNAPSHOT_COUNT] = { 648u };
+
+/** Size argument accepted for abyssal_engine_memory_stats (current layout or its published snapshot). */
+#define ENGINE_ABI_MEMORY_STATS_SIZE(struct_size)                                                                         \
+	engine_abi_out_size((struct_size), (uint32_t)sizeof(abyssal_engine_memory_stats), k_engine_abi_memory_stats_snapshots, \
+	                    ENGINE_ABI_MEMORY_STATS_SNAPSHOT_COUNT)
+
 /** Size argument accepted for one of the negotiated structs of API v16 (no published snapshot below v16). */
 #define ENGINE_ABI_OUT_SIZE(type, struct_size) engine_abi_out_size((struct_size), (uint32_t)sizeof(type), NULL, 0u)
 
@@ -132,7 +142,9 @@ _Static_assert(sizeof(AbyssalReturnInfo) == 4u * sizeof(void*), "AbyssalReturnIn
 // Tailles v16 sur cibles 64 bits
 _Static_assert(sizeof(abyssal_engine_memory_category_stats) == 80, "nested in memory_stats: frozen");
 _Static_assert(sizeof(abyssal_engine_memory_physical_stats) == 40, "nested in memory_stats: frozen");
-_Static_assert(sizeof(abyssal_engine_memory_stats) == 648, "v16 size: add a snapshot before changing it");
+_Static_assert(offsetof(abyssal_engine_memory_stats, spatial_overflow_current_bytes) == 648,
+               "first v16 memory_stats layout (648 bytes) = its published snapshot");
+_Static_assert(sizeof(abyssal_engine_memory_stats) == 688, "v16 size with the Mission 0011 tail: add a snapshot before changing it");
 _Static_assert(sizeof(abyssal_engine_memory_failure) == 48, "v16 size: add a snapshot before changing it");
 _Static_assert(sizeof(abyssal_engine_frame_stats) == 104, "v16 size: add a snapshot before changing it");
 _Static_assert(sizeof(abyssal_engine_frame_info) == 80, "v16 size: add a snapshot before changing it");

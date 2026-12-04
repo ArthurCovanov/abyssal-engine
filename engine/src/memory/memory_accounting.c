@@ -112,7 +112,7 @@ static uint32_t over_state(const memory_accounting* accounting)
  * are remembered until memory_take_transitions. cause = forced kind that made
  * the change (NONE: release or budget change).
  */
-static void update_overrun(memory_accounting* accounting, engine_infra_kind cause)
+static void update_overrun_spill(memory_accounting* accounting, engine_infra_kind cause, uint8_t spill)
 {
 	const uint32_t now = over_state(accounting);
 	const uint32_t started = now & ~accounting->over_mask;
@@ -128,12 +128,18 @@ static void update_overrun(memory_accounting* accounting, engine_infra_kind caus
 		if(0u != (started & MEMORY_TOTAL_BIT))
 			accounting->total_overrun_episodes++;
 		accounting->last_overrun_kind = cause;
+		accounting->last_overrun_spill = spill;
 		accounting->started_mask |= started;
 		// An episode that starts again before being reported is a new one / un épisode qui recommence est nouveau
 		accounting->ended_mask &= ~started;
 	}
 	accounting->ended_mask |= ended;
 	accounting->over_mask = now;
+}
+
+static void update_overrun(memory_accounting* accounting, engine_infra_kind cause)
+{
+	update_overrun_spill(accounting, cause, 0u);
 }
 
 void memory_set_policy(memory_accounting* accounting, uint8_t enforce, const uint64_t* budgets, uint64_t total_budget)
@@ -293,6 +299,22 @@ void memory_reset_peaks(memory_accounting* accounting)
 		accounting->category[c].infra_peak = accounting->category[c].infra_current;
 	}
 	accounting->total_peak = memory_total_current(accounting);
+}
+
+void memory_external_update(memory_accounting* accounting, memory_category category, uint64_t* mirrored, uint64_t now)
+{
+	memory_category_account* account = &(accounting->category[category]);
+	if(now >= *mirrored)
+		account->current += now - *mirrored;
+	else
+		subtract_saturating(accounting, &(account->current), *mirrored - now, "current (external)");
+	*mirrored = now;
+	if(account->current > account->peak)
+		account->peak = account->current;
+	const uint64_t total = memory_total_current(accounting);
+	if(total > accounting->total_peak)
+		accounting->total_peak = total;
+	update_overrun_spill(accounting, ENGINE_INFRA_NONE, 1u);
 }
 
 void memory_take_transitions(memory_accounting* accounting, uint32_t* started, uint32_t* ended)

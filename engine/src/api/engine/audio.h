@@ -343,101 +343,163 @@ abyssal_engine_status abyssal_engine_audio_voice_state(abyssal_engine* engine, a
  *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
  *  NULL_POINTER_EXCEPTION (stats), INVALID_PARAMETER_EXCEPTION (stats_size). */
 abyssal_engine_status abyssal_engine_audio_get_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats,
-uint32_t stats_size);
+                                                     uint32_t stats_size);
 
 /* ------------------------------------------------------------------ */
-/* Audio Quality API (Mission 0011, Stage 0, additive, API v16)        */
+/* Audio quality (Mission 0011, additive, API v16)                      */
 /* ------------------------------------------------------------------ */
 
-/** Audio quality levels (abyssal_engine_audio_get_quality / set_quality). */
+/**
+ * Audio quality levels (abyssal_engine_audio_get_quality / set_quality), values
+ * frozen. A level is a NAME for a bundle of abyssal_engine_audio_settings
+ * (abyssal_engine_audio_get_preset); the engine applies only settings. OFF is
+ * the default of every engine and the bit-exact golden path.
+ */
 enum
 {
-ABYSSAL_AUDIO_QUALITY_OFF    = 0,   /**< Non-spatial integer mixer, bit-exact (goldens 061/062). */
-ABYSSAL_AUDIO_QUALITY_LOW    = 1,   /**< 3D positional: distance attenuation + azimuth to pan, no HRTF. */
-ABYSSAL_AUDIO_QUALITY_MEDIUM = 2,   /**< + HRTF (binaural) + direct simulation (occlusion, air absorption). */
-ABYSSAL_AUDIO_QUALITY_HIGH   = 3,   /**< + transmission, + reverb, + baked reflections. */
-ABYSSAL_AUDIO_QUALITY_ULTRA  = 4,   /**< + real-time reflections, + pathing. */
-ABYSSAL_AUDIO_QUALITY_CUSTOM = 255  /**< Returned by get_quality when custom settings differ from presets. */
+	ABYSSAL_AUDIO_QUALITY_OFF = 0,     /**< Integer non-spatial mixer: explicit pan / volume only, no pose processing. */
+	ABYSSAL_AUDIO_QUALITY_LOW = 1,     /**< + distance attenuation and azimuth pan from poses, in our mixer (no Steam Audio). */
+	ABYSSAL_AUDIO_QUALITY_MEDIUM = 2,  /**< + HRTF (binaural), + occlusion, air absorption (Steam Audio). */
+	ABYSSAL_AUDIO_QUALITY_HIGH = 3,    /**< + transmission, reverb, baked reflections. */
+	ABYSSAL_AUDIO_QUALITY_ULTRA = 4,   /**< + real-time reflections, pathing. */
+	ABYSSAL_AUDIO_QUALITY_CUSTOM = 255 /**< get_quality only: the effective settings match no preset. */
 };
 
-/** Audio feature bits (abyssal_engine_audio_settings.features). */
-#define ABYSSAL_AUDIO_FEATURE_SPATIAL        (1u << 0) /**< 3D positioning and distance attenuation. */
-#define ABYSSAL_AUDIO_FEATURE_HRTF           (1u << 1) /**< Binaural HRTF filtering. */
-#define ABYSSAL_AUDIO_FEATURE_OCCLUSION      (1u << 2) /**< Direct sound occlusion. */
-#define ABYSSAL_AUDIO_FEATURE_AIR_ABSORPTION (1u << 3) /**< Frequency-dependent air absorption. */
-#define ABYSSAL_AUDIO_FEATURE_TRANSMISSION   (1u << 4) /**< Sound transmission through geometry. */
-#define ABYSSAL_AUDIO_FEATURE_REVERB         (1u << 5) /**< Room reverberation (parametric or convolution). */
-#define ABYSSAL_AUDIO_FEATURE_PATHING        (1u << 6) /**< Acoustic pathing / diffraction. */
+/** Feature bits of abyssal_engine_audio_settings.features. Every bit other than SPATIAL needs SPATIAL. */
+#define ABYSSAL_AUDIO_FEATURE_SPATIAL (1u << 0)        /**< Poses: distance attenuation and pan (LOW, our mixer). */
+#define ABYSSAL_AUDIO_FEATURE_HRTF (1u << 1)           /**< Binaural rendering of spatial voices (Steam Audio). */
+#define ABYSSAL_AUDIO_FEATURE_OCCLUSION (1u << 2)      /**< Direct occlusion (stage 3: not compiled in this build). */
+#define ABYSSAL_AUDIO_FEATURE_AIR_ABSORPTION (1u << 3) /**< Air absorption (stage 3: not compiled in this build). */
+#define ABYSSAL_AUDIO_FEATURE_TRANSMISSION (1u << 4)   /**< Transmission, needs OCCLUSION (stage 4: not compiled). */
+#define ABYSSAL_AUDIO_FEATURE_REVERB (1u << 5)         /**< Reverb (stage 4: not compiled in this build). */
+#define ABYSSAL_AUDIO_FEATURE_PATHING (1u << 6)        /**< Pathing (stage 5: not compiled in this build). */
 
-/** Reflection modes (abyssal_engine_audio_settings.reflection_mode). */
+/** Reflection modes (abyssal_engine_audio_settings.reflection_mode). Any mode but NONE needs a reverb mode. */
 enum
 {
-ABYSSAL_AUDIO_REFLECTIONS_NONE                  = 0,
-ABYSSAL_AUDIO_REFLECTIONS_BAKED                 = 1,
-ABYSSAL_AUDIO_REFLECTIONS_REALTIME              = 2,
-ABYSSAL_AUDIO_REFLECTIONS_BAKED_THEN_REALTIME   = 3
+	ABYSSAL_AUDIO_REFLECTIONS_NONE = 0,
+	ABYSSAL_AUDIO_REFLECTIONS_BAKED = 1,              /**< Needs host bake bytes. */
+	ABYSSAL_AUDIO_REFLECTIONS_REALTIME = 2,           /**< Needs CONVOLUTION reverb (PARAMETRIC refused). */
+	ABYSSAL_AUDIO_REFLECTIONS_BAKED_THEN_REALTIME = 3 /**< Baked inside the baked region, real-time elsewhere. */
 };
 
 /** Reverb modes (abyssal_engine_audio_settings.reverb_mode). */
 enum
 {
-ABYSSAL_AUDIO_REVERB_NONE        = 0,
-ABYSSAL_AUDIO_REVERB_PARAMETRIC  = 1,
-ABYSSAL_AUDIO_REVERB_CONVOLUTION = 2
+	ABYSSAL_AUDIO_REVERB_NONE = 0,
+	ABYSSAL_AUDIO_REVERB_PARAMETRIC = 1,
+	ABYSSAL_AUDIO_REVERB_CONVOLUTION = 2
 };
 
-/** Capability / fallback reason bits (abyssal_engine_audio_capabilities.reasons). */
-#define ABYSSAL_AUDIO_REASON_NOT_COMPILED         (1u << 0) /**< Feature/Steam Audio not compiled in. */
-#define ABYSSAL_AUDIO_REASON_LIBRARY_MISSING      (1u << 1) /**< Optional runtime library missing. */
-#define ABYSSAL_AUDIO_REASON_NO_SCENE             (1u << 2) /**< Acoustic scene not loaded. */
-#define ABYSSAL_AUDIO_REASON_NO_BAKE              (1u << 3) /**< Baked probe batch / data not supplied. */
-#define ABYSSAL_AUDIO_REASON_NO_PROBES            (1u << 4) /**< Probe batch not supplied for pathing. */
-#define ABYSSAL_AUDIO_REASON_BUDGET               (1u << 5) /**< Simulation budget / max simulated sources is 0. */
-#define ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY (1u << 6) /**< Single spatial context held by another engine instance. */
+/** Why effective < requested (abyssal_engine_audio_capabilities.reasons): never a silent fallback. */
+#define ABYSSAL_AUDIO_REASON_NOT_COMPILED (1u << 0)            /**< Feature or Steam Audio backend not in this build. */
+#define ABYSSAL_AUDIO_REASON_LIBRARY_MISSING (1u << 1)         /**< Backend built, Steam Audio library not loadable. */
+#define ABYSSAL_AUDIO_REASON_NO_SCENE (1u << 2)                /**< No acoustic scene (later stages). */
+#define ABYSSAL_AUDIO_REASON_NO_BAKE (1u << 3)                 /**< No bake bytes (later stages). */
+#define ABYSSAL_AUDIO_REASON_NO_PROBES (1u << 4)               /**< No probe batch (later stages). */
+#define ABYSSAL_AUDIO_REASON_BUDGET (1u << 5)                  /**< max_simulated_sources resolved to 0, or the AUDIO
+                                                                    budget refused the spatial arena at open. */
+#define ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY (1u << 6)    /**< Another engine of the process holds the single spatial
+                                                                    context (or a pinned one). */
+#define ABYSSAL_AUDIO_REASON_SPATIAL_MEMORY_OVERFLOW (1u << 7) /**< THIS engine's Steam Audio arena overflowed (spilled to
+                                                                    the system heap): Steam Audio effects are off until
+                                                                    abyssal_engine_audio_close; never set on another engine. */
 
-/** Audio settings struct (size-negotiated input). */
+/**
+ * The one validated settings struct (size-negotiated INPUT). Presets are named
+ * bundles of it; CUSTOM is the same struct edited field by field. Fields left
+ * at 0 take their engine_tuning default (max_simulated_sources,
+ * simulation_rate_hz; reflection_rays / reflection_bounces only with a
+ * real-time reflection mode). size: the caller's sizeof (a whole number of
+ * 4-byte fields, at least 8); the engine reads min(size, sizeof) bytes, takes
+ * missing tail fields from the currently requested settings, and requires the
+ * bytes beyond its own sizeof to be 0.
+ */
 typedef struct abyssal_engine_audio_settings
 {
-uint32_t size;                   /**< sizeof(*settings). */
-uint32_t features;               /**< ABYSSAL_AUDIO_FEATURE_* bits. */
-uint32_t max_simulated_sources;  /**< Clamped to max_voices. */
-uint32_t simulation_rate_hz;     /**< Host pump target Hz; 0 = tuning default. */
-uint32_t reflection_rays;        /**< ULTRA real-time reflection rays. */
-uint32_t reflection_bounces;     /**< Reflection bounces. */
-uint32_t reflection_mode;        /**< ABYSSAL_AUDIO_REFLECTIONS_*. */
-uint32_t reverb_mode;            /**< ABYSSAL_AUDIO_REVERB_*. */
-uint32_t reserved[4];            /**< 0. */
+	uint32_t size;                  /**< Caller's sizeof(*settings). */
+	uint32_t features;              /**< ABYSSAL_AUDIO_FEATURE_* bits. */
+	uint32_t max_simulated_sources; /**< Spatial voices rendered by Steam Audio at once (0 = tuning; clamped to
+	                                     max_voices; above the value at audio open: reopen needed). */
+	uint32_t simulation_rate_hz;    /**< Host simulation pump target, Hz (0 = tuning; later stages). */
+	uint32_t reflection_rays;       /**< Real-time reflection rays (REALTIME modes only, else 0). */
+	uint32_t reflection_bounces;    /**< Real-time reflection bounces (REALTIME modes only, else 0). */
+	uint32_t reflection_mode;       /**< ABYSSAL_AUDIO_REFLECTIONS_*. */
+	uint32_t reverb_mode;           /**< ABYSSAL_AUDIO_REVERB_*. */
+	uint32_t reserved[4];           /**< 0. */
 } abyssal_engine_audio_settings;
 
-/** Audio capabilities struct (size-negotiated output). */
+/** What this engine can render now (abyssal_engine_audio_get_capabilities, size-negotiated OUTPUT). */
 typedef struct abyssal_engine_audio_capabilities
 {
-uint32_t size;                   /**< sizeof(*caps). */
-uint32_t features_available;     /**< Features compiled in and usable now. */
-uint32_t max_simulated_sources_limit; /**< Max simulated sources supported. */
-uint32_t steam_audio_version;    /**< Version integer of Steam Audio library (0 if missing). */
-uint32_t reasons;                /**< ABYSSAL_AUDIO_REASON_* fallback reasons bitmask. */
-uint32_t reserved[3];            /**< 0. */
+	uint32_t size;                        /**< sizeof the engine's struct. */
+	uint32_t features_available;          /**< Feature bits compiled in AND usable now by this engine. */
+	uint32_t max_simulated_sources_limit; /**< Upper bound of max_simulated_sources (max_voices). */
+	uint32_t steam_audio_version;         /**< (major << 16) | (minor << 8) | patch of the loaded library, 0 if none. */
+	uint32_t reasons;                     /**< ABYSSAL_AUDIO_REASON_* of the features missing from features_available
+	                                           plus those of the last effective computation. */
+	uint32_t reserved[3];                 /**< 0. */
 } abyssal_engine_audio_capabilities;
 
-/** [engine thread, any state] Get preset settings bundle for level [0..4] (CUSTOM refused). */
+/**
+ * [engine thread, any state] Fill out with the preset bundle of level (OFF to
+ * ULTRA; CUSTOM and unknown levels: INVALID_PARAMETER_EXCEPTION). out->size is
+ * the caller's sizeof(*out), negotiated like the §8.20 getters (a refused size
+ * writes nothing); the filled size field is the engine's sizeof. Fields that
+ * default to engine_tuning are written resolved.
+ */
 abyssal_engine_status abyssal_engine_audio_get_preset(abyssal_engine* engine, uint32_t level,
-abyssal_engine_audio_settings* out);
-/** [engine thread, any state] Validate and apply audio settings. */
+                                                      abyssal_engine_audio_settings* out);
+
+/**
+ * [engine thread, any state] Validate requested and apply it (one call, one
+ * whole struct, no per-toggle setter). Validation order: ABI fields (size,
+ * reserved, unknown feature bits, unknown modes), dependency rows (feature
+ * without SPATIAL, TRANSMISSION without OCCLUSION, reflections without reverb,
+ * REALTIME reflections with PARAMETRIC reverb, rays / bounces without a
+ * real-time mode), then clamps. An invalid request returns
+ * INVALID_PARAMETER_EXCEPTION and changes nothing. A valid one is stored as the
+ * REQUESTED settings and the EFFECTIVE settings are recomputed (requested AND
+ * available AND clamped); unavailability (build, library, busy context, budget,
+ * this engine's arena overflow) never makes a request invalid, it lowers the
+ * effective settings and sets reason bits (abyssal_engine_audio_get_capabilities).
+ * Before audio open the request sizes the open; while open, a request that
+ * would need a Steam Audio context the open did not create (or more simulated
+ * sources than it created) returns ENGINE_STATE_EXCEPTION (close and reopen).
+ * Feature and mode changes within the opened capacity apply at the next render.
+ * Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION, ENGINE_THREAD_EXCEPTION,
+ * INVALID_PARAMETER_EXCEPTION.
+ */
 abyssal_engine_status abyssal_engine_audio_set_settings(abyssal_engine* engine,
-const abyssal_engine_audio_settings* requested);
-/** [engine thread, any state] Set audio quality preset level [0..4]. */
+                                                        const abyssal_engine_audio_settings* requested);
+
+/** [engine thread, any state] = abyssal_engine_audio_get_preset + abyssal_engine_audio_set_settings (CUSTOM refused). */
 abyssal_engine_status abyssal_engine_audio_set_quality(abyssal_engine* engine, uint32_t level);
-/** [engine thread, any state] Get requested and effective audio settings. */
+
+/**
+ * [engine thread, any state] The requested and the effective settings (either
+ * pointer may be NULL). Each non-NULL output's size field is the caller's
+ * sizeof, negotiated like the §8.20 getters; both sizes are checked before any
+ * write.
+ */
 abyssal_engine_status abyssal_engine_audio_get_settings(abyssal_engine* engine,
-abyssal_engine_audio_settings* requested,
-abyssal_engine_audio_settings* effective);
-/** [engine thread, any state] Get derived quality level from effective settings. */
+                                                        abyssal_engine_audio_settings* requested,
+                                                        abyssal_engine_audio_settings* effective);
+
+/**
+ * [engine thread, any state] Quality level DERIVED from the effective settings
+ * (fields resolved to their tuning defaults, compared field by field with each
+ * resolved preset; no match = CUSTOM). Never stored, so it cannot disagree.
+ */
 abyssal_engine_status abyssal_engine_audio_get_quality(abyssal_engine* engine, uint32_t* level);
-/** [engine thread, any state] Get audio capabilities and reasons. */
+
+/**
+ * [engine thread, any state] What this engine can render now and why not the
+ * rest. size is the caller's sizeof(*caps) (§8.20 rules). May load the optional
+ * Steam Audio library once to answer (owner thread, never on the render path).
+ */
 abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engine,
-abyssal_engine_audio_capabilities* caps,
-uint32_t size);
+                                                            abyssal_engine_audio_capabilities* caps, uint32_t size);
 
 /* ------------------------------------------------------------------ */
 /* LOW spatial poses (Mission 0011 stage 1, additive, API v16)          */
@@ -478,9 +540,14 @@ abyssal_engine_status abyssal_engine_audio_set_voice_pose(abyssal_engine* engine
                                                          const abyssal_engine_audio_pose* pose);
 
 /**
- * [engine thread, any state] Play an AUDIO asset as a spatial voice at pose
- * (LOW path: owner converts pose to Q16 gains; render path unchanged). desc
- * NULL = defaults; desc->pan is ignored (pose wins). *voice may be NULL.
+ * [engine thread, any state] Play an AUDIO asset as a spatial voice at pose.
+ * While the effective settings have SPATIAL (LOW and up) the owner converts the
+ * pose to Q16 gains (distance attenuation, azimuth pan; desc->pan ignored); with
+ * HRTF effective and a free binaural effect (max_simulated_sources) the voice is
+ * rendered binaurally by Steam Audio, the others keep the LOW rendering. While
+ * SPATIAL is not effective (OFF, the default) the voice plays exactly like
+ * abyssal_engine_audio_play with desc->pan (no pose processing); its pose is kept
+ * and used as soon as SPATIAL becomes effective. desc NULL = defaults. *voice may be NULL.
  * Never allocates. Errors as abyssal_engine_audio_play, plus
  * INVALID_PARAMETER_EXCEPTION for a bad pose. On error *voice is { 0 }.
  */

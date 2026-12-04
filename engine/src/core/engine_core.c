@@ -194,6 +194,7 @@ static abyssal_engine_status engine_core_init(abyssal_engine* engine, const abys
 	engine->requested_audio_settings = off_preset;
 	engine->effective_audio_settings = off_preset;
 	engine->audio_reasons = 0;
+	memset(&(engine->steam), 0, sizeof(engine->steam));
 	// The pool allocates nothing until the first created pipeline / rien n'est alloué avant le premier pipeline
 	pipeline_store_init(&(engine->pipelines), &(engine->memory), renderer_pipeline_size(), engine->tuning.pool_chunk_slots);
 	frame_serial_init(&(engine->serials));
@@ -269,6 +270,7 @@ static void engine_core_release(abyssal_engine* engine)
 	// Audio before the assets: its voices hold asset references (the host stopped its renderer)
 	// L'audio avant les assets : ses voix tiennent des références d'assets (le rendu hôte est arrêté)
 	(void)engine_audio_close(engine); // a quarantined device is logged by engine_audio_close
+	audio_steam_unload(&(engine->steam)); // kept while a spatial generation is pinned
 	// Assets first: referenced ones are listed, their resources destroyed (deferred) like the application's
 	// Les assets d'abord : ceux encore référencés sont listés, leurs ressources détruites (différé)
 	engine_assets_destroy(engine);

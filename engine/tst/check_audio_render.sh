@@ -49,12 +49,14 @@ trap 'rm -f "$tmp"/check.o "$tmp"/out.txt; rmdir "$tmp" 2>/dev/null || true' EXI
 check_closure() {
 	(
 		cd "$tmp"
-		"$CC_BIN" -std=c11 -O0 -fno-builtin -I"$src" -c "$1" -o check.o || exit 2
+		"$CC_BIN" -std=c11 -O0 -fno-builtin -DAUDIO_SPATIAL_RULE7_AUDIT -I"$src" -isystem "$src/audio/steam/vendor" -c "$1" -o check.o || exit 2
 		symbols=$("$NM_BIN" -u check.o) || exit 2
 		bad=$(printf '%s\n' "$symbols" | awk -v allow="$2" 'NF {
 			sym = $NF
 			if (allow == "mixer") {
 				if (sym ~ /^_?memset$/) next
+				# Mission 0011: the binaural hook entry points, themselves audited below (spatial allow-list)
+				if (sym ~ /^_?audio_spatial_render(_begin|_end)?$/) next
 			} else if (allow == "spatial") {
 				if (sym ~ /^_?memset$/) next
 				if (sym ~ /^_?ipl[A-Za-z0-9_]*Apply$/) next
@@ -75,7 +77,7 @@ check_closure() {
 require_defined() {
 	(
 		cd "$tmp"
-		"$CC_BIN" -std=c11 -O0 -fno-builtin -I"$src" -c "$1" -o check.o || exit 2
+		"$CC_BIN" -std=c11 -O0 -fno-builtin -DAUDIO_SPATIAL_RULE7_AUDIT -I"$src" -isystem "$src/audio/steam/vendor" -c "$1" -o check.o || exit 2
 		if "$NM_BIN" check.o | awk -v want="$2" '
 			NF >= 3 && $2 ~ /^[Tt]$/ {
 				sym = $3

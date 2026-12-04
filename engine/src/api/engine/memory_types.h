@@ -209,6 +209,14 @@ typedef struct abyssal_engine_memory_stats
 	uint64_t retire_underflow_count;   /**< API v16: releases of destroyed resources that subtracted more than the
 	                                        pending_release bytes (saturated at 0). Always 0 in a correct engine. */
 	uint64_t retire_underflow_bytes;   /**< API v16: sum of their excess bytes. */
+	/* API v16 tail (Mission 0011), size-negotiated: the 648-byte first v16 layout stays a published snapshot.
+	   Breakdown of the Steam Audio arena overflow ("spill") of this engine, ALREADY included in
+	   category[AUDIO].current / allocations / failures and in total_current (never a second charge). */
+	uint64_t spatial_overflow_current_bytes; /**< Spill bytes live now (header, padding and minimum byte included). */
+	uint64_t spatial_overflow_peak_bytes;    /**< Highest sampled since create or abyssal_engine_reset_memory_peaks. */
+	uint64_t spatial_overflow_total_bytes;   /**< Cumulative spill bytes, every audio open of this engine. */
+	uint64_t spatial_overflow_allocations;   /**< Spill allocations (cumulative). */
+	uint64_t spatial_overflow_frees;         /**< Spill frees (cumulative). */
 } abyssal_engine_memory_stats;
 
 /**
