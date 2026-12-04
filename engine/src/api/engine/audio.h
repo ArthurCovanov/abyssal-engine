@@ -439,6 +439,55 @@ abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engi
 abyssal_engine_audio_capabilities* caps,
 uint32_t size);
 
+/* ------------------------------------------------------------------ */
+/* LOW spatial poses (Mission 0011 stage 1, additive, API v16)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Listener or emitter pose in metres, right-handed, Y up. Forward and up must
+ * be finite unit vectors and nearly orthonormal (owner validates). Emitter
+ * orientation is reserved for later cones; LOW uses position only for pan and
+ * distance. Units match the future acoustic scene.
+ */
+typedef struct abyssal_engine_audio_pose
+{
+	float position[3]; /**< World position (x, y, z). */
+	float forward[3];  /**< Look direction, unit. */
+	float up[3];       /**< Up direction, unit, nearly orthogonal to forward. */
+} abyssal_engine_audio_pose;
+
+/** Fill pose with the default listener: origin, forward (0,0,-1), up (0,1,0). NULL = no-op. Any thread. */
+void abyssal_engine_audio_pose_init(abyssal_engine_audio_pose* pose);
+
+/**
+ * [engine thread, any state] Set the listener pose used by spatial voices.
+ * Gains of every live spatial voice are recomputed (owner thread; next render
+ * adopts them). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (audio
+ * not open), ENGINE_THREAD_EXCEPTION, INVALID_PARAMETER_EXCEPTION (non-finite
+ * or non-orthonormal axes).
+ */
+abyssal_engine_status abyssal_engine_audio_set_listener(abyssal_engine* engine, const abyssal_engine_audio_pose* pose);
+
+/**
+ * [engine thread, any state] Set the emitter pose of a live voice and mark it
+ * spatial (distance attenuation + azimuth pan replace the explicit pan until
+ * abyssal_engine_audio_set_pan clears spatial mode). Errors as set_volume, and
+ * INVALID_PARAMETER_EXCEPTION for a bad pose.
+ */
+abyssal_engine_status abyssal_engine_audio_set_voice_pose(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                         const abyssal_engine_audio_pose* pose);
+
+/**
+ * [engine thread, any state] Play an AUDIO asset as a spatial voice at pose
+ * (LOW path: owner converts pose to Q16 gains; render path unchanged). desc
+ * NULL = defaults; desc->pan is ignored (pose wins). *voice may be NULL.
+ * Never allocates. Errors as abyssal_engine_audio_play, plus
+ * INVALID_PARAMETER_EXCEPTION for a bad pose. On error *voice is { 0 }.
+ */
+abyssal_engine_status abyssal_engine_play_spatial(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 const abyssal_engine_play_desc* desc,
+                                                 const abyssal_engine_audio_pose* pose, abyssal_engine_voice* voice);
+
 #if defined(__cplusplus) && !defined(_INC_ABYSSAL_ENGINE_H_)
 }
 #endif

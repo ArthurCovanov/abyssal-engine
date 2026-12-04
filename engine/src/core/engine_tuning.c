@@ -44,5 +44,7 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->audio_simulation_rate_hz = 20u;
 	tuning->audio_reflection_rays = 4096u;
 	tuning->audio_reflection_bounces = 2u;
+	tuning->audio_spatial_min_distance = 1.0f;
+	tuning->audio_spatial_max_distance = 50.0f;
 	tuning->renderer_lost_acquire_timeouts = 15u;
 }

@@ -85,6 +85,9 @@ typedef struct engine_tuning
 	uint32_t audio_simulation_rate_hz;      /**< Default simulation rate Hz (start: 20). */
 	uint32_t audio_reflection_rays;         /**< Default reflection rays (start: 4096). */
 	uint32_t audio_reflection_bounces;      /**< Default reflection bounces (start: 2). */
+	/* LOW spatial (Mission 0011 stage 1): owner-thread distance model, metres */
+	float audio_spatial_min_distance;       /**< Full volume within this radius (start: 1 m). */
+	float audio_spatial_max_distance;       /**< Silence at and beyond (start: 50 m, must be > min). */
 	uint32_t renderer_lost_failures;        /**< Consecutive frame failures (record, submit, present, fence timeout)
 	                                             that make the renderer LOST (start: 3, minimum 1); DEVICE_LOST does
 	                                             it at once. */

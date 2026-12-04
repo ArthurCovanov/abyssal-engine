@@ -58,6 +58,10 @@ void engine_audio_collect(abyssal_engine* engine);
 /** Voice operations (see api/engine/audio.h); the mixer is open (checked by the caller). Never allocate. */
 abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset, const abyssal_engine_play_desc* desc,
                                         abyssal_engine_voice* voice);
+/** Spatial play (LOW): same as play, pose required and validated; desc pan ignored. */
+abyssal_engine_status engine_audio_play_spatial(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                const abyssal_engine_play_desc* desc, const abyssal_engine_audio_pose* pose,
+                                                abyssal_engine_voice* voice);
 abyssal_engine_status engine_audio_stop(abyssal_engine* engine, abyssal_engine_voice voice);
 void engine_audio_stop_all(abyssal_engine* engine);
 abyssal_engine_status engine_audio_set_paused(abyssal_engine* engine, abyssal_engine_voice voice, uint32_t paused);
@@ -65,6 +69,9 @@ abyssal_engine_status engine_audio_set_volume(abyssal_engine* engine, abyssal_en
 abyssal_engine_status engine_audio_set_pan(abyssal_engine* engine, abyssal_engine_voice voice, float pan);
 abyssal_engine_status engine_audio_set_pitch(abyssal_engine* engine, abyssal_engine_voice voice, float pitch);
 abyssal_engine_status engine_audio_set_master_volume(abyssal_engine* engine, float volume);
+abyssal_engine_status engine_audio_set_listener(abyssal_engine* engine, const abyssal_engine_audio_pose* pose);
+abyssal_engine_status engine_audio_set_voice_pose(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                  const abyssal_engine_audio_pose* pose);
 abyssal_engine_status engine_audio_voice_state(abyssal_engine* engine, abyssal_engine_voice voice, abyssal_engine_voice_state* state);
 
 /** Counters (all zero when not open). Never allocates. */

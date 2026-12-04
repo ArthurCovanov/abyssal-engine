@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "api/engine.h"
+#include "audio/audio_spatial.h"
 #include "core/engine_abi.h"
 #include "core/engine_audio.h"
 #include "core/engine_bindings.h"
@@ -1210,4 +1211,38 @@ abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engi
 	engine_audio_get_capabilities(engine, &filled, sizeof(filled));
 	engine_abi_copy_out(caps, &filled, bytes);
 	return RETURN_SUCCESS;
+}
+
+void abyssal_engine_audio_pose_init(abyssal_engine_audio_pose* pose)
+{
+	audio_spatial_pose_init(pose);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_listener(abyssal_engine* engine, const abyssal_engine_audio_pose* pose)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_listener(engine, pose);
+}
+
+abyssal_engine_status abyssal_engine_audio_set_voice_pose(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                         const abyssal_engine_audio_pose* pose)
+{
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_set_voice_pose(engine, voice, pose);
+}
+
+abyssal_engine_status abyssal_engine_play_spatial(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                 const abyssal_engine_play_desc* desc,
+                                                 const abyssal_engine_audio_pose* pose, abyssal_engine_voice* voice)
+{
+	if(NULL != voice)
+		voice->id = 0;
+	abyssal_engine_status status = audio_check(engine);
+	if(RETURN_SUCCESS != status)
+		return status;
+	return engine_audio_play_spatial(engine, asset, desc, pose, voice);
 }

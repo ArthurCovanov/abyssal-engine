@@ -174,6 +174,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_audio.c
 	src/audio/audio_mixer.c
 	src/audio/audio_quality.c
+	src/audio/audio_spatial.c
 	src/audio/device/audio_device.c
 	src/events/event_queue.c
 	src/memory/arena.c
@@ -580,6 +581,8 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		src/core/engine_assets.c
 		src/core/engine_audio.c
 		src/audio/audio_mixer.c
+		src/audio/audio_quality.c
+		src/audio/audio_spatial.c
 		$<TARGET_OBJECTS:abyssal_device_test_object>
 		${ABYSSAL_RESOURCE_CORE_SOURCES}
 		src/resources/assets/asset_formats.c
@@ -706,6 +709,19 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_compile_options(abyssal_engine_audio_quality_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_audio_quality_tests COMMAND abyssal_engine_audio_quality_tests)
 	endif()
+	# Mission 0011 stage 1: pure LOW spatial math + mixer render proof (owner floats, integer mix)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/068_test_audio_spatial.c")
+		add_executable(abyssal_engine_audio_spatial_tests
+			tst/068_test_audio_spatial.c
+			src/audio/audio_spatial.c
+			src/audio/audio_mixer.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_audio_spatial_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_audio_spatial_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		target_link_libraries(abyssal_engine_audio_spatial_tests PRIVATE m)
+		add_test(NAME abyssal_engine_audio_spatial_tests COMMAND abyssal_engine_audio_spatial_tests)
+	endif()
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/062_test_audio.c")
 		find_package(Threads REQUIRED)
 		set(ABYSSAL_AUDIO_TEST_SOURCES ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
@@ -718,6 +734,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_link_libraries(abyssal_engine_audio_tests PRIVATE Threads::Threads)
 		abyssal_engine_wrap_allocator(abyssal_engine_audio_tests tst/062_test_audio.c)
 		target_compile_options(abyssal_engine_audio_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		# Mission 0011 stage 1: public play_spatial / poses on fake renderer
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/069_test_audio_spatial_api.c")
+			add_executable(abyssal_engine_audio_spatial_api_tests
+				tst/069_test_audio_spatial_api.c ${ABYSSAL_AUDIO_TEST_SOURCES})
+			target_include_directories(abyssal_engine_audio_spatial_api_tests PRIVATE
+				"${CMAKE_CURRENT_SOURCE_DIR}/src"
+				"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+			target_link_libraries(abyssal_engine_audio_spatial_api_tests PRIVATE Threads::Threads m)
+			target_compile_options(abyssal_engine_audio_spatial_api_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+			add_test(NAME abyssal_engine_audio_spatial_api_tests COMMAND abyssal_engine_audio_spatial_api_tests)
+		endif()
 		# Mission 0010: device adapter (063, private seam, clocked null backend), threaded PCM release
 		# stress (064), engine-owned device through the public API (065)
 		foreach(case IN ITEMS device:063_test_audio_device stress:064_test_audio_stress owned:065_test_audio_owned)
