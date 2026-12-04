@@ -81,6 +81,10 @@ typedef struct engine_tuning
 	uint32_t audio_sample_rate;             /**< Output rate of abyssal_engine_audio_open, Hz (start: 48000, the usual
 	                                             device rate). */
 	uint32_t audio_max_voices;              /**< Voices live at once (start: 32). */
+	uint32_t audio_max_simulated_sources;   /**< Default max simulated sources (start: 16). */
+	uint32_t audio_simulation_rate_hz;      /**< Default simulation rate Hz (start: 20). */
+	uint32_t audio_reflection_rays;         /**< Default reflection rays (start: 4096). */
+	uint32_t audio_reflection_bounces;      /**< Default reflection bounces (start: 2). */
 	uint32_t renderer_lost_failures;        /**< Consecutive frame failures (record, submit, present, fence timeout)
 	                                             that make the renderer LOST (start: 3, minimum 1); DEVICE_LOST does
 	                                             it at once. */

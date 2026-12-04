@@ -173,6 +173,7 @@ set(ABYSSAL_ENGINE_SOURCES
 	src/core/engine_assets.c
 	src/core/engine_audio.c
 	src/audio/audio_mixer.c
+	src/audio/audio_quality.c
 	src/audio/device/audio_device.c
 	src/events/event_queue.c
 	src/memory/arena.c
@@ -693,6 +694,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			"${CMAKE_CURRENT_SOURCE_DIR}/src")
 		target_compile_options(abyssal_engine_audio_mixer_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 		add_test(NAME abyssal_engine_audio_mixer_tests COMMAND abyssal_engine_audio_mixer_tests)
+	endif()
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/067_test_audio_quality.c")
+		add_executable(abyssal_engine_audio_quality_tests
+			tst/067_test_audio_quality.c
+			src/audio/audio_quality.c
+			src/core/engine_tuning.c
+			src/core/return_codes.c)
+		target_include_directories(abyssal_engine_audio_quality_tests PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src")
+		target_compile_options(abyssal_engine_audio_quality_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		add_test(NAME abyssal_engine_audio_quality_tests COMMAND abyssal_engine_audio_quality_tests)
 	endif()
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/062_test_audio.c")
 		find_package(Threads REQUIRED)
