@@ -29,6 +29,7 @@
 #include <stdint.h>
 
 #include "api/engine.h"
+#include "audio/audio_quality.h"
 #include "core/engine_assets.h"
 #include "core/engine_audio.h"
 #include "core/engine_memory_control.h"
@@ -164,6 +165,9 @@ struct abyssal_engine
 	engine_assets* assets;                    /**< NULL without config.assets.source.read (core/engine_assets.h). */
 	/* Audio mixer (Mission 0009) */
 	engine_audio* audio;                      /**< NULL until abyssal_engine_audio_open (core/engine_audio.h). */
+	abyssal_engine_audio_settings requested_audio_settings;
+	abyssal_engine_audio_settings effective_audio_settings;
+	uint32_t audio_reasons;
 
 	uint8_t retire_immediately;               /**< TEST ONLY, white box (never set by the API): destroy releases
 	                                               at once, the unsafe behaviour the GPU negative control needs. */

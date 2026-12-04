@@ -29,7 +29,9 @@
 #include <string.h>
 
 #include "audio/audio_mixer.h"
+#include "audio/audio_quality.h"
 #include "audio/device/audio_device.h"
+#include "core/engine_abi.h"
 #include "core/engine_assets.h"
 #include "core/engine_audio.h"
 #include "core/engine_core.h"
@@ -593,4 +595,87 @@ void engine_audio_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stat
 	stats->render_calls = counters.render_calls;
 	stats->frames_rendered = counters.frames_rendered;
 	stats->clipped_samples = counters.clipped_samples;
+}
+
+abyssal_engine_status engine_audio_get_preset(abyssal_engine* engine, uint32_t level, abyssal_engine_audio_settings* out)
+{
+	if(NULL == engine || NULL == out)
+		return NULL_POINTER_EXCEPTION;
+	if(!audio_quality_get_preset(level, &(engine->tuning), out))
+		return INVALID_PARAMETER_EXCEPTION;
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_set_settings(abyssal_engine* engine, const abyssal_engine_audio_settings* requested)
+{
+	if(NULL == engine || NULL == requested)
+		return NULL_POINTER_EXCEPTION;
+	audio_quality_availability avail = {1, 1, 1, 1, 0, 1};
+	audio_quality_capacity cap = { engine->audio ? engine->audio->max_voices : ABYSSAL_AUDIO_MAX_VOICES };
+	abyssal_engine_audio_settings effective;
+	uint32_t reasons = 0;
+	int res = audio_quality_validate_and_clamp(requested, &avail, &cap, &effective, &reasons);
+	if(res != (int)RETURN_SUCCESS)
+		return (abyssal_engine_status)res;
+	engine->requested_audio_settings = *requested;
+	engine->effective_audio_settings = effective;
+	engine->audio_reasons = reasons;
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_set_quality(abyssal_engine* engine, uint32_t level)
+{
+	if(NULL == engine)
+		return NULL_POINTER_EXCEPTION;
+	abyssal_engine_audio_settings preset;
+	if(!audio_quality_get_preset(level, &(engine->tuning), &preset))
+		return INVALID_PARAMETER_EXCEPTION;
+	return engine_audio_set_settings(engine, &preset);
+}
+
+abyssal_engine_status engine_audio_get_settings(abyssal_engine* engine, abyssal_engine_audio_settings* requested, abyssal_engine_audio_settings* effective)
+{
+	if(NULL == engine)
+		return NULL_POINTER_EXCEPTION;
+	if(NULL != requested)
+	{
+		const uint32_t req_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_settings, requested->size);
+		if(req_bytes == 0)
+			return INVALID_PARAMETER_EXCEPTION;
+		engine_abi_copy_out(requested, &(engine->requested_audio_settings), req_bytes);
+	}
+	if(NULL != effective)
+	{
+		const uint32_t eff_bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_settings, effective->size);
+		if(eff_bytes == 0)
+			return INVALID_PARAMETER_EXCEPTION;
+		engine_abi_copy_out(effective, &(engine->effective_audio_settings), eff_bytes);
+	}
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_get_quality(abyssal_engine* engine, uint32_t* level)
+{
+	if(NULL == engine || NULL == level)
+		return NULL_POINTER_EXCEPTION;
+	*level = audio_quality_derive_level(&(engine->effective_audio_settings), &(engine->tuning));
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_get_capabilities(abyssal_engine* engine, abyssal_engine_audio_capabilities* caps, uint32_t size)
+{
+	if(NULL == engine || NULL == caps)
+		return NULL_POINTER_EXCEPTION;
+	const uint32_t bytes = ENGINE_ABI_OUT_SIZE(abyssal_engine_audio_capabilities, size);
+	if(0u == bytes)
+		return INVALID_PARAMETER_EXCEPTION;
+	abyssal_engine_audio_capabilities filled;
+	memset(&filled, 0, sizeof(filled));
+	filled.size = (uint32_t)sizeof(filled);
+	filled.features_available = ABYSSAL_AUDIO_FEATURE_SPATIAL;
+	filled.max_simulated_sources_limit = ABYSSAL_AUDIO_MAX_VOICES;
+	filled.steam_audio_version = 0;
+	filled.reasons = engine->audio_reasons;
+	engine_abi_copy_out(caps, &filled, bytes);
+	return RETURN_SUCCESS;
 }

@@ -343,7 +343,101 @@ abyssal_engine_status abyssal_engine_audio_voice_state(abyssal_engine* engine, a
  *  ENGINE_STATE_EXCEPTION (destroyed engine), ENGINE_THREAD_EXCEPTION,
  *  NULL_POINTER_EXCEPTION (stats), INVALID_PARAMETER_EXCEPTION (stats_size). */
 abyssal_engine_status abyssal_engine_audio_get_stats(abyssal_engine* engine, abyssal_engine_audio_stats* stats,
-                                                     uint32_t stats_size);
+uint32_t stats_size);
+
+/* ------------------------------------------------------------------ */
+/* Audio Quality API (Mission 0011, Stage 0, additive, API v16)        */
+/* ------------------------------------------------------------------ */
+
+/** Audio quality levels (abyssal_engine_audio_get_quality / set_quality). */
+enum
+{
+ABYSSAL_AUDIO_QUALITY_OFF    = 0,   /**< Non-spatial integer mixer, bit-exact (goldens 061/062). */
+ABYSSAL_AUDIO_QUALITY_LOW    = 1,   /**< 3D positional: distance attenuation + azimuth to pan, no HRTF. */
+ABYSSAL_AUDIO_QUALITY_MEDIUM = 2,   /**< + HRTF (binaural) + direct simulation (occlusion, air absorption). */
+ABYSSAL_AUDIO_QUALITY_HIGH   = 3,   /**< + transmission, + reverb, + baked reflections. */
+ABYSSAL_AUDIO_QUALITY_ULTRA  = 4,   /**< + real-time reflections, + pathing. */
+ABYSSAL_AUDIO_QUALITY_CUSTOM = 255  /**< Returned by get_quality when custom settings differ from presets. */
+};
+
+/** Audio feature bits (abyssal_engine_audio_settings.features). */
+#define ABYSSAL_AUDIO_FEATURE_SPATIAL        (1u << 0) /**< 3D positioning and distance attenuation. */
+#define ABYSSAL_AUDIO_FEATURE_HRTF           (1u << 1) /**< Binaural HRTF filtering. */
+#define ABYSSAL_AUDIO_FEATURE_OCCLUSION      (1u << 2) /**< Direct sound occlusion. */
+#define ABYSSAL_AUDIO_FEATURE_AIR_ABSORPTION (1u << 3) /**< Frequency-dependent air absorption. */
+#define ABYSSAL_AUDIO_FEATURE_TRANSMISSION   (1u << 4) /**< Sound transmission through geometry. */
+#define ABYSSAL_AUDIO_FEATURE_REVERB         (1u << 5) /**< Room reverberation (parametric or convolution). */
+#define ABYSSAL_AUDIO_FEATURE_PATHING        (1u << 6) /**< Acoustic pathing / diffraction. */
+
+/** Reflection modes (abyssal_engine_audio_settings.reflection_mode). */
+enum
+{
+ABYSSAL_AUDIO_REFLECTIONS_NONE                  = 0,
+ABYSSAL_AUDIO_REFLECTIONS_BAKED                 = 1,
+ABYSSAL_AUDIO_REFLECTIONS_REALTIME              = 2,
+ABYSSAL_AUDIO_REFLECTIONS_BAKED_THEN_REALTIME   = 3
+};
+
+/** Reverb modes (abyssal_engine_audio_settings.reverb_mode). */
+enum
+{
+ABYSSAL_AUDIO_REVERB_NONE        = 0,
+ABYSSAL_AUDIO_REVERB_PARAMETRIC  = 1,
+ABYSSAL_AUDIO_REVERB_CONVOLUTION = 2
+};
+
+/** Capability / fallback reason bits (abyssal_engine_audio_capabilities.reasons). */
+#define ABYSSAL_AUDIO_REASON_NOT_COMPILED         (1u << 0) /**< Feature/Steam Audio not compiled in. */
+#define ABYSSAL_AUDIO_REASON_LIBRARY_MISSING      (1u << 1) /**< Optional runtime library missing. */
+#define ABYSSAL_AUDIO_REASON_NO_SCENE             (1u << 2) /**< Acoustic scene not loaded. */
+#define ABYSSAL_AUDIO_REASON_NO_BAKE              (1u << 3) /**< Baked probe batch / data not supplied. */
+#define ABYSSAL_AUDIO_REASON_NO_PROBES            (1u << 4) /**< Probe batch not supplied for pathing. */
+#define ABYSSAL_AUDIO_REASON_BUDGET               (1u << 5) /**< Simulation budget / max simulated sources is 0. */
+#define ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY (1u << 6) /**< Single spatial context held by another engine instance. */
+
+/** Audio settings struct (size-negotiated input). */
+typedef struct abyssal_engine_audio_settings
+{
+uint32_t size;                   /**< sizeof(*settings). */
+uint32_t features;               /**< ABYSSAL_AUDIO_FEATURE_* bits. */
+uint32_t max_simulated_sources;  /**< Clamped to max_voices. */
+uint32_t simulation_rate_hz;     /**< Host pump target Hz; 0 = tuning default. */
+uint32_t reflection_rays;        /**< ULTRA real-time reflection rays. */
+uint32_t reflection_bounces;     /**< Reflection bounces. */
+uint32_t reflection_mode;        /**< ABYSSAL_AUDIO_REFLECTIONS_*. */
+uint32_t reverb_mode;            /**< ABYSSAL_AUDIO_REVERB_*. */
+uint32_t reserved[4];            /**< 0. */
+} abyssal_engine_audio_settings;
+
+/** Audio capabilities struct (size-negotiated output). */
+typedef struct abyssal_engine_audio_capabilities
+{
+uint32_t size;                   /**< sizeof(*caps). */
+uint32_t features_available;     /**< Features compiled in and usable now. */
+uint32_t max_simulated_sources_limit; /**< Max simulated sources supported. */
+uint32_t steam_audio_version;    /**< Version integer of Steam Audio library (0 if missing). */
+uint32_t reasons;                /**< ABYSSAL_AUDIO_REASON_* fallback reasons bitmask. */
+uint32_t reserved[3];            /**< 0. */
+} abyssal_engine_audio_capabilities;
+
+/** [engine thread, any state] Get preset settings bundle for level [0..4] (CUSTOM refused). */
+abyssal_engine_status abyssal_engine_audio_get_preset(abyssal_engine* engine, uint32_t level,
+abyssal_engine_audio_settings* out);
+/** [engine thread, any state] Validate and apply audio settings. */
+abyssal_engine_status abyssal_engine_audio_set_settings(abyssal_engine* engine,
+const abyssal_engine_audio_settings* requested);
+/** [engine thread, any state] Set audio quality preset level [0..4]. */
+abyssal_engine_status abyssal_engine_audio_set_quality(abyssal_engine* engine, uint32_t level);
+/** [engine thread, any state] Get requested and effective audio settings. */
+abyssal_engine_status abyssal_engine_audio_get_settings(abyssal_engine* engine,
+abyssal_engine_audio_settings* requested,
+abyssal_engine_audio_settings* effective);
+/** [engine thread, any state] Get derived quality level from effective settings. */
+abyssal_engine_status abyssal_engine_audio_get_quality(abyssal_engine* engine, uint32_t* level);
+/** [engine thread, any state] Get audio capabilities and reasons. */
+abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engine,
+abyssal_engine_audio_capabilities* caps,
+uint32_t size);
 
 #if defined(__cplusplus) && !defined(_INC_ABYSSAL_ENGINE_H_)
 }
