@@ -7,13 +7,16 @@
 - Android arm64 (NDK, libc++): catch works (see section above).
 - Other denial points are clean: source creation denied returns status 2 and a null handle (cap <= 1970000).
 - Consequence: a GCC-compiled C++ shim cannot provide clean exhaustion on Windows. Options for the user are listed in the report to claude. No production code changed.
+> Superseded by the relay section below ("Relay to Opus"): production X6/X8 code landed in stages 0-2 (option 1, no shim).
 igned requests on its calling thread; observed peak live payload 1,973,016 bytes, not a production budget. No inference about other backends or concurrency. Artifacts: `dev-senior-sol/cache/scratch/sa-simulator-0011/{control.log,deny112.log,deny112-gdb.log}` and `dev-leader-astra/cache/scratch/0011-budget-*.log`. No further fault runs, sizing, alignment stress, or X6 implementation after the stop.
+> Superseded by the relay section below ("Relay to Opus"): X6 and the X8 spill were implemented and tested after the stop (`dc1caa0`).
 
 ## Handoff and effort (parallel task elapsed times, not additive)
 
 - Stage 0: Gemini, ~27 minutes. Partial pure settings model, public declarations, build entries and test 067 at `agent/dev-junior-gemini/aq-quality` `7474bf0`. Agent reports focused unit coverage; not independently accepted. No engine-instance glue, snapshot or integrated API. Keep branch for review, not for shipping.
 - Stage 1: Grok, ~6 minutes. Pre-hook Rule 7 check and fixtures at `agent/dev-junior-grok/aq-rule7` `ad1726e`. Agent ran focused check, no integrated mixer/pose or on-phone test. No production LOW implementation.
 - Stage 2: Sol, ~6 minutes, plus leader's independent open checks. Reused the SDK from 0010, took new measurements. Sol stopped without committing on `agent/dev-senior-sol/aq-simulator` at base. Raw diagnostics remain in scratch. No X6, SDK files, fallback patch or HRTF hook landed. No correction cycles. No Android tests, final gate, Doxygen comparison or reviewer pass.
+> Superseded by the relay section below ("Relay to Opus"): stage 2 (X6, X8, HRTF hook, 070/071) landed in the relay.
 - Consulted engine graph report built at `27991610` for navigation; used actual branch and SDK for checks. No change to graph, contract, main checkout or phone.
 
 ## Implementation handoff (not ready for review)
@@ -23,12 +26,14 @@ igned requests on its calling thread; observed peak live payload 1,973,016 bytes
 - Stage 1: Grok reused Rule 7 `ad1726e`, added engine `c234a89`, Android `a0de013` (separate nested repository). Worker elapsed 729 s. Worker reports 068/069 pass, 061 hash dfefc34fae434a47; A065 serial 003036c9 device test and spatial 031 both exit 0. Branch tests, not tests of the combined stages. Merge into leader branch hit conflicts in both builds, API, core audio and tuning. Conflict-resolution tool call was blocked by the approval gateway before execution; merge aborted cleanly, both commits preserved. The real Android checkout currently points at the junior branch; do not overwrite it.
 - Stage 2: integrated Sol's new probe commit `5b91955` at `06814ad`, reusing the preserved SDK and earlier fixtures, no production shim. Worker elapsed 518 s. See `engine/tst/probes/steam_audio_sdk.md` for Windows and A065 traces, exact forced-exhaustion tests, alignment and size-zero checks. Control/spill completed, NULL children Windows 0xE06D7363 / Android 134; injected heap failure aborted. Measured 48 kHz/512/16-effect bump peaks 16,471,760 and 16,557,392 B respectively; 18 MiB recommendation only for the measured HRTF subset. No production X6/X8, integrated HRTF, measured tuning entries, overlap/poison mutants, accounting or lifecycle signoff. TSan unavailable. Do not enable unmeasured paths.
 - Full final gate (all nine lanes), integrated Android build/run, 062, and Doxygen comparison not run; no new baseline. NO-GO for stages 3–4. Resume from leader branch plus the preserved commits above; do not merge to main.
+> Superseded by the relay section below ("Relay to Opus"): stages 0-2 are implemented, integrated and gated; stages 3-4 remain not started (no GO claimed).
 
 ## Baseline (one run only)
 
 `engine/tst/run_gate.sh` with all four requested flags, on unmodified engine `852452b`. Fail-fast: Debug 68/68; Release 68/69, `abyssal_launcher_test_unit` terminated with `0xc0000409`. Both builds had zero warnings; zero unexpected Vulkan validation lines. The independent launcher archive (`738175f`) was staged after gate start, so Debug and Release do not have identical launcher coverage. Other seven lanes did not run. Logs: worktree `build-gate/logs`. Do not describe this as a nine-lane pass or attribute the launcher failure to the audio work. No redundant rerun.
 
 **Stages 3–4: NO-GO.** Claude/user decision required on option D. Any replacement must address allocation failure across the C API in addition to passing an allocator user pointer. Alternatively authorize stages 0–1 as an independent delivery while the SDK decision is pending. No new change in scope assumed.
+> Superseded by the relay section below ("Relay to Opus"): the SDK decision was taken (option 1); stages 0-2 delivered, stages 3-4 not started.
 
 ## Resume: user decision and shim feasibility (no production edits)
 
@@ -45,6 +50,7 @@ X7 (the C++ shim) was withdrawn; X8 is the spill row.
 ## Overflow allocator (option 1)
 
 **Decision for review, superseding A′ exhaustion and X7 on every platform.** Keep one X6 process slot and one owner-thread, budget-admitted AUDIO arena allocation per spatial open. A full arena is a performance/budget event, not an allocation failure to pass into phonon. No engine allocation, logging, engine pointer lookup or policy callback from either SDK trampoline. No C++ shim. This section specifies future implementation, not code already landed.
+> Superseded by the relay section below ("Relay to Opus"): this specification is now implemented for the probed HRTF path (stage 2).
 
 ### Allocation and ownership
 
@@ -61,6 +67,7 @@ X7 (the C++ shim) was withdrawn; X8 is the spill row.
 - FREE reports the same bytes, no masks or episodes. In CONTROLLED the arena is admitted normally, spill is never vetoed mid-SDK. Later ordinary reservations check combined category/total use plus pending, including non-AUDIO requests against total. Follow `docs/engine-contract.md` §8.15: one episode **per sampled below-or-equal → above crossing per ceiling**, not one per allocation, frame or generation. No new start when that ceiling is already over; end on sampled return to/below budget. Distinct later crossings may start another episode in the same generation. Recompute `get_memory_stats.over_budget_mask` from the exact same category/total sample used for AUDIO.current and total_current; at frame_end copy that sample’s mask to frame_stats. For a spill crossing emit one WARNING at start and one INFO at end, both with cause `spill`, retained per ceiling. Set `last_overrun_infra` to `ABYSSAL_MEMORY_INFRA_NONE`: spill is not infrastructure (memory_types.h:108–114). Track spill as an internal non-enum episode cause, bypassing the NONE display string `none (budget lowered)` in engine_memory_control.c:30,160–174. This does not revise the closed DESIGN-0003 A.1 forced-allocation whitelist (CONVENTIONS.md:441–445). A spike gone before sampling can raise the spill high-water and latch degradation without starting a sampled episode.
 
 Proposed audit addition (documentation and scanner change at implementation, not a blanket audio exemption):
+> Superseded by the relay section below ("Relay to Opus"): X8 is now an accepted audit row and `check_frame_alloc.sh` section 8 (`eed6df0`).
 
 | ID | Site | Why outside `engine_memory_alloc` | Confinement / gate |
 |---|---|---|---|
@@ -88,6 +95,7 @@ Pure C hosts, unmodified Steam Audio 4.8.1, same wall mesh and five direct/convo
 - An escaping MSVC exception **not caused by allocator NULL** still terminates the Windows process uncaught (MinGW `catch (...)` is not a backstop); that risk is accepted only for the probed paths, and every unmeasured `*EffectCreate`/`*EffectApply` configuration (including reflection DSP), pathing, bake, Embree, OpenCL, TAN and custom ray callbacks remain disabled/unsupported until individually probed.
 
 ### Required implementation tests (not delivered in this spec-only change)
+> Superseded by the relay section below ("Relay to Opus"): tests 1-3 were delivered as 070 (with mutants), 071 and the committed SDK probe; 4 (TSan) is still unavailable.
 
 1. Commit allocator table/self-tests: zero and one byte, simultaneous unique pointers, valid alignments through 4096, misaligned backing, exact fit/one past, unusual alignment routed to spill, checked size arithmetic, non-reuse and correct free family. Commit negative-control variants deliberately breaking zero handling, padding, ownership or peak retention; the test driver must demonstrate the intended assertion fails, not merely a nonzero exit.
 2. Multithread harness with barriers (not sleeps): overlapping allocators while another thread frees earlier blocks, owner polls/reconciles; verify actual overlap, disjoint live writable ranges, payload canaries, exact counts, sticky event even after a between-tick spill/free. Exercise open-vs-open and close/reopen with successive generations. Use simultaneous render readers parked on old data, cut admission, poison **retired** storage in instrumented quarantined memory while a different generation's readers run. Assert the parked readers' live payload never changes or gets poisoned until they leave; a committed premature-free mutant poisons a retained test buffer while its reader is parked and the oracle must detect it (barriers avoid a C data race in the oracle). Park an admitted SDK callback on a barrier across drain; attempt destroy and a competing open, then let the callback free through the still-published descriptor before releasing its token. An early-unpublish mutant must trigger the unpublished-descriptor oracle, not merely time out. Test failed drain pins memory/slot and retry balances it. A timing-only loop or mere absence of a crash is not a pass.
@@ -95,6 +103,7 @@ Pure C hosts, unmodified Steam Audio 4.8.1, same wall mesh and five direct/convo
 4. Race detector availability: native UCRT64 GCC `-fsanitize=thread` link of a minimal C executable failed `cannot find -ltsan`; no Valgrind/Helgrind/DRD or Inspector CLI found on PATH; WSL reports subsystem not installed. No runnable native race detector identified, no install and no race-clean claim. Precondition for concurrency sign-off: run the portable threaded harness cleanly and the deliberate racy fixture on a supported host with an installed, runnable libtsan (require expected diagnostic from the mutant); native overlap/poison checks complement, do not replace it.
 
 **Separate launcher baseline:** launcher `main` at `738175f`, `test_ini` asserted because the CMake test working directory did not contain ignored `tst/out`. Same binary passed with the directory present. Grok's separate launcher branch `agent/dev-leader-astra/launcher-test-fix`, `0aa157e` creates it before tests; clean-directory fixed binary and Release Make check passed in that investigation. Subsequently integrated separately by Claude. No nine-lane rerun, no new audio production changes. Stop here for spec review.
+> Superseded by the relay section below ("Relay to Opus"): a nine-lane gate passed in the relay and again in correction cycle 1.
 
 ## Relay to Opus (dev-leader-opus, 2026-12-04): stages 0-2 implemented and integrated
 
@@ -121,3 +130,44 @@ Branch `agent/dev-leader-opus/audio-quality-2` (engine repo, from Astra's `06814
   no device during the session (A065 003036c9 absent). Command to run: `ABYSSAL_LIBS_DIR=<workspace>/libs
   ABYSSAL_STEAM_AUDIO_LIBRARY_DIR=<sdk>/lib/android-armv8 ANDROID_SERIAL=003036c9 tst/run_device_tests.sh`.
 - Not claimed: race freedom (TSan unavailable); Doxygen comparison (documentalist); stages 3-5 untouched.
+
+## Correction cycle 1 (Opus, review of engine `7d494b4` / Android `99fb110`: CHANGES REQUIRED)
+
+Engine commits `c9a9b2a` (gate), `9d67abb` (audio), `2a01291` (docs), then this state file + log excerpts (missions/
+only); Android `0579571`. Retained log excerpts: `missions/0011-audio-quality-steam-audio.cycle1-logs.md`.
+
+1. Gate (HIGH) fixed: `engine/tst/gate_rules.sh` + self-test `tst/check_gate_rules.sh` (checks lane, 16 verdicts incl.
+   negative cases). 071 skipped with 77 is an allowed optional-SDK skip only when no library dir is configured (env,
+   CMake cache or CTest `ABYSSAL_TEST_STEAM_AUDIO_REQUIRED=1`) and 071 printed its `library absent` line; configured +
+   skipped = hard failure; summary and PASS line state `Steam Audio SDK lane (071) SKIPPED - SDK absent`. The Makefile
+   lanes never build 071 (verified), so only the CMake lanes changed. Stripped environment (Git Bash -> MSYS2 hop,
+   which silently ran 5 lanes in the relay's first attempt): refused, exit 2, unless the settings are `NAME=VALUE`
+   arguments; the summary prints the received `GATE_*` settings. Documented in the run_gate.sh header,
+   docs/CONVENTIONS.md section 5 and contract 8.23.
+2. Accepted exceptions are X1-X6 and X8 (X7 withdrawn) in CONVENTIONS 7.4 and audit section 4.
+3. **OPEN POINT** (recorded, no code): `engine_audio_sample_spill` is not called on ordinary allocations; a spill made
+   on another thread between samples is invisible to `memory_reserve`, so a CONTROLLED admission can succeed against
+   a stale AUDIO / total. Latent for the probed HRTF path (all creates, hence all spills, run on the owner thread
+   inside audio open, sampled right after); must be solved before any SDK path allocating off the owner thread
+   (reflections / simulation, stage 4). Also in contract 8.23.
+4. Android 031: failures counted through an `int*`, no file-scope state. (030, from Mission 0010, still has the same
+   `static int failures` pattern: not in this review's scope, left for claude to schedule.)
+5. Failed SDK create with the library loaded: new reason `ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED` (1u << 8,
+   additive), never LIBRARY_MISSING; drain result checked: undrained partial open is pinned (not retired, shown as
+   SPATIAL_CONTEXT_BUSY) and released by `abyssal_engine_audio_close`; `retire` now clears the pin so a later open
+   can start a new generation. 071 case with stub entry points (runs with or without the SDK); a mutant ignoring the
+   drain result fails it (3 checks).
+6. Historical NO-GO / no-production-code lines above carry one-line "Superseded" notes.
+
+Measured figures (real SDK 4.8.1 windows-x64, forced 4 KiB arena, same in the 4 CMake lanes of the gate below):
+421 spill allocations, 16,448,396 live bytes, all freed at close (current 0, frees == allocations), the second engine
+gets SPATIAL_CONTEXT_BUSY with no inherited overflow; binaural energy left 1.38e10 / right 4.22e10. A065: 439 spill
+allocations, 16,537,336 live bytes. The arena tunables 18 / 20 / 24 MiB are rounded-up ceilings of the measured peaks
+in `engine/tst/probes/steam_audio_sdk.md` (16-effect 48 kHz / 512 peaks 16,471,760 B Windows, 16,557,392 B A065),
+not exact measurements.
+
+Tests run: full gate on `2a01291` (GATE_UBSAN/HARDENING/REQUIRE_GPU/LAUNCHER=1, SDK dir exported): **PASS, 9 lanes**,
+CMake 81/81 x4 with 071 run with the library, 0 skips, 0 warnings, 0 unexpected validation lines; Makefile 52 pass
+lines x3; launcher all passed; checks incl. gate rules self-test. Focused: no-SDK cmake-debug lane PASS with the 071
+skip reported as allowed; three stripped-environment hops refused (exit 2). A065 (003036c9, Android 16 / API 36):
+030, 031, 070, 071 all exit 0 (071 with libphonon.so 4.8.1: create-failure cases, binaural, forced exhaustion).
