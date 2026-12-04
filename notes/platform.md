@@ -78,13 +78,13 @@ Voir le dossier `graphify-out/` à côté : `/graphify` scoped sur `platform/` u
 ## Séparation PC / Android
 
 - **`platform/glfw/`** : bibliothèque `libabyssal_platform_glfw`. Inclut `engine.h`, utilise GLFW pour la fenêtre et Vulkan pour la surface. Fournit `abyssal_platform_glfw_main` (point d'entrée complet du `bin/main.exe` PC) et les helpers de lecture de fichiers/shaders.
-- **`platform/android/`** : dépôt git séparé (Gradle + NDK). Kotlin `GameActivity` très mince qui ne fait que charger `libabyssal_android.so` ; tout le runtime (boucle, surface, entrées, assets SPIR-V) est en C. Les sources du moteur sont compilées sans modification par le CMake Android (sauf `audio/`, `core/threads_manager.c` et `resources/` qui ne sont pas sur le frame path v0).
+- **`platform/android/`** : dépôt git séparé (Gradle + NDK). Kotlin `GameActivity` très mince qui ne fait que charger `libabyssal_android.so` ; tout le runtime (boucle, surface, entrées, assets SPIR-V) est en C. Les sources du moteur sont compilées sans modification par le CMake Android (sauf `core/threads_manager.c` et `resources/` hors du frame path v0) ; `audio/` est désormais compilé dans la bibliothèque Android (adaptateur miniaudio, périphérique engine-owned) mais n'est pas appelé par `abyssal_engine_frame` tant que l'hôte n'ouvre pas le périphérique.
 
 ## Règle de dépendance
 
 Chaque runtime dépend de `engine/` (`libabyssal_engine`), jamais l'inverse. `engine/` n'inclut ni GLFW ni l'NDK (garanti par le test `check_glfw_free` sur le moteur).
 
-Limites externes (non graphées) : GLFW, Vulkan, NDK, OpenAL (non utilisé v0).
+Limites externes (non graphées) : GLFW, Vulkan, NDK. OpenAL n'est plus utilisé par aucun runtime depuis Mission 0010 : l'appareil audio est possédé par l'engine (miniaudio), voir `docs/engine-contract.md` §8.22.
 
 
 ---

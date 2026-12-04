@@ -1,7 +1,7 @@
 # Graphe des dépendances internes — `platform/glfw`
 
 Ce document présente les dépendances entre les modules **de ce dossier uniquement**. Les bibliothèques externes
-(GLFW, Vulkan, OpenAL) n'y sont pas graphées : elles constituent la limite d'interface du runtime PC.
+(GLFW, Vulkan) n'y sont pas graphées : elles constituent la limite d'interface du runtime PC.
 Le moteur (`engine/`) est une dépendance externe (limite d'interface).
 
 ## Règle de dépendance
@@ -19,9 +19,9 @@ Le moteur (`engine/`) est une dépendance externe (limite d'interface).
 | `src/input/` | `glfw_input.{h,c}` | Callbacks GLFW → anneau d'événements | `src/` | GLFW |
 | `src/config/` | `config.{h,c}`, `cli.{h,c}` | INI + CLI (défauts < INI < CLI) | none | inih |
 || `src/resources/` | `file_loader.c` | Lecture fichiers / SPIR-V | none | none |
-|| `src/audio/` | `glfw_audio.{c,h}` | Backend audio OpenAL : ouvre le mixeur engine et le périphérique OpenAL par défaut, un thread stream remplit les tampons OpenAL avec `abyssal_engine_audio_render` ; `--no-audio` / périphérique absent pompe le rendu dans un buffer défaussé | `engine/` (`abyssal_engine_audio_*`) | OpenAL |
+||| `src/runtime/audio_session.c` | `abyssal_platform_glfw_audio_start/stop` + `abyssal_platform_glfw_audio_config` | Session audio sur le périphérique engine-owned (miniaudio) : `audio_start()` ouvre `SYSTEM` (WASAPI sur ce PC) ; échec ou `--no-audio`/silent → mixeur manuel (v16) pompé par un worker d'horloge dans un buffer défaussé ; `audio_stop()` draine les callbacks ou rejoint le worker ; le mixeur reste ouvert jusqu'à `destroy` ; `--stats` rapporte le nom de l'endpoint, le taux client et les frames du mixeur. Les files/tampons et sous-runs de l'ancienne session OpenAL sont conservés à zéro pour la compatibilité | `engine/` (`abyssal_engine_audio_open_device`, `_device_suspend`, `_device_resume`, `get_device_info`, `audio_render`) | none |
 || `demo/` | `main.c`, `shaders/*` | Démonstration triangle | `src/api/` | shaders compilés (`.spv`, générés) |
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
 
-**Graphe actuel** : 522 nœuds · 1307 arêtes · 17 communautés (généré le 2026-12-03 depuis le commit `81e7ac7`, branche `agent/documentalist/doc-mission-0008`). Construit avec `graphify update` (incrémental) ; répertoires de build (`bin/`, `bld/`, `obj/`, `demo/shaders/`, `res/shaders/`) et bibliothèques externes (GLFW, Vulkan, OpenAL, inih) exclus. Rafraîchir avec `graphify update .` après des changements de code.
+**Graphe actuel** : 537 nœuds · 1316 arêtes · 17 communautés (généré le 2026-12-04 depuis le commit `2799161`, branche `agent/documentalist/audio-0010`). Construit avec `graphify update` (incrémental) ; répertoires de build (`bin/`, `bld/`, `obj/`, `demo/shaders/`, `res/shaders/`) et bibliothèques externes (GLFW, Vulkan, inih) exclus. Rafraîchir avec `graphify update .` après des changements de code.

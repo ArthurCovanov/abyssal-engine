@@ -1,0 +1,5 @@
+# Graphify ignore rules for engine (AGENTS.md section 1).
+# Vendored third-party libraries are never graphed: their internals belong to
+# their own projects and are only boundary nodes in graphs that call them.
+audio/device/vendor/
+**/vendor/
