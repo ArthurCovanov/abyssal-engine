@@ -99,7 +99,7 @@ struct engine_audio
 	uint32_t* effect_owner;            /**< Owner: slot index + 1 holding each effect, 0 = free. */
 	uint64_t* effect_free_after;       /**< Owner: render_calls value after which a released effect may be reused. */
 	uint32_t effect_capacity;          /**< Effects carved (the open's request). */
-	uint32_t reserved2;
+	uint32_t holds_generation;         /**< 1 = the spatial generation (open or pinned at open) reads this block. */
 };
 
 /** Alignment of the block and of every part of it (cache line: mailboxes apart from the owner state). */
@@ -201,6 +201,8 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 		memset(audio->effect_free_after, 0, sizeof(uint64_t) * effects);
 		const uint32_t reason = audio_steam_open(&(engine->steam), &(engine->memory), &(engine->tuning), resolved.sample_rate,
 		                                         effects, audio->spatial, audio->effects);
+		// Open, or pinned at open (partial, undrained): the generation keeps reading this block until it is retired
+		audio->holds_generation = (NULL != engine->steam.arena && engine->steam.stream == audio->spatial) ? 1u : 0u;
 		if(0u == reason)
 		{
 			audio->effect_capacity = effects;
@@ -333,13 +335,46 @@ static void free_slot(abyssal_engine* engine, audio_owner_slot* slot)
 	slot->state = AUDIO_SLOT_FREE;
 }
 
+/**
+ * Drain and retire the spatial generation (if any). Once it is retired, the closed mixer block a pinned generation
+ * was still reading (engine->audio_pinned, kept by an earlier close that did not drain) is freed too.
+ * @return 1 no generation left; 0 still pinned (an admitted call never left).
+ */
+static int close_spatial(abyssal_engine* engine)
+{
+	engine_audio_sample_spill(engine);
+	const int closed = audio_steam_close(&(engine->steam), &(engine->memory), &(engine->tuning));
+	engine_audio_sample_spill(engine);
+	if(closed && NULL != engine->audio_pinned)
+	{
+		engine_audio* pinned = engine->audio_pinned;
+		engine->audio_pinned = NULL;
+		engine_memory_free(&(engine->memory), MEMORY_CATEGORY_AUDIO, pinned->block, pinned->block_size, AUDIO_BLOCK_ALIGNMENT);
+		engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: the pinned spatial generation drained; its storage is released");
+	}
+	return closed;
+}
+
 abyssal_engine_status engine_audio_close(abyssal_engine* engine)
 {
 	engine_audio* audio = engine->audio;
 	uint32_t i = 0;
 	uint32_t live = 0;
 	if(NULL == audio)
+	{
+		// Mixer already closed: retry the drain of a generation an earlier close had to pin
+		// Mélangeur déjà fermé : nouvelle tentative de vidange d'une génération épinglée
+		if(NULL == engine->audio_pinned)
+			return RETURN_SUCCESS;
+		const int retried = close_spatial(engine);
+		engine_audio_recompute(engine);
+		if(!retried)
+		{
+			engine_log(engine, ABYSSAL_LOG_WARNING, "audio: the spatial generation still did not drain; it stays pinned");
+			return AUDIO_PLAYING_EXCEPTION;
+		}
 		return RETURN_SUCCESS;
+	}
 	// After close (any status) no pull enters the mixer: freeing the mixer below is safe. A quarantined
 	// device block is kept (still counted in AUDIO) because its backend may still call its gate.
 	// Après close (tout statut) aucun rappel n'entre dans le mélangeur ; un bloc en quarantaine est conservé
@@ -361,15 +396,20 @@ abyssal_engine_status engine_audio_close(abyssal_engine* engine)
 	if(0u < live)
 		engine_log(engine, ABYSSAL_LOG_DEBUG, "audio: %u voice(s) still live at close stopped", live);
 	// Spatial generation: cut admission, drain, ordered release, unpublish, arena freed, slot released
-	engine_audio_sample_spill(engine);
-	const int spatial_closed = audio_steam_close(&(engine->steam), &(engine->memory), &(engine->tuning));
-	engine_audio_sample_spill(engine);
+	const int spatial_closed = close_spatial(engine);
 	audio_mixer_shutdown(audio->stream);
 	engine->audio = NULL;
 	if(!spatial_closed)
 	{
-		// An admitted render call never left: the generation and the mixer block it reads stay pinned (counted)
-		engine_log(engine, ABYSSAL_LOG_WARNING, "audio: the spatial render did not drain; its storage is kept (pinned)");
+		// An admitted call never left: the generation stays pinned (counted). Its mixer block stays reachable
+		// (engine->audio_pinned) so the next audio close (or destroy) retries the drain and then frees it.
+		// Un appel admis n'est jamais sorti : la génération reste épinglée, son bloc reste atteignable
+		engine_log(engine, ABYSSAL_LOG_WARNING, "audio: the spatial generation did not drain; its storage is kept (pinned)");
+		if(audio->holds_generation)
+			engine->audio_pinned = audio; // never two: an open while pinned gets SPATIAL_CONTEXT_BUSY
+		else
+			engine_memory_free(&(engine->memory), MEMORY_CATEGORY_AUDIO, audio->block, audio->block_size,
+			                   AUDIO_BLOCK_ALIGNMENT); // an earlier block is the pinned one, not this
 		engine_audio_recompute(engine);
 		return AUDIO_PLAYING_EXCEPTION;
 	}

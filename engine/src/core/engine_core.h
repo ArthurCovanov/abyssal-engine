@@ -166,6 +166,8 @@ struct abyssal_engine
 	engine_assets* assets;                    /**< NULL without config.assets.source.read (core/engine_assets.h). */
 	/* Audio mixer (Mission 0009) */
 	engine_audio* audio;                      /**< NULL until abyssal_engine_audio_open (core/engine_audio.h). */
+	engine_audio* audio_pinned;               /**< Closed mixer block a pinned spatial generation still reads (a close
+	                                               that did not drain); freed by the next audio close that drains. */
 	/* Audio quality (Mission 0011): requested (resolved) and effective settings, reasons of the gap */
 	abyssal_engine_audio_settings requested_audio_settings; /**< Last valid request (OFF at create). */
 	abyssal_engine_audio_settings effective_audio_settings; /**< Requested AND available (engine_audio_recompute). */

@@ -116,7 +116,7 @@ uint32_t audio_steam_open(audio_steam_state* state, engine_memory* memory, const
  *          release of effects, HRTF and context, unpublish, free the arena,
  *          release the slot. The caller already stopped the renderer.
  * @return  1 closed; 0 the drain failed: everything stays pinned (the slot
- *          stays busy for the whole process, the arena stays counted).
+ *          stays busy, the arena stays counted) until a later call drains.
  */
 int audio_steam_close(audio_steam_state* state, engine_memory* memory, const engine_tuning* tuning);
 

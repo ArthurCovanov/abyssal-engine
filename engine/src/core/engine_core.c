@@ -269,7 +269,17 @@ static void engine_core_release(abyssal_engine* engine)
 {
 	// Audio before the assets: its voices hold asset references (the host stopped its renderer)
 	// L'audio avant les assets : ses voix tiennent des références d'assets (le rendu hôte est arrêté)
-	(void)engine_audio_close(engine); // a quarantined device is logged by engine_audio_close
+	(void)engine_audio_close(engine); // a quarantined device is logged by engine_audio_close; retries a pinned drain
+	if(NULL != engine->audio_pinned)
+	{
+		// Still undrained: the generation is abandoned, never freed under an admitted call (like a quarantined
+		// device): arena, mixer block and library are kept (reported as live AUDIO memory below) and the process
+		// slot stays busy, so a later spatial open in this process gets SPATIAL_CONTEXT_BUSY.
+		// Toujours pas vidée : génération abandonnée (arène, bloc, bibliothèque conservés, emplacement occupé)
+		engine_log(engine, ABYSSAL_LOG_WARNING,
+		           "audio: the spatial generation did not drain at destroy; abandoned (arena, mixer block and library "
+		           "kept, Steam Audio slot busy for the rest of the process)");
+	}
 	audio_steam_unload(&(engine->steam)); // kept while a spatial generation is pinned
 	// Assets first: referenced ones are listed, their resources destroyed (deferred) like the application's
 	// Les assets d'abord : ceux encore référencés sont listés, leurs ressources détruites (différé)

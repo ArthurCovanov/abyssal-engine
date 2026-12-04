@@ -27,6 +27,14 @@
  *            LIBRARY_MISSING; drained: unwound (context released, arena freed,
  *            slot free); undrained (a callback still inside the allocator
  *            gate): pinned, nothing released or freed until the close drains.
+ *          - close that cannot drain (stub generation, a callback held in the
+ *            gate): AUDIO_PLAYING_EXCEPTION, nothing retired, the mixer block
+ *            stays reachable; a retry while held is refused; after the callback
+ *            leaves, the next close (audio left closed, or reopened: BUSY
+ *            meanwhile) unpins, frees everything, AUDIO back; a following open
+ *            claims the slot. Destroy after such a close: drained -> nothing
+ *            kept; still held -> abandoned (one WARNING, slot busy for a later
+ *            engine, only the arena and mixer block kept; freed by the test).
  *          The NULL-return negative control (process death without the spill)
  *          is the committed probe tst/probes/steam_audio_sdk.c (child process,
  *          run by tst/probes/run_steam_audio_sdk.py).
@@ -66,6 +74,7 @@ typedef struct log_counter
 {
 	uint32_t overflow_warnings; /**< "Steam Audio arena overflow" WARNING lines. */
 	uint32_t spill_warnings;    /**< Memory overrun WARNING lines with the cause "spill". */
+	uint32_t abandoned_warnings; /**< "spatial generation did not drain at destroy" WARNING lines. */
 } log_counter;
 
 /** The fake GPU first (host.user stays the fake GPU for the renderer), log counters after it. */
@@ -143,6 +152,8 @@ static void count_log(void* user, abyssal_engine_log_level level, const char* me
 		logs->overflow_warnings++;
 	if(ABYSSAL_LOG_WARNING == level && NULL != strstr(message, "spill"))
 		logs->spill_warnings++;
+	if(ABYSSAL_LOG_WARNING == level && NULL != strstr(message, "did not drain at destroy"))
+		logs->abandoned_warnings++;
 }
 
 static int world_open(world* w, int* failures)
@@ -294,6 +305,33 @@ static void IPLCALL stub_hrtf_release(IPLHRTF* hrtf)
 	*hrtf = NULL;
 }
 
+static IPLerror IPLCALL stub_hrtf_create_ok(IPLContext context, IPLAudioSettings* audio, IPLHRTFSettings* settings,
+                                            IPLHRTF* hrtf)
+{
+	static const char dummy_hrtf = 0; // immutable, never dereferenced
+	(void)context;
+	(void)audio;
+	(void)settings;
+	*hrtf = (IPLHRTF)(uintptr_t)&dummy_hrtf;
+	return IPL_STATUS_SUCCESS;
+}
+
+static IPLerror IPLCALL stub_effect_create_ok(IPLContext context, IPLAudioSettings* audio, IPLBinauralEffectSettings* settings,
+                                              IPLBinauralEffect* effect)
+{
+	static const char dummy_effect = 0; // immutable, never dereferenced (no render in these cases)
+	(void)context;
+	(void)audio;
+	(void)settings;
+	*effect = (IPLBinauralEffect)(uintptr_t)&dummy_effect;
+	return IPL_STATUS_SUCCESS;
+}
+
+static void IPLCALL stub_effect_release(IPLBinauralEffect* effect)
+{
+	*effect = NULL;
+}
+
 static IPLerror IPLCALL stub_hrtf_create_fail(IPLContext context, IPLAudioSettings* audio, IPLHRTFSettings* settings,
                                               IPLHRTF* hrtf)
 {
@@ -372,6 +410,144 @@ static void test_create_failure(int* failures)
 		memset(&(steam->owner), 0, sizeof(steam->owner));
 		steam->library_ok = 0u;
 		world_close(&w, failures);
+	}
+}
+
+/** A world whose stub SDK creates all succeed: a full spatial generation (never rendered), no SDK needed. */
+static int stub_world_open(world* w, int* failures)
+{
+	if(!world_open(w, failures))
+		return 0;
+	audio_steam_state* steam = &(w->engine->steam);
+	steam->probed = 1u;
+	steam->library_ok = 1u;
+	steam->owner.context_create = (audio_spatial_fn)stub_context_create;
+	steam->owner.context_release = (audio_spatial_fn)stub_context_release;
+	steam->owner.hrtf_create = (audio_spatial_fn)stub_hrtf_create_ok;
+	steam->owner.hrtf_release = (audio_spatial_fn)stub_hrtf_release;
+	steam->owner.binaural_effect_create = (audio_spatial_fn)stub_effect_create_ok;
+	steam->owner.binaural_effect_release = (audio_spatial_fn)stub_effect_release;
+	w->engine->tuning.audio_steam_drain_polls = 16u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w->engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM");
+	return 1;
+}
+
+/** Open the stub generation, then hold the allocator gate (an SDK callback that never leaves). */
+static steam_arena* open_and_hold(world* w, int* failures)
+{
+	abyssal_engine_audio_stream* stream = NULL;
+	audio_steam_state* steam = &(w->engine->steam);
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w->engine, NULL, &stream), "open");
+	CHECK(0u == steam->open_reason && NULL != steam->context && NULL != steam->arena, "stub generation open");
+	steam_arena* arena = steam->arena;
+	CHECK(NULL != arena && steam_alloc_admit(arena), "a callback enters the allocator gate and stays");
+	return arena;
+}
+
+/** A close that cannot drain keeps the generation reachable; a later close drains and releases everything. */
+static void test_close_undrained(int* failures)
+{
+	printf("close that cannot drain (stub entry points, no SDK needed)\n");
+	for(int reopen = 0; reopen <= 1; reopen++)
+	{
+		world w;
+		abyssal_engine_audio_stream* stream = NULL;
+		abyssal_engine_audio_capabilities caps;
+		printf("  %s\n", reopen ? "audio reopened while pinned" : "audio left closed while pinned");
+		if(!stub_world_open(&w, failures))
+			return;
+		audio_steam_state* steam = &(w.engine->steam);
+		const uint64_t audio_before = stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current;
+		steam_arena* arena = open_and_hold(&w, failures);
+		// (a) the close cannot drain: nothing retired, the generation and its mixer block stay reachable
+		CHECK(AUDIO_PLAYING_EXCEPTION == abyssal_engine_audio_close(w.engine), "(a) undrained close: AUDIO_PLAYING_EXCEPTION");
+		CHECK(NULL == w.engine->audio, "(a) the mixer is closed");
+		CHECK(1u == steam->pinned && arena == steam->arena && NULL != steam->context, "(a) not retired: pinned");
+		CHECK(steam_alloc_claimed() && arena == steam_alloc_published(), "(a) slot and descriptor kept");
+		CHECK(NULL != w.engine->audio_pinned, "(a) the mixer block stays reachable");
+		CHECK(stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current > audio_before, "(a) still counted");
+		CHECK(AUDIO_PLAYING_EXCEPTION == abyssal_engine_audio_close(w.engine), "(a) retry while still held: refused");
+		CHECK(1u == steam->pinned && NULL != w.engine->audio_pinned, "(a) the retry keeps it reachable");
+		if(reopen)
+		{
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "reopen while pinned (mixer)");
+			memset(&caps, 0, sizeof(caps));
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(w.engine, &caps, (uint32_t)sizeof(caps)), "caps");
+			CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY), "reopen while pinned: SPATIAL_CONTEXT_BUSY");
+			CHECK(arena == steam->arena && NULL != w.engine->audio_pinned, "reopen keeps the pinned generation");
+		}
+		// (b) the callback leaves: the SECOND close drains, unpins, frees the block, succeeds
+		steam_alloc_leave(arena);
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "(b) second close drains");
+		CHECK(NULL == w.engine->audio && NULL == w.engine->audio_pinned, "(b) mixer block freed");
+		CHECK(NULL == steam->arena && NULL == steam->context && 0u == steam->pinned, "(b) released, retired, unpinned");
+		CHECK(!steam_alloc_claimed() && NULL == steam_alloc_published(), "(b) slot free, descriptor unpublished");
+		CHECK(audio_before == stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current, "(b) AUDIO back");
+		// (c) a following open claims the slot again
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "(c) open after the drain");
+		CHECK(0u == steam->open_reason && NULL != steam->context && steam_alloc_claimed(), "(c) slot claimed, context open");
+		memset(&caps, 0, sizeof(caps));
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(w.engine, &caps, (uint32_t)sizeof(caps)), "(c) caps");
+		CHECK(0u == (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY), "(c) not SPATIAL_CONTEXT_BUSY");
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "(c) close");
+		CHECK(!steam_alloc_claimed() && audio_before == stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current,
+		      "(c) closed: slot free, AUDIO back");
+		world_close(&w, failures);
+	}
+}
+
+/** (d) Engine destroy after a close that could not drain: drains (all released) or abandons (documented). */
+static void test_destroy_undrained(int* failures)
+{
+	printf("destroy after a close that cannot drain (stub entry points, no SDK needed)\n");
+	{
+		world w;
+		printf("  the callback left before destroy\n");
+		if(!stub_world_open(&w, failures))
+			return;
+		steam_arena* arena = open_and_hold(&w, failures);
+		CHECK(AUDIO_PLAYING_EXCEPTION == abyssal_engine_audio_close(w.engine), "undrained close");
+		steam_alloc_leave(arena);
+		world_close(&w, failures); // checks that no host block is left: arena and mixer block freed by destroy
+		CHECK(!steam_alloc_claimed() && NULL == steam_alloc_published(), "destroy drained: slot free, descriptor unpublished");
+	}
+	{
+		world w;
+		world other;
+		abyssal_engine_audio_stream* stream = NULL;
+		printf("  the callback never leaves: the generation is abandoned\n");
+		if(!stub_world_open(&w, failures))
+			return;
+		steam_arena* arena = open_and_hold(&w, failures);
+		void* mixer_block = (void*)w.engine->audio; // the engine_audio state starts its AUDIO block
+		CHECK(AUDIO_PLAYING_EXCEPTION == abyssal_engine_audio_close(w.engine), "undrained close");
+		(void)abyssal_engine_release_asset(w.engine, w.tone);
+		abyssal_engine_destroy(w.engine);
+		CHECK(1u == w.lg->logs.abandoned_warnings, "one abandoned WARNING");
+		CHECK(steam_alloc_claimed() && arena == steam_alloc_published(), "abandoned: slot busy, descriptor kept");
+		CHECK(2 == w.allocator.live_blocks, "abandoned: only the arena and the mixer block are kept");
+		// A later engine of this process: SPATIAL_CONTEXT_BUSY (honest, documented), its mixer works
+		if(stub_world_open(&other, failures))
+		{
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(other.engine, NULL, &stream), "later engine: open (mixer)");
+			abyssal_engine_audio_capabilities caps;
+			memset(&caps, 0, sizeof(caps));
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(other.engine, &caps, (uint32_t)sizeof(caps)), "caps");
+			CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY), "later engine: SPATIAL_CONTEXT_BUSY");
+			CHECK(NULL == other.engine->steam.arena, "later engine: no generation of its own");
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(other.engine), "later engine: close");
+			world_close(&other, failures);
+		}
+		// Test cleanup only (the process would keep them): the callback leaves, slot released, blocks freed
+		steam_alloc_leave(arena);
+		void* arena_block = arena->block;
+		const size_t arena_size = arena->block_size;
+		steam_alloc_retire(arena);
+		CHECK(w.allocator.live_bytes > arena_size, "kept bytes cover the arena");
+		test_release(&(w.allocator), mixer_block, w.allocator.live_bytes - arena_size, 64u);
+		test_release(&(w.allocator), arena_block, arena_size, STEAM_ALLOC_BLOCK_ALIGNMENT);
+		CHECK(0 == w.allocator.live_blocks && 0u == w.allocator.live_bytes && !steam_alloc_claimed(), "cleanup complete");
+		free(w.lg);
 	}
 }
 
@@ -520,6 +696,8 @@ int main(void)
 	int failures = 0;
 	printf("071 Steam Audio backend (run-time library)\n");
 	test_create_failure(&failures);
+	test_close_undrained(&failures);
+	test_destroy_undrained(&failures);
 	const int present = test_availability(&failures);
 	if(!present)
 	{

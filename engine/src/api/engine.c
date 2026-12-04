@@ -1036,9 +1036,12 @@ abyssal_engine_status abyssal_engine_audio_device_resume(abyssal_engine* engine)
 
 abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine)
 {
-	abyssal_engine_status status = audio_check(engine);
+	abyssal_engine_status status = entry_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
+	// Not open is refused, except while a spatial generation is pinned: the close then retries its drain
+	if(!engine_audio_is_open(engine) && NULL == engine->audio_pinned)
+		return ENGINE_STATE_EXCEPTION;
 	return engine_audio_close(engine);
 }
 

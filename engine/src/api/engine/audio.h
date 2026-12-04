@@ -251,10 +251,13 @@ abyssal_engine_status abyssal_engine_audio_open(abyssal_engine* engine, const ab
  * longer calls abyssal_engine_audio_render on its stream (device stopped,
  * stream thread joined); an engine-owned device is drained by the engine (no
  * precondition). abyssal_engine_destroy closes an open mixer itself (same
- * rules). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (not open,
- * destroyed engine), ENGINE_THREAD_EXCEPTION, AUDIO_PLAYING_EXCEPTION (owned
- * device quarantined: audio IS closed, the device block is kept and stays
- * counted in AUDIO, engine-contract §8.22).
+ * rules). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (not open and
+ * nothing pinned, destroyed engine), ENGINE_THREAD_EXCEPTION,
+ * AUDIO_PLAYING_EXCEPTION (owned device quarantined, or the spatial generation
+ * did not drain: audio IS closed, the kept blocks stay counted in AUDIO,
+ * engine-contract §8.22 / §8.23). While a spatial generation is pinned a close
+ * is accepted even with the mixer closed: it retries the drain (RETURN_SUCCESS
+ * once it drains and everything is released).
  */
 abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine);
 

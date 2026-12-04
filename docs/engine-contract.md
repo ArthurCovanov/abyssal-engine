@@ -2124,7 +2124,14 @@ At audio open with HRTF requested: one budget-admitted AUDIO arena (`engine_tuni
 then context, default HRTF and min(sources, voices) bilinear binaural effects. A failed SDK create (library loaded)
 gives SPATIAL_INIT_FAILED, never LIBRARY_MISSING: drained, the partial generation is released and retired; if a
 callback is still inside the allocator gate it is pinned instead (reported as SPATIAL_CONTEXT_BUSY) and released by
-`abyssal_engine_audio_close` once it drains. Render: a binaural voice is resampled to mono float per 512-frame block, rendered by
+`abyssal_engine_audio_close` once it drains. **A close that cannot drain** (an admitted call never left within
+`engine_tuning.audio_steam_drain_polls`) returns `AUDIO_PLAYING_EXCEPTION`: the mixer is closed, but the generation
+(slot, descriptor, arena, SDK objects) and the mixer block it reads stay pinned and counted in AUDIO; every later
+`abyssal_engine_audio_close` (audio closed or reopened) retries the drain and, once it drains, releases all of it
+and frees the slot (an open meanwhile gets SPATIAL_CONTEXT_BUSY). `abyssal_engine_destroy` makes the same retry;
+if it still cannot drain, the generation is **abandoned** like a quarantined device: one WARNING, arena, mixer
+block and library kept (reported as live AUDIO memory at destroy, never freed under an admitted call), and the
+process slot stays busy, so any later spatial open in this process gets SPATIAL_CONTEXT_BUSY. Render: a binaural voice is resampled to mono float per 512-frame block, rendered by
 `iplBinauralEffectApply`, converted back to the int32 accumulator (one block of latency; float on this path: not
 bit-exact across CPUs). Rule 7: `tst/check_audio_render.sh` allows `{memset} U {ipl*Apply}` only.
 
