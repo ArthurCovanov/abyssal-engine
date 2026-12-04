@@ -81,6 +81,9 @@ typedef struct engine_tuning
 	uint32_t audio_sample_rate;             /**< Output rate of abyssal_engine_audio_open, Hz (start: 48000, the usual
 	                                             device rate). */
 	uint32_t audio_max_voices;              /**< Voices live at once (start: 32). */
+	/* LOW spatial (Mission 0011 stage 1): owner-thread distance model, metres */
+	float audio_spatial_min_distance;       /**< Full volume within this radius (start: 1 m). */
+	float audio_spatial_max_distance;       /**< Silence at and beyond (start: 50 m, must be > min). */
 	uint32_t renderer_lost_failures;        /**< Consecutive frame failures (record, submit, present, fence timeout)
 	                                             that make the renderer LOST (start: 3, minimum 1); DEVICE_LOST does
 	                                             it at once. */

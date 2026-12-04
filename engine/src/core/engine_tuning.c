@@ -40,5 +40,7 @@ void engine_tuning_defaults(engine_tuning* tuning)
 	tuning->renderer_lost_failures = 3u;
 	tuning->audio_sample_rate = 48000u;
 	tuning->audio_max_voices = 32u;
+	tuning->audio_spatial_min_distance = 1.0f;
+	tuning->audio_spatial_max_distance = 50.0f;
 	tuning->renderer_lost_acquire_timeouts = 15u;
 }

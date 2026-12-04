@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "audio/audio_mixer.h"
+#include "audio/audio_spatial.h"
 #include "audio/device/audio_device.h"
 #include "core/engine_assets.h"
 #include "core/engine_audio.h"
@@ -50,7 +51,7 @@ typedef struct audio_owner_slot
 	uint8_t state;              /**< audio_slot_state. */
 	uint8_t priority;
 	uint8_t paused;
-	uint8_t reserved;
+	uint8_t spatial;            /**< 1 = gains from listener + pose (LOW). */
 	abyssal_engine_asset asset; /**< Pinned while LIVE or PENDING. */
 	uint64_t start_serial;      /**< Order of the plays (stealing: oldest first). */
 	uint32_t channels;          /**< Of the asset (gain law). */
@@ -58,7 +59,7 @@ typedef struct audio_owner_slot
 	float volume;
 	float pan;
 	float pitch;
-	uint32_t reserved2;
+	abyssal_engine_audio_pose pose; /**< Emitter pose when spatial. */
 } audio_owner_slot;
 
 struct engine_audio
@@ -77,7 +78,9 @@ struct engine_audio
 	uint32_t pending_count;
 	uint64_t serial;
 	float master_volume;
-	uint32_t reserved;
+	float spatial_min_distance;        /**< From engine_tuning at open. */
+	float spatial_max_distance;
+	abyssal_engine_audio_pose listener;
 	uint64_t voices_started;
 	uint64_t voices_ended;
 	uint64_t voices_stopped;
@@ -154,6 +157,14 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 	audio->slot_count = slot_count;
 	audio->max_voices = resolved.max_voices;
 	audio->master_volume = 1.0f;
+	audio->spatial_min_distance = engine->tuning.audio_spatial_min_distance;
+	audio->spatial_max_distance = engine->tuning.audio_spatial_max_distance;
+	if(!(audio->spatial_min_distance > 0.0f) || !(audio->spatial_max_distance > audio->spatial_min_distance))
+	{
+		audio->spatial_min_distance = 1.0f;
+		audio->spatial_max_distance = 50.0f;
+	}
+	audio_spatial_pose_init(&audio->listener);
 	engine->audio = audio;
 	if(NULL != stream)
 		*stream = audio->stream;
@@ -398,6 +409,27 @@ static abyssal_engine_status check_play_desc(const abyssal_engine_play_desc* des
 	return RETURN_SUCCESS;
 }
 
+/** Owner: Q16 gains of a live slot (spatial uses pose; else explicit pan). */
+static uint64_t slot_gains(const engine_audio* audio, const audio_owner_slot* slot)
+{
+	if(0u != slot->spatial)
+		return audio_spatial_gains(slot->channels, slot->volume, &audio->listener, &slot->pose, audio->spatial_min_distance,
+		                           audio->spatial_max_distance);
+	return audio_mixer_gains(slot->channels, slot->volume, slot->pan);
+}
+
+/** Owner: push current gains of every LIVE spatial slot (listener moved). */
+static void refresh_spatial_gains(engine_audio* audio)
+{
+	uint32_t i = 0;
+	for(i = 0; i < audio->slot_count; i++)
+	{
+		audio_owner_slot* slot = &(audio->slots[i]);
+		if(AUDIO_SLOT_LIVE == slot->state && 0u != slot->spatial)
+			audio_mixer_set_gains(audio->stream, i, slot_gains(audio, slot));
+	}
+}
+
 abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset, const abyssal_engine_play_desc* desc,
                                         abyssal_engine_voice* voice)
 {
@@ -447,6 +479,7 @@ abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_a
 	slot->state = AUDIO_SLOT_LIVE;
 	slot->priority = resolved.priority;
 	slot->paused = resolved.paused;
+	slot->spatial = 0u;
 	slot->asset = asset;
 	slot->start_serial = ++audio->serial;
 	slot->channels = pcm.channels;
@@ -454,8 +487,79 @@ abyssal_engine_status engine_audio_play(abyssal_engine* engine, abyssal_engine_a
 	slot->volume = resolved.volume;
 	slot->pan = resolved.pan;
 	slot->pitch = resolved.pitch;
+	audio_spatial_pose_init(&slot->pose);
 	audio_mixer_publish_play(audio->stream, index, slot->gen, pcm.samples, pcm.frames, pcm.channels, resolved.loop,
 	                         audio_mixer_gains(pcm.channels, resolved.volume, resolved.pan),
+	                         audio_mixer_step(pcm.sample_rate, audio->stream->sample_rate, resolved.pitch), resolved.paused);
+	audio->live_count++;
+	audio->voices_started++;
+	if(NULL != voice)
+		voice->id = ((uint64_t)slot->gen << 32) | (uint64_t)index;
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_play_spatial(abyssal_engine* engine, abyssal_engine_asset asset,
+                                                const abyssal_engine_play_desc* desc, const abyssal_engine_audio_pose* pose,
+                                                abyssal_engine_voice* voice)
+{
+	engine_audio* audio = engine->audio;
+	abyssal_engine_play_desc resolved;
+	abyssal_engine_audio_asset pcm;
+	uint32_t victim = UINT32_MAX;
+	abyssal_engine_play_desc_init(&resolved);
+	if(NULL != desc)
+		resolved = *desc;
+	if(NULL == pose || !audio_spatial_pose_valid(pose))
+		return INVALID_PARAMETER_EXCEPTION;
+	abyssal_engine_status status = check_play_desc(&resolved);
+	if(RETURN_SUCCESS != status)
+		return status;
+	if(RETURN_SUCCESS != (status = engine_assets_audio(engine, asset, &pcm)))
+		return status;
+	if(0u == pcm.frames || pcm.frames > AUDIO_MIXER_MAX_FRAMES || NULL == pcm.samples || (1u != pcm.channels && 2u != pcm.channels)
+	   || 0u == pcm.sample_rate)
+		return INVALID_PARAMETER_EXCEPTION;
+
+	engine_audio_collect(engine);
+	if(audio->live_count >= audio->max_voices)
+	{
+		victim = steal_candidate(audio, resolved.priority);
+		if(UINT32_MAX == victim)
+		{
+			audio->plays_refused++;
+			return AUDIO_PLAYING_EXCEPTION;
+		}
+	}
+	const uint32_t index = free_slot_index(audio);
+	if(UINT32_MAX == index)
+	{
+		audio->plays_refused++;
+		return AUDIO_PLAYING_EXCEPTION;
+	}
+	if(RETURN_SUCCESS != (status = engine_assets_retain(engine, asset)))
+		return status;
+	if(UINT32_MAX != victim)
+	{
+		stop_slot(audio, &(audio->slots[victim]), victim);
+		audio->voices_stolen++;
+	}
+
+	audio_owner_slot* slot = &(audio->slots[index]);
+	slot->gen = (UINT32_MAX == slot->gen) ? 1u : slot->gen + 1u;
+	slot->state = AUDIO_SLOT_LIVE;
+	slot->priority = resolved.priority;
+	slot->paused = resolved.paused;
+	slot->spatial = 1u;
+	slot->asset = asset;
+	slot->start_serial = ++audio->serial;
+	slot->channels = pcm.channels;
+	slot->asset_rate = pcm.sample_rate;
+	slot->volume = resolved.volume;
+	slot->pan = 0.0f; /* pose wins; kept only if set_pan later clears spatial */
+	slot->pitch = resolved.pitch;
+	slot->pose = *pose;
+	audio_mixer_publish_play(audio->stream, index, slot->gen, pcm.samples, pcm.frames, pcm.channels, resolved.loop,
+	                         slot_gains(audio, slot),
 	                         audio_mixer_step(pcm.sample_rate, audio->stream->sample_rate, resolved.pitch), resolved.paused);
 	audio->live_count++;
 	audio->voices_started++;
@@ -513,7 +617,7 @@ abyssal_engine_status engine_audio_set_volume(abyssal_engine* engine, abyssal_en
 	if(!volume_ok(volume))
 		return INVALID_PARAMETER_EXCEPTION;
 	slot->volume = volume;
-	audio_mixer_set_gains(audio->stream, index, audio_mixer_gains(slot->channels, slot->volume, slot->pan));
+	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
 	return RETURN_SUCCESS;
 }
 
@@ -528,7 +632,8 @@ abyssal_engine_status engine_audio_set_pan(abyssal_engine* engine, abyssal_engin
 	if(!pan_ok(pan))
 		return INVALID_PARAMETER_EXCEPTION;
 	slot->pan = pan;
-	audio_mixer_set_gains(audio->stream, index, audio_mixer_gains(slot->channels, slot->volume, slot->pan));
+	slot->spatial = 0u; /* explicit pan clears LOW spatial mode */
+	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
 	return RETURN_SUCCESS;
 }
 
@@ -555,6 +660,36 @@ abyssal_engine_status engine_audio_set_master_volume(abyssal_engine* engine, flo
 	engine_audio_collect(engine);
 	audio->master_volume = volume;
 	audio_mixer_set_master(audio->stream, audio_mixer_q16(volume));
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_set_listener(abyssal_engine* engine, const abyssal_engine_audio_pose* pose)
+{
+	engine_audio* audio = engine->audio;
+	if(NULL == pose)
+		return NULL_POINTER_EXCEPTION;
+	if(!audio_spatial_pose_valid(pose))
+		return INVALID_PARAMETER_EXCEPTION;
+	engine_audio_collect(engine);
+	audio->listener = *pose;
+	refresh_spatial_gains(audio);
+	return RETURN_SUCCESS;
+}
+
+abyssal_engine_status engine_audio_set_voice_pose(abyssal_engine* engine, abyssal_engine_voice voice,
+                                                  const abyssal_engine_audio_pose* pose)
+{
+	engine_audio* audio = engine->audio;
+	uint32_t index = 0;
+	engine_audio_collect(engine);
+	audio_owner_slot* slot = live_slot(audio, voice, &index);
+	if(NULL == slot)
+		return RESOURCE_INVALID_HANDLE_EXCEPTION;
+	if(NULL == pose || !audio_spatial_pose_valid(pose))
+		return INVALID_PARAMETER_EXCEPTION;
+	slot->pose = *pose;
+	slot->spatial = 1u;
+	audio_mixer_set_gains(audio->stream, index, slot_gains(audio, slot));
 	return RETURN_SUCCESS;
 }
 
