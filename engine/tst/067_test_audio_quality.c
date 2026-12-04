@@ -7,6 +7,7 @@
 
 #include "audio/audio_quality.h"
 #include "api/engine.h"
+#include "core/engine_core.h"
 #include "core/engine_tuning.h"
 #include "core/return_codes.h"
 #include <stdio.h>
