@@ -44,8 +44,10 @@ abyssal_engine_status engine_audio_device_running(abyssal_engine* engine, uint32
 /** Fill the device info of abyssal_engine_audio_get_device_info (zeroed first; closed => sample_rate 0). */
 void engine_audio_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info);
 
-/** Close an open mixer (every voice released). No-op when not open. The renderer must be stopped. */
-void engine_audio_close(abyssal_engine* engine);
+/** Close an open mixer (every voice released). No-op when not open. Manual stream: the host renderer must be
+ *  stopped. Owned device: drained first; AUDIO_PLAYING_EXCEPTION when the device did not confirm its stop
+ *  (quarantined: its block is kept, the mixer is still closed and freed, audio is closed). */
+abyssal_engine_status engine_audio_close(abyssal_engine* engine);
 
 /** 1 when the mixer is open. */
 int engine_audio_is_open(const abyssal_engine* engine);

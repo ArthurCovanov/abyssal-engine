@@ -187,8 +187,14 @@ abyssal_engine_status engine_audio_device_running(abyssal_engine* engine, uint32
 		if(RETURN_SUCCESS != status)
 			return status;
 	}
-	else
-		audio_device_stop_and_drain(audio->device);
+	else if(!audio_device_stop_and_drain(audio->device))
+	{
+		// The mixer is safe (gate closed) but the backend did not stop: the device is quarantined
+		// Le mélangeur est sûr (porte fermée) mais le backend ne s'est pas arrêté : périphérique en quarantaine
+		audio->running = 0u;
+		engine_log(engine, ABYSSAL_LOG_WARNING, "audio: the device did not confirm its stop, quarantined");
+		return AUDIO_PLAYING_EXCEPTION;
+	}
 	audio->running = run;
 	return RETURN_SUCCESS;
 }
@@ -216,14 +222,14 @@ abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const aby
 	status = engine_audio_open(engine, &resolved, NULL);
 	if(RETURN_SUCCESS != status)
 	{
-		audio_device_close(device);
+		(void)audio_device_close(device); // never started: no callback, always closes
 		return status;
 	}
 	engine->audio->device = device;
 	engine->audio->backend = backend;
 	status = engine_audio_device_running(engine, 1u);
 	if(RETURN_SUCCESS != status)
-		engine_audio_close(engine); // closes (drains) the device, then frees the mixer
+		(void)engine_audio_close(engine); // closes (drains) the device, then frees the mixer
 	return status;
 }
 
@@ -261,14 +267,20 @@ static void free_slot(abyssal_engine* engine, audio_owner_slot* slot)
 	slot->state = AUDIO_SLOT_FREE;
 }
 
-void engine_audio_close(abyssal_engine* engine)
+abyssal_engine_status engine_audio_close(abyssal_engine* engine)
 {
 	engine_audio* audio = engine->audio;
 	uint32_t i = 0;
 	uint32_t live = 0;
 	if(NULL == audio)
-		return;
-	audio_device_close(audio->device);
+		return RETURN_SUCCESS;
+	// After close (any status) no pull enters the mixer: freeing the mixer below is safe. A quarantined
+	// device block is kept (still counted in AUDIO) because its backend may still call its gate.
+	// Après close (tout statut) aucun rappel n'entre dans le mélangeur ; un bloc en quarantaine est conservé
+	const abyssal_engine_status device_status = audio_device_close(audio->device);
+	if(RETURN_SUCCESS != device_status)
+		engine_log(engine, ABYSSAL_LOG_WARNING,
+		           "audio: the device did not confirm its stop; its block is kept (quarantined), the mixer is closed");
 	// The renderer is stopped (precondition): every slot can be released now
 	// Le rendu est arrêté (précondition) : toutes les cases peuvent être libérées
 	for(i = 0; i < audio->slot_count; i++)
@@ -285,6 +297,7 @@ void engine_audio_close(abyssal_engine* engine)
 	audio_mixer_shutdown(audio->stream);
 	engine->audio = NULL;
 	engine_memory_free(&(engine->memory), MEMORY_CATEGORY_AUDIO, audio->block, audio->block_size, AUDIO_BLOCK_ALIGNMENT);
+	return device_status;
 }
 
 /* ------------------------------------------------------------------ */

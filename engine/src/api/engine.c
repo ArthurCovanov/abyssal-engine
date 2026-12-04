@@ -1035,8 +1035,7 @@ abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine)
 	abyssal_engine_status status = audio_check(engine);
 	if(RETURN_SUCCESS != status)
 		return status;
-	engine_audio_close(engine);
-	return RETURN_SUCCESS;
+	return engine_audio_close(engine);
 }
 
 abyssal_engine_status abyssal_engine_audio_play(abyssal_engine* engine, abyssal_engine_asset asset,

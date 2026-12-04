@@ -263,7 +263,7 @@ static void engine_core_release(abyssal_engine* engine)
 {
 	// Audio before the assets: its voices hold asset references (the host stopped its renderer)
 	// L'audio avant les assets : ses voix tiennent des références d'assets (le rendu hôte est arrêté)
-	engine_audio_close(engine);
+	(void)engine_audio_close(engine); // a quarantined device is logged by engine_audio_close
 	// Assets first: referenced ones are listed, their resources destroyed (deferred) like the application's
 	// Les assets d'abord : ceux encore référencés sont listés, leurs ressources détruites (différé)
 	engine_assets_destroy(engine);

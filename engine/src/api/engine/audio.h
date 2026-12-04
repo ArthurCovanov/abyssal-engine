@@ -8,17 +8,24 @@ extern "C"
 {
 #endif
 /* ------------------------------------------------------------------ */
-/* Audio (API v16, additive: Mission 0009)                              */
+/* Audio (API v16, additive: Missions 0009, 0010)                      */
 /* ------------------------------------------------------------------ */
 
 /*
- * The engine owns a software MIXER; the host owns the audio DEVICE.
- *   - The host opens the mixer (abyssal_engine_audio_open) with the output
- *     rate of its device, then calls abyssal_engine_audio_render from its
- *     audio thread (device callback or stream thread) to pull interleaved
- *     stereo signed 16-bit PCM. Without a device the host keeps running
- *     silently (it may pump render and discard the result); the engine never
- *     touches a device, a thread or a clock.
+ * The engine owns a software MIXER. The DEVICE is opened in one of two ways,
+ * always chosen by the host (no implicit fallback between them):
+ *   - Engine-owned device (Mission 0010, docs/engine-contract.md §8.22):
+ *     abyssal_engine_audio_open_device opens the system (miniaudio) or the
+ *     clocked null device, creates the mixer at the device's actual rate and
+ *     starts it; the device thread calls the mixer render. The host only
+ *     opens, suspends, resumes and closes.
+ *   - Manual stream (Mission 0009, unchanged): the host opens the mixer
+ *     (abyssal_engine_audio_open) with the output rate of its own device,
+ *     then calls abyssal_engine_audio_render from its audio thread (device
+ *     callback or stream thread) to pull interleaved stereo signed 16-bit
+ *     PCM. Without a device the host keeps running silently (it may pump
+ *     render and discard the result); on this path the engine touches no
+ *     device, thread or clock.
  *   - The application plays AUDIO assets (abyssal_engine_load_asset) on
  *     voices: one-shot or looped, volume, stereo pan, pitch, pause, stop, a
  *     master volume. A one-shot voice ends by itself at its last frame.
@@ -162,7 +169,9 @@ typedef struct abyssal_engine_audio_device_info
  * stream is returned: the host never calls abyssal_engine_audio_render on an
  * owned device. No implicit fallback: a missing device fails and the host
  * chooses (e.g. abyssal_engine_audio_open + its own clock, silent mode).
- * Close with abyssal_engine_audio_close (drains the device before freeing).
+ * Close with abyssal_engine_audio_close (drains the device before freeing; it
+ * returns AUDIO_PLAYING_EXCEPTION when the backend never confirmed its stop:
+ * audio is closed anyway, the device block is kept, see §8.22 "Quarantine").
  * @param engine  Engine instance.
  * @param desc    Same frozen descriptor as abyssal_engine_audio_open (NULL = defaults).
  * @param backend ABYSSAL_AUDIO_BACKEND_SYSTEM or ABYSSAL_AUDIO_BACKEND_NULL.
@@ -174,9 +183,12 @@ abyssal_engine_status abyssal_engine_audio_open_device(abyssal_engine* engine, c
                                                        uint32_t backend);
 /**
  * [engine thread] Stop the owned device and wait until no render callback is
- * in flight (voices keep their positions). Idempotent.
+ * in flight (voices keep their positions). Idempotent. Whatever the result,
+ * the mixer is never rendered again until resume.
  * @param engine Engine instance.
- * @return RETURN_SUCCESS; ENGINE_STATE_EXCEPTION when no owned device is open.
+ * @return RETURN_SUCCESS; ENGINE_STATE_EXCEPTION when no owned device is open;
+ *         AUDIO_PLAYING_EXCEPTION when the backend did not confirm its stop
+ *         (device quarantined: resume refused, close it and reopen).
  */
 abyssal_engine_status abyssal_engine_audio_device_suspend(abyssal_engine* engine);
 /**
@@ -237,9 +249,12 @@ abyssal_engine_status abyssal_engine_audio_open(abyssal_engine* engine, const ab
  * [engine thread, any state] Close the mixer: every voice is stopped, its
  * asset reference released, the allocation freed. PRECONDITION: the host no
  * longer calls abyssal_engine_audio_render on its stream (device stopped,
- * stream thread joined). abyssal_engine_destroy closes an open mixer itself
- * (same precondition). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION
- * (not open, destroyed engine), ENGINE_THREAD_EXCEPTION.
+ * stream thread joined); an engine-owned device is drained by the engine (no
+ * precondition). abyssal_engine_destroy closes an open mixer itself (same
+ * rules). Errors: NULL_POINTER_EXCEPTION, ENGINE_STATE_EXCEPTION (not open,
+ * destroyed engine), ENGINE_THREAD_EXCEPTION, AUDIO_PLAYING_EXCEPTION (owned
+ * device quarantined: audio IS closed, the device block is kept and stays
+ * counted in AUDIO, engine-contract §8.22).
  */
 abyssal_engine_status abyssal_engine_audio_close(abyssal_engine* engine);
 

@@ -720,6 +720,17 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			add_test(NAME ${target} COMMAND ${target})
 			set_tests_properties(${target} PROPERTIES TIMEOUT 20)
 		endforeach()
+		# 066: unconfirmed backend stop (quarantine). The test #includes audio_device.c with its stop seam
+		# replaced, so it links the frame sources WITHOUT the device object.
+		set(ABYSSAL_AUDIO_FAULT_TEST_SOURCES ${ABYSSAL_AUDIO_TEST_SOURCES})
+		list(REMOVE_ITEM ABYSSAL_AUDIO_FAULT_TEST_SOURCES $<TARGET_OBJECTS:abyssal_device_test_object>)
+		add_executable(abyssal_engine_audio_device_faults_tests tst/066_test_audio_device_faults.c
+			${ABYSSAL_AUDIO_FAULT_TEST_SOURCES})
+		target_include_directories(abyssal_engine_audio_device_faults_tests PRIVATE src tst)
+		target_compile_options(abyssal_engine_audio_device_faults_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+		target_link_libraries(abyssal_engine_audio_device_faults_tests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+		add_test(NAME abyssal_engine_audio_device_faults_tests COMMAND abyssal_engine_audio_device_faults_tests)
+		set_tests_properties(abyssal_engine_audio_device_faults_tests PROPERTIES TIMEOUT 30)
 		add_test(NAME abyssal_engine_audio_tests COMMAND abyssal_engine_audio_tests)
 	endif()
 

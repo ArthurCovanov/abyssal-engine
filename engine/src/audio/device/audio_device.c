@@ -32,6 +32,20 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Audio callbacks require lock-free uns
 #define PULL_ARMED 1u
 #define PULL_IN_FLIGHT 2u
 
+/* Bounded settle policy when the backend did not CONFIRM its stop (ma_device_stop failed, or an AAudio
+ * stream is DISCONNECTED and miniaudio returned success without stopping anything): the backend may
+ * still enter device_data. The device is considered quiescent only when no callback is running and
+ * none entered during a whole window (2 periods + 10 ms), checked at most SETTLE_ATTEMPTS times.
+ * Otherwise it is QUARANTINED: never uninitialised nor freed (its block stays counted in AUDIO), its
+ * gate stays closed (late callbacks output silence and never reach the mixer), close reports failure. */
+#define SETTLE_ATTEMPTS 10u
+
+/* Test seam (compile time only, no symbol): a test translation unit that #includes this file may
+ * replace the backend stop to inject failures (tst/066_test_audio_device_faults.c). */
+#ifndef AUDIO_DEVICE_BACKEND_STOP
+#define AUDIO_DEVICE_BACKEND_STOP(device) ma_device_stop(&(device)->backend)
+#endif
+
 typedef union device_block device_block;
 union device_block
 {
@@ -55,10 +69,13 @@ struct audio_device
 	atomic_uint exhausted;
 	atomic_uint pull_gate;
 	atomic_uint events;
+	atomic_uint entered;   /* device_data entries (admitted or refused) */
+	atomic_uint left;      /* device_data exits */
 	void (*pull)(void*, int16_t*, uint32_t);
 	void* pull_ctx;
 	char name[MA_MAX_DEVICE_NAME_LENGTH + 1];
 	bool arena_ready, context_ready, device_ready;
+	bool quarantined;      /* stop never confirmed: the backend may still call device_data */
 };
 
 static device_block* arena_alloc(audio_device* device, size_t bytes)
@@ -159,6 +176,7 @@ static void device_data(ma_device* backend, void* output, const void* input, ma_
 	(void)input;
 	audio_device* device = backend->pUserData;
 	unsigned expected = PULL_ARMED;
+	atomic_fetch_add_explicit(&device->entered, 1u, memory_order_relaxed);
 	/* One RMW admits a single pull and acquires the owner's immutable pair.
 	 * Once the owner clears ARMED, no future callback can enter the mixer.
 	 * Miniaudio pre-silences output, including when admission is refused. */
@@ -168,6 +186,7 @@ static void device_data(ma_device* backend, void* output, const void* input, ma_
 		device->pull(device->pull_ctx, output, frames);
 		atomic_fetch_and_explicit(&device->pull_gate, ~PULL_IN_FLIGHT, memory_order_release);
 	}
+	atomic_fetch_add_explicit(&device->left, 1u, memory_order_release);
 }
 
 static void device_notification(const ma_device_notification* notification)
@@ -235,6 +254,8 @@ abyssal_engine_status audio_device_open(engine_memory* memory, uint32_t backend,
 	atomic_init(&device->exhausted, 0u);
 	atomic_init(&device->pull_gate, 0u);
 	atomic_init(&device->events, 0u);
+	atomic_init(&device->entered, 0u);
+	atomic_init(&device->left, 0u);
 	if(ma_mutex_init(&device->arena_lock) != MA_SUCCESS)
 	{
 		audio_device_close(device);
@@ -277,7 +298,7 @@ abyssal_engine_status audio_device_start(audio_device* device,
 {
 	if(!device || !pull)
 		return NULL_POINTER_EXCEPTION;
-	if(atomic_load_explicit(&device->pull_gate, memory_order_relaxed) != 0)
+	if(device->quarantined || atomic_load_explicit(&device->pull_gate, memory_order_relaxed) != 0)
 		return AUDIO_INIT_EXCEPTION;
 	device->pull = pull;
 	device->pull_ctx = ctx;
@@ -290,25 +311,73 @@ abyssal_engine_status audio_device_start(audio_device* device,
 	return RETURN_SUCCESS;
 }
 
-void audio_device_stop_and_drain(audio_device* device)
+/* True when miniaudio reported success but nothing was stopped (AAudio stream DISCONNECTED). */
+static bool backend_stop_unconfirmed(audio_device* device)
 {
-	if(!device || !device->device_ready)
-		return;
-	const unsigned was = atomic_fetch_and_explicit(&device->pull_gate, ~PULL_ARMED, memory_order_acq_rel);
-	if(was & PULL_ARMED)
-		(void)ma_device_stop(&device->backend);
-	/* The gate, not the backend's stop status, owns the pull lifetime. */
-	while(atomic_load_explicit(&device->pull_gate, memory_order_acquire) & PULL_IN_FLIGHT)
-		ma_sleep(1);
+#ifdef MA_HAS_AAUDIO
+	if(device->context.backend == ma_backend_aaudio && device->backend.aaudio.pStreamPlayback)
+	{
+		const ma_aaudio_stream_state_t state = ((MA_PFN_AAudioStream_getState)device->context.aaudio.AAudioStream_getState)(
+			(ma_AAudioStream*)device->backend.aaudio.pStreamPlayback);
+		return state == MA_AAUDIO_STREAM_STATE_DISCONNECTED;
+	}
+#else
+	(void)device;
+#endif
+	return false;
 }
 
-void audio_device_close(audio_device* device)
+/* Bounded settle check (see SETTLE_ATTEMPTS): no callback running and none entered for a whole window. */
+static bool backend_settled(audio_device* device)
+{
+	uint32_t period = device->backend.playback.internalPeriodSizeInFrames;
+	uint32_t rate = device->backend.sampleRate ? device->backend.sampleRate : 48000u;
+	const uint32_t window_ms = 2u * (uint32_t)(((uint64_t)period * 1000u + rate - 1u) / rate) + 10u;
+	unsigned before = atomic_load_explicit(&device->entered, memory_order_acquire);
+	for(uint32_t attempt = 0; attempt < SETTLE_ATTEMPTS; ++attempt)
+	{
+		ma_sleep(window_ms);
+		const unsigned after = atomic_load_explicit(&device->entered, memory_order_acquire);
+		if(after == before && atomic_load_explicit(&device->left, memory_order_acquire) == after)
+			return true;
+		before = after;
+	}
+	return false;
+}
+
+bool audio_device_stop_and_drain(audio_device* device)
+{
+	if(!device || !device->device_ready)
+		return true;
+	if(device->quarantined)
+		return false;
+	const unsigned was = atomic_fetch_and_explicit(&device->pull_gate, ~PULL_ARMED, memory_order_acq_rel);
+	bool confirmed = true;
+	if(was & PULL_ARMED)
+		confirmed = AUDIO_DEVICE_BACKEND_STOP(device) == MA_SUCCESS && !backend_stop_unconfirmed(device);
+	/* The gate, not the backend's stop status, owns the pull lifetime: once ARMED is clear and
+	 * IN_FLIGHT drained, the mixer is never entered again, whatever the backend does. */
+	while(atomic_load_explicit(&device->pull_gate, memory_order_acquire) & PULL_IN_FLIGHT)
+		ma_sleep(1);
+	/* The device block itself (gate, ma_device) must outlive every callback: an unconfirmed stop is
+	 * NOT drained until the bounded settle check proves the backend went quiet. */
+	if(!confirmed && !backend_settled(device))
+	{
+		device->quarantined = true;
+		atomic_fetch_or_explicit(&device->events, AUDIO_DEVICE_EVENT_LOST, memory_order_relaxed);
+		return false;
+	}
+	return true;
+}
+
+abyssal_engine_status audio_device_close(audio_device* device)
 {
 	if(!device)
-		return;
+		return RETURN_SUCCESS;
 	if(device->device_ready)
 	{
-		audio_device_stop_and_drain(device);
+		if(!audio_device_stop_and_drain(device))
+			return AUDIO_PLAYING_EXCEPTION; /* quarantined: leaked on purpose, never freed under a callback */
 		ma_device_uninit(&device->backend);
 	}
 	if(device->context_ready)
@@ -316,6 +385,7 @@ void audio_device_close(audio_device* device)
 	if(device->arena_ready)
 		ma_mutex_uninit(&device->arena_lock);
 	engine_memory_free(device->memory, MEMORY_CATEGORY_AUDIO, device, device->bytes, _Alignof(audio_device));
+	return RETURN_SUCCESS;
 }
 
 const char* audio_device_name(const audio_device* device)
