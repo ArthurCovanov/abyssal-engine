@@ -323,6 +323,11 @@ const char* audio_device_name(const audio_device* device)
 	return device ? device->name : "";
 }
 
+const char* audio_device_driver(const audio_device* device)
+{
+	return device ? ma_get_backend_name(device->context.backend) : "";
+}
+
 uint32_t audio_device_events(const audio_device* device)
 {
 	return device ? atomic_load_explicit(&device->events, memory_order_relaxed) : 0u;

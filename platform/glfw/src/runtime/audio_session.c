@@ -122,7 +122,7 @@ abyssal_engine_status abyssal_platform_glfw_audio_start(abyssal_engine* engine,
 	{
 		abyssal_engine_audio_device_info info = {0};
 		(void)abyssal_engine_audio_get_device_info(engine, &info, sizeof(info));
-		printf("Audio: miniaudio device \"%s\" at %u Hz\n", info.name, (unsigned)info.sample_rate);
+		printf("Audio: engine-owned device \"%s\" (%s) at %u Hz\n", info.name, info.driver, (unsigned)info.sample_rate);
 		fflush(stdout);
 	}
 	if(RETURN_SUCCESS != status)

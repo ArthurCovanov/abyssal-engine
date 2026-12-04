@@ -74,6 +74,7 @@ int main(void)
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_device_info(engine, &info, sizeof(info)));
 	CHECK(info.backend == ABYSSAL_AUDIO_BACKEND_NULL && !info.has_device && info.sample_rate > 0);
 	CHECK('\0' != info.name[0]);
+	CHECK(0 == strcmp(info.driver, "Null"));
 	CHECK(audio_bytes(engine) > 0u);
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_device_suspend(engine));
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_device_suspend(engine));
@@ -86,6 +87,7 @@ int main(void)
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(engine, NULL, &stream));
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_device_info(engine, &info, sizeof(info)));
 	CHECK(info.backend == ABYSSAL_AUDIO_BACKEND_MANUAL && !info.has_device && info.sample_rate > 0);
+	CHECK('\0' == info.name[0] && '\0' == info.driver[0]);
 	CHECK(ENGINE_STATE_EXCEPTION == abyssal_engine_audio_device_suspend(engine));
 	int16_t discard[2u * 64u];
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_render(stream, discard, 37u));

@@ -7,7 +7,7 @@
  *          touches Vulkan only on its success path). Every negotiated getter
  *          (get_memory_stats, last_memory_failure, frame_begin, frame_end,
  *          frame, get_asset_stats, asset_mesh, asset_audio, list_gpus, and
- *          audio_get_stats of Mission 0009) is
+ *          audio_get_stats of Mission 0009, audio_get_device_info of Mission 0010) is
  *          called on a CANARY: one allocation, the struct at the front and
  *          0xA5 bytes after it (a later stack local would prove nothing).
  *          Checked for each:
@@ -139,6 +139,11 @@ static abyssal_engine_status call_asset_audio(abyssal_engine* engine, void* out,
 static abyssal_engine_status call_audio_stats(abyssal_engine* engine, void* out, uint32_t size)
 {
 	return abyssal_engine_audio_get_stats(engine, (abyssal_engine_audio_stats*)out, size);
+}
+
+static abyssal_engine_status call_audio_device_info(abyssal_engine* engine, void* out, uint32_t size)
+{
+	return abyssal_engine_audio_get_device_info(engine, (abyssal_engine_audio_device_info*)out, size);
 }
 
 /** One negotiated getter and the facts of its struct. */
@@ -286,6 +291,8 @@ static void test_getters(int* failures)
 		  (uint32_t)offsetof(abyssal_engine_audio_asset, samples), RESOURCE_INVALID_HANDLE_EXCEPTION, 0 },
 		{ "audio_get_stats", call_audio_stats, (uint32_t)sizeof(abyssal_engine_audio_stats),
 		  (uint32_t)offsetof(abyssal_engine_audio_stats, clipped_samples), RETURN_SUCCESS, 0 },
+		{ "audio_get_device_info", call_audio_device_info, (uint32_t)sizeof(abyssal_engine_audio_device_info),
+		  (uint32_t)offsetof(abyssal_engine_audio_device_info, driver), RETURN_SUCCESS, 0 },
 	};
 	size_t i = 0;
 	for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)

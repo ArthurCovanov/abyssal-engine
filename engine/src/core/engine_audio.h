@@ -35,8 +35,13 @@ typedef struct engine_audio engine_audio;
 abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
                                         abyssal_engine_audio_stream** stream);
 
-abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc, uint32_t backend);
+/** Negotiate an owned device (backend SYSTEM / NULL), open the mixer at its actual rate, start it.
+ *  Every failure rolls back in reverse order (nothing left open). */
+abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                               uint32_t backend);
+/** Start (run = 1) or stop and drain (run = 0) the owned device; idempotent. ENGINE_STATE_EXCEPTION without one. */
 abyssal_engine_status engine_audio_device_running(abyssal_engine* engine, uint32_t run);
+/** Fill the device info of abyssal_engine_audio_get_device_info (zeroed first; closed => sample_rate 0). */
 void engine_audio_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info);
 
 /** Close an open mixer (every voice released). No-op when not open. The renderer must be stopped. */

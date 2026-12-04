@@ -27,6 +27,8 @@ void audio_device_close(audio_device* device);
 
 /* Open-time name snapshot; events are sticky for this device's lifetime. */
 const char* audio_device_name(const audio_device* device);
+/* Name of the OS audio API the device runs on ("WASAPI", "AAudio", "Null"...); "" for NULL. */
+const char* audio_device_driver(const audio_device* device);
 uint32_t audio_device_events(const audio_device* device);
 
 #endif

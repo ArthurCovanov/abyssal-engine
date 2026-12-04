@@ -63,8 +63,10 @@ typedef struct audio_owner_slot
 
 struct engine_audio
 {
-	audio_device* device;
-	uint32_t backend, rate, running;
+	audio_device* device;              /**< Engine-owned device (open_device), NULL for the manual stream. */
+	uint32_t backend;                  /**< ABYSSAL_AUDIO_BACKEND_* chosen at open. */
+	uint32_t rate;                     /**< Mixer rate (the device client rate when owned). */
+	uint32_t running;                  /**< 1 while the owned device calls the render. */
 	void* block;                       /**< The AUDIO allocation (this struct at its start). */
 	size_t block_size;
 	abyssal_engine_audio_stream* stream;
@@ -160,6 +162,11 @@ abyssal_engine_status engine_audio_open(abyssal_engine* engine, const abyssal_en
 	return RETURN_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ */
+/* Engine-owned device (Mission 0010)                                   */
+/* ------------------------------------------------------------------ */
+
+/** Device-thread trampoline: the pull of the owned device is the mixer render, nothing else (rule 7). */
 static void device_pull(void* stream, int16_t* out, uint32_t frames)
 {
 	(void)abyssal_engine_audio_render(stream, out, frames);
@@ -168,52 +175,81 @@ static void device_pull(void* stream, int16_t* out, uint32_t frames)
 abyssal_engine_status engine_audio_device_running(abyssal_engine* engine, uint32_t run)
 {
 	engine_audio* audio = engine->audio;
-	if(!audio || !audio->device) return ENGINE_STATE_EXCEPTION;
-	if(audio->running == run) return RETURN_SUCCESS;
-	if(run)
+	if(NULL == audio || NULL == audio->device)
+		return ENGINE_STATE_EXCEPTION;
+	if(audio->running == run)
+		return RETURN_SUCCESS;
+	if(0u != run)
 	{
+		// The stream outlives every callback: stop_and_drain runs before engine_audio_close frees it
+		// Le flux survit à tout rappel : stop_and_drain passe avant la libération
 		abyssal_engine_status status = audio_device_start(audio->device, device_pull, audio->stream);
-		if(status != RETURN_SUCCESS) return status;
+		if(RETURN_SUCCESS != status)
+			return status;
 	}
-	else audio_device_stop_and_drain(audio->device);
+	else
+		audio_device_stop_and_drain(audio->device);
 	audio->running = run;
 	return RETURN_SUCCESS;
 }
 
-abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc, uint32_t backend)
+abyssal_engine_status engine_audio_open_device(abyssal_engine* engine, const abyssal_engine_audio_desc* desc,
+                                               uint32_t backend)
 {
-	abyssal_engine_audio_desc resolved = {0};
-	if(desc) resolved = *desc;
-	if(engine->audio) return ENGINE_STATE_EXCEPTION;
-	if(resolved.reserved[0] || resolved.reserved[1] || resolved.max_voices > ABYSSAL_AUDIO_MAX_VOICES ||
-	   (resolved.sample_rate && (resolved.sample_rate < ABYSSAL_AUDIO_MIN_SAMPLE_RATE || resolved.sample_rate > ABYSSAL_AUDIO_MAX_SAMPLE_RATE)))
+	abyssal_engine_audio_desc resolved;
+	memset(&resolved, 0, sizeof(resolved));
+	if(NULL != desc)
+		resolved = *desc;
+	if(NULL != engine->audio)
+		return ENGINE_STATE_EXCEPTION;
+	if(0u != resolved.reserved[0] || 0u != resolved.reserved[1] || resolved.max_voices > ABYSSAL_AUDIO_MAX_VOICES
+	   || (0u != resolved.sample_rate && (resolved.sample_rate < ABYSSAL_AUDIO_MIN_SAMPLE_RATE
+	                                      || resolved.sample_rate > ABYSSAL_AUDIO_MAX_SAMPLE_RATE)))
 		return INVALID_PARAMETER_EXCEPTION;
+	// 1. Negotiate the device format without callbacks, 2. mixer at the ACTUAL rate, 3. start
+	// 1. Format négocié sans rappel, 2. mélangeur au débit RÉEL, 3. démarrage
 	audio_device* device = NULL;
-	abyssal_engine_status status = audio_device_open(&engine->memory,backend,resolved.sample_rate,&device,&resolved.sample_rate);
-	if(status != RETURN_SUCCESS) return status;
-	status = engine_audio_open(engine,&resolved,NULL);
-	if(status != RETURN_SUCCESS) { audio_device_close(device); return status; }
+	abyssal_engine_status status = audio_device_open(&(engine->memory), backend, resolved.sample_rate, &device,
+	                                                 &(resolved.sample_rate));
+	if(RETURN_SUCCESS != status)
+		return status;
+	status = engine_audio_open(engine, &resolved, NULL);
+	if(RETURN_SUCCESS != status)
+	{
+		audio_device_close(device);
+		return status;
+	}
 	engine->audio->device = device;
 	engine->audio->backend = backend;
-	status = engine_audio_device_running(engine,1u);
-	if(status != RETURN_SUCCESS) engine_audio_close(engine);
+	status = engine_audio_device_running(engine, 1u);
+	if(RETURN_SUCCESS != status)
+		engine_audio_close(engine); // closes (drains) the device, then frees the mixer
 	return status;
+}
+
+/** Copy a NUL-terminated string into a fixed buffer, truncated, always terminated (dst zeroed by the caller). */
+static void copy_name(char* dst, size_t size, const char* src)
+{
+	size_t n = strlen(src);
+	if(n >= size)
+		n = size - 1u;
+	memcpy(dst, src, n);
 }
 
 void engine_audio_device_info(abyssal_engine* engine, abyssal_engine_audio_device_info* info)
 {
 	engine_audio* audio = engine->audio;
-	memset(info,0,sizeof(*info));
-	info->backend_mask = (1u << ABYSSAL_AUDIO_BACKEND_MANUAL) | (1u << ABYSSAL_AUDIO_BACKEND_SYSTEM) | (1u << ABYSSAL_AUDIO_BACKEND_NULL);
-	if(!audio) return;
+	memset(info, 0, sizeof(*info));
+	info->backend_mask = (1u << ABYSSAL_AUDIO_BACKEND_MANUAL) | (1u << ABYSSAL_AUDIO_BACKEND_SYSTEM)
+	                     | (1u << ABYSSAL_AUDIO_BACKEND_NULL);
+	if(NULL == audio)
+		return;
 	info->backend = audio->backend;
 	info->sample_rate = audio->rate;
-	info->has_device = audio->backend == ABYSSAL_AUDIO_BACKEND_SYSTEM;
+	info->has_device = (ABYSSAL_AUDIO_BACKEND_SYSTEM == audio->backend) ? 1u : 0u;
 	info->events = audio_device_events(audio->device);
-	const char* name = audio_device_name(audio->device);
-	size_t n = strlen(name);
-	if(n >= sizeof(info->name)) n = sizeof(info->name) - 1u;
-	memcpy(info->name,name,n);
+	copy_name(info->name, sizeof(info->name), audio_device_name(audio->device));
+	copy_name(info->driver, sizeof(info->driver), audio_device_driver(audio->device));
 }
 
 /** Release the asset of a slot leaving LIVE / PENDING and mark it FREE. */

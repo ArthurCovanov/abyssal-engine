@@ -137,6 +137,8 @@ enum
 };
 /** Size of abyssal_engine_audio_device_info.name (bytes, NUL included). */
 #define ABYSSAL_AUDIO_DEVICE_NAME_SIZE 256
+/** Size of abyssal_engine_audio_device_info.driver (bytes, NUL included). */
+#define ABYSSAL_AUDIO_DRIVER_NAME_SIZE 32
 
 /** Current audio selection and capabilities (abyssal_engine_audio_get_device_info).
  *  sample_rate 0 means no audio stream is open. */
@@ -148,6 +150,8 @@ typedef struct abyssal_engine_audio_device_info
 	uint32_t events;         /**< ABYSSAL_AUDIO_DEVICE_* bits, sticky since open. */
 	uint32_t backend_mask;   /**< Backends compiled in (bit k = backend k), not hardware availability. */
 	char name[ABYSSAL_AUDIO_DEVICE_NAME_SIZE]; /**< NUL-terminated device name, open-time snapshot ("" when MANUAL). */
+	char driver[ABYSSAL_AUDIO_DRIVER_NAME_SIZE]; /**< NUL-terminated OS audio API in use (e.g. "WASAPI", "AAudio",
+	                                                  "OpenSL|ES", "Null"; "" when MANUAL), diagnostics only. */
 } abyssal_engine_audio_device_info;
 
 /**
