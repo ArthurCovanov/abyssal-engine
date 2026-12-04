@@ -35,6 +35,9 @@ from MSYS2 through pkg-config; catch2, inih and sqlite live in the workspace
 `third_party/` and are consumed **installed** (`make install` in each
 third_party directory, into the MSYS2 `/usr/local` prefix, or `make third-party` at the
 workspace root). No repository vendors a copy of them (no `enc/`, `e_libs/`).
+**Exception (Mission 0010, user decision):** `engine/src/audio/device/vendor/miniaudio.h` (single header, MIT-0 /
+Unlicense, pinned version, upstream hashes and local patches in `engine/src/audio/device/README.md`, unmodified
+`LICENSE` kept next to it), compiled only by `audio_device.c`. Any other vendored library needs a user decision.
 Android uses the NDK headers (Vulkan) and Gradle prefab packages.
 **glslangValidator** (MSYS2 package `mingw-w64-ucrt-x86_64-glslang`) is required
 to compile app and platform-demo GLSL to SPIR-V.

@@ -1,7 +1,7 @@
 # Abyssal Engine
 
-Vulkan game engine written in C, with a software audio mixer (the audio device
-belongs to the host: OpenAL in `platform/glfw`, AAudio in `platform/android`). The engine is built as a passive
+Vulkan game engine written in C, with a software audio mixer and an engine-owned audio device
+(vendored miniaudio behind a private seam; the host may still pull the mixer itself). The engine is built as a passive
 library, `libabyssal_engine`, that a host drives frame by frame. The PC host is
 `platform/glfw` (`libabyssal_platform_glfw` + demo `bin/main.exe`): window,
 surface, INI/CLI, main loop, and file/shader loading. The engine itself has no
@@ -19,7 +19,7 @@ separate project (`launcher/`, its own git repository) that only talks to the
 engine through the contract in
 [docs/engine-contract.md](docs/engine-contract.md).
 
-> **Français** : moteur de jeu en C (Vulkan, mélangeur audio logiciel ; périphérique audio côté hôte), livré sous forme de
+> **Français** : moteur de jeu en C (Vulkan, mélangeur audio logiciel ; périphérique audio ouvert par le moteur via miniaudio), livré sous forme de
 > bibliothèque passive `libabyssal_engine` (API publique `engine.h`, boucle frame
 > par frame). L'hôte PC est `platform/glfw` (démo `bin/main.exe`). Les shaders
 > appartiennent à l'app ; le moteur construit le pipeline. Le lanceur GTK est un

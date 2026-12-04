@@ -346,7 +346,7 @@ The Android runtime is C (NDK) in `platform/android/src`: `android_bridge.c` (`a
 lifecycle, frame loop), `android_surface.c` (Vulkan surface), `android_input.c` (input mapping),
 `android_assets.c` (SPIR-V from APK assets). Kotlin is a thin `GameActivity` subclass that only
 loads `libabyssal_android.so`: no JNI method, no rendering in Kotlin. The engine sources are
-compiled unmodified by `platform/android/CMakeLists.txt` with the NDK (without `core/threads_manager.c` and `resources/`, which the frame path does not use). The audio render side (`audio/audio_mixer.c` + `core/engine_audio.c`) **is** compiled into the Android library, but the AAudio backend (`platform/android/src/android_audio.c`) is **not** wired into `android_bridge.c`, so nothing opens the mixer or pumps `abyssal_engine_audio_render` on Android yet (voices play nowhere and never end).
+compiled unmodified by `platform/android/CMakeLists.txt` with the NDK (without `core/threads_manager.c` and `resources/`, which the frame path does not use). The audio side (`audio/audio_mixer.c`, `core/engine_audio.c` and the engine-owned device adapter `audio/device/audio_device.c`, Mission 0010: miniaudio selects AAudio, else OpenSL ES) **is** compiled into the Android library and verified on a phone by a native adb test (`platform/android/tst/run_device_tests.sh`), but `android_bridge.c` does not open audio yet.
 
 **Vulkan, not EGL.** The mission text mentions GameActivity *and EGL*; the backend is Vulkan, and
 the renderer presents with `vkQueuePresentKHR` inside `abyssal_engine_frame`, so an EGL context
@@ -589,11 +589,14 @@ Headless mode:
 - GLFW callbacks run inside `glfwPollEvents`, on the same thread (`glfw_input.h`).
 - The normal frame path does not allocate. Host callbacks are bounded: `present` once per
   rendered frame, `vk_create_surface` only on surface create.
-- Audio (Mission 0009): `abyssal_engine_audio_render` is the ONE engine function that runs on another
-  thread (the host's audio thread: OpenAL stream thread on PC, AAudio data callback on Android), one
-  thread at a time; it touches only the mixer stream (no engine state), never locks, never allocates.
-  Owner and renderer communicate through per-slot mailboxes (release / acquire, engine-contract §8.21);
-  OpenAL Soft's and AAudio's own mixer threads are driver threads. `threads_manager` is not wired.
+- Audio (Missions 0009, 0010): `abyssal_engine_audio_render` is the ONE engine function that runs on another
+  thread, one thread at a time: the host's pump thread on the manual path, or the device thread of the
+  engine-owned miniaudio device (WASAPI on PC, AAudio on Android), whose data callback only admits one pull
+  through a lock-free gate and calls `render`. It touches only the mixer stream (no engine state), never locks,
+  never allocates. Owner and renderer communicate through per-slot mailboxes (release / acquire,
+  engine-contract §8.21); `stop_and_drain` guarantees no pull in flight before anything is freed (§8.22).
+  miniaudio's own threads (device, reroute) are library threads, outside rule 7 (documented exception).
+  `threads_manager` is not wired.
 
 ## 8. GLFW-free enforcement
 
@@ -763,7 +766,7 @@ The `--stats` summary line is printed by `print_summary` (`platform_glfw.c`) as
   `engine/src/api/engine.c` (implementation); `platform/glfw/src/api/platform_glfw.{h,c}`.
 - Frame and state: `engine/src/core/{engine_core,timing,return_codes}.{h,c}`, `core/exceptions/*_exceptions.h`, `core/frame/{engine_frame,frame_serial}.{h,c}`, `resources/core/{resource_pool,retire_queue}.{h,c}`, `rendering/cmd/command_encoder.{h,c}`, `events/event_queue.{h,c}`, `memory/arena.{h,c}`.
 - Rendering: `rendering/renderer.h`, `rendering/description/{shader_description,pipeline_layout_description,vertex_input_description,pipeline_state_description,graphics_pipeline_description,pass_description}.{h,c}`, `rendering/pipeline/pipeline_store.{h,c}`, `rendering/vulkan/{vulkan_renderer,vulkan_rendering,vulkan_shader,vulkan_pipeline_layout,vulkan_vertex_input,vulkan_pipeline_state,vulkan_graphics_pipeline,vulkan_version}.{h,c}`, `rendering/gpu/gpu_selection.{h,c}`. No engine `rendering/shaders/` directory (removed with API v3).
-- Audio (Mission 0009): `engine/src/api/engine/audio.h` (public), `core/engine_audio.{h,c}` (owner side), `audio/audio_mixer.{h,c}` (render side); platform `platform/glfw/src/audio/glfw_audio.{h,c}` (OpenAL backend) and `platform/android/src/android_audio.{h,c}` (AAudio backend, other repository).
+- Audio (Mission 0009): `engine/src/api/engine/audio.h` (public), `core/engine_audio.{h,c}` (owner side), `audio/audio_mixer.{h,c}` (render side); engine-owned device (Mission 0010) `audio/device/audio_device.{h,c}` + `audio/device/vendor/miniaudio.h` (one folder to replace the device library); platform `platform/glfw/src/runtime/audio_session.c` (owned device or manual discard pump); tests `tst/061`-`065`, `platform/android/tst/030_test_android_audio_device.c` (on the phone through adb).
 - Not in the frame: `core/threads_manager.{h,c}`; `resources/*` only through the asset calls (S8, §5.1).
 - Assets (S8): `engine/src/core/engine_assets.{h,c}`, `resources/assets/asset_formats.{h,c}`, `asset_codecs.{h,c}`, `asset_codecs_none.c`, `resources/manager/*`, `resources/registry/asset_registry.{h,c}`; platform `platform/glfw/src/resources/file_loader.c` (file source); tests `tst/053_test_asset_formats.c`, `tst/054_test_assets.c`, `platform/glfw/tst/055_test_gpu_assets.c`.
 - Engine tests: `tst/011_test_api.c` … `016_test_frame_alloc.c`, `tst/012_test_gpu_selection.c`, `tst/021_test_shader_description.c`, `tst/022_test_pipeline_layout_description.c`, `tst/023_test_vertex_input_description.c`, `tst/024_test_vulkan_vertex_input.c`, `tst/025_test_pipeline_state_description.c`, `tst/026_test_vulkan_pipeline_state.c`, `tst/027_test_graphics_pipeline_description.c`, `tst/049_test_pass_description.c`, `tst/051_test_s7_passes.c`,

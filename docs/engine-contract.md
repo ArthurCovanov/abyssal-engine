@@ -1909,8 +1909,9 @@ element -> `sizeof gpus[0]`, a NULL output -> 0). No other behaviour change.
 
 ### 8.21 Audio: engine mixer, host device (API v16 additive, Mission 0009)
 
-The engine owns a **software mixer**; the **host owns the audio device** (the engine still opens no device,
-creates no thread and reads no clock). Declarations: `engine/src/api/engine/audio.h` (included by `engine.h`);
+The engine owns a **software mixer**. With `abyssal_engine_audio_open` (the manual path, still first-class) the
+**host owns the audio device** and the engine opens no device, creates no thread and reads no clock. Since
+Mission 0010 the host may instead ask the engine to open its own device (§8.22). Declarations: `engine/src/api/engine/audio.h` (included by `engine.h`);
 owner side `core/engine_audio.c`, render side `audio/audio_mixer.c`.
 
 **Roles and threads.**
@@ -1995,17 +1996,80 @@ no field added to `abyssal_engine_config` (frozen, no size argument: the host pa
 `audio_open`). Consequence: `app.init` runs inside `create`, before the host can open the mixer: start sounds from
 `update` (`play` before open is `ENGINE_STATE_EXCEPTION`).
 
-**Hosts.** PC: `abyssal_platform_glfw_audio_start(engine, config, &audio)` opens the mixer and the default OpenAL
-device, one stream thread refills OpenAL buffers with `render`; without a device (or `--no-audio`, `config.silent`) it
-logs `Audio: no output device (<reason>): running silent` and a thread pumps `render` in real time into a discarded
-buffer (voices progress and end as with a device, no device call). `abyssal_platform_glfw_audio_stop` (before
-`destroy`) joins the thread and closes the device; the mixer stays open until `destroy`. `run_app` does both;
-`--stats` prints the backend counters. Android: `android_audio_start` / `_stop` (AAudio, I16 stereo, low latency,
-data callback = `render`, mixer opened at the stream's actual rate; no device = mixer opened, nothing rendered);
-source only, not wired into `android_bridge.c`, unverified (no NDK on the build machine).
+**Hosts.** Since Mission 0010 both platforms use the engine-owned device (§8.22). PC:
+`abyssal_platform_glfw_audio_start(engine, config, &audio)` calls `abyssal_engine_audio_open_device(SYSTEM)`; when no
+device opens (`AUDIO_INIT_EXCEPTION`) or with `--no-audio` / `config.silent` it logs
+`Audio: no output device (<reason>): running silent`, opens the **manual** stream and a host thread pumps `render`
+in real time into a discarded buffer (voices progress and end as with a device). `abyssal_platform_glfw_audio_stop`
+(before `destroy`) suspends (drains) the owned device or joins the pump thread; the mixer stays open until `destroy`.
+The OpenAL backend of `platform/glfw` and `platform/android/src/android_audio.c` are removed. Android: the engine's
+miniaudio adapter selects AAudio (else OpenSL ES); `android_bridge.c` does not open audio yet.
 
 **Out of scope, follow-ups.** Streaming of long music: today the whole file is decoded (a 3-minute stereo track at
 48 kHz is about 33 MiB of AUDIO). Proposed shape: an asset type `ABYSSAL_ASSET_AUDIO_STREAM` decoded by the engine
 thread into a ring of fixed blocks (e.g. 4 x 16384 frames, AUDIO), refilled at `frame_begin` (never by the render
 thread), the voice reading the ring with the same mailbox protocol plus a `filled_frames` counter (release /
 acquire), and an underrun counter in `audio_stats`. Spatial 3D audio, effects, buses, hot reload: out of scope.
+
+### 8.22 Audio: engine-owned device (API v16 additive, Mission 0010)
+
+The engine can own the audio **device library** (miniaudio 0.11.26, vendored, MIT-0 / Unlicense) behind a private
+seam, so the library can be replaced by changing one folder (`engine/src/audio/device/`). The **host still decides**:
+it opens, suspends, resumes and closes audio; window, clock and file IO stay host-owned. No miniaudio type, macro or
+symbol is visible outside `audio/device/audio_device.c` (`MA_API static`, one translation unit).
+
+**API (additive, v16).** Declared in `engine/src/api/engine/audio.h`:
+
+| Function | Thread | Effect |
+|---|---|---|
+| `abyssal_engine_audio_open_device(engine, desc, backend)` | engine thread, outside an acquired frame | negotiate the device (stereo S16, `desc.sample_rate` requested, 0 = device default) WITHOUT callbacks, open the mixer at the **actual** rate, start the device |
+| `abyssal_engine_audio_device_suspend(engine)` / `_resume` | engine thread | stop and drain / restart the callbacks; voices keep their positions; idempotent |
+| `abyssal_engine_audio_get_device_info(engine, info, size)` | engine thread, any state | backend, actual rate, `has_device`, sticky `events`, compiled `backend_mask`, device `name[256]`, OS `driver[32]`; size-negotiated (§8.20; v16 layout 308 bytes, frozen in `engine_abi.h`) |
+| `abyssal_engine_audio_close(engine)` / `abyssal_engine_destroy` | engine thread | stop and drain the device, close it, then free the mixer |
+
+Backends: `ABYSSAL_AUDIO_BACKEND_MANUAL` (0, only through `abyssal_engine_audio_open`: the host pulls with
+`render`), `SYSTEM` (1, physical output: miniaudio tries WASAPI / PulseAudio / ALSA / AAudio / OpenSL ES in its priority
+order, **never** the null backend), `NULL` (2, miniaudio's clocked null device: tests and headless runs). There is no
+implicit fallback: a failed `SYSTEM` open returns `AUDIO_INIT_EXCEPTION` and the host chooses (the GLFW host falls back to
+the manual stream and its own clock). The selection never changes while open. No stream is returned for an owned
+device: the host never calls `render` on it (`open` / `open_device` while audio is open is `ENGINE_STATE_EXCEPTION`).
+Errors: `INVALID_PARAMETER_EXCEPTION` (backend, `desc`), `ENGINE_STATE_EXCEPTION`, `MEMORY_BUDGET_EXCEEDED_EXCEPTION` /
+`MEMORY_ALLOCATION_EXCEPTION`, `AUDIO_INIT_EXCEPTION`; every failure rolls back in reverse order (nothing left open,
+AUDIO accounting unchanged, test 065).
+
+**Threads and shutdown.** miniaudio owns the device thread. Its data callback (`device_data`) does exactly one thing:
+admit one pull with a single lock-free compare-and-swap on `pull_gate` (ARMED -> ARMED | IN_FLIGHT, acquire), call
+the engine trampoline (`device_pull` -> `abyssal_engine_audio_render`), clear IN_FLIGHT (release). `stop_and_drain`
+clears ARMED (acq_rel: no future pull is admitted), stops the backend, then waits until IN_FLIGHT is clear: after it
+returns no pull is running and none will start, so the owner frees the mixer and slots with no host precondition
+(the use-after-free host rule of §8.21 does not exist on this path). Refused callbacks output silence (miniaudio
+pre-silences). Tests: 063 (a pull parked in flight blocks the drain), 065 (destroy with a running device), the
+Android on-device test.
+
+**Memory.** `open_device` makes one more AUDIO allocation: the adapter plus a bounded arena (16 KiB null, 256 KiB
+system) that serves **every** miniaudio allocation through `ma_allocation_callbacks`; the arena is mutex-protected
+because miniaudio may allocate or free on its own threads (bootstrap, reroute), which must never reach the
+owner-only engine accounting. Exhaustion fails the open cleanly; nothing spills to libc. OS audio services allocate
+outside these hooks (not accounted).
+
+**Real-time boundary (gate rule 7).** The rule covers OUR render path: the mixer (compiled alone, only `memset`
+imported), the data callback and the trampoline (body checks, negative controls committed in
+`tst/check_audio_render.sh` and `tst/check_frame_alloc.sh`). miniaudio's internals are a documented exception
+(`audio/device/README.md`): WASAPI waits on events, the null backend uses timers, AAudio reopens a stream on reroute
+(may allocate from the arena), the arena takes a mutex on miniaudio's threads. On UCRT64 no allocation callback was
+observed in 200 ms of steady null and WASAPI playback; that is an observation, not a guarantee.
+
+**Device events.** `events` is sticky and advisory: `ABYSSAL_AUDIO_DEVICE_LOST` (stopped or interrupted while
+armed), `ABYSSAL_AUDIO_DEVICE_REROUTED` (the backend moved the stream, e.g. default device change). They are polled
+with `get_device_info` (no new status, no event-queue entry: the device thread may not touch the engine queue). A
+host that sees LOST closes and reopens.
+
+**Silent behaviour (one rule for every host).** The engine never synthesises time. On the manual path the host
+advances voices by exactly the frames it passes to `render` (silent hosts pump `render` into a discard buffer at
+their own clock, as the GLFW host does); test 065 checks N frames rendered = N frames advanced with no voice.
+
+**Build.** `audio/device/audio_device.c` is in `engine/CMakeLists.txt`, `engine/bld/Makefile_engine` and
+`platform/android/CMakeLists.txt`; miniaudio is compiled with `MA_NO_DECODING`, `MA_NO_ENCODING`, `MA_NO_ENGINE`,
+`MA_NO_NODE_GRAPH`, `MA_NO_RESOURCE_MANAGER`, `MA_NO_GENERATION` and only the WASAPI, PulseAudio, ALSA, AAudio,
+OpenSL ES and null backends. Version, upstream hashes and the local patches of the vendored header are listed in
+`audio/device/README.md`; `vendor/LICENSE` is the unmodified upstream notice.
