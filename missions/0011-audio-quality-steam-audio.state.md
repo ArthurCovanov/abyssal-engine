@@ -95,3 +95,29 @@ Pure C hosts, unmodified Steam Audio 4.8.1, same wall mesh and five direct/convo
 4. Race detector availability: native UCRT64 GCC `-fsanitize=thread` link of a minimal C executable failed `cannot find -ltsan`; no Valgrind/Helgrind/DRD or Inspector CLI found on PATH; WSL reports subsystem not installed. No runnable native race detector identified, no install and no race-clean claim. Precondition for concurrency sign-off: run the portable threaded harness cleanly and the deliberate racy fixture on a supported host with an installed, runnable libtsan (require expected diagnostic from the mutant); native overlap/poison checks complement, do not replace it.
 
 **Separate launcher baseline:** launcher `main` at `738175f`, `test_ini` asserted because the CMake test working directory did not contain ignored `tst/out`. Same binary passed with the directory present. Grok's separate launcher branch `agent/dev-leader-astra/launcher-test-fix`, `0aa157e` creates it before tests; clean-directory fixed binary and Release Make check passed in that investigation. Subsequently integrated separately by Claude. No nine-lane rerun, no new audio production changes. Stop here for spec review.
+
+## Relay to Opus (dev-leader-opus, 2026-12-04): stages 0-2 implemented and integrated
+
+Branch `agent/dev-leader-opus/audio-quality-2` (engine repo, from Astra's `06814ad`, nothing rewritten); Android repo
+`agent/dev-leader-opus/audio-quality-2` from Grok's `a0de013`.
+
+- Reused: Astra `06814ad` lineage (stage 0 `7538f2b`/`121b1eb`, probe `5b91955`, spec `4b338ad`); Gemini `d0e4e47`
+  (reviewed, merged `d4fe6f1`); Grok `ad1726e` + `c234a89` (merged `282f5ef`, CMake frame tests lacked
+  `audio_quality.c`: fixed in the merge) and Android `a0de013`; Astra's uncommitted state-file lines kept as `ebdc6ef`.
+- Redone: test 067 rewritten for the final availability model (its stage-0 types no longer existed after `d0e4e47`).
+- New: `dc1caa0` allocator bridge (X6 slot, bump arena, X8 counted spill, admit gate, epoch ledger; 070 with 7
+  committed mutants as negative controls); `457a8ec` backend (run-time load, binaural hook, requested/effective,
+  sticky LOW/OFF latch, spill accounting tail, 648-byte snapshot); `eed6df0` check_frame_alloc section 8 + audit rows
+  X6/X8; `4263576`/`8a48ca1` test 071 (real library); `f752f32`/`85472b1` build/test fixes; `bdf95f1` contract 8.23;
+  Android `99fb110` (070/071 on device, optional backend switch).
+- Gate (one run, final state `bdf95f1`, GATE_UBSAN/HARDENING/REQUIRE_GPU/LAUNCHER=1,
+  ABYSSAL_STEAM_AUDIO_LIBRARY_DIR = SDK 4.8.1 windows-x64): PASS, 9 lanes; CMake lanes 81/81, 0 skips, 0 warnings,
+  0 unexpected validation lines; Makefile lanes 52 pass lines; launcher all tests passed. 071 in the gate: library
+  4.8.1 loaded, binaural right/left energy 4.22e10/1.38e10, forced 4 KiB arena: 421 spills, 16,448,396 live bytes, all
+  freed at close, sticky exactly-LOW, one log line.
+- SDK probe `tst/probes/run_steam_audio_sdk.py windows`: PASS (sizes, alignments 16..4096, size 0, NULL child dies
+  at callback #112 with 0xE06D7363, spill control completes with 11 spills, malloc-failure child aborts).
+- Android: `run_device_tests.sh` BUILD (NDK 30, arm64, API 33) clean, 0 warnings. On-phone run NOT done: adb listed
+  no device during the session (A065 003036c9 absent). Command to run: `ABYSSAL_LIBS_DIR=<workspace>/libs
+  ABYSSAL_STEAM_AUDIO_LIBRARY_DIR=<sdk>/lib/android-armv8 ANDROID_SERIAL=003036c9 tst/run_device_tests.sh`.
+- Not claimed: race freedom (TSan unavailable); Doxygen comparison (documentalist); stages 3-5 untouched.
