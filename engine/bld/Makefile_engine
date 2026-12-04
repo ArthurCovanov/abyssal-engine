@@ -3,13 +3,13 @@ ENGINE_ODIR	= obj/abyssal_engine
 MANAGERS_OBJS = $(ENGINE_ODIR)/threads_manager.o
 # Resource manager. Portable core (no external library, no thread): registry, manager, placeholders,
 # text / data / shader loaders.
-RESOURCES_AUDIO_STEAM ?= 0
+AUDIO_STEAM ?= 0
 ifeq ($(AUDIO_STEAM),1)
 AUDIO_STEAM_OBJ = audio_steam.o
 else
 AUDIO_STEAM_OBJ = audio_steam_none.o
 endif
-CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
+RESOURCES_CORE_OBJS = $(ENGINE_ODIR)/asset_registry.o $(ENGINE_ODIR)/resource_manager.o $(ENGINE_ODIR)/resource_cache.o \
                  $(ENGINE_ODIR)/resource_deps.o $(ENGINE_ODIR)/resource_placeholders.o \
                  $(ENGINE_ODIR)/loader_text.o $(ENGINE_ODIR)/loader_data.o \
                  $(ENGINE_ODIR)/loader_shader.o $(ENGINE_ODIR)/spirv_module.o

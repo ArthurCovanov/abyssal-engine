@@ -810,6 +810,9 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		# configure time (no path in the repo): without it the test is skipped (77) unless the library is on the
 		# default search path; with it the library is required.
 		set(ABYSSAL_STEAM_AUDIO_LIBRARY_DIR "" CACHE PATH "Directory of phonon.dll / libphonon.so for test 071 (optional)")
+		if(NOT ABYSSAL_STEAM_AUDIO_LIBRARY_DIR AND DEFINED ENV{ABYSSAL_STEAM_AUDIO_LIBRARY_DIR})
+			set(ABYSSAL_STEAM_AUDIO_LIBRARY_DIR "$ENV{ABYSSAL_STEAM_AUDIO_LIBRARY_DIR}") # e.g. exported for run_gate.sh
+		endif()
 		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/071_test_steam_audio.c")
 			set(ABYSSAL_STEAM_TEST_SOURCES ${ABYSSAL_AUDIO_TEST_SOURCES})
 			list(REMOVE_ITEM ABYSSAL_STEAM_TEST_SOURCES src/audio/steam/audio_steam_none.c src/audio/steam/audio_steam.c)
