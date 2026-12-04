@@ -498,7 +498,7 @@ int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_
 		return EXIT_FAILURE;
 	}
 
-	/* The host owns the audio device: start the backend after the engine exists.
+	/* Request engine-owned playback after the engine exists.
 	 * --no-audio / missing device => silent mode, the game keeps running. */
 	abyssal_platform_glfw_audio_config acfg;
 	abyssal_platform_glfw_audio_config_init(&acfg);
@@ -529,12 +529,9 @@ int abyssal_platform_glfw_run_app(int argc, char** argv, const abyssal_platform_
 		{
 			abyssal_platform_glfw_audio_stats astats;
 			abyssal_platform_glfw_audio_get_stats(audio, &astats);
-			printf("audio: device=%d name=\"%s\" rate=%u queued=%llu processed=%llu underruns=%llu frames=%llu\n",
+			printf("audio: device=%d name=\"%s\" rate=%u frames=%llu\n",
 				astats.device_open, astats.device_name,
 				(unsigned)astats.sample_rate,
-				(unsigned long long)astats.buffers_queued,
-				(unsigned long long)astats.buffers_processed,
-				(unsigned long long)astats.underruns,
 				(unsigned long long)astats.frames_rendered);
 			fflush(stdout);
 		}

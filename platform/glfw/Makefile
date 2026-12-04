@@ -73,9 +73,11 @@ PKGDIR    = pkgconfig
 PC_FOLD   = $(LDIR)/pkgconfig
 PC_FILE   = $(LIB_TARGET).pc
 
-$(LIB_STATIC): $(LIB_OBJS)
+$(LIB_STATIC): $(LIB_OBJS) Makefile
 	mkdir -p $(LDIR)
-	$(AR) $@ $^
+	rm -f $@.tmp
+	$(AR) $@.tmp $(LIB_OBJS)
+	mv -f $@.tmp $@
 
 $(PC_FOLD)/$(PC_FILE): Makefile
 	mkdir -p $(PC_FOLD)

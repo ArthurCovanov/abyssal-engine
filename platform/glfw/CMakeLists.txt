@@ -19,7 +19,7 @@ find_package(Threads REQUIRED)
 
 set(ABYSSAL_PLATFORM_GLFW_SOURCES
 	src/api/platform_glfw.c
-	src/audio/glfw_audio.c
+	src/runtime/audio_session.c
 	src/window/glfw_window.c
 	src/window/glfw_surface.c
 	src/runtime/glfw_main.c

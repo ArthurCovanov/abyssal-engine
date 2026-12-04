@@ -2,7 +2,7 @@ PLATFORM_ODIR = obj/abyssal_platform_glfw
 
 PLATFORM_OBJS = \
 	$(PLATFORM_ODIR)/platform_glfw.o \
-	$(PLATFORM_ODIR)/glfw_audio.o \
+	$(PLATFORM_ODIR)/audio_session.o \
 	$(PLATFORM_ODIR)/glfw_window.o \
 	$(PLATFORM_ODIR)/glfw_surface.o \
 	$(PLATFORM_ODIR)/glfw_main.o \
@@ -15,7 +15,7 @@ $(PLATFORM_ODIR)/platform_glfw.o: $(SDIR)/api/platform_glfw.c
 	mkdir -p $(PLATFORM_ODIR)
 	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
 
-$(PLATFORM_ODIR)/glfw_audio.o: $(SDIR)/audio/glfw_audio.c
+$(PLATFORM_ODIR)/audio_session.o: $(SDIR)/runtime/audio_session.c
 	mkdir -p $(PLATFORM_ODIR)
 	$(GCC) -o $@ -c $< $(INCLUDES) $(PKGCCFLAGS)
 

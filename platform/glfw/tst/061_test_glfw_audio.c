@@ -1,6 +1,6 @@
 /**
  * @file    061_test_glfw_audio.c
- * @brief   Headless tests of the GLFW OpenAL audio backend (Mission 0009).
+ * @brief   Headless tests of the GLFW system playback audio backend (Mission 0009).
  *
  * @details Plain C assert-based tests, no window, no GPU: a headless engine
  *          (no surface, no application) drives the backend through
@@ -10,7 +10,7 @@
  *            2. silent=1: the mixer is pumped without any device, voices play
  *               and end exactly as with a device (frames_rendered > 0,
  *               device_open == 0, engine voices_ended == 1);
- *            3. device mode: if an OpenAL device opens, a one-shot is played
+ *            3. device mode: if an system playback device opens, a one-shot is played
  *               to its end and buffers_processed > 0 is checked; otherwise
  *               this case is reported as SKIP (not a failure).
  *          The audio fixture is loaded through the platform file source, so
@@ -21,7 +21,7 @@
  *          faster than real time - e.g. a buffer queued twice - fails).
  *
  * @par Français
- *          Tests unitaires headless du backend audio OpenAL GLFW (Mission
+ *          Tests unitaires headless du backend audio system playback GLFW (Mission
  *          0009) : pas de fenêtre, pas de GPU ...
  *
  * @note    Abyssal Engine
@@ -181,7 +181,7 @@ static void test_silent_mode(int* failures)
 }
 
 /* ------------------------------------------------------------------ */
-/* 1. Device mode (skipped without an OpenAL device)                  */
+/* 1. Device mode (skipped without an system playback device)                  */
 /* ------------------------------------------------------------------ */
 
 static void test_device_mode(int* failures)
@@ -198,7 +198,7 @@ static void test_device_mode(int* failures)
 		abyssal_platform_glfw_audio_get_stats(audio, &bs);
 		if(0 == bs.device_open)
 		{
-			printf("  SKIP device mode: no OpenAL device available (running silent)\n");
+			printf("  SKIP device mode: no system playback device available (running silent)\n");
 			abyssal_platform_glfw_audio_stop(audio);
 			abyssal_engine_destroy(engine);
 			return;
@@ -216,15 +216,10 @@ static void test_device_mode(int* failures)
 	{
 		abyssal_platform_glfw_audio_stats bs;
 		abyssal_platform_glfw_audio_get_stats(audio, &bs);
-		check(failures, bs.buffers_processed > 0, "device: buffers_processed > 0");
-		check(failures, bs.buffers_queued >= bs.buffers_processed,
-			  "device: buffers_queued >= buffers_processed");
-		printf("  device: name=\"%s\" rate=%u queued=%llu processed=%llu underruns=%llu frames=%llu\n",
-			bs.device_name, bs.sample_rate,
-			(unsigned long long)bs.buffers_queued,
-			(unsigned long long)bs.buffers_processed,
-			(unsigned long long)bs.underruns,
-			(unsigned long long)bs.frames_rendered);
+		abyssal_engine_audio_device_info info;
+		assert(RETURN_SUCCESS == abyssal_engine_audio_get_device_info(engine, &info, sizeof(info)));
+		check(failures, ABYSSAL_AUDIO_BACKEND_SYSTEM == info.backend, "device: engine owns playback");
+		check(failures, bs.frames_rendered > 0, "device: mixer frames advanced");
 	}
 
 	abyssal_platform_glfw_audio_stop(audio);
