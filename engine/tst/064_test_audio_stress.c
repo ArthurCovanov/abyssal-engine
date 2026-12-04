@@ -77,19 +77,29 @@ static void mem_release(void* user, void* pointer, size_t size)
 	}
 }
 
+/* The decoded PCM goes through the host allocator, not the file-source release. */
+static void* poison_alloc(void* ctx, size_t size, size_t alignment)
+{
+	(void)ctx;
+	void* raw = malloc(size + alignment + sizeof(void*));
+	if(!raw) return NULL;
+	uintptr_t addr = ((uintptr_t)raw + sizeof(void*) + alignment - 1u) & ~(uintptr_t)(alignment-1u);
+	((void**)addr)[-1] = raw;
+	return (void*)addr;
+}
+static void poison_free(void* ctx, void* pointer, size_t size, size_t alignment)
+{
+	(void)ctx; (void)alignment;
+	void* raw = ((void**)pointer)[-1];
+	volatile unsigned char* dst = pointer;
+	while(size--) *dst++ = POISON_BYTE;
+	free(raw);
+}
 typedef struct stress_world
 {
-	abyssal_engine* engine;
 	abyssal_engine_audio_stream* stream;
-	abyssal_engine_asset asset;
-	abyssal_engine_asset asset2;
 	atomic_int stop;
-	atomic_ulong renders;
-	atomic_ulong poison_hits;
-	pthread_mutex_t mutex;
-	pthread_cond_t cond;
-	int owner_phase;
-	int failures;
+	atomic_ulong renders, poison_hits;
 } stress_world;
 
 static void* renderer_thread_main(void* arg)
@@ -138,6 +148,8 @@ static void test_threaded_overlap_and_free(int* failures)
 	src.files[1].size = raw_audio_file(src.files[1].bytes, sizeof(src.files[1].bytes), 1u, 48000u, pcm_data, 512u);
 	src.count = 2u;
 
+	cfg.allocator.allocate = poison_alloc;
+	cfg.allocator.release = poison_free;
 	cfg.assets.source.user = &src;
 	cfg.assets.source.read = mem_read;
 	cfg.assets.source.release = mem_release;
@@ -157,80 +169,39 @@ static void test_threaded_overlap_and_free(int* failures)
 	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(engine, ABYSSAL_ASSET_AUDIO, "test2.raw", &asset2), "load test2 asset");
 
 	stress_world sw;
-	sw.engine = engine;
 	sw.stream = stream;
-	sw.asset = asset1;
-	sw.asset2 = asset2;
-	atomic_init(&(sw.stop), 0);
-	atomic_init(&(sw.renders), 0);
-	atomic_init(&(sw.poison_hits), 0);
-	pthread_mutex_init(&(sw.mutex), NULL);
-	pthread_cond_init(&(sw.cond), NULL);
-	sw.owner_phase = 0;
-	sw.failures = 0;
-
+	atomic_init(&sw.stop, 0);
+	atomic_init(&sw.renders, 0);
+	atomic_init(&sw.poison_hits, 0);
+	abyssal_engine_play_desc d;
+	abyssal_engine_play_desc_init(&d);
+	d.loop = 1u; d.pan = -1.0f;
+	abyssal_engine_voice first, second;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_play(engine,asset1,&d,&first), "loop first PCM");
+	d.pan = 1.0f;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_play(engine,asset2,&d,&second), "loop second PCM");
 	pthread_t thread;
-	CHECK(0 == pthread_create(&thread, NULL, renderer_thread_main, &sw), "renderer thread started with explicit synchronization");
-
-	// Bounded synchronization and concurrent operations: play, stop, release, cache limit, eviction, poison check
-	uint32_t op = 0;
-	uint32_t x = 987654321u;
-	abyssal_engine_voice handles[8];
-	memset(handles, 0, sizeof(handles));
-
-	for(op = 0; op < STRESS_OPS || atomic_load_explicit(&(sw.renders), memory_order_relaxed) < 100u; op++)
-	{
-		x = x * 1103515245u + 12345u;
-		uint32_t idx = (x >> 8) % 8u;
-		if((op % 4u) == 0)
-		{
-			abyssal_engine_play_desc pdesc;
-			abyssal_engine_play_desc_init(&pdesc);
-			abyssal_engine_audio_play(engine, (op % 8u < 4u) ? asset1 : asset2, &pdesc, &handles[idx]);
-		}
-		else if((op % 4u) == 1)
-		{
-			abyssal_engine_audio_stop(engine, handles[idx]);
-		}
-		else if((op % 4u) == 2)
-		{
-			abyssal_engine_audio_stop_all(engine);
-		}
-		else
-		{
-			// Eviction / release asset test phase during active rendering
-			if(op == 200u)
-			{
-				abyssal_engine_release_asset(engine, asset1);
-				abyssal_engine_set_asset_cache_limit(engine, 0u);
-				uint32_t evicted = 0;
-				abyssal_engine_unload_unused_assets(engine, &evicted);
-			}
-			else if(op == 600u)
-			{
-				abyssal_engine_release_asset(engine, asset2);
-				uint32_t evicted = 0;
-				abyssal_engine_unload_unused_assets(engine, &evicted);
-			}
-		}
+	if(pthread_create(&thread,NULL,renderer_thread_main,&sw)) abort();
+	while(atomic_load(&sw.renders) < 3u) sched_yield();
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_asset_cache_limit(engine,0), "immediate eviction");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(engine,asset1), "drop host pin");
+	const uint64_t before = engine->memory.accounting.category[MEMORY_CATEGORY_AUDIO].current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_stop(engine,first), "stop first loop");
+	abyssal_engine_audio_stats stats;
+	do {
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_stats(engine,&stats,sizeof(stats)), "collect acknowledgment");
 		sched_yield();
-	}
-
-	atomic_store_explicit(&(sw.stop), 1, memory_order_relaxed);
-	CHECK(0 == pthread_join(thread, NULL), "renderer thread joined successfully");
-	unsigned long total_renders = atomic_load_explicit(&(sw.renders), memory_order_relaxed);
-	CHECK(total_renders > 0, "renderer rendered frames concurrently with bounded synchronization");
-
-	// Check asset release and outstanding buffers / cache eviction
-	abyssal_engine_release_asset(engine, asset1);
-	abyssal_engine_release_asset(engine, asset2);
-	CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(engine), "audio closed");
+	} while(stats.pending_voices);
+	CHECK(before >= engine->memory.accounting.category[MEMORY_CATEGORY_AUDIO].current + sizeof(pcm_data), "decoded PCM freed while second loop runs");
+	unsigned long after_free = atomic_load(&sw.renders);
+	while(atomic_load(&sw.renders) - after_free < 16u) sched_yield();
+	atomic_store(&sw.stop,1);
+	if(pthread_join(thread,NULL)) abort();
+	CHECK(!atomic_load(&sw.poison_hits), "no rendered poison");
+	CHECK(RETURN_SUCCESS == abyssal_engine_release_asset(engine,asset2), "drop second host pin");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(engine), "drained manual stream");
 	abyssal_engine_destroy(engine);
-	pthread_mutex_destroy(&(sw.mutex));
-	pthread_cond_destroy(&(sw.cond));
-
-	unsigned long poison_detected = atomic_load_explicit(&(sw.poison_hits), memory_order_relaxed);
-	printf("  threaded overlap & free stress: %lu renders executed, poison hits observed = %lu\n", total_renders, poison_detected);
+	free(gpu);
 }
 
 static void test_negative_control(int* failures)
