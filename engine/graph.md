@@ -27,4 +27,15 @@ du backend Vulkan (`rendering/vulkan/`) et des tests.
 
 Le graphe visuel produit par `graphify` se trouve sous `graphify-out/graph.html` (voir `graphify-out/GRAPH_REPORT.md`).
 
-**Graphe actuel** : 3908 nœuds · 13715 arêtes · 128 communautés (généré le 2026-12-04 depuis le commit `2799161`, branche `agent/documentalist/audio-0010`). Construit avec `graphify update` (incrémental) ; répertoires de build et bibliothèques externes (Vulkan, Catch2, …) exclus ; `audio/device/vendor/` (miniaudio vendu) exclu du graphe. Rafraîchir avec `graphify update .` après des changements de code.
+**Graphe actuel** : 4364 nœuds · 15316 arêtes · 166 communautés (généré le 2026-12-04 depuis le commit `b27e491`, branche `agent/documentalist/mission-0011-refresh`). Construit avec `graphify update` (incrémental) ; répertoires de build et bibliothèques externes (Vulkan, Catch2, …) exclus ; `audio/device/vendor/` (miniaudio vendu) exclu du graphe. Rafraîchir avec `graphify update .` après des changements de code.
+
+## Mission 0011 — qualité audio, spatial LOW, Steam Audio optionnel (X6/X8)
+
+Ajouts de Mission 0011 (commits `852452b`→`b27e491`, branche `main`) :
+- **API qualité (stage 0)** : `engine/src/api/engine/audio.h` (qualité, presets `OFF/LOW/MEDIUM/HIGH/ULTRA` en `static const`, `get_quality`, `set_settings` avec matrice de validation, `get_capabilities`), `engine/src/audio/audio_quality.*` ; raisons `SPATIAL_CONTEXT_BUSY` / `LIBRARY_MISSING` ; `ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED`. v16 conservé, aucun type `ma_*`/`IPL*` dans les en-têtes publics.
+- **Spatial LOW (stage 1)** : `engine/src/audio/audio_spatial.*`, `audio_spatial_render.*` (listener/pose, atténuation par distance, pose → pan Q16, `play_spatial`-class). Règle 7 étendue au rendu spatial avec contrôle négatif commis. Voix non spatialisées bit-exactes (061/062 inchangées).
+- **Steam Audio optionnel (stage 2)** : `engine/src/audio/steam/` (`audio_steam.c`, `audio_steam_alloc.c`, `audio_steam_none.c`) chargé à l'exécution (opt-in) ; pont d'allocateur overflow X6 (arène AUDIO réservée sur le thread propriétaire) ; comptage des débordements X8 ; crochet binaural HRTF. Pas de fichiers SDK vendus sans avis de licence.
+- **Tests** : 067-071, `engine/tst/check_frame_alloc.sh`, `check_gate_rules.sh`, `gate_rules.sh`, `run_gate.sh`, `engine/tst/probes/`.
+- **Docs** : `docs/engine-contract.md` 8.23, `docs/CONVENTIONS.md` (exceptions X6/X8 acceptées, X7 retiré), `docs/audit-globals-and-jumps.md`.
+- **Règles de gate** : SDK absent → 071 sauté (skip autorisé uniquement sans répertoire de bibliothèque Steam Audio configuré) ; configuré + sauté = échec dur. Environnement dépouillé refusé (sortie 2, sauf arguments `NAME=VALUE`).
+- **Points ouverts** : échantillonnage des débordements hors du thread propriétaire avant le stade 4 ; réflexions non sondées ; pas de TSan sur cet hôte ; chemin binaural float non bit-exact d'un CPU à l'autre.

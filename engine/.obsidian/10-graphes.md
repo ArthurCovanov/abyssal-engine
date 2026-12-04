@@ -10,7 +10,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 
 ## Résumé du dernier graphe connu
 
-- 3908 nodes · 13715 edges · 128 communautés (régénéré le 2026-12-04, commit `2799161`, branche `agent/documentalist/audio-0010`)
+- 4364 nodes · 15316 edges · 166 communautés (régénéré le 2026-12-04, commit `b27e491`, branche `agent/documentalist/mission-0011-refresh`)
 - 74% EXTRACTED · 26% INFERRED · 0% AMBIGUOUS · INFERRED: 3193 edges (avg confidence 0.85)
 - Coût : 0 input · 0 output (extraction structurelle uniquement, code C)
 - Quelques fichiers non représentés : `Makefile`, `config.ini`, `gedited.conf`, `launch.bat` (pas d'extracteur) et 2 fichiers audio/vidéo non transcrits en mode headless. Répertoires de build exclus (`bin/`, `bld/`, `obj/`, `lib/`).
@@ -42,4 +42,15 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-- `engine/graphify-out/GRAPH_REPORT.md` (régénéré le 2026-12-04 avec `graphify update`, commit `2799161` = HEAD courant sur `agent/documentalist/audio-0010` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)
+- `engine/graphify-out/GRAPH_REPORT.md` (régénéré le 2026-12-04 avec `graphify update`, commit `b27e491` = HEAD courant sur `agent/documentalist/mission-0011-refresh` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)
+
+## Mission 0011 — qualité audio, spatial LOW, Steam Audio optionnel (X6/X8)
+
+Ajouts de Mission 0011 (commits `852452b`→`b27e491`, branche `main`) :
+- **API qualité (stage 0)** : `engine/src/api/engine/audio.h` (qualité, presets `OFF/LOW/MEDIUM/HIGH/ULTRA` en `static const`, `get_quality`, `set_settings` avec matrice de validation, `get_capabilities`), `engine/src/audio/audio_quality.*` ; raisons `SPATIAL_CONTEXT_BUSY` / `LIBRARY_MISSING` ; `ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED`. v16 conservé, aucun type `ma_*`/`IPL*` dans les en-têtes publics.
+- **Spatial LOW (stage 1)** : `engine/src/audio/audio_spatial.*`, `audio_spatial_render.*` (listener/pose, atténuation par distance, pose → pan Q16, `play_spatial`-class). Règle 7 étendue au rendu spatial avec contrôle négatif commis. Voix non spatialisées bit-exactes (061/062 inchangées).
+- **Steam Audio optionnel (stage 2)** : `engine/src/audio/steam/` (`audio_steam.c`, `audio_steam_alloc.c`, `audio_steam_none.c`) chargé à l'exécution (opt-in) ; pont d'allocateur overflow X6 (arène AUDIO réservée sur le thread propriétaire) ; comptage des débordements X8 ; crochet binaural HRTF. Pas de fichiers SDK vendus sans avis de licence.
+- **Tests** : 067-071, `engine/tst/check_frame_alloc.sh`, `check_gate_rules.sh`, `gate_rules.sh`, `run_gate.sh`, `engine/tst/probes/`.
+- **Docs** : `docs/engine-contract.md` 8.23, `docs/CONVENTIONS.md` (exceptions X6/X8 acceptées, X7 retiré), `docs/audit-globals-and-jumps.md`.
+- **Règles de gate** : SDK absent → 071 sauté (skip autorisé uniquement sans répertoire de bibliothèque Steam Audio configuré) ; configuré + sauté = échec dur. Environnement dépouillé refusé (sortie 2, sauf arguments `NAME=VALUE`).
+- **Points ouverts** : échantillonnage des débordements hors du thread propriétaire avant le stade 4 ; réflexions non sondées ; pas de TSan sur cet hôte ; chemin binaural float non bit-exact d'un CPU à l'autre.
