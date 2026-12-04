@@ -805,6 +805,35 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 			target_compile_options(abyssal_engine_audio_spatial_api_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
 			add_test(NAME abyssal_engine_audio_spatial_api_tests COMMAND abyssal_engine_audio_spatial_api_tests)
 		endif()
+		# Mission 0011 stage 2: the optional Steam Audio backend with the REAL library, loaded at run time. Built with
+		# audio_steam.c whatever ABYSSAL_AUDIO_STEAM says (nothing is linked). The library directory is given only at
+		# configure time (no path in the repo): without it the test is skipped (77) unless the library is on the
+		# default search path; with it the library is required.
+		set(ABYSSAL_STEAM_AUDIO_LIBRARY_DIR "" CACHE PATH "Directory of phonon.dll / libphonon.so for test 071 (optional)")
+		if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/071_test_steam_audio.c")
+			set(ABYSSAL_STEAM_TEST_SOURCES ${ABYSSAL_AUDIO_TEST_SOURCES})
+			list(REMOVE_ITEM ABYSSAL_STEAM_TEST_SOURCES src/audio/steam/audio_steam_none.c src/audio/steam/audio_steam.c)
+			list(APPEND ABYSSAL_STEAM_TEST_SOURCES src/audio/steam/audio_steam.c)
+			add_executable(abyssal_engine_steam_audio_tests tst/071_test_steam_audio.c ${ABYSSAL_STEAM_TEST_SOURCES})
+			target_include_directories(abyssal_engine_steam_audio_tests PRIVATE
+				"${CMAKE_CURRENT_SOURCE_DIR}/src"
+				"${CMAKE_CURRENT_SOURCE_DIR}/tst")
+			target_link_libraries(abyssal_engine_steam_audio_tests PRIVATE Threads::Threads m ${CMAKE_DL_LIBS})
+			target_compile_options(abyssal_engine_steam_audio_tests PRIVATE ${ABYSSAL_ENGINE_C_FLAGS})
+			add_test(NAME abyssal_engine_steam_audio_tests COMMAND abyssal_engine_steam_audio_tests)
+			set_tests_properties(abyssal_engine_steam_audio_tests PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+			if(ABYSSAL_STEAM_AUDIO_LIBRARY_DIR)
+				file(TO_NATIVE_PATH "${ABYSSAL_STEAM_AUDIO_LIBRARY_DIR}" steam_native_dir)
+				if(WIN32)
+					set(steam_env "PATH=path_list_prepend:${steam_native_dir}")
+				else()
+					set(steam_env "LD_LIBRARY_PATH=path_list_prepend:${ABYSSAL_STEAM_AUDIO_LIBRARY_DIR}")
+				endif()
+				set_tests_properties(abyssal_engine_steam_audio_tests PROPERTIES
+					ENVIRONMENT "ABYSSAL_TEST_STEAM_AUDIO_REQUIRED=1"
+					ENVIRONMENT_MODIFICATION "${steam_env}")
+			endif()
+		endif()
 		# Mission 0010: device adapter (063, private seam, clocked null backend), threaded PCM release
 		# stress (064), engine-owned device through the public API (065)
 		foreach(case IN ITEMS device:063_test_audio_device stress:064_test_audio_stress owned:065_test_audio_owned)

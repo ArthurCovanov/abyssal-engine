@@ -1,0 +1,403 @@
+/**
+ * @file    071_test_steam_audio.c
+ * @brief   Mission 0011 stage 2: the optional Steam Audio backend through the
+ *          public API, with the REAL library loaded at run time
+ *          (audio/steam/audio_steam.c; nothing linked).
+ *
+ * @details Built with the backend source whatever ABYSSAL_AUDIO_STEAM says
+ *          (the engine default stays audio_steam_none.c). The library is found
+ *          like in production (exe directory, PATH / LD_LIBRARY_PATH); the
+ *          build passes its directory only through the test environment
+ *          (CMake ABYSSAL_STEAM_AUDIO_LIBRARY_DIR, never a path in the repo).
+ *          - library absent: MEDIUM is valid, effective = exactly LOW with
+ *            LIBRARY_MISSING; exit 77 (skipped) unless
+ *            ABYSSAL_TEST_STEAM_AUDIO_REQUIRED=1 (then it fails);
+ *          - library present: capabilities (HRTF, version 4.8.x), binaural
+ *            render (source on the right: right louder, left not silent),
+ *            open / close accounting back to the pre-open value, no spill at
+ *            the measured arena size;
+ *          - forced exhaustion (arena of 4 KiB through engine_tuning): the SDK
+ *            creates complete (no NULL ever returned), spill > 0, the overflow
+ *            latches exactly LOW with SPATIAL_MEMORY_OVERFLOW, one WARNING log
+ *            line, both setters stay degraded, render keeps running, close
+ *            frees every spill block (frees == allocations, current 0), and a
+ *            reopen with the measured size gets HRTF back (new generation).
+ *          The NULL-return negative control (process death without the spill)
+ *          is the committed probe tst/probes/steam_audio_sdk.c (child process,
+ *          run by tst/probes/run_steam_audio_sdk.py).
+ *
+ * @note    Abyssal Engine
+ */
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "api/engine.h"
+#include "core/engine_core.h"
+#include "fixture/fake_renderer.h"
+#include "fixture/frame_test_support.h"
+#include "fixture/raw_audio_codec.h"
+
+#define CHECK(cond, msg) do { if(!(cond)) { fprintf(stderr, "  FAIL %s (%s:%d)\n", msg, __FILE__, __LINE__); (*failures)++; } } while(0)
+
+#define TONE_FRAMES 4096u
+#define FILE_CAPACITY (TONE_FRAMES * 2u + 256u)
+#define RENDER_FRAMES 480u
+#define SKIP_CODE 77
+
+typedef struct counting_allocator
+{
+	size_t live_bytes;
+	long live_blocks;
+} counting_allocator;
+
+typedef struct log_counter
+{
+	uint32_t overflow_warnings; /**< "Steam Audio arena overflow" WARNING lines. */
+	uint32_t spill_warnings;    /**< Memory overrun WARNING lines with the cause "spill". */
+} log_counter;
+
+/** The fake GPU first (host.user stays the fake GPU for the renderer), log counters after it. */
+typedef struct logged_gpu
+{
+	fake_gpu gpu;
+	log_counter logs;
+} logged_gpu;
+
+typedef struct world
+{
+	counting_allocator allocator;
+	logged_gpu* lg;
+	unsigned char file[FILE_CAPACITY];
+	size_t file_size;
+	long outstanding;
+	fake_gpu* gpu;
+	abyssal_engine* engine;
+	abyssal_engine_asset tone;
+} world;
+
+static void* test_allocate(void* user, size_t size, size_t alignment)
+{
+	counting_allocator* a = (counting_allocator*)user;
+	void* p = malloc(size + alignment + sizeof(void*));
+	if(NULL == p)
+		return NULL;
+	a->live_bytes += size;
+	a->live_blocks++;
+	const uintptr_t aligned = ((uintptr_t)p + sizeof(void*) + alignment - 1u) & ~(uintptr_t)(alignment - 1u);
+	((void**)aligned)[-1] = p;
+	return (void*)aligned;
+}
+
+static void test_release(void* user, void* pointer, size_t size, size_t alignment)
+{
+	counting_allocator* a = (counting_allocator*)user;
+	(void)alignment;
+	a->live_bytes -= size;
+	a->live_blocks--;
+	free(((void**)pointer)[-1]);
+}
+
+static abyssal_engine_status file_read(void* user, const char* path, void** data, size_t* size)
+{
+	world* w = (world*)user;
+	if(0 != strcmp(path, "tone.raw"))
+		return FILE_NOT_FOUND_EXCEPTION;
+	unsigned char* copy = (unsigned char*)malloc(w->file_size);
+	if(NULL == copy)
+		return MEMORY_ALLOCATION_EXCEPTION;
+	memcpy(copy, w->file, w->file_size);
+	*data = copy;
+	*size = w->file_size;
+	w->outstanding++;
+	return RETURN_SUCCESS;
+}
+
+static void file_release(void* user, void* data, size_t size)
+{
+	world* w = (world*)user;
+	(void)size;
+	if(NULL != data)
+	{
+		w->outstanding--;
+		free(data);
+	}
+}
+
+static void count_log(void* user, abyssal_engine_log_level level, const char* message)
+{
+	log_counter* logs = &(((logged_gpu*)user)->logs);
+	fake_gpu_log(user, level, message);
+	if(ABYSSAL_LOG_WARNING == level && NULL != strstr(message, "Steam Audio arena overflow"))
+		logs->overflow_warnings++;
+	if(ABYSSAL_LOG_WARNING == level && NULL != strstr(message, "spill"))
+		logs->spill_warnings++;
+}
+
+static int world_open(world* w, int* failures)
+{
+	abyssal_engine_host host;
+	abyssal_engine_config config;
+	int16_t tone[TONE_FRAMES];
+	memset(w, 0, sizeof(*w));
+	for(uint32_t i = 0; i < TONE_FRAMES; i++)
+		tone[i] = (int16_t)(8000.0 * sin(2.0 * 3.14159265358979 * 440.0 * (double)i / 48000.0));
+	w->file_size = raw_audio_file(w->file, FILE_CAPACITY, 1u, 48000u, tone, TONE_FRAMES);
+	w->lg = (logged_gpu*)calloc(1u, sizeof(logged_gpu));
+	if(NULL == w->lg)
+		return 0;
+	w->gpu = &(w->lg->gpu);
+	frame_test_host(&host, w->gpu);
+	host.log = count_log;
+	abyssal_engine_config_init(&config);
+	config.memory.policy = ABYSSAL_MEMORY_POLICY_CONTROLLED;
+	config.allocator.user = &(w->allocator);
+	config.allocator.allocate = test_allocate;
+	config.allocator.release = test_release;
+	config.assets.source.user = w;
+	config.assets.source.read = file_read;
+	config.assets.source.release = file_release;
+	CHECK(RETURN_SUCCESS == abyssal_engine_create(&host, &config, &(w->engine)) && NULL != w->engine, "create");
+	if(NULL == w->engine)
+		return 0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_load_asset(w->engine, ABYSSAL_ASSET_AUDIO, "tone.raw", &(w->tone)), "load tone");
+	return 1;
+}
+
+static void world_close(world* w, int* failures)
+{
+	if(0u != w->tone.id)
+		(void)abyssal_engine_release_asset(w->engine, w->tone);
+	abyssal_engine_destroy(w->engine);
+	free(w->lg);
+	CHECK(0 == w->allocator.live_blocks && 0u == w->allocator.live_bytes, "no host block left");
+	CHECK(0 == w->outstanding, "no file left");
+}
+
+static abyssal_engine_audio_settings settings_sized(void)
+{
+	abyssal_engine_audio_settings s;
+	memset(&s, 0, sizeof(s));
+	s.size = (uint32_t)sizeof(s);
+	return s;
+}
+
+static abyssal_engine_audio_settings effective_of(abyssal_engine* engine, int* failures)
+{
+	abyssal_engine_audio_settings eff = settings_sized();
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_settings(engine, NULL, &eff), "get effective");
+	return eff;
+}
+
+static abyssal_engine_audio_settings preset(abyssal_engine* engine, uint32_t level, int* failures)
+{
+	abyssal_engine_audio_settings s = settings_sized();
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_preset(engine, level, &s), "preset");
+	return s;
+}
+
+static abyssal_engine_memory_stats stats_of(abyssal_engine* engine, int* failures)
+{
+	abyssal_engine_memory_stats stats;
+	memset(&stats, 0, sizeof(stats));
+	CHECK(RETURN_SUCCESS == abyssal_engine_get_memory_stats(engine, &stats, (uint32_t)sizeof(stats)), "memory stats");
+	return stats;
+}
+
+/** Render frames in device-sized calls, returning the energy of each channel after the first latency block. */
+static void render_energy(abyssal_engine_audio_stream* stream, uint32_t frames, double* left, double* right, int* failures)
+{
+	int16_t out[2u * RENDER_FRAMES];
+	uint32_t done = 0;
+	*left = 0.0;
+	*right = 0.0;
+	while(done < frames)
+	{
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_render(stream, out, RENDER_FRAMES), "render");
+		if(done >= 1024u)
+			for(uint32_t i = 0; i < RENDER_FRAMES; i++)
+			{
+				*left += (double)out[2u * i] * (double)out[2u * i];
+				*right += (double)out[2u * i + 1u] * (double)out[2u * i + 1u];
+			}
+		done += RENDER_FRAMES;
+	}
+}
+
+static void pose_at(abyssal_engine_audio_pose* pose, float x, float y, float z)
+{
+	abyssal_engine_audio_pose_init(pose);
+	pose->position[0] = x;
+	pose->position[1] = y;
+	pose->position[2] = z;
+}
+
+/** Library absent: honest fallback. Returns 1 when the library is present. */
+static int test_availability(int* failures)
+{
+	world w;
+	abyssal_engine_audio_capabilities caps;
+	if(!world_open(&w, failures))
+		return 0;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM accepted");
+	memset(&caps, 0, sizeof(caps));
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(w.engine, &caps, (uint32_t)sizeof(caps)), "caps");
+	const int present = 0u != (caps.features_available & ABYSSAL_AUDIO_FEATURE_HRTF);
+	const abyssal_engine_audio_settings eff = effective_of(w.engine, failures);
+	if(present)
+	{
+		printf("  library loaded: Steam Audio %u.%u.%u\n", caps.steam_audio_version >> 16, (caps.steam_audio_version >> 8) & 0xFFu,
+		       caps.steam_audio_version & 0xFFu);
+		CHECK(4u == (caps.steam_audio_version >> 16) && 8u == ((caps.steam_audio_version >> 8) & 0xFFu), "version 4.8.x");
+		CHECK(0u == (caps.reasons & (ABYSSAL_AUDIO_REASON_LIBRARY_MISSING | ABYSSAL_AUDIO_REASON_SPATIAL_MEMORY_OVERFLOW)),
+		      "no missing / overflow reason");
+		CHECK(eff.features == (ABYSSAL_AUDIO_FEATURE_SPATIAL | ABYSSAL_AUDIO_FEATURE_HRTF), "MEDIUM effective = SPATIAL + HRTF");
+	}
+	else
+	{
+		const abyssal_engine_audio_settings low = preset(w.engine, ABYSSAL_AUDIO_QUALITY_LOW, failures);
+		printf("  library not found (reasons 0x%x)\n", caps.reasons);
+		CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_LIBRARY_MISSING), "LIBRARY_MISSING");
+		CHECK(0 == memcmp(&eff, &low, sizeof(eff)), "effective exactly LOW");
+	}
+	world_close(&w, failures);
+	return present;
+}
+
+static void test_binaural(int* failures)
+{
+	world w;
+	abyssal_engine_audio_stream* stream = NULL;
+	abyssal_engine_play_desc play;
+	abyssal_engine_audio_pose emitter;
+	abyssal_engine_voice voice = {0};
+	double left = 0.0;
+	double right = 0.0;
+	printf("binaural render (measured arena, 16 effects)\n");
+	if(!world_open(&w, failures))
+		return;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM before open");
+	const uint64_t audio_before = stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "open");
+	abyssal_engine_memory_stats stats = stats_of(w.engine, failures);
+	CHECK(stats.category[ABYSSAL_MEMORY_AUDIO].current >= audio_before + (18u << 20), "the arena is AUDIO, admitted");
+	CHECK(0u == stats.spatial_overflow_allocations && 0u == stats.spatial_overflow_current_bytes,
+	      "no spill at the measured size");
+	CHECK(0u != (effective_of(w.engine, failures).features & ABYSSAL_AUDIO_FEATURE_HRTF), "HRTF effective while open");
+
+	abyssal_engine_play_desc_init(&play);
+	play.loop = 1u;
+	pose_at(&emitter, 3.0f, 0.0f, 0.0f);
+	CHECK(RETURN_SUCCESS == abyssal_engine_play_spatial(w.engine, w.tone, &play, &emitter, &voice), "play_spatial right");
+	render_energy(stream, 9600u, &left, &right, failures);
+	printf("  energy left %.3g right %.3g\n", left, right);
+	CHECK(right > 2.0 * left, "source on the right: right ear louder");
+	CHECK(left > 0.0, "binaural: the far ear is not silent (not a pan)");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_stop(w.engine, voice), "stop");
+	render_energy(stream, 1440u, &left, &right, failures);
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "close");
+	stats = stats_of(w.engine, failures);
+	CHECK(audio_before == stats.category[ABYSSAL_MEMORY_AUDIO].current, "AUDIO back to its pre-open value");
+	CHECK(0u == stats.spatial_overflow_current_bytes, "no live spill");
+	world_close(&w, failures);
+}
+
+static void test_forced_exhaustion(int* failures)
+{
+	world w;
+	abyssal_engine_audio_stream* stream = NULL;
+	abyssal_engine_play_desc play;
+	abyssal_engine_audio_pose emitter;
+	abyssal_engine_voice voice = {0};
+	abyssal_engine_audio_capabilities caps;
+	double left = 0.0;
+	double right = 0.0;
+	uint32_t level = 0;
+	printf("forced exhaustion (4 KiB arena): spill, sticky LOW, no NULL to the SDK\n");
+	if(!world_open(&w, failures))
+		return;
+	const uint32_t measured = w.engine->tuning.audio_steam_arena_bytes_16;
+	w.engine->tuning.audio_steam_arena_bytes_16 = 4096u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM before open");
+	const uint64_t audio_before = stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "open completes (SDK creates spilled)");
+	abyssal_engine_memory_stats stats = stats_of(w.engine, failures);
+	printf("  spill: %llu allocations, %llu live bytes, peak %llu\n", (unsigned long long)stats.spatial_overflow_allocations,
+	       (unsigned long long)stats.spatial_overflow_current_bytes, (unsigned long long)stats.spatial_overflow_peak_bytes);
+	CHECK(stats.spatial_overflow_allocations > 0u && stats.spatial_overflow_current_bytes > 0u, "spill > 0");
+	CHECK(stats.spatial_overflow_peak_bytes >= stats.spatial_overflow_current_bytes, "peak covers current");
+	CHECK(stats.category[ABYSSAL_MEMORY_AUDIO].current >= audio_before + stats.spatial_overflow_current_bytes,
+	      "spill charged to AUDIO once");
+
+	// Sticky degrade: exactly the LOW bundle, owner reason, one log line
+	const abyssal_engine_audio_settings low = preset(w.engine, ABYSSAL_AUDIO_QUALITY_LOW, failures);
+	abyssal_engine_audio_settings eff = effective_of(w.engine, failures);
+	CHECK(0 == memcmp(&eff, &low, sizeof(eff)), "latched: effective exactly LOW");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_quality(w.engine, &level) && ABYSSAL_AUDIO_QUALITY_LOW == level, "derived LOW");
+	memset(&caps, 0, sizeof(caps));
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(w.engine, &caps, (uint32_t)sizeof(caps)), "caps");
+	CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_MEMORY_OVERFLOW), "reason SPATIAL_MEMORY_OVERFLOW");
+	CHECK(1u == w.lg->logs.overflow_warnings, "one overflow log line");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_ULTRA), "set_quality while latched");
+	eff = effective_of(w.engine, failures);
+	CHECK(0 == memcmp(&eff, &low, sizeof(eff)), "set_quality: still exactly LOW");
+	abyssal_engine_audio_settings custom = preset(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM, failures);
+	custom.simulation_rate_hz = 7u;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_settings(w.engine, &custom), "set_settings while latched");
+	eff = effective_of(w.engine, failures);
+	CHECK(0 == memcmp(&eff, &low, sizeof(eff)), "set_settings: still exactly LOW");
+	CHECK(1u == w.lg->logs.overflow_warnings, "still one overflow log line");
+
+	// Render keeps running on the LOW path
+	abyssal_engine_play_desc_init(&play);
+	play.loop = 1u;
+	pose_at(&emitter, 3.0f, 0.0f, 0.0f);
+	CHECK(RETURN_SUCCESS == abyssal_engine_play_spatial(w.engine, w.tone, &play, &emitter, &voice), "play_spatial");
+	render_energy(stream, 4800u, &left, &right, failures);
+	CHECK(right > left && right > 0.0, "LOW render: right-panned (pan law, the far ear may be silent)");
+	// Peak reset during live spill: no stale peak, seeded with the live charge
+	CHECK(RETURN_SUCCESS == abyssal_engine_reset_memory_peaks(w.engine), "reset peaks");
+	stats = stats_of(w.engine, failures);
+	CHECK(stats.spatial_overflow_peak_bytes == stats.spatial_overflow_current_bytes, "peak reset to the live spill");
+
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "close");
+	stats = stats_of(w.engine, failures);
+	CHECK(0u == stats.spatial_overflow_current_bytes, "every spill block freed");
+	CHECK(stats.spatial_overflow_frees == stats.spatial_overflow_allocations, "no unmatched spill free");
+	CHECK(audio_before == stats.category[ABYSSAL_MEMORY_AUDIO].current, "AUDIO back to its pre-open value");
+
+	// A new generation at the measured size: HRTF again, latch cleared
+	w.engine->tuning.audio_steam_arena_bytes_16 = measured;
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "reopen");
+	CHECK(0u != (effective_of(w.engine, failures).features & ABYSSAL_AUDIO_FEATURE_HRTF), "HRTF back after reopen");
+	CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "close again");
+	world_close(&w, failures);
+}
+
+int main(void)
+{
+	int failures = 0;
+	printf("071 Steam Audio backend (run-time library)\n");
+	const int present = test_availability(&failures);
+	if(!present)
+	{
+		const char* required = getenv("ABYSSAL_TEST_STEAM_AUDIO_REQUIRED");
+		if(NULL != required && 0 == strcmp(required, "1"))
+		{
+			fprintf(stderr, "  FAIL the Steam Audio library is required (ABYSSAL_TEST_STEAM_AUDIO_REQUIRED=1) but was not found\n");
+			return 1;
+		}
+		printf("%s (library absent: real-SDK cases skipped)\n", failures ? "FAILED" : "SKIPPED");
+		return failures ? 1 : SKIP_CODE;
+	}
+	test_binaural(&failures);
+	test_forced_exhaustion(&failures);
+	printf("%s (%d failure%s)\n", failures ? "FAILED" : "All 071 Steam Audio tests passed", failures, 1 == failures ? "" : "s");
+	return failures ? 1 : 0;
+}
