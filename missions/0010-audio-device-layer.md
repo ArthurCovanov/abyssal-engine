@@ -1,7 +1,7 @@
 # Mission 0010 - Audio device layer (miniaudio) + Steam Audio feasibility spike
 
-Owner: claude. Default routing (user decision for this mission series, 2026-12-04): **dev-leader-opus first**, dev-leader-astra only as relay via `mission-resume`. claude may change it if the user says so.
-Base: engine repo `abyssal-engine/` `main` (contains this contract). Branch for the Dev Leader: `agent/dev-leader-opus/audio-layer-1`; same-named branches from `main` in platform/android and apps repos if touched. All work in own git worktrees; never switch the real checkouts. Progress goes in `missions/0010-audio-device-layer.state.md`; do not edit this contract. No token budget; max 2 correction cycles per task.
+Owner: claude. Default routing (user decision for this mission series, 2026-12-04): **dev-leader-astra first** (REVISED 2026-12-04 by the user: send to Astra), dev-leader-opus only as relay via `mission-resume`. Branch names: use `agent/dev-leader-astra/audio-layer-1` instead of the opus name below.
+Base: engine repo `abyssal-engine/` `main` (contains this contract). Branch for the Dev Leader: `agent/dev-leader-astra/audio-layer-1`; same-named branches from `main` in platform/android and apps repos if touched. All work in own git worktrees; never switch the real checkouts. Progress goes in `missions/0010-audio-device-layer.state.md`; do not edit this contract. No token budget; max 2 correction cycles per task.
 Sources to read first: `missions/0009-audio.md` and `0009-audio.state.md`, `docs/engine-contract.md` section 8.21 (audio), `docs/architecture.md` (audio sections), `docs/CONVENTIONS.md`, `engine/graphify-out/GRAPH_REPORT.md` (graphify-first, AGENTS.md section 4), `state-of-art/soa-20261202.txt` sections 14-15 if present locally.
 
 ## Why this mission exists (decisions already taken by the user, 2026-12-04)
@@ -41,16 +41,30 @@ Work in your scratch directory only; nothing from part B is committed except a r
 ## File scope (may modify)
 Engine repo: `engine/**` (audio, device seam, API headers, tests, Makefile, CMakeLists, `bld/`, `tst/check_frame_alloc.sh`), `platform/glfw/**` (backend switch, build files, tests), `docs/**` (engine-contract 8.21 update, architecture, CONVENTIONS exception list if needed, README tables), `missions/0010-*.state.md`. platform/android repo: CMake source list and removal/replacement of `android_audio.*` only. apps/00: only if the demo needs a flag. NOT in scope: libs/**, launcher, root notes/graphs/.obsidian/graphify-out and Doxygen config (documentalist afterwards), `ma_engine`, any public voice/3D/effects API growth, OpenAL Soft inside the engine, Steam Audio integration.
 
+## Part C - Quality/settings API: WRITTEN SPEC ONLY (added 2026-12-04 after user request; no code)
+User decision: the user wants the engine to drop OpenAL for miniaudio + Steam Audio, with selectable acoustic quality like video config: the ENGINE defines the levels and validates, the APPLICATION (launcher INI -> app -> engine API) chooses. 3D positional audio and HRTF ARE wanted (answers the open question below). Input document: `Abyssal_Engine_Architecture_Audio_v2.pdf` (user attachment, text extracted by claude; example only, analyse it, do not copy it blindly). Presets in the PDF: Low (3D spatialization only), Medium (+HRTF, geometric occlusion, air absorption), High (+transmission, reverb, baked reflections), Ultra (+dynamic reflections, pathing), Custom. Budgets in the PDF (16/32/64 sources, 10/20/30 Hz, 4096 rays, 8 bounces) are hypothetical.
+Deliverable: a section `## Quality API spec` in `missions/0010-audio-device-layer.state.md`, to be reviewed by the reviewer and approved by claude/user BEFORE mission 0011 (implementation) is launched. It must be informed by the part B spike results. Convergent findings of the reviewer and the advisor (verify each in source, both have been wrong before):
+1. Presets are named bundles over ONE validated settings struct; Custom = the same struct edited field by field; no separate per-toggle setters (illegal intermediate states). `get_quality` is derived by matching EFFECTIVE settings to a preset else CUSTOM; never store an enum beside the struct. Decide whether to add an `OFF` level (= today integer mixer, golden path 061/062) and what `Low` really means: miniaudio voice-level 3D is NOT swappable and `ma_engine` is forbidden here, so Low must be implemented in OUR mixer (pan/attenuation) or argued otherwise.
+2. The PDF API uses a global `audio_set_quality(void)`: not acceptable (CONVENTIONS 7.2, no mutable globals; every audio call takes the engine instance). Take `abyssal_engine*`; new size-negotiated types, `uint32_t` flags (no `bool` in public headers), no use of the frozen 16-byte descriptors or their reserved fields; additive functions only, stay v16 unless argued. Listener/emitter pose API and acoustic scene/material input are needed and missing from the PDF: specify them.
+3. Requested vs effective settings and a capabilities query; missing Steam Audio / HRTF data / bake => success with effective < requested, never a silent lie. Bake data and geometry are passed by the host as bytes (passive engine, no fopen).
+4. Validation matrix of invalid/meaningless combinations (e.g. transmission needs occlusion; HRTF/occlusion need spatialization; pathing needs scene and probes; baked+realtime reflections mix policy; max_simulated_sources clamped to max_voices; reflection effect types and bake flags must match). Hot-change rules: what is open-time only (table sizes), what is adopted by the next render via release/acquire snapshot. Simulation runs OUTSIDE the render callback (no engine thread by architecture 7: specify who pumps it).
+5. Budgets live in engine_tuning as measured starting values (CONVENTIONS 7.9), not frozen in a header.
+6. Impact on golden tests 061/062 (they must stay on the integer non-spatial path and not link Steam Audio) and on gate rule 7 (the widened check must cover any spatial hook before it lands).
+7. How the application chooses: the engine never reads the INI; propose the `[audio]` INI key(s) and the launcher UI (like the PDF mockup: preset selector + individual toggles enabled in Custom, effective values and fallbacks displayed) as a documented contract for a later app/launcher mission; launcher/app code is NOT touched in 0010.
+8. Proposed split: 0011 = quality API + Steam Audio integration (staged: Low path in our mixer, HRTF, occlusion/air absorption, then transmission/reverb/baked, then Ultra), each stage gated; give the effort estimate and the go/no-go.
+Ultra GPU ray tracers (Radeon Rays/TAN) are Windows/AMD-specific: do not depend on them.
+
 ## Acceptance criteria
 - Spec first; v16 audio API unchanged and compatible; additive device API and capability query respect size negotiation; no miniaudio type or macro in any public header; one folder to replace the device library.
 - Engine builds and links with miniaudio in the three build systems; platform/glfw no longer links OpenAL; no allocation, lock or syscall added to OUR render path; rule 7 hardened with a committed self-test.
 - `stop_and_drain` proven (threaded test, UBSan lanes); open refusal/rollback/accounting tests pass; golden 061 and 062 unchanged and passing.
 - Real-device demo through miniaudio on this machine with honest report; Android source-only and declared unverified.
+- Part C: Quality API spec in the state file, reviewed by the reviewer, no code.
 - Part B report with real evidence and a go/no-go for mission 0011; nothing from part B in the repo.
 - Full gate PASS with real output; no new Doxygen warnings; reviewer verdict before integration.
 
 ## Open questions for the user (claude asks when relevant, never decide alone)
-- Are 3D positional audio and HRTF needed now or later? (decides whether 0011 starts right after this mission)
+- (ANSWERED 2026-12-04: wanted, via mission 0011 after the spec and spike) Are 3D positional audio and HRTF needed now or later? (decides whether 0011 starts right after this mission)
 - Is Android part of the first release? (changes how much Android effort is worth doing now)
 - Streaming of long music (about 33 MiB for a 3-minute stereo track today) still needs a scope decision (proposal in engine-contract 8.21); out of scope here.
 
