@@ -157,13 +157,16 @@ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucr
   mingw-w64-ucrt-x86_64-glfw \
   mingw-w64-ucrt-x86_64-vulkan-headers \
   mingw-w64-ucrt-x86_64-vulkan-loader \
-  mingw-w64-ucrt-x86_64-openal \
   mingw-w64-ucrt-x86_64-libvorbis \
   mingw-w64-ucrt-x86_64-libogg \
   mingw-w64-ucrt-x86_64-cairo \
   mingw-w64-ucrt-x86_64-freetype \
   mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-vulkan-validation-layers
+
+No OpenAL package is needed by the engine, the platforms or the launcher since Mission 0010 (the engine opens the
+audio device through the vendored miniaudio). `apps/00_Abyssal_Engine_Demo`'s Makefile still queries
+`pkg-config openal` until its own cleanup: install `mingw-w64-ucrt-x86_64-openal` only to build that app.
 
 `mingw-w64-ucrt-x86_64-glslang` provides **glslangValidator**, required to build
 the platform demo shaders (and any game app shaders). Without it, the demo

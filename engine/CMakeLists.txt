@@ -59,8 +59,8 @@ set(ABYSSAL_LOCAL_PREFIX "${_abyssal_default_prefix}" CACHE PATH
 # ---------------------------------------------------------------------------
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ABYSSAL_VULKAN REQUIRED IMPORTED_TARGET GLOBAL vulkan)
-# Audio CODEC only (Ogg Vorbis decode of AUDIO assets): the engine opens no audio device, so no OpenAL
-# (the device backends live in the platforms: platform/glfw links OpenAL, platform/android AAudio).
+# Audio CODEC (Ogg Vorbis decode of AUDIO assets). No audio device library to link: the engine-owned
+# device (src/audio/device, Mission 0010) uses the vendored miniaudio, which loads the OS audio API at run time.
 pkg_check_modules(ABYSSAL_AUDIO  REQUIRED IMPORTED_TARGET GLOBAL vorbisfile vorbis ogg)
 pkg_check_modules(ABYSSAL_IMAGE  REQUIRED IMPORTED_TARGET GLOBAL cairo freetype2 libpng zlib)
 

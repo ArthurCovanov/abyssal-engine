@@ -2046,6 +2046,20 @@ returns no pull is running and none will start, so the owner frees the mixer and
 pre-silences). Tests: 063 (a pull parked in flight blocks the drain), 065 (destroy with a running device), the
 Android on-device test.
 
+**Quarantine (unconfirmed stop).** The gate protects the MIXER whatever the backend does, but the device block
+(gate, `ma_device`) must outlive every callback. A stop is *confirmed* when `ma_device_stop` succeeds and the
+backend really stopped; it is *unconfirmed* when `ma_device_stop` fails, or on AAudio when the stream is already
+`DISCONNECTED` (miniaudio then returns success without stopping or waiting). After an unconfirmed stop the engine
+runs a bounded settle check: the device counts as drained only when no callback is running and none entered during
+a whole window of 2 device periods + 10 ms, tried at most 10 times (about 0.3 s at 10 ms periods). Otherwise the
+device is **quarantined**: `ABYSSAL_AUDIO_DEVICE_LOST` is set, `device_resume` is refused, `device_suspend` /
+`audio_close` / `destroy` return or log `AUDIO_PLAYING_EXCEPTION`, and the device block is **kept** (never
+uninitialised nor freed, still counted in AUDIO, reported as live memory at destroy) instead of being freed under
+a callback. Audio itself is closed (mixer freed: safe behind the closed gate); the host may open audio again (a
+new device). This trades a bounded leak for the absence of a use-after-free; it relies on the backend eventually
+stopping its thread (or the process exiting). Test 066 injects both cases through a compile-time seam replaced
+only in its own translation unit (`AUDIO_DEVICE_BACKEND_STOP`, no symbol in the library).
+
 **Memory.** `open_device` makes one more AUDIO allocation: the adapter plus a bounded arena (16 KiB null, 256 KiB
 system) that serves **every** miniaudio allocation through `ma_allocation_callbacks`; the arena is mutex-protected
 because miniaudio may allocate or free on its own threads (bootstrap, reroute), which must never reach the
