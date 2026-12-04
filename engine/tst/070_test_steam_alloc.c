@@ -681,6 +681,7 @@ static void check_child(const char* self, const char* which, int* failures)
 	abnormal = (3 == code); // abort() of the UCRT
 	printf("  child %s: exit code %lld\n", which, (long long)code);
 #else
+	(void)self; // the forked child runs the case in-process
 	const pid_t pid = fork();
 	if(0 == pid)
 		_exit(child_case(which, path));
