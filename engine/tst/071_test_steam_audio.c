@@ -22,6 +22,11 @@
  *            line, both setters stay degraded, render keeps running, close
  *            frees every spill block (frees == allocations, current 0), and a
  *            reopen with the measured size gets HRTF back (new generation).
+ *          - SDK create failure with the library loaded (stub entry points, runs
+ *            without the SDK): reason SPATIAL_INIT_FAILED, never
+ *            LIBRARY_MISSING; drained: unwound (context released, arena freed,
+ *            slot free); undrained (a callback still inside the allocator
+ *            gate): pinned, nothing released or freed until the close drains.
  *          The NULL-return negative control (process death without the spill)
  *          is the committed probe tst/probes/steam_audio_sdk.c (child process,
  *          run by tst/probes/run_steam_audio_sdk.py).
@@ -35,6 +40,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <phonon.h>
 
 #include "api/engine.h"
 #include "core/engine_core.h"
@@ -268,6 +275,106 @@ static int test_availability(int* failures)
 	return present;
 }
 
+/* Stub SDK entry points (no user pointer in the SDK signatures: no state, the observable is the engine's) */
+static IPLerror IPLCALL stub_context_create(IPLContextSettings* settings, IPLContext* context)
+{
+	static const char dummy_context = 0; // immutable: a non-NULL handle that is never dereferenced
+	(void)settings;
+	*context = (IPLContext)(uintptr_t)&dummy_context;
+	return IPL_STATUS_SUCCESS;
+}
+
+static void IPLCALL stub_context_release(IPLContext* context)
+{
+	*context = NULL;
+}
+
+static void IPLCALL stub_hrtf_release(IPLHRTF* hrtf)
+{
+	*hrtf = NULL;
+}
+
+static IPLerror IPLCALL stub_hrtf_create_fail(IPLContext context, IPLAudioSettings* audio, IPLHRTFSettings* settings,
+                                              IPLHRTF* hrtf)
+{
+	(void)context;
+	(void)audio;
+	(void)settings;
+	*hrtf = NULL;
+	return IPL_STATUS_FAILURE;
+}
+
+/** Fails like stub_hrtf_create_fail while an SDK callback stays inside the allocator gate (left by the test). */
+static IPLerror IPLCALL stub_hrtf_create_fail_in_flight(IPLContext context, IPLAudioSettings* audio,
+                                                        IPLHRTFSettings* settings, IPLHRTF* hrtf)
+{
+	steam_arena* arena = steam_alloc_published();
+	if(NULL == arena || !steam_alloc_admit(arena))
+		return IPL_STATUS_SUCCESS; // the caller's CHECKs then fail: the gate must be open during the creates
+	return stub_hrtf_create_fail(context, audio, settings, hrtf);
+}
+
+/** Library "loaded" with stub entry points: the probe is not run, nothing is loaded. */
+static void stub_library(audio_steam_state* steam, int in_flight)
+{
+	steam->probed = 1u;
+	steam->library_ok = 1u;
+	steam->owner.context_create = (audio_spatial_fn)stub_context_create;
+	steam->owner.context_release = (audio_spatial_fn)stub_context_release;
+	steam->owner.hrtf_create = in_flight ? (audio_spatial_fn)stub_hrtf_create_fail_in_flight
+	                                     : (audio_spatial_fn)stub_hrtf_create_fail;
+	steam->owner.hrtf_release = (audio_spatial_fn)stub_hrtf_release;
+}
+
+/** A failed SDK create with the library loaded: SPATIAL_INIT_FAILED, unwound when drained, pinned otherwise. */
+static void test_create_failure(int* failures)
+{
+	printf("SDK create failure with the library loaded (stub entry points, no SDK needed)\n");
+	for(int in_flight = 0; in_flight <= 1; in_flight++)
+	{
+		world w;
+		abyssal_engine_audio_stream* stream = NULL;
+		abyssal_engine_audio_capabilities caps;
+		printf("  %s\n", in_flight ? "undrained: a callback stays inside the allocator gate" : "drained");
+		if(!world_open(&w, failures))
+			return;
+		audio_steam_state* steam = &(w.engine->steam);
+		stub_library(steam, in_flight);
+		w.engine->tuning.audio_steam_drain_polls = 16u;
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM");
+		const uint64_t audio_before = stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current;
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "open completes without a context");
+		CHECK(ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED == steam->open_reason, "open reason SPATIAL_INIT_FAILED");
+		memset(&caps, 0, sizeof(caps));
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(w.engine, &caps, (uint32_t)sizeof(caps)), "caps");
+		CHECK(0u == (caps.reasons & ABYSSAL_AUDIO_REASON_LIBRARY_MISSING), "never LIBRARY_MISSING (library loaded)");
+		CHECK(0u == (effective_of(w.engine, failures).features & ABYSSAL_AUDIO_FEATURE_HRTF), "no HRTF effective");
+		if(!in_flight)
+		{
+			CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED), "caps reason SPATIAL_INIT_FAILED");
+			CHECK(NULL == steam->arena && NULL == steam->context && 0u == steam->pinned, "unwound: released, retired");
+			CHECK(!steam_alloc_claimed(), "process slot released");
+		}
+		else
+		{
+			steam_arena* arena = steam->arena;
+			CHECK(1u == steam->pinned && NULL != arena && NULL != steam->context, "pinned: nothing released or freed");
+			CHECK(steam_alloc_claimed() && arena == steam_alloc_published(), "slot and descriptor kept");
+			CHECK(0u != (caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY), "caps: pinned generation = BUSY");
+			if(NULL != arena)
+				steam_alloc_leave(arena); // the callback leaves: the close can drain
+		}
+		CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(w.engine), "close");
+		CHECK(NULL == steam->arena && NULL == steam->context && 0u == steam->pinned, "closed: released, retired, unpinned");
+		CHECK(!steam_alloc_claimed() && NULL == steam_alloc_published(), "closed: slot free, descriptor unpublished");
+		CHECK(audio_before == stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current,
+		      "AUDIO back to its pre-open value");
+		memset(&(steam->owner), 0, sizeof(steam->owner));
+		steam->library_ok = 0u;
+		world_close(&w, failures);
+	}
+}
+
 static void test_binaural(int* failures)
 {
 	world w;
@@ -412,6 +519,7 @@ int main(void)
 {
 	int failures = 0;
 	printf("071 Steam Audio backend (run-time library)\n");
+	test_create_failure(&failures);
 	const int present = test_availability(&failures);
 	if(!present)
 	{

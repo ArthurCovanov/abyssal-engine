@@ -91,7 +91,9 @@ uint32_t audio_steam_probe(audio_steam_state* state);
  *          process slot, one budget-admitted AUDIO arena (engine_memory_alloc,
  *          before the SDK is entered), publish it, then context, HRTF and
  *          effects. Any failure unwinds completely (drain, ordered release,
- *          unpublish, arena freed, slot released) and leaves no context.
+ *          unpublish, arena freed, slot released) and leaves no context; if
+ *          the allocator gate does not drain, the partial generation is pinned
+ *          instead (released by the next audio_steam_close that drains).
  * @param   state        Backend state (probed OK).
  * @param   memory       Engine allocator (AUDIO category).
  * @param   tuning       Arena sizes, drain polls.
@@ -100,8 +102,10 @@ uint32_t audio_steam_probe(audio_steam_state* state);
  * @param   stream       Render side to fill (carved by the caller in its AUDIO block).
  * @param   storage      effects entries of audio_spatial_effect for stream.
  * @return  0 on success (stream ready, context open), else the reason bit:
- *          SPATIAL_CONTEXT_BUSY, BUDGET (arena refused), LIBRARY_MISSING (an SDK
- *          create failed), NOT_COMPILED.
+ *          SPATIAL_CONTEXT_BUSY, BUDGET (arena refused), LIBRARY_MISSING (library
+ *          not loadable), SPATIAL_INIT_FAILED (library loaded, an SDK create
+ *          failed: unwound, or pinned when the allocator gate did not drain),
+ *          NOT_COMPILED.
  */
 uint32_t audio_steam_open(audio_steam_state* state, engine_memory* memory, const engine_tuning* tuning,
                           uint32_t sample_rate, uint32_t effects, audio_spatial_stream* stream,

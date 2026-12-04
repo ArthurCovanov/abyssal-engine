@@ -404,6 +404,9 @@ enum
 #define ABYSSAL_AUDIO_REASON_SPATIAL_MEMORY_OVERFLOW (1u << 7) /**< THIS engine's Steam Audio arena overflowed (spilled to
                                                                     the system heap): Steam Audio effects are off until
                                                                     abyssal_engine_audio_close; never set on another engine. */
+#define ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED (1u << 8)     /**< The Steam Audio library is loaded but creating the
+                                                                    context, the HRTF or a binaural effect failed at
+                                                                    audio open: no context, spatial voices stay LOW. */
 
 /**
  * The one validated settings struct (size-negotiated INPUT). Presets are named

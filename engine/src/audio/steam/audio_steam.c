@@ -198,6 +198,7 @@ static void retire(audio_steam_state* state, engine_memory* memory)
 	state->closed_frees += sample.frees;
 	state->closed_failures += sample.failures;
 	steam_alloc_retire(arena);
+	state->pinned = 0u; // drained and released: nothing is pinned any more, a later open may start a generation
 	state->arena = NULL;
 	state->stream = NULL;
 	state->effect_count = 0u;
@@ -269,11 +270,17 @@ uint32_t audio_steam_open(audio_steam_state* state, engine_memory* memory, const
 	}
 	if(!ok)
 	{
-		// Partial open: nothing ran on the render side yet (the stream is not handed out): drain is immediate
-		(void)steam_alloc_drain(state->arena, tuning->audio_steam_drain_polls);
+		// Partial open: the stream is not handed out, so only an SDK callback still inside the allocator can hold
+		// the gate. Undrained: pin like a failed close (slot, descriptor, arena, SDK objects kept; the next
+		// abyssal_engine_audio_close retries the drain). The library is loaded: never LIBRARY_MISSING.
+		if(!steam_alloc_drain(state->arena, tuning->audio_steam_drain_polls))
+		{
+			state->pinned = 1u;
+			return ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED;
+		}
 		release_objects(state);
 		retire(state, memory);
-		return ABYSSAL_AUDIO_REASON_LIBRARY_MISSING;
+		return ABYSSAL_AUDIO_REASON_SPATIAL_INIT_FAILED;
 	}
 	stream->hrtf = state->hrtf;
 	state->effect_count = effects;
