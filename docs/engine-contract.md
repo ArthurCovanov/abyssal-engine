@@ -2087,3 +2087,57 @@ their own clock, as the GLFW host does); test 065 checks N frames rendered = N f
 `MA_NO_NODE_GRAPH`, `MA_NO_RESOURCE_MANAGER`, `MA_NO_GENERATION` and only the WASAPI, PulseAudio, ALSA, AAudio,
 OpenSL ES and null backends. Version, upstream hashes and the local patches of the vendored header are listed in
 `audio/device/README.md`; `vendor/LICENSE` is the unmodified upstream notice.
+
+### 8.23 Audio quality, LOW spatial and the optional Steam Audio backend (API v16 additive, Mission 0011)
+
+**Settings.** `abyssal_engine_audio_settings` (48 bytes, `size` first, size-negotiated input: a size inside a field,
+or a non-zero unknown tail, is `INVALID_PARAMETER_EXCEPTION`; missing tail fields keep the current request) carries
+`features` (SPATIAL, HRTF, OCCLUSION, AIR_ABSORPTION, TRANSMISSION, REVERB, PATHING), `max_simulated_sources`,
+`simulation_rate_hz`, `reflection_mode`, `reverb_mode`, `reflection_rays`, `reflection_bounces`, `reserved[4]` (0).
+Levels: OFF 0 (default at create), LOW 1 (SPATIAL), MEDIUM 2 (+ HRTF, direct simulation), HIGH 3, ULTRA 4, CUSTOM 255
+(derived only). 0 budget fields resolve to `engine_tuning` (16 sources, 20 Hz, 4096 rays, 2 bounces).
+
+| Function | Thread | Effect |
+|---|---|---|
+| `abyssal_engine_audio_get_preset(engine, level, out)` | engine thread, any state | the resolved bundle of a level (CUSTOM refused); output size negotiated |
+| `abyssal_engine_audio_set_settings(engine, s)` / `_set_quality(engine, level)` | engine thread | validate (dependency matrix; nothing changes on refusal), record the request, recompute the effective settings; a request needing a larger spatial context than the open one is `ENGINE_STATE_EXCEPTION` (open-time capacity) |
+| `abyssal_engine_audio_get_settings(engine, requested, effective)` | any | both sizes checked before any write; NULL pair refused |
+| `abyssal_engine_audio_get_quality(engine, &level)` | any | level DERIVED from the effective settings (CUSTOM when they match no preset) |
+| `abyssal_engine_audio_get_capabilities(engine, caps, size)` | any | features an all-features request would get now, `steam_audio_version` (0 when not loaded), reasons |
+
+**Effective = requested AND available**, recomputed at `frame_begin`, by the setters, at audio open / close and when
+the overflow latches; a change republishes every live voice (adopted at the next render, relaxed mailboxes). Reasons:
+NOT_COMPILED, LIBRARY_MISSING, SPATIAL_CONTEXT_BUSY (one spatial context per process), BUDGET, and
+SPATIAL_MEMORY_OVERFLOW (owner engine only). Features of later stages (occlusion, reflections, reverb, pathing) are
+NOT_COMPILED in 0011: unprobed Steam Audio paths are never created.
+
+**OFF / LOW.** OFF ignores poses: `abyssal_engine_play_spatial` renders exactly like `abyssal_engine_audio_play` with the
+same desc (goldens 061/062 unchanged). LOW (owner thread, no Steam Audio): inverse-distance attenuation clamped to
+`audio_spatial_min_distance` / `_max_distance` (1 m / 50 m) and a constant-power pan from the listener's right axis,
+both folded into the voice's Q16 gains (integer render path).
+
+**HRTF (optional backend).** `audio/steam/audio_steam.c` is built with CMake `ABYSSAL_AUDIO_STEAM=ON` / Makefile
+`AUDIO_STEAM=1` (default `audio_steam_none.c`). It **loads** `phonon.dll` / `libphonon.so` at run time (never linked; the
+application ships the library next to it); only the Apache-2.0 headers 4.8.1 are vendored (`src/audio/steam/vendor`).
+At audio open with HRTF requested: one budget-admitted AUDIO arena (`engine_tuning.audio_steam_arena_bytes_{16,32,64}`,
+18 / 20 / 24 MiB from the measured 48 kHz / 512-frame peaks), then context, default HRTF and min(sources, voices)
+bilinear binaural effects. Render: a binaural voice is resampled to mono float per 512-frame block, rendered by
+`iplBinauralEffectApply`, converted back to the int32 accumulator (one block of latency; float on this path: not
+bit-exact across CPUs). Rule 7: `tst/check_audio_render.sh` allows `{memset} U {ipl*Apply}` only.
+
+**Arena overflow (audit rows X6, X8).** The SDK allocator callbacks never return NULL (NULL is process-fatal: Windows
+`0xE06D7363`, Android SIGABRT). A full arena spills to `malloc` with a header (the only C-library allocator calls of
+`src/audio/steam`, `tst/check_frame_alloc.sh` section 8); a failing spill `malloc` writes `Steam Audio spill allocation
+failed.` and aborts. Spill bytes are charged to AUDIO by SAMPLING (frame_begin, frame_end, memory statistics, peaks
+reset, open / close): never vetoed, never a second charge; an overrun they start has the cause `spill` and
+`last_overrun_infra` stays NONE. The first sampled spill latches, for the rest of that spatial generation, the
+field-identical LOW (SPATIAL requested) or OFF bundle with SPATIAL_MEMORY_OVERFLOW and one WARNING line; both setters
+stay degraded until the audio is closed. `abyssal_engine_memory_stats` gains, at its end, `spatial_overflow_current_bytes`,
+`_peak_bytes`, `_total_bytes`, `_allocations`, `_frees` (688 bytes; the first v16 layout, 648 bytes, stays an accepted
+published snapshot, §8.20).
+
+**Tests.** 067 (pure model), 068 / 069 (LOW, quality API, OFF bit-identity), 070 (allocator bridge, SDK-free, with
+committed mutants as negative controls), 071 (real library, skipped with 77 when absent; required when
+`ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` is given to CMake or the environment), Android `run_device_tests.sh` (030, 031, 070,
+071 with `libphonon.so` pushed when `ABYSSAL_STEAM_AUDIO_LIBRARY_DIR` is set), and the SDK probe
+`tst/probes/run_steam_audio_sdk.py` (sizes, alignments 16..4096, size 0, NULL / malloc-failure child processes).
