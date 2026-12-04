@@ -325,6 +325,9 @@ static void test_forced_exhaustion(int* failures)
 	w.engine->tuning.audio_steam_arena_bytes_16 = 4096u;
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(w.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "MEDIUM before open");
 	const uint64_t audio_before = stats_of(w.engine, failures).category[ABYSSAL_MEMORY_AUDIO].current;
+	// CONTROLLED: the arena (4 KiB) and the mixer block are admitted; the spill is never vetoed mid-SDK but is sampled
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_AUDIO, audio_before + (2u << 20)),
+	      "AUDIO budget: pre-open + 2 MiB");
 	CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(w.engine, NULL, &stream), "open completes (SDK creates spilled)");
 	abyssal_engine_memory_stats stats = stats_of(w.engine, failures);
 	printf("  spill: %llu allocations, %llu live bytes, peak %llu\n", (unsigned long long)stats.spatial_overflow_allocations,
@@ -333,6 +336,29 @@ static void test_forced_exhaustion(int* failures)
 	CHECK(stats.spatial_overflow_peak_bytes >= stats.spatial_overflow_current_bytes, "peak covers current");
 	CHECK(stats.category[ABYSSAL_MEMORY_AUDIO].current >= audio_before + stats.spatial_overflow_current_bytes,
 	      "spill charged to AUDIO once");
+	CHECK(0u != (stats.over_budget_mask & (1u << ABYSSAL_MEMORY_AUDIO)), "sampled spill puts AUDIO over its budget (mask)");
+	CHECK(0u == stats.last_overrun_infra, "spill is not infrastructure (last_overrun_infra NONE)");
+
+	// A second engine meanwhile: the process slot is busy; it never inherits the first one's overflow reason
+	{
+		world other;
+		abyssal_engine_audio_stream* other_stream = NULL;
+		abyssal_engine_audio_capabilities other_caps;
+		if(world_open(&other, failures))
+		{
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_set_quality(other.engine, ABYSSAL_AUDIO_QUALITY_MEDIUM), "other MEDIUM");
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_open(other.engine, NULL, &other_stream), "other open (no context)");
+			memset(&other_caps, 0, sizeof(other_caps));
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_get_capabilities(other.engine, &other_caps, (uint32_t)sizeof(other_caps)),
+			      "other caps");
+			CHECK(0u != (other_caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_CONTEXT_BUSY), "other: SPATIAL_CONTEXT_BUSY");
+			CHECK(0u == (other_caps.reasons & ABYSSAL_AUDIO_REASON_SPATIAL_MEMORY_OVERFLOW), "other: no inherited overflow");
+			CHECK(0u == (effective_of(other.engine, failures).features & ABYSSAL_AUDIO_FEATURE_HRTF), "other: no HRTF");
+			CHECK(0u == stats_of(other.engine, failures).spatial_overflow_allocations, "other: no spill charged");
+			CHECK(RETURN_SUCCESS == abyssal_engine_audio_close(other.engine), "other close");
+			world_close(&other, failures);
+		}
+	}
 
 	// Sticky degrade: exactly the LOW bundle, owner reason, one log line
 	const abyssal_engine_audio_settings low = preset(w.engine, ABYSSAL_AUDIO_QUALITY_LOW, failures);
@@ -370,6 +396,8 @@ static void test_forced_exhaustion(int* failures)
 	CHECK(0u == stats.spatial_overflow_current_bytes, "every spill block freed");
 	CHECK(stats.spatial_overflow_frees == stats.spatial_overflow_allocations, "no unmatched spill free");
 	CHECK(audio_before == stats.category[ABYSSAL_MEMORY_AUDIO].current, "AUDIO back to its pre-open value");
+	CHECK(0u == (stats.over_budget_mask & (1u << ABYSSAL_MEMORY_AUDIO)), "AUDIO back under its budget after close");
+	CHECK(RETURN_SUCCESS == abyssal_engine_set_memory_budget(w.engine, ABYSSAL_MEMORY_AUDIO, 0u), "AUDIO budget unlimited");
 
 	// A new generation at the measured size: HRTF again, latch cleared
 	w.engine->tuning.audio_steam_arena_bytes_16 = measured;
