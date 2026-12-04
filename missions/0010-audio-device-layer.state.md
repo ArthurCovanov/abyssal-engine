@@ -41,6 +41,7 @@ Single device translation unit plus pinned miniaudio 0.11.26 header/license in e
 | 5. 061 / 062 unchanged and passing | done | untouched files; full gate below |
 | 5. Tests: manual sink N frames, null smoke, budget refusal, rollback, threaded drain, destroy order, accounting 0 | done | 063, 065 (+ 064 PCM release stress) |
 | 5. Rule 7 hardening + committed self-test | done | `tst/check_audio_render.sh` (mixer compiled alone with `-O0 -fno-builtin`: undefined symbols must be exactly `{memset}`, every helper/syscall/lock/hook shows up; split-line `nanosleep` negative control) + `check_frame_alloc.sh` body check of `device_data` and `device_pull` with its own negative control |
+| Review cycle 1: unconfirmed backend stop (failed `ma_device_stop`, AAudio DISCONNECTED) | done (465c55f) | bounded settle check then quarantine (block kept, `AUDIO_PLAYING_EXCEPTION`), engine-contract §8.22 "Quarantine"; test 066 via a compile-time seam replaced only in its own TU |
 | 5. Threaded stress proves overlap and frees PCM while rendering | done | 064: two looping voices, renderer thread running, asset1 released + evicted while voice 2 renders, poisoning allocator, accounting drops by the PCM size, 16 more renders, no poison read |
 | 5. No new Doxygen warnings | done | engine Doxyfile: 43 warnings (baseline 43 at main), none from the new API |
 | 6. Real-device demo | done | below |
@@ -161,7 +162,7 @@ runs each):
 | Occlusion / reflections / pathing | yes (simulator, off the audio thread) | EFX parametric only |
 
 **Recommendation: GO for mission 0011, staged**, conditional on the user accepting (a) the process-wide allocator
-bridge exception (part C §8) and (b) the binary size (50 MB on Windows). Effort estimate: stage 0+1 (quality API,
+exception X6 (part C §8) and (b) the binary size (50 MB on Windows). Effort estimate: stage 0+1 (quality API,
 Low in our mixer, pose API) 4-6 d; stage 2 (Steam Audio optional build + HRTF) 4-6 d; stage 3 (direct simulation:
 occlusion, air absorption, distance, host-pumped simulation) 5-8 d; stage 4 (transmission, reverb, baked
 reflections, scene/material/bake bytes) 8-12 d; Ultra (dynamic reflections, pathing) later, separate decision. Total
@@ -178,8 +179,10 @@ was checked in the source of this branch (CONVENTIONS §7, engine-contract §8.2
 - One validated struct `abyssal_engine_audio_settings` (size-negotiated, `uint32_t` everywhere, no `bool`), the ONLY
   thing applied. A preset is a `static const` table entry of that struct. **Custom** is not a stored mode: it is the
   same struct edited field by field by the application.
-- `abyssal_engine_audio_get_quality(engine, &level)` is **derived**: the effective settings are compared to each
-  preset (field by field, budgets included); no match = `CUSTOM`. No enum is stored next to the struct, so they can
+- `abyssal_engine_audio_get_quality(engine, &level)` is **derived** from the **EFFECTIVE** settings (never the
+  requested ones): every field left at 0 ("default") is first resolved to its `engine_tuning` value, in the
+  effective struct AND in each preset, then they are compared field by field (budgets included); no match =
+  `CUSTOM`. So a request for HIGH that falls back for lack of a bake reports what is really rendered. No enum is stored next to the struct, so they can
   never disagree.
 - No per-toggle setter (`set_hrtf`, `set_occlusion`...): a toggle-by-toggle path crosses illegal intermediate states
   (transmission on while occlusion off). One call applies one whole validated struct.
@@ -231,7 +234,8 @@ abyssal_engine_status abyssal_engine_audio_get_capabilities(abyssal_engine* engi
 - `abyssal_engine_audio_capabilities` (size-negotiated out): `features_available` (bits compiled in AND usable now:
   Steam Audio library loaded, HRTF created, scene present, bake present), `max_simulated_sources_limit`,
   `steam_audio_version`, `reasons` bitmask per missing feature (`NOT_COMPILED`, `LIBRARY_MISSING`, `NO_SCENE`,
-  `NO_BAKE`, `NO_PROBES`, `BUDGET`).
+  `NO_BAKE`, `NO_PROBES`, `BUDGET`, `SPATIAL_CONTEXT_BUSY` = another engine instance of the process already holds
+the single spatial context of §8, distinct from `LIBRARY_MISSING`).
 - The frozen 16-byte `audio_desc` / `play_desc` and their reserved fields are NOT used. New per-voice data goes
   through new calls (below), never through `play_desc.reserved`.
 - API version stays 16 (new functions and types only). The settings struct carries `size` because, unlike the
@@ -258,6 +262,7 @@ invalid combination (section 4). `get_quality` is derived from the EFFECTIVE set
 | `reflection_mode` BAKED without a bake | needs host bake bytes | valid, not effective (`NO_BAKE`) |
 | `reflection_mode` BAKED_THEN_REALTIME | baked reflections for sources inside the baked region, real-time for the others; never both summed on one source | valid only with REVERB or reflections enabled |
 | `reflection_mode` != NONE and `reverb_mode` = NONE | reflections are rendered through the reverb/convolution path | invalid |
+| `reflection_mode` REALTIME (or BAKED_THEN_REALTIME) with `reverb_mode` PARAMETRIC | in this API PARAMETRIC means the cheap fixed parametric room reverb (no simulation input); real-time ray-traced reflections fed into it would pay the ULTRA ray budget and throw the result away. Steam Audio itself would accept the pair (parametric reflection effect): refusing it is OUR rule, to keep the bundle meaningful | invalid (use CONVOLUTION) |
 | `reflection_rays` / `reflection_bounces` != 0 without REALTIME | meaningless | invalid |
 | `max_simulated_sources` > `max_voices` | sources beyond the voice table cannot exist | clamped, reported in effective |
 | `max_simulated_sources` = 0 with any simulated feature | nothing to simulate | effective = LOW behaviour, reason `BUDGET` |
@@ -267,6 +272,10 @@ invalid combination (section 4). `get_quality` is derived from the EFFECTIVE set
 
 Voices beyond `max_simulated_sources` keep the LOW rendering (PDF: "les sources hors budget gardent un rendu de base"),
 chosen by voice priority then distance at each simulation step.
+
+Validation order: ABI fields (`size`, reserved, unknown bits) -> dependency rows -> clamps; the first invalid row
+is reported by the status (INVALID_PARAMETER_EXCEPTION) and in the log; availability (scene, bake, library,
+spatial context) never makes a request invalid, only not effective.
 
 ### 5. Hot change rules and threads
 
@@ -322,14 +331,27 @@ simulator. Presets reference the tuning values, so changing a budget is a tuning
 
 ### 8. Allocator bridge (decision needed)
 
-`IPLAllocateFunction` has no user pointer (B3). Options:
-(a) **one Steam Audio context per process**, created on first use with a static trampoline that forwards to the
-engine instance registered for that context, accounted in AUDIO; a new CONVENTIONS 7.4 audit exception (process-wide
-state, like X1-X5). Measured: allocations happen at setup only (binaural), so the bridge is not on the render path.
-(b) let Steam Audio use its own heap (no callbacks): violates the single allocation point and the AUDIO budget.
-(c) a thread-local "current engine" set around every `ipl*` call: still process-wide mechanics, fragile with a host
-simulation thread. **Recommendation: (a)**, one engine instance using spatial audio per process (others get
-`effective < requested`, reason `LIBRARY_MISSING`). User decision.
+`IPLAllocateFunction` / `IPLFreeFunction` carry no user pointer (`phonon.h` 150-174, part B3), so a callback cannot
+know which engine instance it serves. **Reviewer recommendation (adopted in this spec, pending the user's decision):**
+
+- A documented **audit exception X6** (CONVENTIONS 7.4, `audit-globals-and-jumps.md`, next to X1-X5): exactly
+  **one spatial context per process**. The process-wide state is one pointer (the owning engine's spatial
+  allocator) plus its lock-free owner flag, written only on the owner thread when the spatial context is created
+  or destroyed.
+- The static **trampoline allocates only from a bounded AUDIO arena reserved at spatial open, on the owner
+  thread** (one `engine_memory_alloc` in AUDIO at that moment, refusable by the CONTROLLED budget), exactly like the
+  miniaudio arena of §8.22. The trampoline itself **never calls `engine_memory_alloc`** (Steam Audio may allocate
+  from its own threads; engine accounting is owner-thread only). Arena exhaustion fails the Steam Audio call
+  cleanly; nothing spills to libc. Measured: binaural allocations happen at setup only (B3), so the arena is not
+  touched on the render path; the arena size per level is an `engine_tuning` value measured in stage 2.
+- A second engine instance asking for MEDIUM+ while the context is held gets `effective < requested` with reason
+  `SPATIAL_CONTEXT_BUSY` (not `LIBRARY_MISSING`); it renders LOW.
+- **Rejected:** (b) letting Steam Audio use its own heap (bypasses the single allocation point and the AUDIO budget,
+  unaccounted memory); (c) a thread-local "current engine" set around every `ipl*` call (still process-wide
+  mechanics, breaks as soon as Steam Audio allocates from its own worker threads, which never see the TLS value).
+
+**User decision required** before stage 2 of mission 0011: accept exception X6 (one spatial context per process,
+bounded arena trampoline).
 
 ### 9. How the application chooses (contract for a later launcher/app mission, nothing changed in 0010)
 
@@ -367,7 +389,7 @@ estimated-cost gauge is derived from the tuning budgets, labelled as an estimate
 3. direct simulation: occlusion, air absorption, distance model, host-pumped `simulate`, scene/material bytes;
 4. HIGH: transmission, reverb, baked reflections (bake bytes, probe batches);
 5. ULTRA (real-time reflections, pathing): separate go/no-go after stage 4 measurements.
-Estimate: stages 0-4 about 4-6 weeks (see B6). **Go**, with two user decisions first: allocator bridge option (a),
+Estimate: stages 0-4 about 4-6 weeks (see B6). **Go**, with two user decisions first: allocator exception X6 (§8),
 and acceptance of the 50 MB Windows / 21 MB arm64 library size (optional component).
 
 ## Toolchain notes for the user (Android)
@@ -390,6 +412,13 @@ cmake-debug / cmake-release / ubsan / cmake-hardening ctest **68/68** (66 - glfw
 check_frame_alloc with the rule 7 compiled-closure check and both negative controls), launcher OK, 0 warnings,
 0 unexpected validation messages. Engine Doxygen: 43 warnings (= main). Android: `run_device_tests.sh` PASS on the
 phone (see Part A). Logs: `dev-leader-opus/cache/scratch/gate-{baseline,final}.log`.
+
+Review cycle 1 (reviewer: APPROVED WITH MINOR ISSUES), on ea81c27, same flags, run once: **PASS, 9 lanes**:
+cmake-debug / cmake-release / ubsan / cmake-hardening ctest **69/69** (+066), make-debug / make-release /
+make-hardening **48** pass lines (066 built from the Makefile too), checks OK, launcher OK, 0 warnings, 0 unexpected
+validation messages. Targeted runs before it: `ctest -R audio` 6/6 (061 mixer, 062, 063, 064, 065, 066: 0.58 s, the
+quarantine case runs the full 10-window settle), `check_audio_render.sh` and `check_frame_alloc.sh` OK.
+Log: `dev-leader-opus/cache/scratch/gate-final-2.log`. The Android on-phone test was not re-run for this fix.
 
 ## Open points
 
