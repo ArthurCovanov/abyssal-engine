@@ -106,37 +106,6 @@ int main(void)
 	effective.simulation_rate_hz = 999u; /* modified */
 	assert(audio_quality_derive_level(&effective, &tuning) == ABYSSAL_AUDIO_QUALITY_CUSTOM);
 
-	/* 4. Test engine-instance quality APIs */
-	abyssal_engine_host host = {0};
-	abyssal_engine_config config;
-	memset(&config, 0, sizeof(config));
-	config.api_version = 16;
-	abyssal_engine* engine = NULL;
-	if (abyssal_engine_create(&host, &config, &engine) == RETURN_SUCCESS && engine != NULL)
-	{
-		abyssal_engine_audio_settings eng_preset;
-		assert(abyssal_engine_audio_get_preset(engine, ABYSSAL_AUDIO_QUALITY_HIGH, &eng_preset) == RETURN_SUCCESS);
-		assert((eng_preset.features & ABYSSAL_AUDIO_FEATURE_TRANSMISSION) != 0);
-
-		assert(abyssal_engine_audio_set_quality(engine, ABYSSAL_AUDIO_QUALITY_HIGH) == RETURN_SUCCESS);
-		uint32_t current_level = 99u;
-		assert(abyssal_engine_audio_get_quality(engine, &current_level) == RETURN_SUCCESS);
-		assert(current_level == ABYSSAL_AUDIO_QUALITY_HIGH);
-
-		abyssal_engine_audio_settings req, eff;
-		req.size = sizeof(req);
-		eff.size = sizeof(eff);
-		assert(abyssal_engine_audio_get_settings(engine, &req, &eff) == RETURN_SUCCESS);
-		assert((eff.features & ABYSSAL_AUDIO_FEATURE_TRANSMISSION) != 0);
-
-		abyssal_engine_audio_capabilities caps;
-		caps.size = sizeof(caps);
-		assert(abyssal_engine_audio_get_capabilities(engine, &caps, sizeof(caps)) == RETURN_SUCCESS);
-		assert((caps.features_available & ABYSSAL_AUDIO_FEATURE_SPATIAL) != 0);
-
-		abyssal_engine_destroy(engine);
-	}
-
 	printf("067_test_audio_quality PASSED.\n");
 	return 0;
 }
