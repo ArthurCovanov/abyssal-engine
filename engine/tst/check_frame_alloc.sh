@@ -43,6 +43,9 @@
 #     encoder pipeline check and the swapchain-sized target follow-up call no
 #     hook directly (a target rebuilt after a swapchain recreation goes through
 #     the normal creation path, like the recreation itself).
+#  8. Mission 0011 (Steam Audio, audit rows X6 / X8): src/audio/steam/*.c may call the C library allocator
+#     only in audio_steam_alloc.c:spill_system_alloc (malloc) and :spill_system_free (free), with a committed
+#     negative control; the host hook only in audio_steam.c:audio_steam_open / retire (see section 8 below).
 #  7. Missions 0009/0010 (audio): src/audio/*.c, src/audio/device/*.c and core/engine_audio.c are in the
 #     rule 1 scan (no C library allocator). The render side runs on the device thread (real-time callback):
 #     - audio/audio_mixer.c is compiled alone (-O0 -fno-builtin) and its undefined symbols must be exactly
@@ -334,6 +337,59 @@ if [ "core/engine_audio.c:engine_audio_open" != "$audio_callers" ]; then
 	fail=1
 fi
 echo "  audio: render side hook / lock / syscall free, owner allocation callers: $audio_callers"
+
+# 8. Mission 0011 (Steam Audio, audit rows X6 / X8): src/audio/steam/*.c are scanned too. The only C library
+#    allocator calls allowed are the X8 spill pair of the SDK allocator bridge, each primitive in exactly one
+#    file:function (narrow exception to rule 1: the SDK callbacks have no user pointer and the owner hook cannot be
+#    called on SDK threads); the host hook is called only by the spatial open / retire of the generation (owner
+#    thread, creation / close path). A committed negative control moves the malloc into another helper: it must fail.
+# Prints "file:function:primitive" for every C library allocator call of the given files (relative to $2).
+alloc_pairs() {
+	(cd "$2" && ALLOC_PAIRS_RE="${ALLOC_RE}" awk '
+		BEGIN { re = ENVIRON["ALLOC_PAIRS_RE"] }
+		/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+			name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+		}
+		/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ {
+			line = $0
+			gsub(/\/\*.*\*\//, "", line); sub(/\/\/.*/, "", line) # trailing comments are not calls
+			while (match(line, re)) {
+				call = substr(line, RSTART, RLENGTH); sub(/^[^A-Za-z]*/, "", call); sub(/[[:space:]]*[(]$/, "", call)
+				print FILENAME ":" fname ":" call
+				line = substr(line, RSTART + RLENGTH)
+			}
+		}' $1 | sort -u)
+}
+STEAM_ALLOC_ALLOWED='audio/steam/audio_steam_alloc.c:spill_system_alloc:malloc
+audio/steam/audio_steam_alloc.c:spill_system_free:free'
+steam_files=$(cd "${ENGINE_DIR}/src" && ls audio/steam/*.c 2>/dev/null | tr '\n' ' ')
+steam_pairs=$(alloc_pairs "$steam_files" "${ENGINE_DIR}/src")
+if [ "$STEAM_ALLOC_ALLOWED" != "$steam_pairs" ]; then
+	echo "steam audio: C library allocator calls outside the X8 allow-list: $(printf '%s\n' "$steam_pairs" | tr '\n' ' ')"
+	fail=1
+fi
+neg_dir=$(mktemp -d)
+mkdir -p "${neg_dir}/audio/steam"
+sed 's/^\treturn malloc(bytes);$/\treturn rogue_spill(bytes);/' "${ENGINE_DIR}/src/audio/steam/audio_steam_alloc.c" \
+	> "${neg_dir}/audio/steam/audio_steam_alloc.c"
+printf '%s\n' 'static void* rogue_spill(size_t bytes)' '{' '	return malloc(bytes);' '}' >> "${neg_dir}/audio/steam/audio_steam_alloc.c"
+neg_pairs=$(alloc_pairs "audio/steam/audio_steam_alloc.c" "${neg_dir}")
+rm -f "${neg_dir}/audio/steam/audio_steam_alloc.c"; rmdir "${neg_dir}/audio/steam" "${neg_dir}/audio" "${neg_dir}"
+if [ "$STEAM_ALLOC_ALLOWED" = "$neg_pairs" ]; then
+	echo "steam audio negative control: malloc moved to another helper NOT caught"
+	fail=1
+fi
+steam_hooks=$(cd "${ENGINE_DIR}/src" && for f in audio/steam/*.c; do awk -v file="$f" -v re="$HOOK_RE" '
+	/^[A-Za-z_].*[A-Za-z0-9_][[:space:]]*[(]/ && !/;[[:space:]]*\r?$/ {
+		name = $0; sub(/[[:space:]]*[(].*/, "", name); sub(/.*[^A-Za-z0-9_]/, "", name); fname = name
+	}
+	/^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(\/\/|\/\*|\*)/ && $0 ~ re { print file ":" fname }
+' "$f"; done | sort -u | tr '\n' ' ')
+case "$steam_hooks" in
+	"audio/steam/audio_steam.c:audio_steam_open ") ;;
+	*) echo "steam audio: host allocation outside the spatial open / retire: $steam_hooks"; fail=1 ;;
+esac
+echo "  steam audio: X8 spill pair only ($(printf '%s\n' "$steam_pairs" | tr '\n' ' ')), negative control caught; host hook callers: ${steam_hooks:-none}"
 
 if [ "$fail" -ne 0 ]; then
 	echo "Frame-path allocation check: FAILED (allocation calls listed above)"
