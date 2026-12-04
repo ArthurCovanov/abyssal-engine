@@ -519,6 +519,35 @@ $(AUDIO_SPATIAL_TEST): $(UNIT_ODIR)/068_test_audio_spatial.o $(ENGINE_ODIR)/audi
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^ -lm
 
+# --- Steam Audio allocator bridge (Mission 0011 stage 2, 070, no SDK): #includes audio_steam_alloc.c; one executable
+#     per committed negative-control mutant (each passes only if its intended assertion fails) ---
+STEAM_ALLOC_TESTS = $(TST_TDIR)/steam_alloc_tests $(foreach m,1 2 3 4 5 6 7,$(TST_TDIR)/steam_alloc_mutant$(m)_tests)
+STEAM_ALLOC_EXPECT_1 = zero
+STEAM_ALLOC_MSG_1 = simultaneous zero-size requests get distinct pointers
+STEAM_ALLOC_EXPECT_2 = align
+STEAM_ALLOC_MSG_2 = alignment honoured from the actual address
+STEAM_ALLOC_EXPECT_3 = ownership
+STEAM_ALLOC_MSG_3 = foreign-generation block not freed
+STEAM_ALLOC_EXPECT_4 = peak
+STEAM_ALLOC_MSG_4 = does not resurrect the retired peak
+STEAM_ALLOC_EXPECT_5 = gate
+STEAM_ALLOC_MSG_5 = closed admission refuses entry
+STEAM_ALLOC_EXPECT_6 = drain
+STEAM_ALLOC_MSG_6 = callback freed through the published descriptor
+STEAM_ALLOC_EXPECT_7 = drain
+STEAM_ALLOC_MSG_7 = parked reader's storage never poisoned
+STEAM_ALLOC_DEPS = $(TST_SDIR)/070_test_steam_alloc.c $(SDIR)/audio/steam/audio_steam_alloc.c $(SDIR)/audio/steam/audio_steam_alloc.h
+STEAM_ALLOC_FLAGS = -fno-builtin-malloc -fno-builtin-free -Wl,--wrap=malloc,--wrap=free -pthread
+
+$(TST_TDIR)/steam_alloc_tests: $(STEAM_ALLOC_DEPS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $< -I $(IDIR) $(STEAM_ALLOC_FLAGS)
+
+$(TST_TDIR)/steam_alloc_mutant%_tests: $(STEAM_ALLOC_DEPS)
+	mkdir -p $(TST_TDIR)
+	$(GCC) -o $@ $< -I $(IDIR) $(STEAM_ALLOC_FLAGS) -DSTEAM_ALLOC_TEST_MUTANT=$* \
+		'-DEXPECT_FAIL="$(STEAM_ALLOC_EXPECT_$*)"' "-DEXPECT_MSG=\"$(STEAM_ALLOC_MSG_$*)\""
+
 # --- Audio API (Mission 0009, 062): fake renderer, raw PCM test codec instead of asset_codecs_none, --wrap malloc,
 #     threaded stress (pthread) ---
 AUDIO_TEST = $(TST_TDIR)/audio_tests
@@ -599,7 +628,7 @@ $(VULKAN_VERSION_TEST): $(UNIT_ODIR)/031_test_vulkan_version.o $(ENGINE_ODIR)/vu
 	mkdir -p $(TST_TDIR)
 	$(GCC) -o $@ $^
 
-unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_QUALITY_TEST) $(AUDIO_SPATIAL_TEST) $(AUDIO_SPATIAL_API_TEST) $(AUDIO_TEST) $(AUDIO_DEVICE_TESTS) $(AUDIO_DEVICE_FAULTS_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
+unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TESTS) $(FRAME_STATE_TEST) $(FRAME_MODES_TEST) $(RES_TESTS) $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST) $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(RETIRE_QUEUE_TEST) $(SUBMIT_SERIALS_TEST) $(DEFERRED_DESTRUCTION_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST) $(GPU_ALLOC_TEST) $(VULKAN_VERSION_TEST) $(CXX_HEADERS_TEST) $(S6_PURE_TESTS) $(S6_RESOURCES_TEST) $(PASS_DESC_TEST) $(S7_PASSES_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_QUALITY_TEST) $(AUDIO_SPATIAL_TEST) $(AUDIO_SPATIAL_API_TEST) $(STEAM_ALLOC_TESTS) $(AUDIO_TEST) $(AUDIO_DEVICE_TESTS) $(AUDIO_DEVICE_FAULTS_TEST) $(VULKAN_FAULTS_TEST) check_glfw_free check_frame_alloc
 	$(UNIT_TEST)
 	$(CORE_UNIT_TEST)
 	$(API_TEST)
@@ -664,6 +693,7 @@ unit_tests: $(UNIT_TEST) $(CORE_UNIT_TEST) $(API_TEST) $(ABI_SIZES_TEST) $(B3_TE
 	$(AUDIO_QUALITY_TEST)
 	$(AUDIO_SPATIAL_TEST)
 	$(AUDIO_SPATIAL_API_TEST)
+	@set -e; for test in $(STEAM_ALLOC_TESTS); do $$test; done
 	$(AUDIO_TEST)
 	@set -e; for test in $(AUDIO_DEVICE_TESTS) $(AUDIO_DEVICE_FAULTS_TEST); do $$test; done
 
@@ -682,7 +712,7 @@ clean_tests:
 	rm -f $(RES_TESTS)
 	rm -f $(SHADER_DESC_TEST) $(PIPELINE_LAYOUT_DESC_TEST) $(VERTEX_INPUT_DESC_TEST) $(VULKAN_VERTEX_INPUT_TEST) $(PIPELINE_STATE_DESC_TEST) $(VULKAN_PIPELINE_STATE_TEST) $(GRAPHICS_PIPELINE_DESC_TEST)
 	rm -f $(MEMORY_TEST) $(RESOURCE_POOL_TEST) $(VULKAN_VERSION_TEST) $(GPU_ALLOC_TEST) $(BUFFERS_TEST) $(MEMORY_BUDGET_TEST)
-	rm -f $(S6_PURE_TESTS) $(PASS_DESC_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_QUALITY_TEST) $(AUDIO_SPATIAL_TEST) $(AUDIO_SPATIAL_API_TEST) $(AUDIO_TEST)
+	rm -f $(S6_PURE_TESTS) $(PASS_DESC_TEST) $(ASSET_FORMATS_TEST) $(ASSETS_TEST) $(AUDIO_MIXER_TEST) $(AUDIO_QUALITY_TEST) $(AUDIO_SPATIAL_TEST) $(AUDIO_SPATIAL_API_TEST) $(STEAM_ALLOC_TESTS) $(AUDIO_TEST)
 
 clean_all_tests:
 	rm -rf $(TST_ODIR)

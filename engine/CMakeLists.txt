@@ -722,6 +722,44 @@ if(ABYSSAL_ENGINE_BUILD_TESTS)
 		target_link_libraries(abyssal_engine_audio_spatial_tests PRIVATE m)
 		add_test(NAME abyssal_engine_audio_spatial_tests COMMAND abyssal_engine_audio_spatial_tests)
 	endif()
+	# Mission 0011 stage 2: Steam Audio allocator bridge (X6 / X8) without the SDK, plus its committed
+	# negative-control mutants (one executable per mutant; each passes only if its targeted check fails)
+	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/070_test_steam_alloc.c")
+		find_package(Threads REQUIRED)
+		set(ABYSSAL_STEAM_ALLOC_CASES
+			"0|none|"
+			"1|zero|simultaneous zero-size requests get distinct pointers"
+			"2|align|alignment honoured from the actual address"
+			"3|ownership|foreign-generation block not freed"
+			"4|peak|does not resurrect the retired peak"
+			"5|gate|closed admission refuses entry"
+			"6|drain|callback freed through the published descriptor"
+			"7|drain|parked reader's storage never poisoned")
+		foreach(entry IN LISTS ABYSSAL_STEAM_ALLOC_CASES)
+			string(REPLACE "|" ";" parts "${entry}")
+			list(GET parts 0 mutant)
+			list(GET parts 1 expect)
+			list(LENGTH parts nparts)
+			set(message "")
+			if(nparts GREATER 2)
+				list(GET parts 2 message)
+			endif()
+			if(mutant STREQUAL "0")
+				set(target abyssal_engine_steam_alloc_tests)
+			else()
+				set(target abyssal_engine_steam_alloc_mutant${mutant}_tests)
+			endif()
+			add_executable(${target} tst/070_test_steam_alloc.c)
+			target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+			target_compile_definitions(${target} PRIVATE STEAM_ALLOC_TEST_MUTANT=${mutant} EXPECT_FAIL="${expect}"
+				EXPECT_MSG="${message}")
+			target_compile_options(${target} PRIVATE ${ABYSSAL_ENGINE_C_FLAGS} -fno-builtin-malloc -fno-builtin-free)
+			target_link_options(${target} PRIVATE "-Wl,--wrap=malloc,--wrap=free")
+			target_link_libraries(${target} PRIVATE Threads::Threads)
+			add_test(NAME ${target} COMMAND ${target})
+			set_tests_properties(${target} PROPERTIES TIMEOUT 60)
+		endforeach()
+	endif()
 	if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/062_test_audio.c")
 		find_package(Threads REQUIRED)
 		set(ABYSSAL_AUDIO_TEST_SOURCES ${ABYSSAL_ENGINE_FRAME_TEST_SOURCES})
