@@ -68,249 +68,249 @@ ENGINE_OBJS  = $(MANAGERS_OBJS) $(RESOURCES_OBJS) $(RESOURCES_POOL_OBJS) $(RESOU
 
 $(ENGINE_ODIR)/return_codes.o: $(SDIR)/core/return_codes.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/engine_core.o: $(SDIR)/core/engine_core.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/timing.o: $(SDIR)/core/timing.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_frame.o: $(SDIR)/core/frame/engine_frame.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_buffers.o: $(SDIR)/core/engine_buffers.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_memory_control.o: $(SDIR)/core/engine_memory_control.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/frame_serial.o: $(SDIR)/core/frame/frame_serial.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/command_encoder.o: $(SDIR)/rendering/cmd/command_encoder.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/event_queue.o: $(SDIR)/events/event_queue.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/arena.o: $(SDIR)/memory/arena.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/memory_accounting.o: $(SDIR)/memory/memory_accounting.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/allocator.o: $(SDIR)/memory/allocator.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_tuning.o: $(SDIR)/core/engine_tuning.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_pool.o: $(SDIR)/resources/core/resource_pool.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/retire_queue.o: $(SDIR)/resources/core/retire_queue.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/asset_registry.o: $(SDIR)/resources/registry/asset_registry.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_manager.o: $(SDIR)/resources/manager/resource_manager.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_cache.o: $(SDIR)/resources/manager/resource_cache.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_deps.o: $(SDIR)/resources/manager/resource_deps.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/resource_placeholders.o: $(SDIR)/resources/placeholder/resource_placeholders.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/loader_text.o: $(SDIR)/resources/loader/loader_text.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/loader_data.o: $(SDIR)/resources/loader/loader_data.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/loader_shader.o: $(SDIR)/resources/loader/shader/loader_shader.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/spirv_module.o: $(SDIR)/resources/loader/shader/spirv_module.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/posix_file_system.o: $(SDIR)/resources/fs/posix_file_system.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/loader_font.o: $(SDIR)/resources/loader/font/loader_font.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
 
 $(ENGINE_ODIR)/loader_image.o: $(SDIR)/resources/loader/png/loader_image.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
 
 $(ENGINE_ODIR)/loader_audio.o: $(SDIR)/resources/loader/ogg/loader_audio.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS_RESOURCES)
 
 $(ENGINE_ODIR)/resource_builtin_loaders.o: $(SDIR)/resources/loader/builtin/resource_builtin_loaders.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/threads_manager.o: $(SDIR)/core/threads_manager.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_renderer.o: $(SDIR)/rendering/vulkan/vulkan_renderer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 # Vulkan renderer split by concern (rendering/vulkan/renderer/)
 $(ENGINE_ODIR)/renderer_%.o: $(SDIR)/rendering/vulkan/renderer/renderer_%.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_shader.o: $(SDIR)/rendering/vulkan/vulkan_shader.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_pipeline_layout.o: $(SDIR)/rendering/vulkan/vulkan_pipeline_layout.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_vertex_input.o: $(SDIR)/rendering/vulkan/vulkan_vertex_input.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_pipeline_state.o: $(SDIR)/rendering/vulkan/vulkan_pipeline_state.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_graphics_pipeline.o: $(SDIR)/rendering/vulkan/vulkan_graphics_pipeline.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/shader_description.o: $(SDIR)/rendering/description/shader_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/pipeline_layout_description.o: $(SDIR)/rendering/description/pipeline_layout_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/vertex_input_description.o: $(SDIR)/rendering/description/vertex_input_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/pipeline_state_description.o: $(SDIR)/rendering/description/pipeline_state_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/graphics_pipeline_description.o: $(SDIR)/rendering/description/graphics_pipeline_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/gpu_alloc.o: $(SDIR)/rendering/gpu_memory/gpu_alloc.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/buffer_store.o: $(SDIR)/rendering/buffer/buffer_store.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/buffer_description.o: $(SDIR)/rendering/description/buffer_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/texture_description.o: $(SDIR)/rendering/description/texture_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/asset_formats.o: $(SDIR)/resources/assets/asset_formats.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/sampler_description.o: $(SDIR)/rendering/description/sampler_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/pass_description.o: $(SDIR)/rendering/description/pass_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/binding_set_description.o: $(SDIR)/rendering/description/binding_set_description.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/transient_ring.o: $(SDIR)/rendering/binding/transient_ring.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/descriptor_pool_plan.o: $(SDIR)/rendering/binding/descriptor_pool_plan.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/set_layout_cache.o: $(SDIR)/rendering/binding/set_layout_cache.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/binding_set_store.o: $(SDIR)/rendering/binding/binding_set_store.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/texture_store.o: $(SDIR)/rendering/texture/texture_store.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/sampler_store.o: $(SDIR)/rendering/texture/sampler_store.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_textures.o: $(SDIR)/core/engine_textures.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_bindings.o: $(SDIR)/core/engine_bindings.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_transient.o: $(SDIR)/core/engine_transient.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine_assets.o: $(SDIR)/core/engine_assets.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 # Audio mixer (Mission 0009): owner side + render side (no device, no thread, no allocation on render)
 $(ENGINE_ODIR)/engine_audio.o: $(SDIR)/core/engine_audio.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_device.o: $(SDIR)/audio/device/audio_device.c $(SDIR)/audio/device/vendor/miniaudio.h
 	mkdir -p $(ENGINE_ODIR)
@@ -318,82 +318,89 @@ $(ENGINE_ODIR)/audio_device.o: $(SDIR)/audio/device/audio_device.c $(SDIR)/audio
 
 $(ENGINE_ODIR)/audio_mixer.o: $(SDIR)/audio/audio_mixer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_quality.o: $(SDIR)/audio/audio_quality.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_spatial.o: $(SDIR)/audio/audio_spatial.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 # Mission 0011 stage 2: binaural render hook, Steam Audio allocator bridge (X6 / X8), optional backend (AUDIO_STEAM=1:
 # audio_steam.c loads the library at run time; default audio_steam_none.c, NOT_COMPILED)
 $(ENGINE_ODIR)/audio_spatial_render.o: $(SDIR)/audio/audio_spatial_render.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_steam_alloc.o: $(SDIR)/audio/steam/audio_steam_alloc.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_steam.o: $(SDIR)/audio/steam/audio_steam.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/audio_steam_none.o: $(SDIR)/audio/steam/audio_steam_none.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/asset_codecs.o: $(SDIR)/resources/assets/asset_codecs.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/asset_codecs_none.o: $(SDIR)/resources/assets/asset_codecs_none.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/pipeline_store.o: $(SDIR)/rendering/pipeline/pipeline_store.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/vulkan_gpu_memory.o: $(SDIR)/rendering/vulkan/vulkan_gpu_memory.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_texture.o: $(SDIR)/rendering/vulkan/vulkan_texture.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_binding.o: $(SDIR)/rendering/vulkan/vulkan_binding.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_rendering.o: $(SDIR)/rendering/vulkan/vulkan_rendering.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_buffer.o: $(SDIR)/rendering/vulkan/vulkan_buffer.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/vulkan_version.o: $(SDIR)/rendering/vulkan/vulkan_version.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(ENGINE_ODIR)/gpu_selection.o: $(SDIR)/rendering/gpu/gpu_selection.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 # Submit serials + swapchain image wait decision (pure, no Vulkan)
 $(ENGINE_ODIR)/submit_serials.o: $(SDIR)/rendering/sync/submit_serials.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -o $@ -c $^ -I $(IDIR)
+	$(GCC) -o $@ -c $< -I $(IDIR)
 
 $(ENGINE_ODIR)/engine.o: $(SDIR)/api/engine.c
 	mkdir -p $(ENGINE_ODIR)
-	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -DABYSSAL_ENGINE_VERSION=\"$(VERSION)\" -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
+
+# Track the actual header closure of each translation unit. Depending on this
+# makefile also rebuilds legacy objects that predate dependency files.
+ENGINE_DEP_OBJS := $(ENGINE_OBJS) $(RESOURCES_FS_OBJS) $(ASSET_CODECS_NONE_OBJ)
+$(ENGINE_DEP_OBJS): private GCC += -MMD -MP
+$(ENGINE_DEP_OBJS): bld/Makefile_engine
+-include $(ENGINE_DEP_OBJS:.o=.d)
 
 engine: $(ENGINE_OBJS)
 
