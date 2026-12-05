@@ -298,6 +298,12 @@ lane_make() {  # lane mode [extra make variables...]
 	# unit_tests runs the suites in sequence: -j only for the compilation phase
 	(cd "$ENGINE_DIR" && "${MAKE_CMD[@]}" -j"$JOBS" -O MODE="$mode" WERROR=1 "$@" unit_tests) >"$log_tst" 2>&1
 	local rc=$?
+	# Probe the objects just built by unit_tests, before the next lane cleans them.
+	if [ "$rc" -eq 0 ]; then
+		(cd "$ENGINE_DIR" && bash tst/check_layout_dependencies.sh) >>"$log_tst" 2>&1 || {
+			show "$log_tst"; fail "$lane" $((SECONDS - t0)) "incremental header dependency check failed";
+		}
+	fi
 	local warnings skipped platform_skips=0 vmsg suites
 	warnings=$(count 'warning:' "$log_bld" "$log_tst")
 	skipped=$(count '(^|[^A-Za-z_])SKIP(:|PED| )' "$log_tst")

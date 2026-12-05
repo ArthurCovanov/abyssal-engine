@@ -146,9 +146,10 @@ TEST_HOOKS_ODIR	= $(UNIT_ODIR)/test_hooks
 TEST_HOOKS_OBJS	= $(TEST_HOOKS_ODIR)/renderer_device.o $(TEST_HOOKS_ODIR)/renderer_swapchain.o \
 	$(TEST_HOOKS_ODIR)/renderer_frame.o $(TEST_HOOKS_ODIR)/renderer_commands.o
 
-$(TEST_HOOKS_ODIR)/renderer_%.o: $(SDIR)/rendering/vulkan/renderer/renderer_%.c
+-include $(TEST_HOOKS_OBJS:.o=.d)
+$(TEST_HOOKS_ODIR)/renderer_%.o: $(SDIR)/rendering/vulkan/renderer/renderer_%.c bld/Makefile_tests
 	mkdir -p $(TEST_HOOKS_ODIR)
-	$(GCC) -DABYSSAL_TEST_HOOKS -o $@ -c $^ -I $(IDIR) $(PKGCCFLAGS)
+	$(GCC) -MMD -MP -DABYSSAL_TEST_HOOKS -o $@ -c $< -I $(IDIR) $(PKGCCFLAGS)
 
 $(UNIT_ODIR)/059_test_vulkan_faults.o: $(TST_SDIR)/059_test_vulkan_faults.c
 	mkdir -p $(UNIT_ODIR)
