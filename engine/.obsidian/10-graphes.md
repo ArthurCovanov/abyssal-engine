@@ -10,10 +10,11 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 
 ## Résumé du dernier graphe connu
 
-- 4364 nodes · 15316 edges · 166 communautés (régénéré le 2026-12-04, commit `b27e491`, branche `agent/documentalist/mission-0011-refresh`)
-- 74% EXTRACTED · 26% INFERRED · 0% AMBIGUOUS · INFERRED: 3193 edges (avg confidence 0.85)
-- Coût : 0 input · 0 output (extraction structurelle uniquement, code C)
+- 4364 nodes · 15316 edges · 166 communautés (généré le 2026-12-04, commit `b27e4916`, branche `agent/documentalist/mission-0011-refresh` ; committé sur `main` à `fb7428b`)
+- 75% EXTRACTED · 25% INFERRED · 0% AMBIGUOUS · INFERRED: 3857 edges (avg confidence 0.85)
+- Coût : 0 input · 0 output (code C + docs Markdown)
 - Quelques fichiers non représentés : `Makefile`, `config.ini`, `gedited.conf`, `launch.bat` (pas d'extracteur) et 2 fichiers audio/vidéo non transcrits en mode headless. Répertoires de build exclus (`bin/`, `bld/`, `obj/`, `lib/`).
+- Précision fraîcheur : le graphe porte le commit `b27e4916` ; HEAD est `fb7428b`. Aucun source `.c`/`.h` de l'engine n'a changé entre les deux (seuls `bld/Makefile_engine`, `bld/Makefile_tests`, `tst/check_layout_dependencies.sh`, `tst/run_gate.sh` et `graph.md` ont bougé), donc le graphe reste exact pour le code actuel.
 
 ## Communautés majeures (navigation)
 
@@ -42,7 +43,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-- `engine/graphify-out/GRAPH_REPORT.md` (régénéré le 2026-12-04 avec `graphify update`, commit `b27e491` = HEAD courant sur `agent/documentalist/mission-0011-refresh` ; le graphe est à jour. Voir aussi `engine/graph.md` pour les règles de dépendance.)
+- `engine/graphify-out/GRAPH_REPORT.md` (rapport du graphe généré le 2026-12-04, commit `b27e4916` ; le graphe est à jour pour le code courant `fb7428b`, aucun source moteur changé entre-temps). Voir aussi `engine/graph.md` pour les règles de dépendance.)
 
 ## Mission 0011 — qualité audio, spatial LOW, Steam Audio optionnel (X6/X8)
 

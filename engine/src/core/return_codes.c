@@ -22,7 +22,6 @@
  * @par Français
  *          Traduit AbyssalReturnCode en chaîne de description statique.
  *
- * @param[in] code  Code to describe.
  * @return  Description string (static; do not free), or "Unknown error code".
  */
 const char* abyssalReturnCodeToString(const AbyssalReturnCode code)
@@ -54,9 +53,6 @@ const char* abyssalReturnCodeToString(const AbyssalReturnCode code)
  * @par Français
  *          Construit AbyssalReturnInfo {code, message, file, line}.
  *
- * @param[in] code  Status code.
- * @param[in] file  Source file (__FILE__).
- * @param[in] line  Source line (__LINE__).
  * @return  Filled structure by value.
  */
 AbyssalReturnInfo abyssalReturnInfo(AbyssalReturnCode code, const char* file, int line)

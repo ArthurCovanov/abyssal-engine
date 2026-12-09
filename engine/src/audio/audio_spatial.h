@@ -50,6 +50,10 @@ float audio_spatial_pan(const abyssal_engine_audio_pose* listener, const abyssal
 /**
  * @brief Q16 stereo gains for a spatial voice: distance atten * volume, then
  *        audio_mixer_gains(channels, effective_volume, pan). Pure owner helper.
+ * @param channels  Output channel count.
+ * @param volume    Voice volume in [0, 1].
+ * @param listener  Listener pose (NULL = identity).
+ * @param emitter   Emitter pose (NULL = identity).
  * @param min_distance  Reference distance (> 0).
  * @param max_distance  Silence beyond (> min_distance).
  */

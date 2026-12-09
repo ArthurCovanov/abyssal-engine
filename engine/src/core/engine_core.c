@@ -47,12 +47,11 @@
  * de simulation.
  * / Maximum number of input events kept pending for the next simulation step.
  *
- * @param config  Configuration du moteur (champ max_pending_events).
+ * @param config  Configuration du moteur (champ max_pending_events) / Engine
+ *                config (field max_pending_events).
  * @return  La capacité effective : la valeur de config si non nulle, sinon
- *          ENGINE_DEFAULT_MAX_PENDING_EVENTS.
- * / @param config  Engine config (field max_pending_events).
- * @return  The effective capacity: config value when non-zero, else
- *          ENGINE_DEFAULT_MAX_PENDING_EVENTS.
+ *          ENGINE_DEFAULT_MAX_PENDING_EVENTS / The effective capacity: config
+ *                value when non-zero, else ENGINE_DEFAULT_MAX_PENDING_EVENTS.
  */
 static uint32_t pending_capacity_of(const abyssal_engine_config* config)
 {

@@ -5,7 +5,7 @@
  *          process (X6), default HRTF and a pool of binaural effects created at
  *          audio open, drain then ordered release at close.
  *
- * @details The build file selects the implementation, never an #ifdef
+ * @details The build file selects the implementation, never an `#ifdef`
  *          (CONVENTIONS §7.7): audio/steam/audio_steam.c with CMake
  *          ABYSSAL_AUDIO_STEAM=ON / Makefile AUDIO_STEAM=1 (loads
  *          phonon.dll / libphonon.so at run time, links nothing), else

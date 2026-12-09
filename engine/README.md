@@ -208,7 +208,7 @@ Source: `src/core/engine_assets.{c,h}` (one asset layer per engine instance, no 
 ## Audio (Mission 0009, API v16 additive)
 
 The engine owns a **software mixer**; the **host owns the audio device**. Declarations: `src/api/engine/audio.h`
-(included by `engine.h`); contract: [docs/engine-contract.md §8.21](../docs/engine-contract.md).
+(included by `engine.h`); contract: <a href="../docs/engine-contract.md">docs/engine-contract.md §8.21</a>.
 
 | Side | Calls | Thread |
 |---|---|---|

@@ -58,9 +58,6 @@ static int parseHexField(const char* begin, const char* end, uint32_t* value)
  * @par Français
  *          Analyse une identité GPU hexadécimale "VVVV:DDDD".
  *
- * @param[in]  text      Text to parse.
- * @param[out] vendorID  Receives the vendor id on success.
- * @param[out] deviceID  Receives the device id on success.
  * @return  1 on success, 0 if malformed.
  */
 int gpuSelectionParseId(const char* text, uint32_t* vendorID, uint32_t* deviceID)
@@ -90,7 +87,6 @@ int gpuSelectionParseId(const char* text, uint32_t* vendorID, uint32_t* deviceID
  * @par Français
  *          Indique si une sélection demande un périphérique précis.
  *
- * @param[in] selection  Selection to test (may be NULL).
  * @return  1 if an id or a non-empty name is set, 0 otherwise.
  */
 int gpuSelectionIsRequested(const GpuSelection* selection)
@@ -106,9 +102,6 @@ int gpuSelectionIsRequested(const GpuSelection* selection)
  * @par Français
  *          Rang d'un périphérique parmi ceux qui partagent son id.
  *
- * @param[in] devices  Device list in enumeration order.
- * @param[in] count    Number of devices.
- * @param[in] index    Index of the device.
  * @return  0-based instance rank (0 if index is out of range).
  */
 uint32_t gpuSelectionInstanceOf(const GpuDescription* devices, uint32_t count, uint32_t index)
@@ -131,9 +124,6 @@ uint32_t gpuSelectionInstanceOf(const GpuDescription* devices, uint32_t count, u
  * @par Français
  *          Retrouve le périphérique demandé dans une liste.
  *
- * @param[in] devices    Device list in enumeration order.
- * @param[in] count      Number of devices.
- * @param[in] selection  Request: id + instance first, else first exact name.
  * @return  Index of the requested device, or -1 if not requested / absent.
  */
 int gpuSelectionFind(const GpuDescription* devices, uint32_t count, const GpuSelection* selection)

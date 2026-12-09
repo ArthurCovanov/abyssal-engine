@@ -97,7 +97,6 @@ static AbyssalReturnInfo abyssalThreadsManagerClean(AbyssalThreadsDatas* datas)
  * @par Français
  *          Crée la vtable du gestionnaire de threads et l'attache à datas.
  *
- * @param[in,out] datas  Destination threads datas.
  * @return  Wired AbyssalThreadsManager by value.
  */
 AbyssalThreadsManager abyssalThreadsManagerCreation(AbyssalThreadsDatas *datas)
