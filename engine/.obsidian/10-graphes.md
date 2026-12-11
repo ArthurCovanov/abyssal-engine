@@ -14,7 +14,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - 75% EXTRACTED · 25% INFERRED · 0% AMBIGUOUS · INFERRED: 3857 edges (avg confidence 0.85)
 - Coût : 0 input · 0 output (code C + docs Markdown)
 - Quelques fichiers non représentés : `Makefile`, `config.ini`, `gedited.conf`, `launch.bat` (pas d'extracteur) et 2 fichiers audio/vidéo non transcrits en mode headless. Répertoires de build exclus (`bin/`, `bld/`, `obj/`, `lib/`).
-- Précision fraîcheur : le graphe porte le commit `b27e4916` ; HEAD est `fb7428b`. Aucun source `.c`/`.h` de l'engine n'a changé entre les deux (seuls `bld/Makefile_engine`, `bld/Makefile_tests`, `tst/check_layout_dependencies.sh`, `tst/run_gate.sh` et `graph.md` ont bougé), donc le graphe reste exact pour le code actuel.
+- Précision fraîcheur : le graphe porte le commit `b27e4916` ; HEAD est `77c4c6d`. Aucun source `.c`/`.h` de `engine/` n'a changé entre les deux (`bece4d8` ne retouche que des commentaires doxygen et l'exclusion SDK Steam Audio ; `77c4c6d` ne touche que `platform/glfw`), donc le graphe moteur reste exact pour le code moteur courant. Le graphe de `platform/glfw` a été régénéré le 2026-12-11 depuis le commit `77c4c6d` (681 nœuds · 1 551 arêtes · 59 communautés) — voir le vault `platform/glfw/.obsidian/` (`000 Index.md`, `090-F4-plein-ecran.md`).
 
 ## Communautés majeures (navigation)
 
@@ -43,7 +43,7 @@ Le graphe de dépendances internes de `engine/` est produit par `graphify` (code
 - `engine/graphify-out/GRAPH_REPORT.md` (rapport complet)
 - `graphify --help` (CLI)
 
-- `engine/graphify-out/GRAPH_REPORT.md` (rapport du graphe généré le 2026-12-04, commit `b27e4916` ; le graphe est à jour pour le code courant `fb7428b`, aucun source moteur changé entre-temps). Voir aussi `engine/graph.md` pour les règles de dépendance.)
+- `engine/graphify-out/GRAPH_REPORT.md` (rapport du graphe généré le 2026-12-04, commit `b27e4916` ; le graphe est à jour pour le code courant `77c4c6d`, aucun source moteur changé entre-temps). Voir aussi `engine/graph.md` pour les règles de dépendance.)
 
 ## Mission 0011 — qualité audio, spatial LOW, Steam Audio optionnel (X6/X8)
 

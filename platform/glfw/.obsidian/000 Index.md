@@ -25,6 +25,7 @@ Règle de dépendance : **`platform/glfw` dépend de `engine/`, jamais l'inverse
 | `060 Conventions.md` | Règles de codage, layout de fichiers, nomenclature |
 | `070 Runtime-layout.md` | Disposition runtime (`<game>/`, `etc/config.ini`, `res/shaders/`), priorité défauts < INI < CLI |
 | `080 Inter-project.md` | Liens vers `engine/`, `android/`, `launcher/`, docs racine |
+| `090-F4-plein-ecran.md` | Basculement plein écran / fenêtré à l'exécution sur F4 (mission-0016, item B-engine) |
 
 ## Sources d'autorité
 
@@ -36,7 +37,7 @@ Toute affirmation dans ce vault repose sur l'inspection du code source de `platf
 - Dépendances internes : `graph.md` (à la racine de `platform/glfw/`)
 - Graphe structurel : `graphify-out/graph.html` (regénéré avec `graphify update .`)
 
-> **Vérifié** : le graphe `graphify-out/` (537 nœuds · 1 316 arêtes · 17 communautés) a été généré le 2026-12-04 depuis le commit `27991610` (branche `agent/documentalist/audio-0010`). Il est à jour (HEAD `fb7428b` ; seul `platform/glfw/graph.md` a bougé depuis).
+> **Vérifié** : le graphe `graphify-out/` (681 nœuds · 1 551 arêtes · 59 communautés) a été régénéré le 2026-12-11 depuis le commit `77c4c6d` (HEAD courant, mission-0016 F4) via `graphify update .` (incrémental : 57 fichiers ré-extraits sur 86 scannés ; `GRAPH_REPORT.md` porte `Built from commit: 77c4c6df`). Le graphe moteur (`engine/graphify-out/`, commit `b27e4916`) est inchangé : aucun source `.c`/`.h` de `engine/` n'a changé depuis sa génération (`bece4d8` ne retouche que des commentaires doxygen et l'exclusion SDK Steam Audio ; `77c4c6d` ne touche que `platform/glfw`), il reste exact pour le code moteur courant.
 
 ## Pour les agents
 

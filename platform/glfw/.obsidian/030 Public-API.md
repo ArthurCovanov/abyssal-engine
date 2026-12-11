@@ -58,6 +58,14 @@ L'en-tête est installé sous `<prefix>/include/abyssal_platform_glfw/platform_g
 | `abyssal_platform_glfw_run_app()` | Comportement entier de l'exécutable : CLI, `--help`, `--list-gpus`, `chdir <game>/`, réglages, fenêtre, moteur avec `config.app = app` (`app.init` crée les pipelines dans `abyssal_engine_create`), `abyssal_platform_glfw_run`, `abyssal_engine_destroy`, teardown. Codes 0 / 1 / 2. Options plateforme : `--max-frames N`, `--windowed`, `--resizable`, `--surface-cycle N`, `--resize-test`, `--stats` |
 | `abyssal_platform_glfw_app_desc` | `{ title }` ; NULL = `"Abyssal Engine"` |
 
+## Basculement plein écran / fenêtré à l'exécution (mission-0016)
+
+| Fonction | Rôle |
+|----------|------|
+| `abyssal_platform_glfw_request_fullscreen_toggle()` | Demande un basculement plein écran ↔ fenêtré, appliqué au prochain `abyssal_platform_glfw_poll_events()` valide (hors callbacks GLFW et hors frames moteur). Les requêtes coalescent et attendent si la fenêtre est iconifiée ou sans le focus. La fenêtre et la surface Vulkan sont conservées ; le dernier rectangle fenêtré est restauré, sinon la dimension configurée centrée sur la zone de travail du moniteur. Les changements de framebuffer utilisent `SURFACE_RESIZED`. Ajouté par mission-0016 (commit `77c4c6d`). |
+
+La touche F4 elle-même n'est **pas** câblée dans la plateforme : l'application hôte (`apps/01_Abysm_Labyrinth_of_Despair`) la mappe et en consomme la pression avant le routage menu/écran. Aucune liaison F4 préexistante n'a été trouvée dans aucun des deux dépôts ni dans le menu dev ou le launcher.
+
 ## Remarques
 
 - `abyssal_platform_glfw_run()` : un pipeline dont la construction différée échoue n'est **pas** une panne de frame (`RETURN_SUCCESS`), compté dans `pipeline_failures` avec une ligne d'avertissement sur `stderr`.
