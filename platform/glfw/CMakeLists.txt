@@ -106,6 +106,22 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tst/020_test_glfw_input.c")
 	add_test(NAME abyssal_platform_glfw_input_tests COMMAND abyssal_platform_glfw_input_tests)
 endif()
 
+# Window-mode transition policy, with stubbed GLFW calls (no desktop/GPU).
+add_executable(abyssal_platform_glfw_window_mode_tests tst/021_test_window_mode.c src/window/glfw_window.c)
+target_include_directories(abyssal_platform_glfw_window_mode_tests PRIVATE src ${ABYSSAL_GLFW_INCLUDE_DIRS})
+target_compile_options(abyssal_platform_glfw_window_mode_tests PRIVATE -Wall -fmessage-length=0)
+add_test(NAME abyssal_platform_glfw_window_mode_tests COMMAND abyssal_platform_glfw_window_mode_tests)
+
+# Live monitor transitions and Vulkan rendering; run serially (takes focus).
+add_executable(abyssal_platform_glfw_gpu_window_mode_tests tst/022_test_gpu_window_mode.c)
+set_target_properties(abyssal_platform_glfw_gpu_window_mode_tests PROPERTIES
+	LINKER_LANGUAGE CXX RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+target_compile_options(abyssal_platform_glfw_gpu_window_mode_tests PRIVATE -Wall -fmessage-length=0)
+target_link_libraries(abyssal_platform_glfw_gpu_window_mode_tests PRIVATE abyssal_platform_glfw)
+add_test(NAME abyssal_platform_glfw_gpu_window_mode_tests COMMAND abyssal_platform_glfw_gpu_window_mode_tests)
+set_tests_properties(abyssal_platform_glfw_gpu_window_mode_tests PROPERTIES
+	SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 120 FAIL_REGULAR_EXPRESSION "validation layer:")
+
 # GPU test of the run-time graphics pipelines (window + Vulkan GPU): run next to the
 # demo shaders; return code 77 (no window system / GPU / shaders / validation layer)
 # = skipped, not failed. The second run is the validation negative control.

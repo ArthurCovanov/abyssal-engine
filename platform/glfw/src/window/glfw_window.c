@@ -19,6 +19,9 @@
 
 #include "window/glfw_window.h"
 
+#define DEFAULT_WINDOW_WIDTH 1280u
+#define DEFAULT_WINDOW_HEIGHT 720u
+
 /**
  * @brief   Log GLFW window focus/visibility/size (diagnostics after launcher).
  *
@@ -87,33 +90,16 @@ static void apply_common_hints(int resizable)
 }
 
 /**
- * @brief   Create a fullscreen GLFW window on @p monitor (video-mode size).
- *
- * @par Français
- *          Crée une fenêtre GLFW plein écran sur @p monitor (taille du mode vidéo).
- *
- * @param[in] monitor  Target monitor (primary); must not be NULL for fullscreen.
- * @param[in] title    Window title.
- * @param[in] width    Requested width (typically the monitor video mode width).
- * @param[in] height   Requested height (typically the monitor video mode height).
- * @return  New GLFWwindow*, or NULL on failure.
- */
-static GLFWwindow* initGlfwWindow(GLFWmonitor* monitor, const char* title, int width, int height)
-{
-	apply_common_hints(0);
-	return glfwCreateWindow(width, height, title, monitor, NULL);
-}
-
-/**
  * @brief   Create the main fullscreen window on the primary monitor.
  *
  * @par Français
  *          Crée la fenêtre principale en plein écran sur le moniteur primaire.
  *
  * @param[in] title  Window title.
+ * @param[in] resizable  Whether the window can be resized after leaving fullscreen.
  * @return  New GLFWwindow*, or NULL on failure.
  */
-static GLFWwindow* initGlfwFullscreen(const char* title)
+static GLFWwindow* initGlfwFullscreen(const char* title, int resizable)
 {
 	GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
 	const GLFWvidmode* vidMode = NULL;
@@ -143,7 +129,8 @@ static GLFWwindow* initGlfwFullscreen(const char* title)
 		width, height, vidMode->refreshRate);
 	fflush(stderr);
 
-	window = initGlfwWindow(primaryMonitor, title, width, height);
+	apply_common_hints(resizable);
+	window = glfwCreateWindow(width, height, title, primaryMonitor, NULL);
 	if(NULL == window)
 	{
 		fprintf(stderr, "failed to init Glfw\n");
@@ -213,8 +200,8 @@ static GLFWwindow* initGlfwWindowed(const char* title, int width, int height, in
 GLFWwindow* glfw_window_create(const glfw_window_params* params)
 {
 	const char* title = "Abyssal";
-	uint32_t width = 1280u;
-	uint32_t height = 720u;
+	uint32_t width = DEFAULT_WINDOW_WIDTH;
+	uint32_t height = DEFAULT_WINDOW_HEIGHT;
 
 	if(NULL == params)
 		return NULL;
@@ -226,8 +213,55 @@ GLFWwindow* glfw_window_create(const glfw_window_params* params)
 		height = params->height;
 
 	if(params->fullscreen)
-		return initGlfwFullscreen(title);
+		return initGlfwFullscreen(title, params->resizable);
 	return initGlfwWindowed(title, (int)width, (int)height, params->resizable);
+}
+
+void glfw_window_mode_apply(GLFWwindow* window, glfw_window_mode* state,
+                            uint32_t width, uint32_t height)
+{
+	GLFWmonitor* monitor;
+	const GLFWvidmode* mode;
+
+	if(!state->toggle_pending || glfwGetWindowAttrib(window, GLFW_ICONIFIED)
+	   || !glfwGetWindowAttrib(window, GLFW_FOCUSED))
+		return;
+	state->toggle_pending = 0;
+
+	/* Read live GLFW state; a failed request (or monitor disconnect) must not
+	 * leave a cached fullscreen flag out of sync. */
+	monitor = glfwGetWindowMonitor(window);
+	if(NULL == monitor)
+	{
+		int w = 0, h = 0;
+		monitor = glfwGetPrimaryMonitor();
+		mode = (NULL != monitor) ? glfwGetVideoMode(monitor) : NULL;
+		if(NULL == mode)
+			return;
+		glfwGetWindowSize(window, &w, &h);
+		if(w > 0 && h > 0)
+		{
+			glfwGetWindowPos(window, &state->x, &state->y);
+			state->width = w;
+			state->height = h;
+		}
+		glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+	}
+	else if(state->width > 0 && state->height > 0)
+		glfwSetWindowMonitor(window, NULL, state->x, state->y, state->width, state->height, GLFW_DONT_CARE);
+	else
+	{
+		int x = 0, y = 0, available_w = 0, available_h = 0;
+		glfwGetMonitorWorkarea(monitor, &x, &y, &available_w, &available_h);
+		if(available_w <= 0 || available_h <= 0)
+			return;
+		width = width ? width : DEFAULT_WINDOW_WIDTH;
+		height = height ? height : DEFAULT_WINDOW_HEIGHT;
+		const int w = width > (uint32_t)available_w ? available_w : (int)width;
+		const int h = height > (uint32_t)available_h ? available_h : (int)height;
+		glfwSetWindowMonitor(window, NULL, x + (available_w - w) / 2,
+		                     y + (available_h - h) / 2, w, h, GLFW_DONT_CARE);
+	}
 }
 
 void glfw_window_destroy(GLFWwindow* window)

@@ -41,6 +41,7 @@ struct abyssal_platform_glfw
 	glfw_event_ring ring;                    /**< Event FIFO. */
 	abyssal_engine_event* ring_storage;      /**< Owned ring backing store. */
 	glfw_input_state input;                  /**< Callbacks + pad state. */
+	glfw_window_mode window_mode;            /**< Deferred window mode and restore geometry. */
 	int overflow_warned;                     /**< One-shot ring overflow message. */
 	uint32_t drops_at_last_poll;             /**< ring.dropped snapshot for summary. */
 };
@@ -191,6 +192,9 @@ void abyssal_platform_glfw_poll_events(abyssal_platform_glfw* platform,
 		return;
 
 	glfwPollEvents();
+	if(!platform->input.quit_pending && platform->ring.count < platform->ring.capacity)
+		glfw_window_mode_apply(platform->window, &platform->window_mode,
+		                       platform->config.width, platform->config.height);
 	glfw_input_poll_gamepads(&platform->input);
 	if(0u != platform->ring.dropped && !platform->overflow_warned)
 	{
@@ -199,6 +203,12 @@ void abyssal_platform_glfw_poll_events(abyssal_platform_glfw* platform,
 		platform->overflow_warned = 1;
 	}
 	*event_count = glfw_input_drain(&platform->input, events, capacity);
+}
+
+void abyssal_platform_glfw_request_fullscreen_toggle(abyssal_platform_glfw* platform)
+{
+	if(NULL != platform)
+		platform->window_mode.toggle_pending = 1;
 }
 
 int abyssal_platform_glfw_push_event(abyssal_platform_glfw* platform, const abyssal_engine_event* event)
@@ -357,7 +367,7 @@ abyssal_engine_status abyssal_platform_glfw_run(abyssal_platform_glfw* platform,
 			(void)abyssal_platform_glfw_push_event(platform, &ev);
 		}
 
-		if(opts.resize_test && !platform->config.fullscreen && NULL != platform->window)
+		if(opts.resize_test && NULL != platform->window && NULL == glfwGetWindowMonitor(platform->window))
 		{
 			if(30ull == frames)
 				glfwSetWindowSize(platform->window, 960, 540);

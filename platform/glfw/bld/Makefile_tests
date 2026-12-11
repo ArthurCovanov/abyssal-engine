@@ -1,7 +1,13 @@
 # Build AND run each test when its source is present; a failing test fails unit_tests.
 TESTS_ODIR = obj/tests
 
-unit_tests: config_tests input_tests gpu_tests
+unit_tests: config_tests input_tests window_mode_tests gpu_tests
+
+.PHONY: window_mode_tests
+window_mode_tests:
+	mkdir -p $(TDIR)
+	$(GCC) -o $(TDIR)/021_test_window_mode.exe tst/021_test_window_mode.c $(SDIR)/window/glfw_window.c $(INCLUDES) $(PKGCCFLAGS)
+	$(TDIR)/021_test_window_mode.exe
 
 config_tests:
 	@set -e; if [ -f tst/010_test_config_cli.c ]; then \
@@ -113,4 +119,4 @@ gpu_tests: lib shaders
 clean_tests:
 	rm -rf $(TESTS_ODIR)
 	rm -f $(TDIR)/010_test_config_cli.exe $(TDIR)/020_test_glfw_input.exe $(GPU_TEST_EXE) $(GPU_LIFECYCLE_TEST_EXE) $(GPU_BUFFERS_TEST_EXE) $(GPU_MEMORY_BUDGET_TEST_EXE) $(GPU_TEXTURES_TEST_EXE) $(GPU_PASSES_TEST_EXE) \
-		$(GPU_ASSETS_TEST_EXE) $(GPU_SYNC_TEST_EXE) $(GPU_OVERLAP_TEST_EXE)
+		$(GPU_ASSETS_TEST_EXE) $(GPU_SYNC_TEST_EXE) $(GPU_OVERLAP_TEST_EXE) $(TDIR)/021_test_window_mode.exe

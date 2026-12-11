@@ -72,7 +72,7 @@ typedef struct abyssal_platform_glfw_config
 {
 	const char* title;        /**< Window title; NULL = "Abyssal". */
 	int fullscreen;           /**< 1 = primary monitor video mode (default, historical behaviour), 0 = window. */
-	uint32_t width, height;   /**< Window size when !fullscreen; 0 = 1280x720. */
+	uint32_t width, height;   /**< Initial windowed size; 0 = 1280x720. */
 	int resizable;            /**< Window resizable (windowed only). */
 	uint32_t event_capacity;  /**< Internal event ring; 0 = 1024. Overflow: newest dropped + one warning. */
 } abyssal_platform_glfw_config;
@@ -94,13 +94,26 @@ void abyssal_platform_glfw_shutdown(abyssal_platform_glfw* platform);
  *  debug thread check), present/log = NULL. */
 void abyssal_platform_glfw_fill_host(abyssal_platform_glfw* platform, abyssal_engine_host* host);
 
-/** glfwPollEvents + gamepad polling, then move up to capacity queued events
+/** glfwPollEvents, pending window-mode change and gamepad polling, then move up to capacity queued events
  *  into events (leftovers stay queued). Window close -> ABYSSAL_EV_QUIT;
  *  framebuffer size -> SURFACE_RESIZED (0x0 when iconified). No allocation. */
 void abyssal_platform_glfw_poll_events(abyssal_platform_glfw* platform,
                                        abyssal_engine_event* events,
                                        uint32_t capacity,
                                        uint32_t* event_count);
+
+/** @brief Request a fullscreen/windowed toggle on the GLFW main thread.
+ *
+ *  A later valid poll applies the request outside GLFW callbacks and engine
+ *  frames. Requests coalesce and wait while iconified or unfocused. This is
+ *  best effort (e.g. requires an available monitor); it keeps the same window
+ *  and Vulkan surface. Restores the last windowed client rectangle, or uses
+ *  the configured windowed size centered and fitted to the monitor work area
+ *  on first leaving fullscreen. Framebuffer changes use SURFACE_RESIZED.
+ *
+ *  @param[in,out] platform Platform from init, or NULL (no-op).
+ */
+void abyssal_platform_glfw_request_fullscreen_toggle(abyssal_platform_glfw* platform);
 
 /** Queue an event as if it came from the window (debug/test hooks, e.g.
  *  surface cycling). 0 = queued, -1 = ring full (dropped). */

@@ -42,6 +42,19 @@ typedef struct glfw_window_params
 	int resizable;          /**< Windowed only. */
 } glfw_window_params;
 
+/** Deferred mode request and the last usable windowed client rectangle. */
+typedef struct glfw_window_mode
+{
+	int toggle_pending; /**< One coalesced request. */
+	int x, y;           /**< Windowed client origin in screen coordinates. */
+	int width, height;  /**< Windowed client size; zero if not yet captured. */
+} glfw_window_mode;
+
+/** Consume a pending toggle if the window is focused and not iconified.
+ *  Width/height are the windowed config defaults for a fullscreen launch. */
+void glfw_window_mode_apply(GLFWwindow* window, glfw_window_mode* state,
+                            uint32_t width, uint32_t height);
+
 /**
  * @brief   Log GLFW window focus/visibility/size (diagnostics).
  *

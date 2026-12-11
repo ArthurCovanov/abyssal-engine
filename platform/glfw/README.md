@@ -55,6 +55,31 @@ skipped frames and a deferred pipeline build failure (one warning, `pipeline_fai
 the summary) do not stop it. An application-driven host calls `poll_events` and the engine
 frame primitives itself.
 
+## Runtime window mode
+
+Applications that own a platform handle can bind their own shortcut and call
+`abyssal_platform_glfw_request_fullscreen_toggle(platform)` on the GLFW main
+thread. For F4, handle non-repeated key-down with HID `ABYSSAL_KEY_F1 + 3u`.
+The platform does not bind a key. The next eligible poll applies the coalesced
+request; unfocused or minimized windows wait until focused and restored. It
+keeps the same window and Vulkan surface and lets framebuffer resize events
+update the swapchain. The last windowed position and size are restored when
+available. The first exit from fullscreen uses the configured windowed size
+(default 1280×720) centered and fitted to the monitor work area. Positioning
+is subject to window-system support.
+
+Headless check: `./build_win.sh window_mode_tests`. To run the scripted window
+and Vulkan test from a configured/built CMake tree on MSYS2 UCRT64:
+
+```sh
+VK_ADD_LAYER_PATH=$(cygpath -w /ucrt64/bin) ctest --test-dir build -V -R gpu_window_mode
+```
+
+The test takes focus and exercises both launch modes, repeated toggles, and a
+request while minimized. It checks resize delivery, window geometry and that
+Vulkan renders again without replacing the surface. It does not check visual
+appearance or application key routing. Exit 77 means no window system or GPU.
+
 ## Audio (Mission 0010)
 
 The platform requests playback with `abyssal_platform_glfw_audio_start()`.
