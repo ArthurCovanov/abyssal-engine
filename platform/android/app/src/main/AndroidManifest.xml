@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.vulkan.level" android:required="true" />
+    <!-- Engine minimum: Vulkan 1.1 (0x00401000 = VK_API_VERSION_1_1); the engine also refuses a
+         loader or device below 1.1 at run time (GRAPHICS_VULKAN_VERSION_EXCEPTION) -->
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Mobile_vulkan_engine"
+        tools:targetApi="31"
+        tools:ignore="ObsoleteSdkInt"> <!-- Added to remove the warning about the useless tools:targetApi="31" -->
+        <!-- GameActivity: the native runtime (libabyssal_android.so) owns the
+             window, the surface lifecycle, input and the frame loop.
+             configChanges: rotation / resize reach the native side as
+             APP_CMD_WINDOW_RESIZED / CONFIG_CHANGED (SURFACE_RESIZED) instead
+             of recreating the activity. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="abyssal_android" />
+        </activity>
+    </application>
+
+</manifest>

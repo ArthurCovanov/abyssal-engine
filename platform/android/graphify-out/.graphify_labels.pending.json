@@ -1,0 +1,19 @@
+{
+  "0": "030_test_android_audio_device.c",
+  "1": "android_assets.c",
+  "2": "android_input.c",
+  "3": "android_surface.c",
+  "4": "010_test_android_input.c",
+  "5": "CompileAbyssalShadersTask.kt",
+  "6": "031_test_android_audio_spatial.c",
+  "7": "ExampleInstrumentedTest.kt",
+  "8": "gradlew",
+  "9": "ExampleUnitTest.kt",
+  "10": "run_host_tests.sh",
+  "11": "GameActivity",
+  "12": "app/build.gradle.kts",
+  "13": "build.gradle.kts",
+  "14": "buildSrc/build.gradle.kts",
+  "15": "settings.gradle.kts",
+  "16": "run_device_tests.sh"
+}

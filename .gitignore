@@ -34,7 +34,6 @@ assets/shaders/*
 
 # Nested independent git repositories (see docs/CONVENTIONS.md)
 /launcher/
-/platform/android/
 
 # Object directories
 obj/

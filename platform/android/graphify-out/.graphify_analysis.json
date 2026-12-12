@@ -1,0 +1,371 @@
+{
+  "communities": {
+    "0": [
+      "abyssal_engine_log_level",
+      "android_bridge",
+      "android_native_app_glue",
+      "gameactivitymotionevent",
+      "looper",
+      "src_android_bridge",
+      "src_android_bridge_android_main",
+      "src_android_bridge_bridge_active",
+      "src_android_bridge_bridge_check_size",
+      "src_android_bridge_bridge_create_engine",
+      "src_android_bridge_bridge_destroy_engine",
+      "src_android_bridge_bridge_drain_until_destroyed",
+      "src_android_bridge_bridge_engine_log",
+      "src_android_bridge_bridge_finish",
+      "src_android_bridge_bridge_frame",
+      "src_android_bridge_bridge_handle_events",
+      "src_android_bridge_bridge_motion_filter",
+      "src_android_bridge_bridge_now_ns",
+      "src_android_bridge_bridge_on_cmd",
+      "src_android_bridge_bridge_process_input",
+      "src_android_bridge_bridge_push",
+      "src_android_bridge_bridge_push_surface",
+      "src_android_bridge_bridge_run",
+      "src_android_bridge_bridge_thread_id",
+      "src_android_bridge_c_abyssal_engine_event",
+      "src_android_bridge_c_abyssal_engine_status",
+      "src_android_surface_android_surface_size",
+      "stdbool",
+      "time"
+    ],
+    "1": [
+      "aassetmanager",
+      "abyssal_android_context",
+      "abyssal_engine",
+      "abyssal_engine_acquired_frame",
+      "abyssal_engine_app",
+      "abyssal_engine_file_source",
+      "abyssal_engine_shader_desc",
+      "abyssal_engine_step_info",
+      "demo_android_demo_app",
+      "demo_android_demo_app_abyssal_android_app",
+      "demo_android_demo_app_c_abyssal_engine_status",
+      "demo_android_demo_app_demo_init",
+      "demo_android_demo_app_demo_render",
+      "demo_android_demo_app_demo_shutdown",
+      "demo_android_demo_app_demo_update",
+      "log",
+      "src_android_assets_android_assets_file_source",
+      "src_android_assets_android_assets_free_shaders",
+      "src_android_assets_android_assets_load_shaders",
+      "src_android_assets_android_assets_read",
+      "src_android_assets_c_abyssal_engine_status",
+      "src_android_assets_c_src_android_assets",
+      "src_android_assets_file_source_read",
+      "src_android_assets_file_source_release",
+      "stdlib",
+      "string"
+    ],
+    "2": [
+      "input",
+      "keycodes",
+      "src_android_input_android_input_keycode_to_hid",
+      "src_android_input_android_input_keycode_to_pad_button",
+      "src_android_input_android_input_map_key",
+      "src_android_input_android_input_map_motion",
+      "src_android_input_android_input_meta_to_mods",
+      "src_android_input_android_input_pointer",
+      "src_android_input_android_input_pointer_id",
+      "src_android_input_android_input_pointer_x",
+      "src_android_input_android_input_pointer_y",
+      "src_android_input_android_input_state",
+      "src_android_input_android_input_state_last_x",
+      "src_android_input_android_input_state_last_y",
+      "src_android_input_android_input_state_pad_connected",
+      "src_android_input_android_input_state_tracked_pointer_id",
+      "src_android_input_c_abyssal_engine_event",
+      "src_android_input_c_src_android_input",
+      "src_android_input_find_pointer",
+      "src_android_input_is_pad_source",
+      "src_android_input_make_button",
+      "src_android_input_make_event",
+      "src_android_input_make_move"
+    ],
+    "3": [
+      "abyssal_engine_shader_stage",
+      "anativewindow",
+      "asset_manager",
+      "engine",
+      "native_window",
+      "src_android_app",
+      "src_android_assets_android_shader_asset",
+      "src_android_assets_android_shader_asset_entry_point",
+      "src_android_assets_android_shader_asset_path",
+      "src_android_assets_android_shader_asset_stage",
+      "src_android_assets_h_src_android_assets",
+      "src_android_input_h_src_android_input",
+      "src_android_surface_android_surface",
+      "src_android_surface_android_surface_create",
+      "src_android_surface_android_surface_instance_extensions",
+      "src_android_surface_android_surface_window",
+      "src_android_surface_c_abyssal_engine_status",
+      "src_android_surface_c_src_android_surface",
+      "src_android_surface_h_src_android_surface",
+      "stddef",
+      "stdint",
+      "vulkan"
+    ],
+    "4": [
+      "src_android_input_android_input_init",
+      "test_counters",
+      "tst_010_test_android_input",
+      "tst_010_test_android_input_c_abyssal_engine_event",
+      "tst_010_test_android_input_check_button",
+      "tst_010_test_android_input_check_move",
+      "tst_010_test_android_input_main",
+      "tst_010_test_android_input_ptr",
+      "tst_010_test_android_input_test_init",
+      "tst_010_test_android_input_test_keycode_to_hid",
+      "tst_010_test_android_input_test_keycode_to_pad_button",
+      "tst_010_test_android_input_test_map_key_back",
+      "tst_010_test_android_input_test_map_key_gamepad",
+      "tst_010_test_android_input_test_map_key_keyboard",
+      "tst_010_test_android_input_test_map_key_timestamps",
+      "tst_010_test_android_input_test_map_motion_filters",
+      "tst_010_test_android_input_test_map_motion_gesture",
+      "tst_010_test_android_input_test_map_motion_up_cancel",
+      "tst_010_test_android_input_test_meta_to_mods"
+    ],
+    "5": [
+      "buildsrc_src_main_kotlin_compileabyssalshaderstask",
+      "buildsrc_src_main_kotlin_compileabyssalshaderstask_compileabyssalshaderstask",
+      "buildsrc_src_main_kotlin_compileabyssalshaderstask_compileabyssalshaderstask_compile",
+      "configurablefilecollection",
+      "defaulttask",
+      "directoryproperty",
+      "execoperations",
+      "gradleexception",
+      "inject",
+      "inputfile",
+      "inputfiles",
+      "outputdirectory",
+      "pathsensitive",
+      "pathsensitivity",
+      "regularfileproperty",
+      "taskaction"
+    ],
+    "6": [
+      "pthread",
+      "src_android_stdio_android_stdio_redirect",
+      "src_android_stdio_c_src_android_stdio",
+      "src_android_stdio_h_src_android_stdio",
+      "src_android_stdio_stdio_already_redirected",
+      "src_android_stdio_stdio_thread",
+      "stat",
+      "stdio",
+      "unistd"
+    ],
+    "7": [
+      "androidjunit4",
+      "app_src_androidtest_java_abyssal_graphics_mobile_vulkan_engine_exampleinstrumentedtest",
+      "app_src_androidtest_java_abyssal_graphics_mobile_vulkan_engine_exampleinstrumentedtest_exampleinstrumentedtest",
+      "app_src_androidtest_java_abyssal_graphics_mobile_vulkan_engine_exampleinstrumentedtest_exampleinstrumentedtest_useappcontext",
+      "app_src_androidtest_java_abyssal_graphics_mobile_vulkan_engine_exampleinstrumentedtest_kt_test",
+      "instrumentationregistry",
+      "runwith"
+    ],
+    "8": [
+      "gradlew",
+      "gradlew__entry",
+      "gradlew_die",
+      "gradlew_save",
+      "gradlew_warn"
+    ],
+    "9": [
+      "app_src_test_java_abyssal_graphics_mobile_vulkan_engine_exampleunittest",
+      "app_src_test_java_abyssal_graphics_mobile_vulkan_engine_exampleunittest_exampleunittest",
+      "app_src_test_java_abyssal_graphics_mobile_vulkan_engine_exampleunittest_exampleunittest_addition_iscorrect",
+      "app_src_test_java_abyssal_graphics_mobile_vulkan_engine_exampleunittest_kt_test"
+    ],
+    "10": [
+      "tst_run_host_tests",
+      "tst_run_host_tests_die",
+      "tst_run_host_tests_native",
+      "tst_run_host_tests_sh__entry"
+    ],
+    "11": [
+      "gameactivity",
+      "java_abyssal_graphics_mobile_vulkan_engine_mainactivity",
+      "java_abyssal_graphics_mobile_vulkan_engine_mainactivity_mainactivity"
+    ],
+    "12": [
+      "app_build_gradle"
+    ],
+    "13": [
+      "build_gradle"
+    ],
+    "14": [
+      "buildsrc_build_gradle"
+    ],
+    "15": [
+      "settings_gradle"
+    ]
+  },
+  "cohesion": {
+    "0": 0.14285714285714285,
+    "1": 0.12615384615384614,
+    "2": 0.15019762845849802,
+    "3": 0.11688311688311688,
+    "4": 0.32748538011695905,
+    "5": 0.20833333333333334,
+    "6": 0.25,
+    "7": 0.42857142857142855,
+    "8": 0.7,
+    "9": 0.6666666666666666,
+    "10": 0.8333333333333334,
+    "11": 1.0,
+    "12": 1.0,
+    "13": 1.0,
+    "14": 1.0,
+    "15": 1.0
+  },
+  "gods": [
+    {
+      "id": "src_android_input_android_input_map_key",
+      "label": "android_input_map_key()",
+      "degree": 13
+    },
+    {
+      "id": "src_android_bridge_bridge_run",
+      "label": "bridge_run()",
+      "degree": 12
+    },
+    {
+      "id": "tst_010_test_android_input_main",
+      "label": "main()",
+      "degree": 12
+    },
+    {
+      "id": "buildsrc_src_main_kotlin_compileabyssalshaderstask_compileabyssalshaderstask",
+      "label": "CompileAbyssalShadersTask",
+      "degree": 11
+    },
+    {
+      "id": "src_android_input_android_input_map_motion",
+      "label": "android_input_map_motion()",
+      "degree": 11
+    },
+    {
+      "id": "src_android_input_android_input_init",
+      "label": "android_input_init()",
+      "degree": 11
+    },
+    {
+      "id": "src_android_input_android_input_state",
+      "label": "android_input_state",
+      "degree": 8
+    },
+    {
+      "id": "src_android_assets_android_assets_load_shaders",
+      "label": "android_assets_load_shaders()",
+      "degree": 8
+    },
+    {
+      "id": "tst_010_test_android_input_test_map_motion_gesture",
+      "label": "test_map_motion_gesture()",
+      "degree": 8
+    },
+    {
+      "id": "src_android_input_android_input_pointer",
+      "label": "android_input_pointer",
+      "degree": 7
+    }
+  ],
+  "surprises": [
+    {
+      "source": "bridge_create_engine()",
+      "target": "abyssal_android_app()",
+      "source_files": [
+        "src/android_bridge.c",
+        "demo/android_demo_app.c"
+      ],
+      "confidence": "INFERRED",
+      "relation": "calls",
+      "why": "inferred connection - not explicitly stated in source; connects across different repos/directories; bridges separate communities"
+    },
+    {
+      "source": "test_keycode_to_hid()",
+      "target": "android_input_keycode_to_hid()",
+      "source_files": [
+        "tst/010_test_android_input.c",
+        "src/android_input.c"
+      ],
+      "confidence": "INFERRED",
+      "relation": "calls",
+      "why": "inferred connection - not explicitly stated in source; connects across different repos/directories; bridges separate communities"
+    },
+    {
+      "source": "test_keycode_to_pad_button()",
+      "target": "android_input_keycode_to_pad_button()",
+      "source_files": [
+        "tst/010_test_android_input.c",
+        "src/android_input.c"
+      ],
+      "confidence": "INFERRED",
+      "relation": "calls",
+      "why": "inferred connection - not explicitly stated in source; connects across different repos/directories; bridges separate communities"
+    },
+    {
+      "source": "test_map_key_back()",
+      "target": "android_input_map_key()",
+      "source_files": [
+        "tst/010_test_android_input.c",
+        "src/android_input.c"
+      ],
+      "confidence": "INFERRED",
+      "relation": "calls",
+      "why": "inferred connection - not explicitly stated in source; connects across different repos/directories; bridges separate communities"
+    },
+    {
+      "source": "test_map_key_gamepad()",
+      "target": "android_input_map_key()",
+      "source_files": [
+        "tst/010_test_android_input.c",
+        "src/android_input.c"
+      ],
+      "confidence": "INFERRED",
+      "relation": "calls",
+      "why": "inferred connection - not explicitly stated in source; connects across different repos/directories; bridges separate communities"
+    }
+  ],
+  "questions": [
+    {
+      "type": "bridge_node",
+      "question": "Why does `bridge_create_engine()` connect `Community 0` to `Community 1`, `Community 3`?",
+      "why": "High betweenness centrality (0.042) - this node is a cross-community bridge."
+    },
+    {
+      "type": "verify_inferred",
+      "question": "Are the 5 inferred relationships involving `android_input_map_key()` (e.g. with `bridge_process_input()` and `test_map_key_back()`) actually correct?",
+      "why": "`android_input_map_key()` has 5 INFERRED edges - model-reasoned connections that need verification."
+    },
+    {
+      "type": "isolated_nodes",
+      "question": "What connects `id`, `x`, `y` to the rest of the system?",
+      "why": "11 weakly-connected nodes found - possible missing edges."
+    },
+    {
+      "type": "low_cohesion",
+      "question": "Should `Community 0` be split into smaller, more focused modules?",
+      "why": "Cohesion score 0.14285714285714285 - nodes in this community are weakly interconnected."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `android_shader_asset` connect `Community 3` to `Community 1`?",
+      "why": "High betweenness centrality (0.036) - this node is a cross-community bridge."
+    },
+    {
+      "type": "low_cohesion",
+      "question": "Should `Community 1` be split into smaller, more focused modules?",
+      "why": "Cohesion score 0.12615384615384614 - nodes in this community are weakly interconnected."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `android_input_state` connect `Community 2` to `Community 3`, `Community 4`?",
+      "why": "High betweenness centrality (0.036) - this node is a cross-community bridge."
+    }
+  ]
+}
